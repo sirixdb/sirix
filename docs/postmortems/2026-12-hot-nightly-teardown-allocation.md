@@ -46,13 +46,17 @@ zero collections; no samples are filtered. The only diagnostic launcher differen
 | `1ec0a07e132c` (before #1592) vs `871ff97a1ab5` (original, no patch) | 105.64604 | 109.27736 | +3.63132 | 106.28576 → 117.17896 |
 | Fixed code on `28f1cbed3e52`, same JAR, immediate vs recorder-owned disposal | 109.2767467 | 105.6460133 | −3.6307333 | 117.17712 → 106.28520 |
 | `1ec0a07e132c` vs `871ff97a1ab5` with the fixture correction and managed root | 105.6462400 | 105.6462267 | −0.0000133 | 106.28576 → 106.28512 |
+| Exact source commit `6a8e70e57ca8`, same JAR, immediate vs recorder-owned disposal | 109.2765600 | 105.6459733 | −3.6305867 | 117.17656 → 106.28500 |
 
 The unchanged historical cleanup reproduces the excess independently: both earlier iterations
 remain unchanged (105.35328/105.29936 vs 105.35360/105.29936) and the last batch gains
 1,089,320 bytes. Both historical arms use the same Gradle distribution and cached runtime dependencies. The
 third comparison restores the pre-cleanup median (rounded delta 0 B/op) and the last batch
-(within 64 bytes out of 100,000 operations). In total 60 fresh processes completed successfully
-with no discarded samples or collections.
+(within 64 bytes out of 100,000 operations). The fourth contrast is a repeat on the exact source commit, recorded by CONV-307,
+with the same result. In total 80 fresh processes completed successfully with no discarded
+samples or collections. The [per-process samples and raw JSON digests](2026-12-hot-nightly-teardown-allocation-samples.json)
+are retained for all four contrasts. The [evidence manifest](../../.github/evidence/hot-nightly-teardown-allocation.json)
+binds the final run and repeated tooling/smoke checks to the source commit.
 
 Same-JAR trial SHA-256 `d9c960c6b406a609566ab57cf619d225f560901d50919eb3fc050c091b1171c7`.
 First and second iteration medians were 105.35440 and 105.29872 (immediate) vs

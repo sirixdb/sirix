@@ -1,0 +1,1045 @@
+{
+  "schema": 1,
+  "date": "2026-12-18",
+  "scope": "local allocation-only diagnostic, not hosted ledger data",
+  "benchmark": "io.sirix.benchmark.HotInMemoryReadBenchmark.pointGetHotKeys",
+  "runtime": "Temurin 25.0.5.1+2-LTS / JMH 1.37 / Gradle 9.9.4",
+  "contrasts": [
+    {
+      "name": "historical parent versus #1592 (no correction)",
+      "setup": {
+        "processes": 10,
+        "batch": 100000,
+        "iterations": 3,
+        "warmup_batch": 1,
+        "managed": "none",
+        "order": "AB / BA alternating, one fresh process per arm",
+        "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)\n"
+      },
+      "arms": {
+        "a": {
+          "commit": "1ec0a07e132c0357db4cb44de3528b530a63e19f",
+          "jar_sha256": "4eee590b69ef14b82e3809763fdc1bc72670e191f7509cf1f3317adf887ffcfc",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 105.64605333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.35248,
+                105.29912,
+                106.28656
+              ],
+              "raw_jmh_json_sha256": "2b3c72f716187f1e38e1d89b5896d63af0c3205ac515507b0fa4c96c4222042c"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 105.64682666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29952,
+                106.28656
+              ],
+              "raw_jmh_json_sha256": "60dcf595fc0a0f486c9671a072e5f20daa20dca93e127e4c0b6c6c62b7a18fb6"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 105.64592,
+              "iteration_alloc_bytes_per_op": [
+                105.35248,
+                105.29952,
+                106.28576
+              ],
+              "raw_jmh_json_sha256": "adafaf6cb313642715f8f281fc752ecc7325332a570488926dec12442bc8e144"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 105.64584,
+              "iteration_alloc_bytes_per_op": [
+                105.3524,
+                105.29872,
+                106.2864
+              ],
+              "raw_jmh_json_sha256": "cf80b945fbaf616f0bc413b61364f5235d00b79f437812228134f50bd29115b8"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 105.64621333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.35368,
+                105.2992,
+                106.28576
+              ],
+              "raw_jmh_json_sha256": "4502368615020644cc56718cd8c941bf835bc415bf74846f80a99f8958b5bec4"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 105.64589333333333,
+              "iteration_alloc_bytes_per_op": [
+                105.35256,
+                105.29872,
+                106.2864
+              ],
+              "raw_jmh_json_sha256": "e135692948e04b3bdf60dc2759490996e657bdc69a8fa84728359779ff9caf69"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 105.64602666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.35328,
+                105.29952,
+                106.28528
+              ],
+              "raw_jmh_json_sha256": "d34dfaaf65668d513995970969dee60a3de5530565fbdbb3a6100e6807dc5603"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 105.64624,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "3674dcbe912e70be034f6eca3c636bb9ee330f52a8b4592b82e7b4773a0148a9"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 105.64637333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29952,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "d192fa575036986b1b123e35052a35de6adc25b7377868b1d55189128141cf8c"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 105.64589333333333,
+              "iteration_alloc_bytes_per_op": [
+                105.35328,
+                105.2988,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "65a6a6eb2f31cf41236b0ddf2e6d51a2b7c23f90bc790be5e282c672f0d32587"
+            }
+          ]
+        },
+        "b": {
+          "commit": "871ff97a1ab53eae59de98a892d6b4b006a279df",
+          "jar_sha256": "14e38bc77b40d33b10523702462dbcacd65eefc73d437f0cf957b846ff9dd59e",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 109.27736,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17896
+              ],
+              "raw_jmh_json_sha256": "ce0658b33871fb60003a0f42a820e66ef1bb5f48d11808b9ff792939f76c91f6"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 109.278,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.18088
+              ],
+              "raw_jmh_json_sha256": "ae3feff0482c6950a33a49fcf4a331f021d47a113208117fef0fb696c3b7763e"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 109.27744,
+              "iteration_alloc_bytes_per_op": [
+                105.35224,
+                105.2992,
+                117.18088
+              ],
+              "raw_jmh_json_sha256": "a64f9a8d8716f2ce4dc9c2744618d3225efcf5e68237781994db7e587947ab91"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 109.27736,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                117.17896
+              ],
+              "raw_jmh_json_sha256": "b70ca8915775c4322a2a6d76295e643089d7eb150845ec4d138966df03c9e08e"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 109.27757333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.35408,
+                105.29952,
+                117.17912
+              ],
+              "raw_jmh_json_sha256": "aa611dfe6b96c975c18bdf17c1a869c5352abd50d6c2c41c135b0dc05cd0e547"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 109.27730666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                117.1788
+              ],
+              "raw_jmh_json_sha256": "f94a1bc3c388b7cec613d36a07a22c68e788f00884326a2444b1555744e592d6"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 109.27842666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                117.18216
+              ],
+              "raw_jmh_json_sha256": "401c5f3930ae0a159b3c1e03eaf88cadb41cc23306eb5d24fcd1e018bd4b8b24"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 109.27736,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29912,
+                117.17896
+              ],
+              "raw_jmh_json_sha256": "2c90a24a145fcc5b9c8953616676a88668057beb4e12f1cdb8475884819331af"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 109.27672,
+              "iteration_alloc_bytes_per_op": [
+                105.35248,
+                105.29872,
+                117.17896
+              ],
+              "raw_jmh_json_sha256": "293cd979d9c918217eae04222f5a88bf70bd994510838ed4bda5c4138cd3ec79"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 109.27709333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                117.17816
+              ],
+              "raw_jmh_json_sha256": "233413ac298de0aa135792a8924f983032a6aea42a4293fe7fb8088d8dcb918b"
+            }
+          ]
+        }
+      },
+      "summary": {
+        "pointGetHotKeys": {
+          "a": {
+            "n": 10,
+            "median": 105.64604,
+            "min": 105.64584,
+            "max": 105.64682666666666,
+            "iteration_medians": [
+              105.35328,
+              105.29936000000001,
+              106.28576
+            ]
+          },
+          "b": {
+            "n": 10,
+            "median": 109.27736,
+            "min": 109.27672,
+            "max": 109.27842666666666,
+            "iteration_medians": [
+              105.3536,
+              105.29936000000001,
+              117.17896
+            ]
+          },
+          "delta_bop": 3.6313200000000023,
+          "delta_rounded_bop": 4,
+          "delta_percent": 3.4372514104646066,
+          "allocation_check_passes_CONV_302": false,
+          "last_iteration_extra_bytes": 1089320.0000000007
+        }
+      }
+    },
+    {
+      "name": "same corrected JAR on current main, immediate versus external disposal",
+      "setup": {
+        "processes": 10,
+        "batch": 100000,
+        "iterations": 3,
+        "warmup_batch": 1,
+        "managed": "b",
+        "order": "AB / BA alternating, one fresh process per arm",
+        "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)\n"
+      },
+      "arms": {
+        "a": {
+          "commit": "28f1cbed3e52f57e48f5e29fe6ee6d4169b0c22b",
+          "jar_sha256": "d9c960c6b406a609566ab57cf619d225f560901d50919eb3fc050c091b1171c7",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 109.27605333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.35248,
+                105.29952,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "5fdbb0d6b4154388bd93d77758936573b84c711ba8a33749cb120cae475d804d"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 109.27584,
+              "iteration_alloc_bytes_per_op": [
+                105.35264,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "55c6cfcc6bc2ea6a9b5518854b160b9c5ce190414a56d85b6c2e533183e5cba6"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 109.27981333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29952,
+                117.18592
+              ],
+              "raw_jmh_json_sha256": "31f0b30c149f0157cd751eb746590b0897b5af0f64939ebcdeb9e02c6015d69e"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 109.27706666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17808
+              ],
+              "raw_jmh_json_sha256": "0d1ed857da8dabef768252fd249fc66bef0537093af1873616466a8216cb01df"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 109.27632,
+              "iteration_alloc_bytes_per_op": [
+                105.35408,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "60b491e7ced834ec269624b6dfcc8c94f70225ca5ac3b2f01e8dfb5ce9091868"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 109.2772,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29912,
+                117.17808
+              ],
+              "raw_jmh_json_sha256": "29b3c1be792d7dd2a0fcfce6f95bdb29832bdb056accfcb454f9c2577664f158"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 109.27642666666667,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "b3e20e7ab4e49789afa770482c86d1ab7036f885e950b5e06833b1f0a4db5369"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 109.27642666666667,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "f6e8212105997481212fdfd91098a4e7550c54b92345fad9d8abe428fd0fc6eb"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 109.27749333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17936
+              ],
+              "raw_jmh_json_sha256": "89464ae6c929dd46b4b64ab889756061e8e8af747e47bb6279d03890288e1526"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 109.27968,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.18592
+              ],
+              "raw_jmh_json_sha256": "ead7537bef9c2612d9a238228bb6187dfb2987cb6fe9e37d2c4a4cec1e0455f9"
+            }
+          ]
+        },
+        "b": {
+          "commit": "28f1cbed3e52f57e48f5e29fe6ee6d4169b0c22b",
+          "jar_sha256": "d9c960c6b406a609566ab57cf619d225f560901d50919eb3fc050c091b1171c7",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 105.64608,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "1c8cd479951855024792e0a120d48f50260c7b51fb661e59dc7bc0dfbb943de1"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 105.64621333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28552
+              ],
+              "raw_jmh_json_sha256": "88dc2f6baa2713fc19940fa453f2b2a5d1d6b72db0353c5199900a30885f66fd"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                106.28472
+              ],
+              "raw_jmh_json_sha256": "f5bf38574e543c853c9d4ad08956b2c68c60631194aef9e5df4a5d77133f4bf3"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28472
+              ],
+              "raw_jmh_json_sha256": "b2462bd5c543f1e862bd49a36ba9eca6995dc5953f312418321c4b84c75b09f6"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 105.64544,
+              "iteration_alloc_bytes_per_op": [
+                105.35208,
+                105.29872,
+                106.28552
+              ],
+              "raw_jmh_json_sha256": "75681405226e8f540281ad6f17dbeda61aa77716867162910f3eef5e3d6e7878"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 105.64626666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                106.28568
+              ],
+              "raw_jmh_json_sha256": "ade5724bb87a27f483e2459537a71a0f3ef27f22e433a913b269facfc88a893d"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 105.64626666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                106.28568
+              ],
+              "raw_jmh_json_sha256": "15100cff00b4dad433449bb6cbaaa452e3adae67320b0c5a523b81b39b14d82c"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 105.64552,
+              "iteration_alloc_bytes_per_op": [
+                105.35216,
+                105.29952,
+                106.28488
+              ],
+              "raw_jmh_json_sha256": "d33ec263629c7e111a8b1dd0457dedca2e57a82a7b80fd0ea013c6cced30573c"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 105.64626666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29912,
+                106.28528
+              ],
+              "raw_jmh_json_sha256": "642c74b7ab4de73621c6848d1f6288d53202bee056a67b3c0ab8e4cff44c753d"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 105.64488,
+              "iteration_alloc_bytes_per_op": [
+                105.3504,
+                105.29912,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "a3b611af3d035c6c927b38adb0a7bd64f2cad8c0fe0be5e440361944f7577555"
+            }
+          ]
+        }
+      },
+      "summary": {
+        "pointGetHotKeys": {
+          "a": {
+            "n": 10,
+            "median": 109.27674666666667,
+            "min": 109.27584,
+            "max": 109.27981333333334,
+            "iteration_medians": [
+              105.3544,
+              105.29872,
+              117.17712
+            ]
+          },
+          "b": {
+            "n": 10,
+            "median": 105.64601333333333,
+            "min": 105.64488,
+            "max": 105.64626666666666,
+            "iteration_medians": [
+              105.354,
+              105.29892000000001,
+              106.2852
+            ]
+          },
+          "delta_bop": -3.630733333333339,
+          "delta_rounded_bop": -4,
+          "delta_percent": -3.3225122856268587,
+          "allocation_check_passes_CONV_302": true,
+          "last_iteration_extra_bytes": -1089192.0
+        }
+      }
+    },
+    {
+      "name": "historical parent versus corrected #1592 (external disposal)",
+      "setup": {
+        "processes": 10,
+        "batch": 100000,
+        "iterations": 3,
+        "warmup_batch": 1,
+        "managed": "b",
+        "order": "AB / BA alternating, one fresh process per arm",
+        "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)\n"
+      },
+      "arms": {
+        "a": {
+          "commit": "1ec0a07e132c0357db4cb44de3528b530a63e19f",
+          "jar_sha256": "4eee590b69ef14b82e3809763fdc1bc72670e191f7509cf1f3317adf887ffcfc",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 105.64650666666667,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29952,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "a7c38e8da780fa48344302a65b0f08b9faa8242a9fb89c51e25d74bbac7f462c"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 105.6456,
+              "iteration_alloc_bytes_per_op": [
+                105.35168,
+                105.29952,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "1c1f98e303ddc02503d4fb86d9c036f51b90b77849f0de95d5a37758bf19ebf2"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 105.64578666666667,
+              "iteration_alloc_bytes_per_op": [
+                105.35224,
+                105.29912,
+                106.286
+              ],
+              "raw_jmh_json_sha256": "766f2beb6ed292b4d289b5fa5f01179c79dcf24f743e44c030189181550532df"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 105.64624,
+              "iteration_alloc_bytes_per_op": [
+                105.35408,
+                105.2984,
+                106.28624
+              ],
+              "raw_jmh_json_sha256": "9c02c5b71b159bdfb61ab65e08702194fffd30d6a237841f88296c37ccb1f060"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.35256,
+                105.29952,
+                106.28576
+              ],
+              "raw_jmh_json_sha256": "577d1d0e897117a5c230da57be3b07ca9e5df015e80b2865eeb86455c1248fae"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 105.64656,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29952,
+                106.28576
+              ],
+              "raw_jmh_json_sha256": "89d738859caef3429ed68fe37a909fc5dadac24e785a76dc7fe0ea30031c5473"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 105.64656,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28656
+              ],
+              "raw_jmh_json_sha256": "44c5937574f27e16896c02e83f93882c19cf3ec6cd3eb7e8eea78c5a8005c390"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 105.64650666666667,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29952,
+                106.286
+              ],
+              "raw_jmh_json_sha256": "f0050c9b7fa20d0fa941ae2b3ee4d454e5a20cf8d5a196bad4b8059579c3c7c4"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 105.64624,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29912,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "5b74b4b35275f9b356f3551f387bb4fe144a4f26b916dd5af95ddae19a459577"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 105.6456,
+              "iteration_alloc_bytes_per_op": [
+                105.35248,
+                105.29872,
+                106.2856
+              ],
+              "raw_jmh_json_sha256": "5829eed4324382caab9866ac19e6a758e15922e9837a06b7604831b169b8a794"
+            }
+          ]
+        },
+        "b": {
+          "commit": "871ff97a1ab53eae59de98a892d6b4b006a279df",
+          "jar_sha256": "f954a731f54607faa42c4a98fb8310cb59cd795df80e91378b9b9dac61714724",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 105.64608,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "bb8f39ea2c842d5d496369034143b1d41815aee9f620a45c2168e090aaefd3fd"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 105.64616,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29912,
+                106.28536
+              ],
+              "raw_jmh_json_sha256": "b7e591ff8f927ac47ad2be8a19bf8ca3b773e4a2a5f06740c54e0371ef48a002"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 105.64629333333333,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29952,
+                106.28496
+              ],
+              "raw_jmh_json_sha256": "8c2d2c03dab591183a2c11f079781f480ee779c6090680a416214c04b4ab1fb1"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 105.64629333333333,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29952,
+                106.28496
+              ],
+              "raw_jmh_json_sha256": "a51dffb98c10c9ccd5e0c0fe410db4813e81671f4aebd6bfeec4123283db518e"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 105.64602666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28496
+              ],
+              "raw_jmh_json_sha256": "a0a4800d4d228362da6e1899651a6c8b3c26c05603d91ad70274f8050659ed04"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 105.6472,
+              "iteration_alloc_bytes_per_op": [
+                105.35776,
+                105.29872,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "12f30f5b1275dd6fbf597e8f37fca4922a30165c243be37ed8c44d514d7cf97e"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 105.64608,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "c209e8558d98d3717c62de5bdd01cc8765373e8852a7073bc00e2678469146da"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 105.64565333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.35168,
+                105.29952,
+                106.28576
+              ],
+              "raw_jmh_json_sha256": "cfd91e316987dbc61025fb58c888fd0208d8c60dc12ef4a64df8e5f426dc3ced"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 105.64733333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.35736,
+                105.29952,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "9ad5a08b47736f9ca6381a3e13f3dd8e4074f9f39337a85a51adcee5f58fca89"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 105.6472,
+              "iteration_alloc_bytes_per_op": [
+                105.35776,
+                105.29872,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "e7093670ef32e09bbf33b8fda07b2fe658f4fdf07d9ca28a1c35fb4c7bf20077"
+            }
+          ]
+        }
+      },
+      "summary": {
+        "pointGetHotKeys": {
+          "a": {
+            "n": 10,
+            "median": 105.64624,
+            "min": 105.6456,
+            "max": 105.64656,
+            "iteration_medians": [
+              105.3538,
+              105.29952,
+              106.28576
+            ]
+          },
+          "b": {
+            "n": 10,
+            "median": 105.64622666666666,
+            "min": 105.64565333333334,
+            "max": 105.64733333333334,
+            "iteration_medians": [
+              105.35419999999999,
+              105.29952,
+              106.28512
+            ]
+          },
+          "delta_bop": -1.3333333342302467e-05,
+          "delta_rounded_bop": 0,
+          "delta_percent": -1.26207362820508e-05,
+          "allocation_check_passes_CONV_302": true,
+          "last_iteration_extra_bytes": -63.99999999899819
+        }
+      }
+    },
+    {
+      "name": "same corrected JAR on source commit, immediate versus external disposal",
+      "setup": {
+        "processes": 10,
+        "batch": 100000,
+        "iterations": 3,
+        "warmup_batch": 1,
+        "managed": "b",
+        "order": "AB / BA alternating, one fresh process per arm",
+        "java": "openjdk version \"25.0.5.1\" 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)\n"
+      },
+      "arms": {
+        "a": {
+          "commit": "6a8e70e57ca842e3bcd4d74d1c85e06808ac08fa",
+          "jar_sha256": "085b1ac804b31f00d6b306e420472ff3c7e5e1c3eb4a19fb746d6f847dd2a83f",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 109.27629333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "57b821a4c5858d313dda9ebf1d7791a62886838382a6f15afc38f5079ff87593"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 109.27578666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.35248,
+                105.29912,
+                117.17576
+              ],
+              "raw_jmh_json_sha256": "d5a40171d0698a51b1deced4f735689f07528a4f011d45b3ef3523ded91f638d"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 109.27706666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17808
+              ],
+              "raw_jmh_json_sha256": "32586a7eee84f77f4bb0d7928a43946322b23110de0cc738ed3e9e288e297123"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 109.27669333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.17696
+              ],
+              "raw_jmh_json_sha256": "11fab44cf1973c6dd4e974813667d59c1137d4db00625f18e6227197086efde2"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 109.27642666666667,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29912,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "a3ceaae86a7e3e19a0b11beabf8b2b3fa20af430bc7726e089d6d1509426f91d"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 109.27968,
+              "iteration_alloc_bytes_per_op": [
+                105.354,
+                105.29912,
+                117.18592
+              ],
+              "raw_jmh_json_sha256": "56590b5b637b31959c7728c7ceea17ba763bb49d0151fea5336fbb06fd557abf"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 109.27904,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.184
+              ],
+              "raw_jmh_json_sha256": "57ce470df005a6ec98a13ebf2d18b2ed8260e00bf4b0336c3e522c6de03ad83e"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 109.27968,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                117.18592
+              ],
+              "raw_jmh_json_sha256": "1605efae426540bd7b4c4b59f4e0a51024885951d5c7f0aac7e3aabe14b3b61b"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 109.27616,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "3d43430464bb113e69edf24857ba2d1f70673b6504f7b360d64387ac8083069b"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 109.27616,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29872,
+                117.17616
+              ],
+              "raw_jmh_json_sha256": "2b35e3c79b3ef8d34711d7f456b21b53aba67b835c64c8456a5f95a3ce7350a3"
+            }
+          ]
+        },
+        "b": {
+          "commit": "6a8e70e57ca842e3bcd4d74d1c85e06808ac08fa",
+          "jar_sha256": "085b1ac804b31f00d6b306e420472ff3c7e5e1c3eb4a19fb746d6f847dd2a83f",
+          "corpus_sha256": "8d9311c57b1fcfbec906e475c4e2191d3e9de58d0622ad41605ed0121a6b889f",
+          "samples": [
+            {
+              "process": 1,
+              "alloc_bytes_per_op": 105.64608,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28512
+              ],
+              "raw_jmh_json_sha256": "7e2c1eb043ae9b7fcfca245063a8aa3678e86101e6a39b4cc9fa59e4cdb00e8c"
+            },
+            {
+              "process": 2,
+              "alloc_bytes_per_op": 105.64701333333333,
+              "iteration_alloc_bytes_per_op": [
+                105.35744,
+                105.29872,
+                106.28488
+              ],
+              "raw_jmh_json_sha256": "3fc144171111cb5610baaf9b4f43ad15dfdf2ddfad92430e1331fbf5e4478822"
+            },
+            {
+              "process": 3,
+              "alloc_bytes_per_op": 105.64738666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.35776,
+                105.29872,
+                106.28568
+              ],
+              "raw_jmh_json_sha256": "f91598c88be4674de3beb193819a4f9b125f45d9bcb762065151f78137c96c13"
+            },
+            {
+              "process": 4,
+              "alloc_bytes_per_op": 105.646,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29872,
+                106.28568
+              ],
+              "raw_jmh_json_sha256": "193211c0a4919254de07deadd4a80bd333a284fb7affc0ee469f5cbdbd9bcdf3"
+            },
+            {
+              "process": 5,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28472
+              ],
+              "raw_jmh_json_sha256": "10d39a136ff6e2dfecddf2e1b69e3039f99450bd779f5a2361b9c8ce3150254b"
+            },
+            {
+              "process": 6,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                106.28472
+              ],
+              "raw_jmh_json_sha256": "18121293fd150d48ac7c721a5e261c6a323c2bc910a05a9346f42b905bba1951"
+            },
+            {
+              "process": 7,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28472
+              ],
+              "raw_jmh_json_sha256": "9b4e93515154eaa1635d318ed99e349b61b32d51bedb2bcc9cc207ec1c492fee"
+            },
+            {
+              "process": 8,
+              "alloc_bytes_per_op": 105.64501333333334,
+              "iteration_alloc_bytes_per_op": [
+                105.3508,
+                105.29872,
+                106.28552
+              ],
+              "raw_jmh_json_sha256": "61a789450b8879d65a95fd50d793599fb825d436db24193f3340037f9b23b04a"
+            },
+            {
+              "process": 9,
+              "alloc_bytes_per_op": 105.64594666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3536,
+                105.29952,
+                106.28472
+              ],
+              "raw_jmh_json_sha256": "3e627a27888f768c6b3d10b611dde7c175ab1ea8e2b9ed39b30a2e6ac15acb84"
+            },
+            {
+              "process": 10,
+              "alloc_bytes_per_op": 105.64626666666666,
+              "iteration_alloc_bytes_per_op": [
+                105.3544,
+                105.29872,
+                106.28568
+              ],
+              "raw_jmh_json_sha256": "b0a58ac207778062c4c79c0f1d481beab6584b576b65098bb19691fac483af1d"
+            }
+          ]
+        }
+      },
+      "summary": {
+        "pointGetHotKeys": {
+          "a": {
+            "n": 10,
+            "median": 109.27656,
+            "min": 109.27578666666666,
+            "max": 109.27968,
+            "iteration_medians": [
+              105.354,
+              105.29872,
+              117.17656
+            ]
+          },
+          "b": {
+            "n": 10,
+            "median": 105.64597333333333,
+            "min": 105.64501333333334,
+            "max": 105.64738666666666,
+            "iteration_medians": [
+              105.3536,
+              105.29872,
+              106.285
+            ]
+          },
+          "delta_bop": -3.630586666666673,
+          "delta_rounded_bop": -4,
+          "delta_percent": -3.3223837451203377,
+          "allocation_check_passes_CONV_302": true,
+          "last_iteration_extra_bytes": -1089155.9999999998
+        }
+      }
+    }
+  ]
+}
