@@ -55,8 +55,10 @@ The schema covers:
   `Sirix-Diff-Source` response header and the aggregated-tree records — see the
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
-* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes,
-  and content negotiation (`application/json` default, `application/xml` via
+* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
+  [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
+  owns the interim node-hash requirement and its error contract.
+* Content negotiation (`application/json` default, `application/xml` via
   `Accept`).
 * Cross-origin access: every documented response header is listed in
   `Access-Control-Expose-Headers`, and every documented request header — the

@@ -10,7 +10,7 @@ import io.vertx.ext.web.handler.HttpException
 
 /**
  * Shared parse-and-precondition helpers for the REST handlers. Error status mapping belongs
- * to RequestFailureHandling; REST-218 states the missing-header mapping.
+ * to RequestFailureHandling; REST-218 owns the node-hash precondition error contract.
  */
 
 /** Parse-or-400 for integer params. */
@@ -108,7 +108,11 @@ fun checkNodeHashPrecondition(ctx: RoutingContext, actualHash: Long) {
     if (actualHash != (hashCode.toLongOrNull()
             ?: throw IllegalArgumentException("If-Match/ETag header must be the node hash (a long): '$rawHash'"))
     ) {
-        throw IllegalArgumentException("Someone might have changed the resource in the meantime.")
+        throw HttpException(
+            HttpResponseStatus.BAD_REQUEST.code(),
+            "If-Match (or legacy ETag) does not match the current node hash. " +
+                "Someone might have changed the resource in the meantime."
+        )
     }
 }
 
