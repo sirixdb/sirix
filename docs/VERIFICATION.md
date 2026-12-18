@@ -42,9 +42,9 @@ To reproduce the job locally with JDK 25, run both commands from the repository 
 python3 .github/scripts/durability.py bundles/sirix-core/build/test-results/durabilityTest
 ```
 
-The current minimum is three power-loss cases, one process-kill test with 25 iterations,
-and 20 derived-index cases across five crash boundaries and four versioning strategies.
-These tests exercise specific recovery scenarios. The remaining coverage gaps are listed
+The [report checker](../.github/scripts/durability.py) defines the required harnesses and
+minimum case counts. These tests remain opt-in in the normal test task and exercise specific
+recovery scenarios. The remaining coverage gaps are listed
 under [TXN-302 and TXN-303](../spec/TXN-transactions-durability.md#txn-302--revision-record-commit-point-and-acknowledgement).
 
 ### Diff-annotated resource read
@@ -965,7 +965,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 
 CI: the `Deep verification` workflow (`.github/workflows/verification.yml`) runs PIT and Error
 Prone weekly and on demand; the soak workflow (`stress.yml`) runs the bitemporal leak-detecting
-soak weekly and on demand.
+soak weekly and on demand. Crash recovery has a separate
+[durability release gate](#durability-release-checklist).
 
 ## Bugs found by these layers (evidence they work)
 

@@ -765,11 +765,12 @@ explicitly decided; **nothing remains open**:
   `-Dsirix.crash.run=true`) records every channel write and `force()` barrier of real commits,
   then materializes post-power-loss states where unforced writes are lost, applied, or torn in
   any combination/order — exactly the model a missing fsync barrier fails — with a
-  seeded-corruption self-test proving the oracle is sharp. Gate run green in this tree.
+  seeded-corruption self-test proving the oracle is sharp. Release evidence is required by
+  the [durability release checklist](VERIFICATION.md#durability-release-checklist).
 - **Writer-reopen / truncate-recovery coverage** — covered. Both the SIGKILL gate
   (`CrashRecoveryInjectionTest`) and the power-loss gate verify the crashed resource ACCEPTS A
   WRITER again: `beginNodeTrx` runs the `.commit`-marker truncate-recovery path, the recovery
-  commit succeeds, and every pre-crash revision stays intact. Gates run green in this tree.
+  commit succeeds, and every pre-crash revision stays intact.
 - **Golden fixtures for composite pages** — implemented.
   `io.sirix.format.GoldenCompositePageTest` byte-pins a populated KeyValueLeafPage (records,
   compact directory, structural encoders, codec bake-off) and a populated HOTLeafPage.
