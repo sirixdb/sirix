@@ -172,6 +172,7 @@ import static io.brackit.query.util.path.Path.parse;
 public class HotInMemoryReadBenchmark {
 
   private Path dbPath;
+  private boolean externallyManagedDatabase;
   private Database<JsonResourceSession> database;
   private JsonResourceSession session;
   private JsonNodeReadOnlyTrx rtx;
@@ -221,6 +222,7 @@ public class HotInMemoryReadBenchmark {
     try {
       setUpTrial(params);
     } catch (final Exception | Error failure) {
+      externallyManagedDatabase = false;
       try {
         tearDown();
       } catch (final RuntimeException | Error cleanupFailure) {
@@ -233,7 +235,19 @@ public class HotInMemoryReadBenchmark {
   private void setUpTrial(final BenchmarkParams params) throws Exception {
     final Path corpus =
         Paths.get(System.getProperty("sirix.bench.corpus", "bundles/sirix-core/src/test/resources/json/movies.json"));
-    dbPath = Files.createTempDirectory("hot-inmem-read");
+    // The nightly recorder owns this private root and removes it after the fork exits.
+    // Outside that explicit contract, the fixture itself retains immediate cleanup.
+    final String managedRoot = System.getProperty("sirix.bench.hotManagedTempDir");
+    externallyManagedDatabase = managedRoot != null;
+    if (externallyManagedDatabase) {
+      final Path root = Path.of(managedRoot);
+      if (!root.isAbsolute() || !Files.isDirectory(root)) {
+        throw new IllegalArgumentException("Expected an existing absolute recorder-owned HOT fixture directory");
+      }
+      dbPath = Files.createTempDirectory(root, "hot-inmem-read");
+    } else {
+      dbPath = Files.createTempDirectory("hot-inmem-read");
+    }
     Databases.removeDatabase(dbPath);
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     database = Databases.openJsonDatabase(dbPath);
@@ -401,9 +415,13 @@ public class HotInMemoryReadBenchmark {
     }
     try {
       if (dbPath != null) {
-        Databases.removeDatabase(dbPath);
-        if (Files.exists(dbPath)) {
-          throw new IOException("Database removal left the benchmark directory in place: " + dbPath);
+        // JMH's GC profiler measures through the last trial teardown. The recorder
+        // removes its own directory after the JVM exits, outside that interval.
+        if (!externallyManagedDatabase || failure != null) {
+          Databases.removeDatabase(dbPath);
+          if (Files.exists(dbPath)) {
+            throw new IOException("Database removal left the benchmark directory in place: " + dbPath);
+          }
         }
         dbPath = null;
       }

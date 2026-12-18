@@ -40,6 +40,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -261,6 +262,26 @@ def execute_process(command: Sequence[str], log: Path) -> int:
             return 124
 
 
+def execute_entry(entry: Entry, command: Sequence[str], log: Path, execute: Execute) -> int:
+    """Own HOT fixture storage outside the profiled JVM; never admit a result before removal."""
+    if not entry.benchmark.startswith("HotInMemoryReadBenchmark."):
+        return execute(command, log)
+    try:
+        with tempfile.TemporaryDirectory(prefix="sirix-hot-nightly-") as directory:
+            # JMH parses the -jvmArgs value itself, not through a shell. Refuse paths
+            # that cannot be passed as a single plain option rather than misroute cleanup.
+            if not re.fullmatch(r"[/A-Za-z0-9_.-]+", directory):
+                raise OSError("HOT fixture directory is not a plain JVM argument")
+            managed = list(command)
+            managed[managed.index("-jvmArgs") + 1] += f" -Dsirix.bench.hotManagedTempDir={directory}"
+            return execute(managed, log)
+    except OSError as error:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as sink:
+            sink.write(f"\nHOT fixture ownership/cleanup failed: {error}\n")
+        return 124
+
+
 def night_recorded(ledger: Path, night: str) -> bool:
     """True when the ledger already holds a nightly run for the night that has accepted measurements."""
     if not ledger.exists():
@@ -406,7 +427,7 @@ def run_night(
             for leg, build, options in legs:
                 result = out / "jmh" / f"p{process:02d}-e{index:02d}-{leg}.json"
                 command = build(manifest, entry, java, jar, result)
-                code = execute(command, result.with_suffix(".log"))
+                code = execute_entry(entry, command, result.with_suffix(".log"), execute)
                 label = f"process {process} {entry.benchmark}{dict(entry.params)} {leg}"
                 if code != 0:
                     failures.append(f"{label}: exit {code}")
