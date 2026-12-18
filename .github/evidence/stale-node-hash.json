@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.missingnodepreconditiontest",
       "kind": "fail-before",
-      "commit": "1bb75e5bd4ef61b76e2f41e7aac923e2b7f8dd76",
+      "commit": "9ef5d0e5563cf25f5992d2c3d231f30cee2b9d19",
       "base": "28f1cbed3e52f57e48f5e29fe6ee6d4169b0c22b",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "io.sirix.rest.crud.MissingNodePreconditionTest",
