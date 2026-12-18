@@ -140,6 +140,112 @@ class NightlyTestCase(unittest.TestCase):
         return bench_ledger.read_ledger(self.ledger)
 
 
+class HotFixtureLifetimeTest(NightlyTestCase):
+
+    def test_hot_invocations_own_unique_directories_until_exit_even_on_failure(self) -> None:
+        raw = copy.deepcopy(MANIFEST)
+        raw["benchmarks"] = [
+            {"group": "index", "benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "batch": 100000},
+            *raw["benchmarks"],
+        ]
+        self.manifest = nightly_run.parse_manifest(raw)
+        jmh = FakeJmh(fail={(1, "HotInMemoryReadBenchmark.pointGetHotKeys", "alloc")})
+        owned = []
+
+        def execute(command: Sequence[str], log: Path) -> int:
+            arguments = value_after(command, "-jvmArgs").split()
+            roots = [arg.split("=", 1)[1] for arg in arguments
+                     if arg.startswith("-Dsirix.bench.hotManagedTempDir=")]
+            if "HotInMemoryReadBenchmark" in command[command.index("-jar") + 2]:
+                self.assertEqual(1, len(roots))
+                root = Path(roots[0])
+                self.assertTrue(root.is_dir())
+                self.assertFalse(any(root.iterdir()))
+                self.assertNotIn(root, owned)
+                self.assertTrue(all(not old.exists() for old in owned))
+                owned.append(root)
+                (root / "hot-inmem-read-test").mkdir()
+            else:
+                self.assertEqual([], roots)
+            return jmh(command, log)
+
+        summary = self.record(jmh=jmh, execute=execute)
+        self.assertFalse(summary.complete)
+        self.assertEqual(2 * PROCESSES, len(owned))
+        self.assertTrue(all(not root.exists() for root in owned))
+
+    def test_cleanup_when_executor_raises(self) -> None:
+        raw = copy.deepcopy(MANIFEST)
+        raw["benchmarks"] = [
+            {"group": "index", "benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "batch": 100000},
+        ]
+        self.manifest = nightly_run.parse_manifest(raw)
+        owned = []
+
+        def execute(command: Sequence[str], _log: Path) -> int:
+            arguments = value_after(command, "-jvmArgs").split()
+            roots = [arg.split("=", 1)[1] for arg in arguments
+                     if arg.startswith("-Dsirix.bench.hotManagedTempDir=")]
+            self.assertEqual(1, len(roots))
+            root = Path(roots[0])
+            owned.append(root)
+            (root / "hot-inmem-read-test").mkdir()
+            raise RuntimeError("injected execution failure")
+
+        with self.assertRaisesRegex(RuntimeError, "injected execution failure"):
+            self.record(execute=execute)
+        self.assertEqual(1, len(owned))
+        self.assertFalse(owned[0].exists())
+
+    def test_removal_failure_does_not_admit_result(self) -> None:
+        raw = copy.deepcopy(MANIFEST)
+        raw["benchmarks"] = [
+            {"group": "index", "benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "batch": 100000},
+        ]
+        self.manifest = nightly_run.parse_manifest(raw)
+        jmh = FakeJmh()
+        real_directory = tempfile.TemporaryDirectory
+
+        class FailedCleanup(real_directory):
+            def __exit__(self, *args: Any) -> None:
+                super().__exit__(*args)
+                raise OSError("injected removal failure")
+
+        with mock.patch.object(tempfile, "TemporaryDirectory", FailedCleanup):
+            summary = self.record(jmh=jmh)
+        self.assertFalse(summary.complete)
+        self.assertEqual([], [row for row in self.rows() if row["kind"] == "measurement"])
+        self.assertTrue(all("exit 124" in error for error in summary.failures))
+        self.assertEqual(2 * PROCESSES, len(summary.failures))
+        logs = list((self.base / "out-2026-11-27" / "jmh").glob("*.log"))
+        self.assertEqual(2 * PROCESSES, len(logs))
+        self.assertTrue(all("injected removal failure" in log.read_text() for log in logs))
+
+    def test_unrepresentable_directory_does_not_start_jmh(self) -> None:
+        raw = copy.deepcopy(MANIFEST)
+        raw["benchmarks"] = [
+            {"group": "index", "benchmark": "HotInMemoryReadBenchmark.pointGetHotKeys", "batch": 100000},
+        ]
+        self.manifest = nightly_run.parse_manifest(raw)
+        jmh = FakeJmh()
+        real_directory = tempfile.TemporaryDirectory
+        owned = []
+
+        def directory(*args: Any, **kwargs: Any) -> Any:
+            result = real_directory(prefix="requires quoting ", dir=self.base)
+            owned.append(Path(result.name))
+            return result
+
+        with mock.patch.object(tempfile, "TemporaryDirectory", directory):
+            summary = self.record(jmh=jmh)
+        self.assertFalse(summary.complete)
+        self.assertEqual([], jmh.calls)
+        self.assertEqual([], [row for row in self.rows() if row["kind"] == "measurement"])
+        self.assertEqual(2 * PROCESSES, len(owned))
+        self.assertTrue(all(not path.exists() for path in owned))
+        self.assertTrue(all("exit 124" in error for error in summary.failures))
+
+
 class ManifestTest(unittest.TestCase):
 
     def test_the_shipped_manifest_parses_and_names_its_series(self) -> None:
