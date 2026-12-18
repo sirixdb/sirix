@@ -831,7 +831,7 @@ paths:
         - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
-          description: The target node's hash (from a previous `ETag`); required for updates when the resource stores hashes.
+          description: The target node's hash (from a previous `ETag`); required for non-root node updates when the resource stores hashes.
           schema: { type: string }
       requestBody:
         required: true
