@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
+
 VER-206 and REST-222: exclude synthetic document key 0 from node history, preserve base compact and slotted bytes, and make XML withMetaData=false match omission.
 
 REST-222: XML full metadata uses the existing REST namespace, resolves prefix bindings and refuses expanded-name conflicts before emitting the affected start tag.

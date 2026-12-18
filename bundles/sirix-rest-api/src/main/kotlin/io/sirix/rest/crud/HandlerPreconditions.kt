@@ -108,7 +108,11 @@ fun checkNodeHashPrecondition(ctx: RoutingContext, actualHash: Long) {
     if (actualHash != (hashCode.toLongOrNull()
             ?: throw IllegalArgumentException("If-Match/ETag header must be the node hash (a long): '$rawHash'"))
     ) {
-        throw IllegalArgumentException("Someone might have changed the resource in the meantime.")
+        throw HttpException(
+            HttpResponseStatus.BAD_REQUEST.code(),
+            "If-Match (or legacy ETag) does not match the current node hash. " +
+                "Someone might have changed the resource in the meantime."
+        )
     }
 }
 

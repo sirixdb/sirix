@@ -55,8 +55,11 @@ The schema covers:
   `Sirix-Diff-Source` response header and the aggregated-tree records — see the
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
-* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes,
-  and content negotiation (`application/json` default, `application/xml` via
+* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
+  For a non-root node on a resource with stored hashes, a missing or stale
+  hash returns 400. The error names `If-Match`, distinguishes omission from
+  a mismatch and leaves the revision unchanged.
+* Content negotiation (`application/json` default, `application/xml` via
   `Accept`).
 * Cross-origin access: every documented response header is listed in
   `Access-Control-Expose-Headers`, and every documented request header — the

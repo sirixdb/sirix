@@ -811,9 +811,9 @@ paths:
         resource stores hashes (`hashType` ≠ `NONE`) and the target is not the
         document root, the request **must** carry the node's current hash in
         `If-Match` (legacy: a request `ETag` header). Either omission or a
-        stale hash fails with 400 without committing a revision. The missing-header
-        message names `If-Match`; a stale hash reports `"Someone might have
-        changed the resource in the meantime."`.
+        stale hash fails with 400 without committing a revision. The error
+        message names `If-Match` and says whether the header is missing or its
+        value does not match the current node hash.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
@@ -874,7 +874,9 @@ paths:
       description: |
         Without `nodeId`: removes the whole resource (history included). With
         `nodeId`: removes that subtree in a new revision; subject to the same
-        `If-Match` precondition as updates when the resource stores hashes.
+        `If-Match` precondition as updates for non-root nodes with stored hashes.
+        In that case a missing or stale hash returns 400 with a message naming
+        `If-Match` and leaves the subtree unchanged.
         A `nodeId` that is not a 64-bit integer is a 400 and one that is not a
         node of the most recent revision is a 404; neither removes anything,
         and a malformed `nodeId` never falls back to removing the resource.
@@ -883,7 +885,7 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - name: If-Match
           in: header
-          description: The target node's hash; required for node deletes when the resource stores hashes.
+          description: The target node's hash, required for non-root node deletes when the resource stores hashes.
           schema: { type: string }
       responses:
         '204':
