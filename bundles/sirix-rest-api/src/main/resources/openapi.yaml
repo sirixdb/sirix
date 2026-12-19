@@ -20,9 +20,10 @@ info:
     * A **database** contains **resources**; a resource is a versioned JSON or
       XML document. Every commit creates a new immutable **revision** (1-based).
     * Most endpoints work for both JSON and XML resources; the resource type is
-      fixed at creation by the request `Content-Type`, and reads negotiate the
-      response format via the `Accept` header (`application/json` is the
-      default, `application/xml` selects the XML pipeline).
+      fixed at creation by the request `Content-Type`. A GET of a resource is
+      answered in the format it stores unless `Accept` names only the other
+      one, which is not served. Queries without a resource answer in JSON
+      unless `Accept` contains `application/xml`.
     * Queries are JSONiq / XQuery, executed by the embedded Brackit engine.
       Updating queries auto-commit.
 

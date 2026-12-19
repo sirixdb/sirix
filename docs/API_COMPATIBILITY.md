@@ -58,8 +58,9 @@ The schema covers:
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
   [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
   owns the interim node-hash requirement and its error contract.
-* Content negotiation (`application/json` default, `application/xml` via
-  `Accept`).
+* Content negotiation: a GET of a resource answers in the format it stores
+  unless `Accept` names only the other one; a query without a resource answers
+  in `application/json` by default and in `application/xml` via `Accept`.
 * Cross-origin access: every documented response header is listed in
   `Access-Control-Expose-Headers`, and every documented request header — the
   `If-Match`/`If-None-Match` preconditions above — in the preflight's
