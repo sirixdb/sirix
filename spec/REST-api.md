@@ -1550,6 +1550,16 @@ mechanism rather than the retired hash form:
   conformance suite is not.
 - XML diff schema says null; implementation/intended behavior is 400.
 - Mixed revision selectors and history selectors need explicit rejection coverage.
+- The bundled `openapi.yaml` describes the typed path summary of REST-501 to REST-503 ahead of the
+  handler; REST-101 allows that only while the chapter records the contradiction, so the served
+  route's divergences are listed here. `PathSummaryHandler` emits neither the required `revision`
+  member ([REST-501](#rest-501--path-summary-request-and-revision-selection)) nor per-row
+  `segments` ([REST-502](#rest-502--typed-entries-and-display-fields)); an absent database or
+  resource answers 500 instead of 404 and a pruned revision answers no 410
+  ([REST-503](#rest-503--empty-summaries-and-refusal)); and a disabled summary index answers 200
+  with an empty list for any `revision` value instead of validating it (REST-501, REST-503). The
+  gated conformance suites named under those requirements cover each divergence and stay skipped
+  until the handler lands.
 - Pruned-read HTTP mapping is deferred for routes other than revert and
   [path summary](#rest-503--empty-summaries-and-refusal). Document-root and query precondition scope is no longer
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.

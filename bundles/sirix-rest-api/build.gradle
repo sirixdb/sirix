@@ -52,6 +52,8 @@ dependencies {
     // GetHandlerFormatTest asserts that a 500 is logged with its cause.
     testImplementation implLibraries.logbackClassic
     testImplementation implLibraries.logbackCore
+    testImplementation testLibraries.byteBuddy
+    testImplementation testLibraries.byteBuddyAgent
 
 }
 

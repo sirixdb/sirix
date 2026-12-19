@@ -8,6 +8,7 @@ import io.sirix.rest.crud.RestPathSummaryFixture
 import io.sirix.utils.ReplayWorkDiagnostics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicLong
 
@@ -16,6 +17,18 @@ import java.util.concurrent.atomic.AtomicLong
 internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
     private data class Visits(val summary: Long, val document: Long)
     private data class Sample(val rows: List<Row>, val visits: Visits)
+
+    /** REST-504 requires no document visit, so the counter the samples compare needs its own control. */
+    @BeforeEach
+    fun aDocumentCursorReadIsCounted() {
+        assertTrue(ReplayWorkDiagnostics.ENABLED, "document cursor work counter is disabled")
+        json("documentCounterControl", """{"control":0}""")
+        val before = ReplayWorkDiagnostics.documentVisits()
+        withResource("json", "documentCounterControl") { session ->
+            session.beginNodeReadOnlyTrx(1).use { document -> check(document.moveToFirstChild()) }
+        }
+        assertTrue(ReplayWorkDiagnostics.documentVisits() > before, "a document cursor read counted no visit")
+    }
 
     @Test
     fun indexedReadWorkIsIndependentOfMultiplicityAndRetainedHistory() {
@@ -50,6 +63,8 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
                             assertEquals(first.rows, second.rows, label)
                             assertEquals(3, first.rows.size, label)
                             assertEquals(listOf(1, count, count), first.rows.map { it.references }, label)
+                            assertTrue(first.visits.summary >= first.rows.size,
+                                "cold $label read ${first.visits.summary} path-summary records for ${first.rows.size} rows")
                             val selection = if (query.isEmpty()) head else 0
                             assertEquals(cold.getOrPut(selection) { first.visits }, first.visits, "cold $label")
                             assertEquals(warm.getOrPut(selection) { second.visits }, second.visits, "warm $label")
@@ -77,7 +92,9 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
                     val sample = counter.measure(probe) { summary("json", "depth$depth", 1) }
                     assertEquals(depth, sample.rows.size)
                     assertEquals(depth * (depth + 1) / 2, sample.rows.sumOf { it.segments.size })
-                    if (depth == depths.first()) baseVisits = maxOf(sample.visits.summary, depth.toLong())
+                    assertTrue(sample.visits.summary >= depth,
+                        "depth=$depth cold path-summary visits=${sample.visits.summary} below one per row")
+                    if (depth == depths.first()) baseVisits = sample.visits.summary
                     // Allow one small fixture's worth of setup variation above proportional row work.
                     val bound = baseVisits * (depth / depths.first() + 1)
                     assertTrue(sample.visits.summary <= bound,
@@ -119,7 +136,6 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
         }
 
         suspend fun measure(probe: PathSummaryStorageProbe, request: suspend () -> List<Row>): Sample {
-            assertTrue(ReplayWorkDiagnostics.ENABLED, "document cursor work counter is disabled")
             val previousQueries = probe.queryExecutions()
             val previousIndex = index.get()
             val previousNonRoot = nonRootDocument.get()
