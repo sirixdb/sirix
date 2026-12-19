@@ -2,7 +2,6 @@ package io.sirix.rest.crud
 
 import io.brackit.query.atomic.QNm
 import io.sirix.access.Databases
-import io.sirix.index.IndexType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -129,8 +128,8 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         val selected = CompletableDeferred<Int>()
         val proceed = CountDownLatch(1)
         Databases.clearGlobalCaches()
-        PathSummaryStorageProbe({ revision, key, index ->
-            if (index == IndexType.PATH_SUMMARY && key > 0 && selected.complete(revision)) {
+        PathSummaryStorageProbe({ _, _, _ -> }, { revision, _ ->
+            if (selected.complete(revision)) {
                 check(proceed.await(10, TimeUnit.SECONDS)) { "commit did not release the pinned read" }
             }
         }).use {

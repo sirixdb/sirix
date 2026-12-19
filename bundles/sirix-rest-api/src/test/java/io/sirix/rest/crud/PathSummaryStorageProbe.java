@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathNode;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import net.bytebuddy.agent.builder.AgentBuilder;
@@ -29,15 +30,21 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
   private final Instrumentation instrumentation;
   private final ResettableClassFileTransformer transformer;
   private final Observer observer;
+  private final @Nullable RowObserver rowObserver;
   private volatile long unsupportedPathKey = -1;
   private final AtomicLong queryExecutions = new AtomicLong();
   private volatile boolean unsupportedKindObserved;
 
   public PathSummaryStorageProbe(Observer observer) {
+    this(observer, null);
+  }
+
+  public PathSummaryStorageProbe(Observer observer, @Nullable RowObserver rowObserver) {
     if (active != null) {
       throw new IllegalStateException("The storage probe requires an isolated test");
     }
     this.observer = observer;
+    this.rowObserver = rowObserver;
     instrumentation = ByteBuddyAgent.install();
     transformer =
         new AgentBuilder.Default().disableClassFormatChanges()
@@ -50,6 +57,9 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
                                   .type(is(PathNode.class))
                                   .transform((builder, type, loader, module, domain) -> builder.visit(
                                       Advice.to(KindAdvice.class).on(named("getPathKind").and(takesArguments(0)))))
+                                  .type(is(PathSummaryReader.class))
+                                  .transform((builder, type, loader, module, domain) -> builder.visit(
+                                      Advice.to(RowAdvice.class).on(named("moveTo").and(takesArguments(long.class)))))
                                   .type(is(Query.class))
                                   .transform((builder, type, loader, module, domain) -> builder.visit(
                                       Advice.to(QueryAdvice.class).on(namedOneOf("execute", "evaluate", "serialize"))))
@@ -70,11 +80,24 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
     void visit(int revision, long recordKey, IndexType indexType);
   }
 
+  /** Fires on each cursor move to a stored path node once the path summary is open. */
+  @FunctionalInterface
+  public interface RowObserver {
+    void row(int revision, long nodeKey);
+  }
+
   // Inlined advice runs in the engine class. It calls a public bridge in the test class.
   public static void record(int revision, long recordKey, IndexType indexType) {
     final var probe = active;
     if (probe != null) {
       probe.observer.visit(revision, recordKey, indexType);
+    }
+  }
+
+  public static void row(PathSummaryReader reader, long nodeKey) {
+    final var probe = active;
+    if (probe != null && probe.rowObserver != null) {
+      probe.rowObserver.row(reader.getRevisionNumber(), nodeKey);
     }
   }
 
@@ -118,6 +141,16 @@ public final class PathSummaryStorageProbe implements AutoCloseable {
     public static void beforeRead(@Advice.This NodeStorageEngineReader reader, @Advice.Argument(0) long recordKey,
         @Advice.Argument(1) IndexType indexType) {
       record(reader.getRevisionNumber(), recordKey, indexType);
+    }
+  }
+
+  public static class RowAdvice {
+    @Advice.OnMethodEnter
+    public static void beforeMove(@Advice.This PathSummaryReader reader, @Advice.FieldValue("init") boolean init,
+        @Advice.Argument(0) long nodeKey) {
+      if (!init && nodeKey > 0) {
+        row(reader, nodeKey);
+      }
     }
   }
 
