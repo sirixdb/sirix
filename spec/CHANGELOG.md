@@ -47,6 +47,11 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
 
 - Clarify [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) for direct child edits, repeated mutations, document roots and replay.
   Add [REST-222](REST-api.md#rest-222--node-revision-metadata) for the corresponding JSON and XML metadata.
+- Clarify TXN-604 and FMT-106 for repeated power loss. A recovered prefix survives an interrupted
+  append and a discarded attempt cannot shadow a reused revision number. Document internal
+  compensation through the last participant under JAPI-108. The writer meets these rules on the
+  default preallocated FILE_CHANNEL profile, verified by `TwoCrashRecoveryTest` and
+  `TransactionImplTest`. No new public API or default.
 
 - Scope [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
   [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) to query requests: `snapshot` is

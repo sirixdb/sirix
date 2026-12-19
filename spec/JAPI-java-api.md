@@ -105,11 +105,16 @@ commit, rollback, revertTo and truncateTo MUST have the distinct semantics in TX
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginTransaction`; [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java):`beginTransaction`
-- **Verified by:** No existing test mapped. **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads.
-- **Evidence class:** code-only (implementation inspected)
+- **Verified by:** [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads.
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** LocalDatabase currently throws UnsupportedOperationException. The manifest classifies beginTransaction and Transaction/TransactionManager as internal; public presence does not add a stable multi-resource guarantee.
 
 The 1.0 embedded baseline MUST NOT advertise implemented multi-resource atomic transactions through Database.beginTransaction. The current unsupported entry point MUST fail explicitly; resource-local beginNodeTrx retains the TXN guarantees. The internal Transaction/TransactionManager declarations MUST NOT imply a stable or implemented cross-resource coordinator.
+
+For the internal sequential coordinator with synchronous, reusable writers, a participant
+commit failure (including the last participant) MUST roll back the failed and unattempted
+writers and compensate each successful participant to its own pre-commit head, provided
+rollback and truncation succeed. This is local cleanup, with no distributed crash guarantee.
 
 ### JAPI-109 — Stable, expert and internal tiers
 
@@ -259,7 +264,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-105 | [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged. | partial |
 | JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** JavaCommitOutcomeConformance: verify ordinary failure with rollback/retry, normal revision-N receipt after each cleanup fault, CommitOutcomeUnknownException for uncertain I/O, preserved causes, closed/fenced writer state and explicit recovered result; ensure legacy durable-failure classification is absent. | designed |
 | JAPI-107 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** JavaTransactionStateConformance: compare writer/session/read-only revision numbers before/after all control operations. | partial |
-| JAPI-108 | No existing test mapped. **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
+| JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
 | JAPI-109 | No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled. | designed |
 | JAPI-110 | No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown. | designed |
 | JAPI-111 | No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected in both hash modes with identical verdicts, concurrent reorder and same-depth move, all insertion modes and context-boundary cases including XML membership changes, XML attribute/namespace membership and retained-record edits rejecting stale subtree replacements, mismatched incarnation id, exception fields, unchanged head, reusable transaction, closed-writer rejection, a mutation followed by successful rollback on the same writer then a successful current-token check and guarded commit, argument-versus-precondition separation and the guarded commit. | proposed |

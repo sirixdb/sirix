@@ -102,7 +102,8 @@ the beacon images are ordinary buffered writes followed by **one `force(false)`*
 data channel. A steady-state commit therefore has **two data-file barriers**: the write-ahead
 barrier and the beacon barrier. Commit acknowledgement follows the latter, not the primary
 buffered write's return. Allocation growth upgrades the write-ahead barrier to `force(true)`;
-bootstrap, revision-record ring eviction and fallback paths may need additional forces.
+bootstrap, revision-record ring eviction, a reused record slot (see the reused-slot invariant
+below) and fallback paths may need additional forces.
 
 With `-Dsirix.commit.bufferedBeacons=false` (or preallocation disabled), the writer uses
 the ordered O_DSYNC beacon channel: SECONDARY is durable before PRIMARY is issued, and
@@ -149,9 +150,16 @@ a separate revisions-file force on every steady-state commit. The invariants tha
   handed writer-to-writer through `RevisionRecordDurability` rather than re-derived from disk on
   every commit; truncation and rollback drop the whole entry, so a stale snapshot can never
   survive a timeline change.
+- **Reused slot.** Salvage only fills gaps, so a surviving record of an interrupted attempt at the
+  same revision number would outvote the ring copy of the attempt that was acknowledged. Before
+  staging a record the writer reads its 32-byte slot; if that slot already holds a checksum-valid
+  record, the commit forces the revisions file ahead of the write-ahead barrier, so the
+  replacement cannot be the only write a crash loses
+  ([FMT-106](../spec/FMT-disk-format.md#fmt-106--revision-record-tail-log)).
 
 Covered by `LazyRevisionRecordRecoveryTest` (staging, salvage + heal, out-of-window failure,
-post-eviction durability, torn-entry rejection).
+post-eviction durability, torn-entry rejection) and `TwoCrashRecoveryTest` (a crashed attempt's
+record replayed into the next attempt).
 
 **Crash-window contract:** recovery prefers PRIMARY and falls back to SECONDARY after
 corruption. Compatibility refusal follows the [store feature policy](#uberpage-store-feature-words).
@@ -164,6 +172,11 @@ PRIMARY is issued. Neither profile permits a visible beacon to reference an unfo
 Recovery truncation repairs both slots to the recovered revision, so a stale-forward
 secondary cannot later resurrect a discarded revision; see
 [`CrashRecoveryTest.staleForwardSecondaryBeacon_isRepairedOnRecovery`](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java).
+A recovery without a marker truncates nothing, so on the preallocated profile a writer that
+derives its frontier from the beacons rather than from a predecessor's handoff repairs the slots
+the same way before its first commit: buffered beacons rewrite both copies under one force, and a
+frontier held by a single copy would otherwise recede when that copy tears
+([TXN-604](../spec/TXN-transactions-durability.md#txn-604--recover-from-durable-disk-frontier)).
 Explicit rollback has a different ordering: after the
 [format preflight](../spec/FMT-disk-format.md#fmt-401--10-format-baseline),
 `NodeStorageEngineWriter.truncateTo` publishes the target uber page, retaining the committed

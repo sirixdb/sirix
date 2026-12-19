@@ -1658,3 +1658,22 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
 justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
+
+# FMT-106: the reused-slot probe of the lazy revision record.
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelWriter"
+method = "slotHoldsValidRecord"
+descriptor = "(Ljava/nio/ByteBuffer;J)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [33]
+description = "replaced boolean return with true for io/sirix/io/filechannel/FileChannelWriter::slotHoldsValidRecord"
+kind = "equivalent"
+checked_at = "18fb89c426ee5d6ab5e3f28a34d3bc758b45d4cd"
+justification = """The mutated return is the loop's end-of-data exit, taken only when a positional read
+returns 0 or -1 before the 32-byte slot is complete. The probe runs only in the lazy profile, which
+requires preallocation, and ensureRevisionsCapacity has already extended the regular file past the
+slot's end before the record is written, so every positional read of the slot is inside the file and
+makes progress: the loop always fills the buffer and the mutated return is unreachable for any input
+the contract admits. The legal short read the loop does admit resumes at the offset already reached
+and completes the record, so it does not reach the mutated return either. No result, error, persisted
+state or cost differs on a regular file."""
