@@ -19,16 +19,20 @@ import java.nio.file.Files;
 import java.util.List;
 
 import static io.sirix.service.xml.serialize.XmlSerializationAssertions.ENCODED_VALUES;
+import static io.sirix.service.xml.serialize.XmlSerializationAssertions.METADATA_URI;
 import static io.sirix.service.xml.serialize.XmlSerializationAssertions.assertElement;
+import static io.sirix.service.xml.serialize.XmlSerializationAssertions.assertMetadata;
 import static io.sirix.service.xml.serialize.XmlSerializationAssertions.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** REST-222. Only an exact expanded name conflicts with generated XML metadata. */
 final class XmlRevisionMetadataNamespacePropertyTest {
-  private static final String URI = "https://sirix.io/rest";
+  // The serializer buffers 4096 bytes and never flushes on error, so a short start tag would stay
+  // invisible. A first attribute value past the buffer size is written straight through and drags
+  // the bytes before it along, putting the buffer boundary inside the conflicting start tag.
+  private static final String PADDING = "x".repeat(5000);
 
   @Provide
   Arbitrary<String> localNames() {
@@ -53,8 +57,8 @@ final class XmlRevisionMetadataNamespacePropertyTest {
       attributes.append(prefix).append(':').append(local).append("=\"").append(value).append('"');
     }
     // Shadow the user prefix with the metadata URI, then reuse the inherited user binding.
-    return "<root xmlns:" + prefix + "=\"urn:user\"" + attributes + "><child xmlns:" + prefix + "=\"" + URI + "\" "
-        + prefix + ":label=\"stored\"/><sibling" + attributes + "/></root>";
+    return "<root xmlns:" + prefix + "=\"urn:user\"" + attributes + "><child xmlns:" + prefix + "=\"" + METADATA_URI
+        + "\" " + prefix + ":label=\"stored\"/><sibling" + attributes + "/></root>";
   }
 
   @Property(tries = 24)
@@ -72,22 +76,12 @@ final class XmlRevisionMetadataNamespacePropertyTest {
     });
   }
 
-  private static void assertMetadata(final Element element) {
-    assertTrue(Long.parseLong(element.getAttributeNS(URI, "id")) > 0);
-    assertEquals("1", element.getAttributeNS(URI, "lastModifiedRevision"));
-    assertEquals("-1", element.getAttributeNS(URI, "previousRevision"));
-    for (var child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
-      if (child instanceof Element nested) {
-        assertMetadata(nested);
-      }
-    }
-  }
-
   @Property(tries = 24, generation = GenerationMode.EXHAUSTIVE)
   void exactCollisionsFailBeforeTheStartTag(@ForAll("localNames") final String local,
       @ForAll("prefixes") final String prefix, @ForAll final boolean inherited) throws Exception {
-    final String binding = " xmlns:" + prefix + "=\"" + URI + "\"";
-    final String attributes = " " + local + "=\"safe\" " + prefix + ":" + local + "=\"conflict\"";
+    final String binding = " xmlns:" + prefix + "=\"" + METADATA_URI + "\"";
+    final String attributes =
+        " pad=\"" + PADDING + "\" " + local + "=\"safe\" " + prefix + ":" + local + "=\"stored\"";
     final String input = inherited
         ? "<root" + binding + "><conflict" + attributes + "/></root>"
         : "<conflict" + binding + attributes + "/>";
