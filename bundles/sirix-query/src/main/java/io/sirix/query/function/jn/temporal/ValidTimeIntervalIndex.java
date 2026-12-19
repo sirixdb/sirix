@@ -374,11 +374,14 @@ public final class ValidTimeIntervalIndex {
     private int chunkCount;
     private int lastChunkIndex;
     private final RunBuffer runKeys = new RunBuffer();
-    private final long[] scratch = new long[WORDS];
-    private final int[] touchedWords = new int[WORDS];
+    // A single sorted run copies straight into the result. Acquire workspace only on the first
+    // union, dense promotion or strict-start removal, and reuse it across chunks of this stab.
+    private static final int[] NO_TOUCHED_WORDS = new int[0];
+    private long[] scratch = RunBuffer.EMPTY;
+    private int[] touchedWords = NO_TOUCHED_WORDS;
     private int touchedCount;
     private boolean hasCandidates;
-    private final long[] wordGroups = new long[WORDS / Long.SIZE];
+    private long[] wordGroups = RunBuffer.EMPTY;
     // Per-key selection state while a bitmap-encoded chunk streams through {@link #accept(long)}.
     private @Nullable Chunk streamChunk;
     private long streamBase;
@@ -471,6 +474,14 @@ public final class ValidTimeIntervalIndex {
       this.verification = Objects.requireNonNull(verification);
     }
 
+    private void ensureScratch() {
+      if (scratch.length == 0) {
+        scratch = new long[WORDS];
+        touchedWords = new int[WORDS];
+        wordGroups = new long[WORDS / Long.SIZE];
+      }
+    }
+
     private void mark(final int key) {
       final int word = key >>> 6;
       if (scratch[word] == 0) {
@@ -484,6 +495,7 @@ public final class ValidTimeIntervalIndex {
      * walk.
      */
     private void collect(final NodeReferences references) {
+      ensureScratch();
       final long[] keys = references.sortedKeysOrNull();
       if (keys != null) {
         for (final long key : keys) {
@@ -756,6 +768,7 @@ public final class ValidTimeIntervalIndex {
      * keys, so no occupied-word bookkeeping is needed here.
      */
     private void promoteOrUnion(final Chunk chunk, final long base) {
+      ensureScratch();
       final long[] words = scratch; // all zero between accepts
       final long[] source = runKeys.keys;
       for (Run run = chunk.first; run != null; run = run.next) {
@@ -922,6 +935,7 @@ public final class ValidTimeIntervalIndex {
     }
 
     private int mergeRuns(final Chunk chunk) {
+      ensureScratch();
       int groups = 0;
       for (Run run = chunk.first; run != null; run = run.next) {
         if (Diagnostics.SCAN_DIAGNOSTICS) {

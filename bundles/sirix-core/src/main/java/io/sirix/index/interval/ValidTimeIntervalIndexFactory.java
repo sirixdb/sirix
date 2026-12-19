@@ -59,13 +59,23 @@ public final class ValidTimeIntervalIndexFactory {
         ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, metadataIndex(indexNumber)));
   }
 
+  /** Whether the interval tree and its companion metadata tree both fit in the index page. */
+  public static boolean hasMetadataIndex(final int indexNumber) {
+    return indexNumber >= 0 && indexNumber < Constants.INP_REFERENCE_COUNT / 2;
+  }
+
   /**
    * The metadata tree uses the high half of the physical id space, leaving the interval tree's key
    * geometry independent of large parent-membership postings. Both trees are revisioned in the same
-   * ValidTimeIndexPage and transaction intent log.
+   * ValidTimeIndexPage and transaction intent log. This is the only definition of the pairing, so
+   * every reader of a metadata root resolves it here.
+   *
+   * @param indexNumber the interval tree's physical id
+   * @return the paired metadata tree's physical id
+   * @throws IllegalArgumentException if {@code indexNumber} has no paired metadata tree
    */
-  private static int metadataIndex(final int indexNumber) {
-    if (indexNumber < 0 || indexNumber >= Constants.INP_REFERENCE_COUNT / 2) {
+  public static int metadataIndex(final int indexNumber) {
+    if (!hasMetadataIndex(indexNumber)) {
       throw new IllegalArgumentException("Valid-time index id exceeds the paired-tree capacity: " + indexNumber);
     }
     return Constants.INP_REFERENCE_COUNT - 1 - indexNumber;

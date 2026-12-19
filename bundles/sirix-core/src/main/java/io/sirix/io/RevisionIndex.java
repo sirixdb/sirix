@@ -69,7 +69,8 @@ public final class RevisionIndex {
   /**
    * Empty index singleton for databases with no revisions.
    */
-  public static final RevisionIndex EMPTY = new RevisionIndex(new long[0], new long[0], new long[1], new int[1], 0, 0);
+  public static final RevisionIndex EMPTY =
+      new RevisionIndex(new long[0], new long[0], new long[1], new int[1], 0, 0, new long[0]);
 
   // ===== HOT PATH DATA (accessed during every search) =====
 
@@ -113,12 +114,23 @@ public final class RevisionIndex {
    * the deferred rebuild folds it in.
    */
   private final int eytzingerSize;
+  private final long[] rootHashes;
+
+  /**
+   * Zero means the revision record still needs to be fetched. Always check readability via getOffset.
+   */
+  public long rootHash(final int revision) {
+    return revision >= 0 && revision < rootHashes.length
+        ? rootHashes[revision]
+        : 0L;
+  }
 
   /**
    * Private constructor - use factory methods.
    */
   private RevisionIndex(long[] timestamps, long[] offsets, long[] eytzingerTimestamps, int[] eytzingerToSorted,
-      int size, int eytzingerSize) {
+      int size, int eytzingerSize, long[] rootHashes) {
+    this.rootHashes = rootHashes;
     this.timestamps = timestamps;
     this.offsets = offsets;
     this.eytzingerTimestamps = eytzingerTimestamps;
@@ -136,6 +148,14 @@ public final class RevisionIndex {
    * @throws IllegalArgumentException if arrays have different lengths or timestamps not sorted
    */
   public static RevisionIndex create(long[] timestamps, long[] offsets) {
+    return fromOwnedArrays(timestamps.clone(), offsets.clone(), new long[0]);
+  }
+
+  /**
+   * Internal transfer of newly allocated directory arrays. No caller may mutate them after
+   * publication.
+   */
+  static RevisionIndex fromOwnedArrays(long[] timestamps, long[] offsets, long[] hashes) {
     if (timestamps.length != offsets.length) {
       throw new IllegalArgumentException("timestamps and offsets must have same length");
     }
@@ -157,7 +177,7 @@ public final class RevisionIndex {
     int[] mapping = new int[n + 1]; // 1-indexed
     buildEytzingerWithMapping(timestamps, n, eytzinger, mapping, 0, 1);
 
-    return new RevisionIndex(Arrays.copyOf(timestamps, n), Arrays.copyOf(offsets, n), eytzinger, mapping, n, n);
+    return new RevisionIndex(timestamps, offsets, eytzinger, mapping, n, n, hashes);
   }
 
   /**
@@ -325,10 +345,11 @@ public final class RevisionIndex {
       final long[] newEytzinger = new long[newSize + 1];
       final int[] newMapping = new int[newSize + 1];
       buildEytzingerWithMapping(newTimestamps, newSize, newEytzinger, newMapping, 0, 1);
-      return new RevisionIndex(newTimestamps, newOffsets, newEytzinger, newMapping, newSize, newSize);
+      return new RevisionIndex(newTimestamps, newOffsets, newEytzinger, newMapping, newSize, newSize, rootHashes);
     }
 
-    return new RevisionIndex(newTimestamps, newOffsets, eytzingerTimestamps, eytzingerToSorted, newSize, eytzingerSize);
+    return new RevisionIndex(newTimestamps, newOffsets, eytzingerTimestamps, eytzingerToSorted, newSize, eytzingerSize,
+        rootHashes);
   }
 
   /** Returns a detached surviving prefix after physical truncation. */

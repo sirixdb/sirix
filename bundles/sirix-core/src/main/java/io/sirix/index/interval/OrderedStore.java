@@ -38,6 +38,14 @@ public interface OrderedStore {
    */
   void scan(long forkNode, long endpointLo, long endpointHi, LongConsumer out);
 
+  /**
+   * Conservative distance to the nearest occupied fork. Zero keeps all levels. A positive result
+   * proves there is no registration strictly closer to the point in this snapshot.
+   */
+  default long emptyForkRadius(long point) {
+    return 0;
+  }
+
   /** Scan compressed postings, flagging ties at an exclusive end before expansion. */
   default void scanChunks(long forkNode, long endpointLo, long endpointHi, long exclusiveEnd,
       PostingChunkConsumer out) {

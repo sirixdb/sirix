@@ -156,9 +156,60 @@ values through widening, shrinking and materialization.
 
 FULL, INCREMENTAL, DIFFERENTIAL and SLIDING_SNAPSHOT MUST produce the same logical retained revisions for the same operation stream and settings. Fragment reconstruction MUST include overflow values, deletions, side references, dictionaries and compression metadata; a page boundary or fragment-window transition MUST NOT change content.
 
+A DIFFERENTIAL record page between full dumps MUST retain the same full base and publish a
+cumulative delta. A sparse edit MUST NOT add a store feature requirement.
+An edit of one scalar MUST NOT copy unrelated slots from the full base into
+the delta. A full dump MUST be self-contained. Reopening any retained revision must reproduce
+its values, including changes made earlier in the interval. See
+[DifferentialPageHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DifferentialPageHistoryTest.java).
+
 Renaming a JSON object member preserves its node key, value and descendants in the new revision.
 The operation stream may rename several records or edit a sibling before the rename in the same
 transaction. Each retained revision must still expose its own member names and values (VER-102).
+
+A read-only pin may follow an earlier retained revision's own document root and tree height
+within its snapshot ceiling. [DocumentLongColumn](../bundles/sirix-core/src/main/java/io/sirix/page/pax/DocumentLongColumn.java)
+may return detached slot/value pairs from the newest checksummed fragment only if a single
+integer tag covers every occupied slot in order. Unsupported, incomplete or misaligned columns
+require ordinary reconstruction. An omitted slot does not imply deletion. A failed read clears
+all previous results. [DocumentLongColumnTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/DocumentLongColumnTest.java)
+compares historical columns with ordinary snapshot reads in non-monotonic revision order.
+
+A prepared integer reader MUST respect the pin's ceiling and the requested revision's visibility.
+Exact mode MUST resolve an omitted slot through ordinary reconstruction: from the caller's pin
+itself at the pinned revision, and from a snapshot released before the read returns for any
+earlier revision. Missing nodes and
+nonintegral values MUST invalidate the previous result. For explicitly bound permanent integer
+members of one name and path, a caller guaranteeing value-only edits and complete change lists
+may additionally reuse values at their last visible change. The reader MUST use the requested
+snapshot when no usable history fits its primitive payload budget. A mixed fragment is eligible
+only when the matching name slots align with the numeric group. See
+[PreparedLongReaderTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/PreparedLongReaderTest.java).
+
+The optional FileChannel window (`-Dsirix.filechannel.revisionRootWindow=true`) reads up to
+2,304 preceding bytes by default and a 512-byte prefix at the root. The mode is resolved once per
+storage and carried by each reader it creates, so a reader with the window off MUST NOT compute a
+look-behind at all and MUST fetch nothing but the length header and the root body. Speculative
+bytes MUST NOT select a page, weaken checksum verification, hide truncation or change the on-disk
+format.
+
+- **Verified by:** [RevisionRootWindowTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/RevisionRootWindowTest.java),
+  which reads every retained root through `readRevisionRootPage` with the window on and compares it
+  with the ordinary read, and measures what each mode fetches at the storage/reader boundary against
+  the published revision offsets and the root's own length header.
+
+FileChannel may opt into a single revision-directory pass with
+`-Dsirix.filechannel.compactRevisionIndex=true`. Opening MUST retain validated root hashes
+alongside the existing offsets. Missing hashes, including appended records, MUST use normal
+record lookup. Truncation MUST discard the old checksum suffix. Pruned roots remain unreadable.
+With the root window enabled, adjacent live offsets may extend the look-behind to 16 KiB; without
+them it stays at the default. Speculative bytes MUST NOT change record selection, length checks or
+checksum verification.
+
+A prepared JSON scalar reader MUST use the requested snapshot for arbitrary node keys and
+edits, including deletion and replacement. It MUST distinguish JSON null from absence, preserve
+numeric types and text, reject unreadable snapshots even on reuse, and release owned readers
+on close without closing the caller's pin. No change list or stable field assumption is required.
 
 ### VER-302 — Restore window is not retention
 
@@ -207,6 +258,52 @@ Revert MUST stage retained historical state for a new commit and preserve interv
 - **Gap/note:** This is the P0 separation boundary. Full interval semantics and bitemporal query contracts belong to the later VER/IDX/QRY extension; no unreviewed interval convention is frozen here.
 
 Transaction-time revision selection MUST use commit history. Enabling valid-time configuration MUST NOT redefine commit timestamps, revision numbering or transaction-time lookup. Valid-time indexing MUST preserve the selected source revision; source/derived revision IDs MUST be mapped explicitly.
+
+A valid-time point lookup MAY omit virtual interval-tree levels only when the selected revision
+proves that none of their fork nodes can have registrations. A missing proof, including an
+unvalidated leaf or a gap crossing two leaves, MUST retain ordinary traversal. The optimization
+MUST preserve exact matches, endpoint ties requiring verification, and the half-open result.
+The proof is local to one lookup. A write transaction MUST see its own updates.
+A decoding failure on a stable leaf MUST surface. If eviction invalidated the bytes, ignore
+the probe and perform the ordinary traversal instead. Always release the probe's reader guard.
+
+- **Verified by:** [HotOrderedStoreRangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/interval/HotOrderedStoreRangeTest.java).
+
+An explicit JSON revision range MUST be one collection operation, so every collection answers it
+alike: the standard collection borrows one resource session for the invocation and resolves both
+timestamps against the same revision ceiling, and a decorator that guards mutations delegates the
+range like every other read, keeping its access checks and never reaching past itself to the
+database. Emit each selected revision once, in ascending order, with an independent reader. A
+revision committed after its top-level object or array was removed holds no JSON document: it MUST
+contribute no item, its reader MUST be released, and a range of only such revisions MUST succeed
+with the empty sequence. A genuine JSON null, an empty container and an unchanged commit remain
+documents. Fail with the existing query error only when no revision exists at the start instant,
+and propagate access, pruning and I/O failures unchanged. On failure release readers opened by the
+invocation without closing the borrowed session. Allocate by the selected range, never by the
+absolute revision number. No session is cached across requests. An end instant before the start
+instant MUST be rejected before any session is borrowed; equal instants remain a one-document range
+on the collection, while the query function keeps its own strictly ascending bounds.
+
+- **Verified by:** [OpenRevisionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/OpenRevisionsTest.java);
+  `JsonSessionDBStoreAuthTest.guardedCollectionDelegatesRevisionRanges` for the REST decorator.
+
+An explicitly prepared half-open lookup MAY reuse the interval bounds and member node keys of
+an exact, ordered, disjoint JSON root array. Preparation MUST respect the caller's record limit.
+The reader MUST belong to the same session, array, committed catalogue span and cache generation.
+Both the interval and companion HOT roots MUST match, resolved through the one definition of the
+paired-root mapping. Preparation MUST skip index IDs outside the paired-root capacity before
+reading either root. A declined candidate MUST leave the next one the root array, so preparation
+sees the same shape whichever definition it reaches first. Missing proof MUST decline the shortcut,
+distinct from a proven gap. No stored value or transaction is retained. The caller reads the
+matched node from the selected transaction. Ordinary queries and mutable reads remain unchanged.
+
+- **Verified by:** [PreparedValidTimeLookupTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/PreparedValidTimeLookupTest.java).
+
+A single sparse candidate run MUST avoid allocating chunk-sized merge and removal buffers.
+Multiple runs, dense promotion and strict-start removal MUST retain identical sorted keys and
+verification flags.
+
+- **Verified by:** [ValidTimeSortedRunTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSortedRunTest.java).
 
 ## Deferred work
 

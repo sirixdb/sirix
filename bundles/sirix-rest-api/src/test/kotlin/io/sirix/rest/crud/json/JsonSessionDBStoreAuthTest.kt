@@ -7,6 +7,7 @@ import io.brackit.query.node.stream.ArrayStream
 import io.brackit.query.jsonitem.`object`.ArrayObject
 import io.brackit.query.atomic.QNm
 import io.brackit.query.jdm.Sequence
+import io.brackit.query.sequence.ItemSequence
 import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.io.StorageType
 import io.brackit.query.jdm.Stream
@@ -22,6 +23,7 @@ import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import java.nio.file.Path
 import java.nio.file.Files
+import java.time.Instant
 import org.junit.jupiter.api.io.TempDir
 
 /**
@@ -183,6 +186,22 @@ class JsonSessionDBStoreAuthTest {
         Mockito.verify(wrapped, Mockito.never()).remove(Mockito.anyLong())
         Mockito.verify(wrapped, Mockito.never()).add(Mockito.anyString())
         Mockito.verify(wrapped, Mockito.never()).add(Mockito.any(Path::class.java))
+    }
+
+    @Test
+    @DisplayName("A VIEW token reads a revision range straight through the guarded collection")
+    fun guardedCollectionDelegatesRevisionRanges() {
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        val wrapped = stubCollection()
+        val from = Instant.parse("2021-01-01T00:00:00Z")
+        val to = from.plusSeconds(2)
+        val expected: Sequence = ItemSequence()
+        Mockito.`when`(wrapped.openRevisions("res", from, to)).thenReturn(expected)
+
+        val guarded = AuthCheckingJsonDBCollection(wrapped, userWith("$DB-view"), authz, resultWindow = false)
+
+        assertSame(expected, guarded.openRevisions("res", from, to))
+        Mockito.verify(wrapped).openRevisions("res", from, to)
     }
 
     @Test

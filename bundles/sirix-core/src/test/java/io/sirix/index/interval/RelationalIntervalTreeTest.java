@@ -13,6 +13,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class RelationalIntervalTreeTest {
   @Test
+  void provenGapAvoidsEmptyVirtualLevelsWithoutSkippingTheContainingInterval() {
+    final long fork = 1L << 46;
+    final long distance = 1L << 44;
+    final MemoryStore lower = new MemoryStore() {
+      @Override
+      public long emptyForkRadius(final long point) {
+        return point - fork;
+      }
+    };
+    final MemoryStore upper = new MemoryStore();
+    final RelationalIntervalTree tree = new RelationalIntervalTree(48, lower, upper);
+    tree.insert(7, fork, 2 * fork - 1);
+    final LongArrayList actual = new LongArrayList();
+    final PostingChunkConsumer collect = (base, refs, verifyOnly) -> refs.getNodeKeys().forEach(actual::add);
+    tree.stabChunks(fork + distance, true, collect);
+    assertEquals(LongArrayList.of(7), actual);
+    assertTrue(lower.scans + upper.scans <= 3, "the proven empty subtree needs no probe");
+    actual.clear();
+    lower.scans = upper.scans = 0;
+    tree.stabHalfOpenChunks(fork + distance, collect);
+    assertEquals(LongArrayList.of(7), actual);
+    assertTrue(lower.scans + upper.scans <= 3, "half-open lookup skips the same empty subtree");
+    actual.clear();
+    lower.scans = upper.scans = 0;
+    tree.stabHalfOpenChunks(fork + distance - 1, collect);
+    assertEquals(LongArrayList.of(7), actual);
+    assertTrue(lower.scans + upper.scans <= 4, "skip the bottom 44 empty levels");
+  }
+
+  @Test
   void halfOpenBoundaryAnswers() {
     final MemoryStore lower = new MemoryStore();
     final MemoryStore upper = new MemoryStore();
@@ -127,7 +157,7 @@ final class RelationalIntervalTreeTest {
     }
   }
 
-  private static final class MemoryStore implements OrderedStore {
+  private static class MemoryStore implements OrderedStore {
     private final TreeMap<Long, TreeMap<Long, LongOpenHashSet>> forks = new TreeMap<>();
     private int scans;
 
@@ -152,6 +182,12 @@ final class RelationalIntervalTreeTest {
           refs.forEach(out);
         }
       }
+    }
+
+    @Override
+    public void scanChunks(final long fork, final long lo, final long hi, final long exclusiveEnd,
+        final PostingChunkConsumer out) {
+      scan(fork, lo, hi, key -> out.acceptSorted(0, new long[] {key}, 1, false));
     }
 
     @Override
