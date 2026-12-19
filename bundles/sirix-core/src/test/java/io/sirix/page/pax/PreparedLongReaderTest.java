@@ -113,6 +113,18 @@ final class PreparedLongReaderTest {
   }
 
   @Test
+  void unavailableChangeFragmentFallsBackToTheRequestedRevision() {
+    final var f = new Fixture();
+    // Only the exact read has a decodable number column. The history projection is unavailable.
+    f.supply(RegionTable.maskOf(RegionTable.KIND_NUMBER));
+    final var reader = PreparedLongReader.forPersistentMembers(f.pin, 0, 2, 64, 1026);
+    assertTrue(reader.tryRead(1026, 5));
+    assertEquals(12, reader.value());
+    verify(f.pin).loadRevRoot(3);
+    verify(f.pin).loadRevRoot(5);
+  }
+
+  @Test
   void retainedSnapshotReconstructsWhenItsCachedChangeWasPruned() {
     final var f = new Fixture();
     f.supply(RegionTable.maskOf(RegionTable.KIND_NUMBER) | RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY));
