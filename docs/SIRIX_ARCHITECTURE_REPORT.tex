@@ -1597,7 +1597,7 @@ SIGKILL after only ~256 of the ~332 new bytes reach the platter — a TORN beaco
   reopen reads [len = 320], reads 320 payload bytes, recomputes XXH3
   but the stored-XXH3 field was in the un-written tail -> still old/zero -> recomputed != stored -> INVALID
   => primary rejected; fall back to SECONDARY (offset 8192), which still names revision N, intact
-  later, repairBeaconSlotsAfterTruncate heals the torn primary by copying the good slot over it
+  later, alignBeaconSlots heals the torn primary by copying the good slot over it
 \end{diagramS}
 
 \noindent The two copies occupy \emph{separate} 4\,KiB blocks (4096 and 8192) precisely so a single torn
@@ -1760,7 +1760,7 @@ fsynced before any beacon is written and the two copies occupy distinct filesyst
 \end{property}
 One subtle residual case is a crash between the secondary and primary writes that leaves the
 secondary advertising a \emph{truncated-away} revision. It is healed by
-\code{repairBeaconSlotsAfterTruncate}, which copies the good slot over the stale one so both
+\code{alignBeaconSlots}, which copies the good slot over the stale one so both
 agree.
 
 \subsection*{Where a commit spends its time}

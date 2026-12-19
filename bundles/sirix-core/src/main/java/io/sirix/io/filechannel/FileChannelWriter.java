@@ -338,6 +338,14 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   private long highestWrittenRevision = -1L;
 
   /**
+   * Revision whose staged record overwrote a different checksum-valid record, or {@code -1}. That
+   * record belongs to an abandoned attempt at the same revision number; if the buffered replacement
+   * were lost, it would shadow the published identity (FMT-106), so the beacon phase forces the
+   * revisions file first.
+   */
+  private int shadowedRecordRevision = -1;
+
+  /**
    * Whether the ring provably contains every live entry at init time (predecessor handoff, or the
    * predecessor's entry visible on disk). When {@code false}, the beacon phase re-merges the on-disk
    * slots before overwriting them — the depth-1 pipelined-async gap.
@@ -505,7 +513,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         highestWrittenRevision = revision;
       }
 
-      repairBeaconSlotsAfterTruncate(revision);
+      alignBeaconSlots(revision);
 
       if (preallocatedCommit) {
         // Recovery seeds the frontier from the revision we trimmed back to, so subsequent
@@ -523,16 +531,16 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   /**
-   * After truncating to {@code revision}, both beacon slots must advertise exactly that revision. The
-   * crash this recovery handles (died between the secondary and primary beacon writes) leaves the
-   * SECONDARY advertising the truncated-away revision — harmless for the happy path (the primary
-   * wins), but until the next commit rewrote the slots, a primary corruption made fallback
-   * dereference the stale-forward secondary and the resource unopenable although every surviving
-   * revision was intact. Repair by copying the slot that matches the truncated-to revision over the
-   * one that doesn't (which also heals a torn primary right at recovery instead of at the next
-   * commit).
+   * After truncating to {@code revision}, or before a writer first risks the beacons of a frontier it
+   * derived on its own, both beacon slots must advertise exactly that revision. The crash this
+   * recovery handles (died between the secondary and primary beacon writes) leaves the SECONDARY
+   * advertising the truncated-away revision — harmless for the happy path (the primary wins), but
+   * until the next commit rewrote the slots, a primary corruption made fallback dereference the
+   * stale-forward secondary and the resource unopenable although every surviving revision was intact.
+   * Repair by copying the slot that matches the truncated-to revision over the one that doesn't
+   * (which also heals a torn primary right at recovery instead of at the next commit).
    */
-  private void repairBeaconSlotsAfterTruncate(final int revision) throws IOException {
+  private void alignBeaconSlots(final int revision) throws IOException {
     final int primaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.PRIMARY_BEACON_OFFSET);
     final int secondaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.SECONDARY_BEACON_OFFSET);
     if (primaryRevision == revision && secondaryRevision == revision) {
@@ -806,6 +814,11 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       final RevisionFileData revisionFileData = reader.getRevisionFileData(lastRevision);
       dataLogicalEnd = validateRevisionRootFrame(dataFileChannel, revisionFileData, lastRevision, dataPreallocEnd, -1L,
           "preallocated frontier").frameEnd();
+      // TXN-604: recovery may have accepted this frontier from one slot while the other is stale or
+      // torn. Buffered beacons rewrite both slots under one force, so a crash could tear the only
+      // copy naming this frontier and fall back to an older revision. Give it a durable twin first.
+      // Free when the slots agree; a predecessor's handoff above implies they do.
+      alignBeaconSlots(lastRevision);
     }
     frontiersInitialised = true;
   }
@@ -1208,10 +1221,15 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         }
         try (ScratchLease lease = ScratchLease.of(IOStorage.REVISIONS_FILE_RECORD_SIZE, ScratchUse.WRITE_IO)) {
           final ByteBuffer buffer = lease.buffer();
+          final long timestampMicros = revisionRootPage.getRevisionTimestampMicros();
+          if (lazyRevisionRecords && replacesOtherValidRecord(buffer, revisionsFileOffset, referenceOffset,
+              timestampMicros, storedPageHash)) {
+            shadowedRecordRevision = revisionRootPage.getRevision();
+          }
+          buffer.clear();
           buffer.putLong(referenceOffset);
-          buffer.putLong(revisionRootPage.getRevisionTimestampMicros());
-          buffer.putLong(IOStorage.revisionRecordChecksum(referenceOffset,
-              revisionRootPage.getRevisionTimestampMicros(), storedPageHash));
+          buffer.putLong(timestampMicros);
+          buffer.putLong(IOStorage.revisionRecordChecksum(referenceOffset, timestampMicros, storedPageHash));
           buffer.putLong(storedPageHash);
           buffer.flip();
           writeFully(revisionsFileChannel, buffer, revisionsFileOffset);
@@ -1243,6 +1261,36 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // prefix left by the failed page.
       byteBufferBytes.clear();
     }
+  }
+
+  /**
+   * Whether the record slot at {@code recordOffset} currently holds a checksum-valid record with a
+   * different identity. Only an earlier attempt at the same revision number writes this slot, so such
+   * a record is abandoned. The read sees the page cache, not the device. That is enough: a slot
+   * beyond a truncation is beyond the preallocated end, and ensureRevisionsCapacity zero-fills and
+   * forces it before this record is written. One 32-byte pread per lazy commit.
+   */
+  private boolean replacesOtherValidRecord(final ByteBuffer buffer, final long recordOffset, final long offset,
+      final long timestampMicros, final long pageHash) throws IOException {
+    buffer.clear().limit(IOStorage.REVISIONS_FILE_RECORD_SIZE);
+    int read = 0;
+    while (buffer.hasRemaining()) {
+      final int n = readAt(revisionsFileChannel, buffer, recordOffset + read);
+      if (n <= 0) {
+        break; // short file: nothing of an earlier attempt can be durable there
+      }
+      read += n;
+    }
+    if (read < IOStorage.REVISIONS_FILE_RECORD_SIZE) {
+      return false;
+    }
+    final long oldOffset = buffer.getLong(0);
+    final long oldTimestampMicros = buffer.getLong(8);
+    final long oldPageHash = buffer.getLong(24);
+    if (buffer.getLong(16) != IOStorage.revisionRecordChecksum(oldOffset, oldTimestampMicros, oldPageHash)) {
+      return false; // zero-filled or torn: the reader falls back to the tail log
+    }
+    return oldOffset != offset || oldTimestampMicros != timestampMicros || oldPageHash != pageHash;
   }
 
   // Sonar S3776: runs for every page and is kept as one compiled unit. Splitting it changes what the
@@ -1591,6 +1639,13 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
             mergeSlotTailLog(IOStorage.SECONDARY_BEACON_OFFSET, uberRevision);
           }
           persistTailLogToSlots();
+          if (shadowedRecordRevision == uberRevision) {
+            // FMT-106: the tail log cannot outvote a checksum-valid directory record, so the
+            // abandoned attempt's record must not survive a crash once a beacon names this
+            // revision. Make the replacement durable ahead of the barrier.
+            revisionsFileChannel.force(false);
+            durability.advance(uberRevision - 1);
+          }
         } else {
           // This writer never staged the revision's record (unexpected flow) — fall back to the
           // legacy ordering: make the revisions file itself durable before the beacons go out.

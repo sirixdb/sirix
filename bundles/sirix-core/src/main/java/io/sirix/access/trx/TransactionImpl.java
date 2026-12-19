@@ -23,32 +23,32 @@ public final class TransactionImpl implements Transaction {
   @Override
   public Transaction commit() {
     assertNotInCallback();
-    int i = 0;
-    for (boolean failure = false; i < resourceTrxs.size() && !failure; i++) {
-      final NodeTrx trx = resourceTrxs.get(i);
-
+    final int size = resourceTrxs.size();
+    // Each participant's committed head before this commit: a writer's revision number is the
+    // revision it builds, and after its commit it already names the next one.
+    final int[] heads = new int[size];
+    for (int i = 0; i < size; i++) {
+      heads[i] = resourceTrxs.get(i).getRevisionNumber() - 1;
+    }
+    int failed = size;
+    for (int i = 0; i < size; i++) {
       try {
-        trx.commit();
+        resourceTrxs.get(i).commit();
       } catch (final Exception e) {
-        trx.rollback();
-        failure = true;
+        failed = i;
+        break;
       }
     }
 
-    if (i < resourceTrxs.size()) {
-      // A commit failed at index i-1 (already rolled back in the loop above). Undo the
-      // SUCCESSFULLY-committed transactions [0, i-1) by index j — the old code used get(i)
-      // (the failed index) every iteration, so it truncated the failed trx repeatedly and
-      // never undid the committed ones, leaving earlier resources committed (broken atomicity).
-      for (int j = 0; j < i - 1; j++) {
-        final NodeTrx trx = resourceTrxs.get(j);
-        trx.truncateTo(trx.getRevisionNumber() - 1);
+    if (failed < size) {
+      // JAPI-108: roll back the failed and the unattempted participants, then compensate every
+      // participant that committed back to its own pre-commit head. The failed participant may be
+      // the last one, so the bound is the failure index, not how far a loop counter advanced.
+      for (int i = failed; i < size; i++) {
+        resourceTrxs.get(i).rollback();
       }
-
-      // Roll back the not-yet-attempted transactions [i, size).
-      for (; i < resourceTrxs.size(); i++) {
-        final NodeTrx trx = resourceTrxs.get(i);
-        trx.rollback();
+      for (int i = 0; i < failed; i++) {
+        resourceTrxs.get(i).truncateTo(heads[i]);
       }
     }
 
