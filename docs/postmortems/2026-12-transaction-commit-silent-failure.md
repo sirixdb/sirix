@@ -22,7 +22,8 @@
   `./gradlew :sirix-core:test --tests 'io.sirix.access.trx.TransactionImplTest'`.
   The final test sources use the new outcome type, so the failing-before run was performed
   before introducing the type (the CONV-308 case where the final tests cannot compile on main).
-  `TransactionFailureConformanceTest` adds cleanup, manager retry and generated participant cases;
+  `TransactionFailureConformanceTest` adds cleanup and manager retry cases,
+  `TransactionCompensationPropertyTest` the generated participant counts and veto positions;
   `PostDurableCleanupFailureTest` distinguishes known durable success from uncertain publication.
 - Lesson: for a failed commit, verify both the caller-visible failure and the contents of reopened
   resources. Exercise secondary cleanup faults and repeated shutdown to ensure the original attempt

@@ -12,14 +12,9 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.TransactionCommitException;
 import io.sirix.exception.TransactionCommitException.Outcome;
 import io.sirix.io.StorageType;
-import net.jqwik.api.ForAll;
-import net.jqwik.api.Property;
-import net.jqwik.api.constraints.IntRange;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -293,43 +288,6 @@ final class TransactionFailureConformanceTest {
     assertThrows(IllegalArgumentException.class, () -> new TransactionCommitException(-1, Outcome.UNKNOWN, cause));
     assertThrows(NullPointerException.class, () -> new TransactionCommitException(0, null, cause));
     assertThrows(NullPointerException.class, () -> new TransactionCommitException(0, Outcome.UNKNOWN, null));
-  }
-
-  @Property(tries = 30)
-  void compensationRestoresEveryHeadAndReportsFailure(@ForAll @IntRange(min = 1, max = 5) final int count,
-      @ForAll @IntRange(min = 0, max = 19) final int position) throws IOException {
-    final int failed = position % count;
-    final Path root = Files.createTempDirectory("sirix-facade-");
-    final Path path = root.resolve("db");
-    final int[] heads = new int[count];
-    try {
-      try (final var db = createDatabase(path, count); final var manager = new TransactionManagerImpl()) {
-        final Transaction transaction = manager.beginTransaction();
-        final var cause = new IllegalStateException("veto");
-        for (int i = 0; i < count; i++) {
-          final var writer = db.beginResourceSession(resource(i)).beginNodeTrx();
-          writer.insertArrayAsFirstChild();
-          if (i % 2 == 0) {
-            writer.commit();
-            heads[i] = 1;
-            writer.moveToDocumentRoot();
-            assertTrue(writer.moveToFirstChild());
-            writer.insertNumberValueAsFirstChild(i);
-          }
-          if (i == failed) {
-            veto(writer, cause);
-          }
-          transaction.add(writer);
-        }
-        final var failure = assertFailure(transaction, failed, Outcome.COMPENSATED, cause);
-        assertEquals(0, failure.getSuppressed().length);
-        assertDoesNotThrow(transaction::close);
-      }
-      assertReopenedHeads(path, heads);
-    } finally {
-      Databases.removeDatabase(path);
-      Files.delete(root);
-    }
   }
 
   private static TransactionCommitException assertFailure(final Transaction transaction, final int failed,
