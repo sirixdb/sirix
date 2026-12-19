@@ -7,6 +7,39 @@
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
 - Require the existing TXN-302 and TXN-303 crash harnesses on each release candidate, weekly and on demand. Missing or skipped evidence blocks publication.
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  Reserve chunk-sized scratch only for operations that need it.
+
+- Clarify [FMT-104](FMT-disk-format.md#fmt-104--revision-directory-geometry).
+  Bound outstanding cache requests during revision-directory preload and retry after read failures.
+
+- Clarify [FMT-102](FMT-disk-format.md#fmt-102--superblock-bytes).
+  Repeated channel opens can reuse a validated path while preserving resource invalidation.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  An opt-in prepared lookup requires proof of an unchanged interval index and array membership.
+
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence).
+  A prepared integer reader answers an exact read at the pinned revision from the caller's pin.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  A JSON revision range is one collection operation that decorators delegate: one borrowed session
+  and revision ceiling, and a revision holding no JSON document contributes no item instead of
+  failing the range.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  Only a gap proven within the selected revision permits skipping valid-time fork probes.
+
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence).
+  A differential record page keeps one full base and accumulates the changes made since that base.
+
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence).
+  A revision-root read with the window off fetches nothing but the length header and the root body,
+  and the look-behind stays at the default without published offsets.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  A reversed JSON revision range is rejected before a session is borrowed, and a declined prepared
+  valid-time candidate leaves the next one the root array.
 
 VER-206 and REST-222: exclude synthetic document key 0 from node history, preserve base compact and slotted bytes, and make XML withMetaData=false match omission.
 

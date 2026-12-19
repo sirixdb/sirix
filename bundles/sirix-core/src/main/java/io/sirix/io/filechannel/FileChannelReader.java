@@ -35,6 +35,8 @@ import io.sirix.io.AbstractReader;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.RevisionFileData;
+import io.sirix.io.RevisionIndex;
+import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.Superblock;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
@@ -1058,36 +1060,105 @@ public final class FileChannelReader extends AbstractReader {
     }
   }
 
+  // An opt-in bounded read for small commits. Data preceding the root merely warms the file
+  // cache. Indirect and leaf pages still follow their own references and validate their hashes.
+  private static final int ROOT_LOOK_BEHIND = 2304;
+  private static final int ROOT_PREFIX = 512;
+
+  private @Nullable RevisionIndexHolder revisionIndexHolder;
+
+  /** Opt-in per reader, as the storage that created it was configured. */
+  private boolean revisionRootWindow;
+
+  void setRevisionIndexHolder(final RevisionIndexHolder holder) {
+    revisionIndexHolder = holder;
+  }
+
+  void setRevisionRootWindow(final boolean window) {
+    revisionRootWindow = window;
+  }
+
+  static int lookBehind(final RevisionIndex index, final int revision, final long offset) {
+    if (revision == 0 || index.isPruned(revision - 1)) {
+      return ROOT_LOOK_BEHIND;
+    }
+    return (int) Math.clamp(offset - index.getOffset(revision - 1), ROOT_LOOK_BEHIND, 16 * 1024);
+  }
+
+  static void readRootPrefix(final FileChannel channel, final ByteBuffer buffer, final long offset,
+      final boolean window, final int lookBehind) throws IOException {
+    if (!window) {
+      buffer.clear().limit(Integer.BYTES);
+      readFully(channel, buffer, offset, "revision-root length header");
+      buffer.flip();
+      return;
+    }
+    final int prefix = (int) Math.min(offset, lookBehind);
+    buffer.clear().limit(prefix + ROOT_PREFIX);
+    readAtMost(channel, buffer, offset - prefix);
+    if (buffer.position() < prefix + Integer.BYTES) {
+      throw new SirixIOException("Truncated revision-root length header at offset " + offset);
+    }
+    buffer.flip().position(prefix);
+  }
+
+  static ByteBuffer readRootBody(final FileChannel channel, final ScratchLease lease, final ByteBuffer scratch,
+      final long offset, final int length) throws IOException {
+    if (takeRootBody(scratch, length)) {
+      return scratch;
+    }
+    final ByteBuffer body = scratch.capacity() < length
+        ? reborrow(lease, length)
+        : scratch;
+    body.clear().limit(length);
+    readFully(channel, body, offset + Integer.BYTES, "revision-root body");
+    return body.flip();
+  }
+
+  /** Restore the ordinary zero-based body view for checksum and deserialization. */
+  static boolean takeRootBody(final ByteBuffer buffer, final int length) {
+    if (buffer.remaining() < length) {
+      return false;
+    }
+    buffer.limit(buffer.position() + length).compact().flip();
+    return true;
+  }
+
   @Override
   public RevisionRootPage readRevisionRootPage(final int revision, final ResourceConfiguration resourceConfiguration) {
     try (ScratchLease lease = borrow(4)) {
       ByteBuffer buffer = lease.buffer();
-      // The cached record carries (offset, timestamp, pageHash) — reuse it so we neither re-read
-      // the revisions record nor lose the page hash needed to integrity-check the body below.
-      final RevisionFileData revisionFileData = cache.get(revision, (unused) -> getRevisionFileData(revision));
-      revisionFileData.requireReadable(revision);
-      final long dataFileOffset = revisionFileData.offset();
-
-      buffer.clear().limit(4);
-      readFully(buffer, dataFileOffset, "revision-root length header");
-      buffer.flip();
+      // Capture a single immutable directory so rollback cannot mix a hash with a different offset.
+      final RevisionIndex index = revisionIndexHolder == null
+          ? RevisionIndex.EMPTY
+          : revisionIndexHolder.get();
+      final long hash = index.rootHash(revision);
+      final long dataFileOffset;
+      final long pageHash;
+      int lookBehindBytes = ROOT_LOOK_BEHIND;
+      if (hash != 0) {
+        dataFileOffset = index.getOffset(revision);
+        pageHash = hash;
+        if (revisionRootWindow) {
+          lookBehindBytes = lookBehind(index, revision, dataFileOffset);
+        }
+      } else {
+        final RevisionFileData record = cache.get(revision, (unused) -> getRevisionFileData(revision));
+        record.requireReadable(revision);
+        dataFileOffset = record.offset();
+        pageHash = record.pageHash();
+      }
+      readRootPrefix(dataFileChannel, buffer, dataFileOffset, revisionRootWindow, lookBehindBytes);
       final int dataLength = buffer.getInt();
       checkDataLength(dataLength);
-
-      if (buffer.capacity() < dataLength) {
-        buffer = reborrow(lease, dataLength);
-      }
-
-      buffer.clear().limit(dataLength);
-      readFully(buffer, dataFileOffset + 4, "revision-root body");
-      buffer.flip();
+      buffer = readRootBody(dataFileChannel, lease, buffer, dataFileOffset, dataLength);
 
       // The RevisionRootPage read path carries no parent PageReference, so unlike every other page
       // its body was historically NOT integrity-checked here. The hash recorded alongside the
       // record (the same XXH3 the writer set on the page's reference) lets us verify the compressed
       // payload BEFORE deserialization — mirroring read(reference, config) exactly. Gated on
       // verifyChecksumsOnRead; persisted records have a nonzero hash validated by the decoder.
-      final PageReference reference = revisionRootReference(dataFileOffset, revisionFileData.pageHash());
+      final PageReference reference = revisionRootReference(dataFileOffset, pageHash);
 
       if (byteHandler.supportsMemorySegments()) {
         final MemorySegment segment = MemorySegment.ofBuffer(buffer);

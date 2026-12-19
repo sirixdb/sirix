@@ -90,7 +90,9 @@ public enum StorageType {
       final RevisionIndexHolder revisionIndexHolder = getRevisionIndexHolder(resourceConf);
       final var storage = new FileChannelStorage(resourceConf, cache, revisionIndexHolder, compatibility);
       try {
-        storage.loadRevisionFileDataIntoMemory(cache, storage.getOpeningUberPage());
+        if (!storage.retainRootHashes()) {
+          storage.loadRevisionFileDataIntoMemory(cache, storage.getOpeningUberPage());
+        }
         storage.loadRevisionIndex(revisionIndexHolder, storage.getOpeningUberPage());
       } catch (final RuntimeException e) {
         // The pre-load readers borrow the storage's shared channels — release them before the

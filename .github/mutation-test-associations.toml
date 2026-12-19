@@ -28,7 +28,7 @@ tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.acc
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelReader"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDiscoveryWorkBudgetTest"]
+tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDiscoveryWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.io.ResourceFormatCompatibility"
@@ -159,7 +159,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
@@ -269,7 +269,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.
 
 [[association]]
 class = "io.sirix.io.IOStorage"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.io.ToolReaderOwnershipTest", "io.sirix.io.SparseRevisionHistoryTest"]
+tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.RevisionFilePreloadTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.io.ToolReaderOwnershipTest", "io.sirix.io.SparseRevisionHistoryTest"]
 
 [[association]]
 class = "io.sirix.io.InterruptedFirstCommitRecovery"
@@ -316,7 +316,7 @@ tests = ["io.sirix.format.FormatVersionBaselineTest", "io.sirix.access.FormatRep
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelStorage"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
 
 [[association]]
 class = "io.sirix.io.memorymapped.MMStorage"
@@ -895,6 +895,10 @@ class = "io.sirix.query.function.jn.temporal.LastExisting"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.LastExistingTest"]
 
 [[association]]
+class = "io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSortedRunTest", "io.sirix.query.function.jn.temporal.ValidTimeDenseChunkTest", "io.sirix.query.function.jn.temporal.ValidTimeRunStabTest"]
+
+[[association]]
 class = "io.sirix.query.function.sdb.trx.GetMostRecentRevision"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
@@ -1016,3 +1020,27 @@ tests = ["io.sirix.node.LeafRevisionRepresentationTest", "io.sirix.node.xml.Name
 [[association]]
 class = "io.sirix.index.path.summary.AbstractForwardingPathSummaryReader"
 tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest"]
+
+[[association]]
+class = "io.sirix.settings.VersioningType"
+tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest"]
+
+[[association]]
+class = "io.sirix.index.interval.OrderedStore"
+tests = ["io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest"]
+
+[[association]]
+class = "io.sirix.index.interval.RelationalIntervalTree"
+tests = ["io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest"]
+
+[[association]]
+class = "io.sirix.index.interval.HotOrderedStore"
+tests = ["io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest"]
+
+[[association]]
+class = "io.sirix.io.StorageType"
+tests = ["io.sirix.io.CompactRevisionIndexTest"]
+
+[[association]]
+class = "io.sirix.io.RevisionIndex"
+tests = ["io.sirix.io.CompactRevisionIndexTest"]

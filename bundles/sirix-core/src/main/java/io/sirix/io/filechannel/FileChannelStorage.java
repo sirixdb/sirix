@@ -61,7 +61,8 @@ public final class FileChannelStorage implements IOStorage {
   /**
    * Instance to storage.
    */
-  private final Path file;
+  private final Path dataFile;
+  private final Path revisionsFile;
 
   /**
    * Byte handler pipeline.
@@ -77,6 +78,18 @@ public final class FileChannelStorage implements IOStorage {
    * Revision index holder for fast timestamp lookups.
    */
   private final RevisionIndexHolder revisionIndexHolder;
+  private final boolean compactRevisionIndex = Boolean.getBoolean("sirix.filechannel.compactRevisionIndex");
+
+  /**
+   * Opt-in bounded revision-root read, resolved once per storage so a reader never reads a system
+   * property and a test can scope the mode to the storage it opens.
+   */
+  private final boolean revisionRootWindow = Boolean.getBoolean("sirix.filechannel.revisionRootWindow");
+
+  @Override
+  public boolean retainRootHashes() {
+    return compactRevisionIndex;
+  }
 
   /**
    * Number of shared reader channel stripes per storage. {@link FileChannelReader} uses positional
@@ -224,7 +237,9 @@ public final class FileChannelStorage implements IOStorage {
     verified.requireResource(resourceConfig.resourcePath);
     this.openingUberPage = verified.uberPage();
     this.openingUberPage.getFeatures().requireReadable();
-    file = resourceConfig.resourcePath;
+    final Path dataDirectory = resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
+    dataFile = dataDirectory.resolve(FILENAME);
+    revisionsFile = dataDirectory.resolve(REVISIONS_FILENAME);
     byteHandlerPipeline = resourceConfig.byteHandlePipeline;
     this.cache = cache;
     this.revisionIndexHolder = revisionIndexHolder;
@@ -298,6 +313,10 @@ public final class FileChannelStorage implements IOStorage {
           cache.synchronous(), () -> releaseReaderChannels(borrowedStripe));
       reader.setStoreFeatures(openingUberPage.getFeatures());
       reader.setSpillChannelHolder(spillChannelHolder);
+      if (compactRevisionIndex) {
+        reader.setRevisionIndexHolder(revisionIndexHolder);
+      }
+      reader.setRevisionRootWindow(revisionRootWindow);
       return reader;
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -625,7 +644,7 @@ public final class FileChannelStorage implements IOStorage {
    * @return the path for this data file
    */
   private Path getDataFilePath() {
-    return file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(FILENAME);
+    return dataFile;
   }
 
   /**
@@ -634,7 +653,7 @@ public final class FileChannelStorage implements IOStorage {
    * @return the concrete storage for this database
    */
   private Path getRevisionFilePath() {
-    return file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(REVISIONS_FILENAME);
+    return revisionsFile;
   }
 
   @Override

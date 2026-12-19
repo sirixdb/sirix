@@ -35,6 +35,12 @@ A built-in persistent FILE_CHANNEL or MEMORY_MAPPED resource MUST keep its page 
 
 Both persistent files MUST begin with the 64-byte little-endian superblock in the table below. Writers MUST zero spare bytes. Readers MUST reject short/all-zero headers unless [FMT-401](#fmt-401--10-format-baseline) authorizes recovery, and MUST reject bad magic, unknown layout version, wrong role/endian marker, nonzero spare bytes, wrong slot size and checksum mismatch before any mutation of the store. A resource UUID MUST be nonzero and MUST match the settings identity whenever that identity is supplied; the revisions record stride MUST be 32. A zero stored UUID and a zero stride MUST both be rejected rather than accepted as a development-era exception.
 
+Channel opens MAY reuse immutable file paths and look up a validated path before normalization.
+The validation cache MUST still canonicalize misses, leave empty files uncached and honor
+resource invalidation for all spellings of a path.
+
+- **Verified by:** [SuperblockValidatorTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SuperblockValidatorTest.java).
+
 ### FMT-103 — Beacon placement and selection
 
 - **Level:** MUST
@@ -58,6 +64,13 @@ The data file MUST reserve independent 4096-byte beacon slots at offsets 4096 (P
 - **Gap/note:** The timestamp word now holds the signed epoch microseconds of VER-201 on every write and read path, including the tail-log ring and the tombstone encoder. No new numeric layout version is needed, because the word width and slot geometry are unchanged and a 1.0 reader refuses unsupported format versions (FMT-401). The independent exact byte vector of `RevisionRecordGoldenTest` remains planned; no existing golden pin carries a commit timestamp, so none moved with the unit.
 
 Revision r MUST occupy the 32-byte slot at `4096 + 32*r`, including bootstrap r=0. Each slot MUST encode four little-endian 64-bit words: root-page offset, timestamp, checksum, root-image hash or prune tag. The timestamp word MUST be the signed epoch-microsecond value of VER-201; the 1.0 format defines no other timestamp unit, so the word MUST NOT be read as milliseconds. The checksum MUST cover the 24 bytes formed by offset, timestamp and hash/tag in that order. The revision number is the slot position, not a field. Zero root-image hash MUST NOT disable validation.
+
+Cold channel cache preload MUST limit outstanding revision metadata requests to 256 revisions
+per batch, using contiguous reads from revision one through the committed head. Preserve timestamps,
+offsets, hashes and tombstones. A failed read MUST leave no partial preload that suppresses a retry.
+Other resources' entries MUST remain intact. Always close a borrowed reader, including at revision zero.
+
+- **Verified by:** [RevisionFilePreloadTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionFilePreloadTest.java).
 
 ### FMT-105 — Pruned records are explicit
 

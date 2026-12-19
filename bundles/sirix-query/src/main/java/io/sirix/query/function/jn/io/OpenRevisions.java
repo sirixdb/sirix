@@ -11,13 +11,10 @@ import io.brackit.query.function.json.JSONFun;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
-import io.brackit.query.sequence.ItemSequence;
 import io.sirix.query.json.JsonDBCollection;
-import io.sirix.query.json.JsonDBItem;
 import io.sirix.utils.CommitTimestamps;
 
 import java.time.Instant;
-import java.util.ArrayList;
 
 public final class OpenRevisions extends AbstractFunction {
 
@@ -61,33 +58,17 @@ public final class OpenRevisions extends AbstractFunction {
     if (!startPointInTime.isBefore(endPointInTime))
       throw new QueryException(new QNm("No valid arguments specified!"));
 
-    final var startDocNode = collection.getDocument(resourceName, startPointInTime);
-    final var endDocNode = collection.getDocument(resourceName, endPointInTime);
+    // One range operation for every collection: a decorator that guards mutations delegates this
+    // read like any other, so authorization, the revision ceiling and reader ownership are shared.
+    final Sequence result = collection.openRevisions(resourceName, startPointInTime, endPointInTime);
 
-    // getDocument(name, Instant) returns NULL when even the earliest revision postdates the
-    // requested instant — dereferencing unconditionally NPE'd (HTTP 500) for a timestamp
-    // before the resource existed. Raise a clean query error instead.
-    if (startDocNode == null || endDocNode == null) {
+    // NULL means even the earliest revision postdates the requested start instant. Dereferencing a
+    // start document unconditionally once NPE'd (HTTP 500) there; raise a clean query error.
+    if (result == null) {
       throw new QueryException(
           new QNm("No revision exists at the given point(s) in time (the resource was created later)."));
     }
 
-    var startRevision = startDocNode.getTrx().getRevisionNumber();
-    final int endRevision = endDocNode.getTrx().getRevisionNumber();
-
-    final var documentNodes = new ArrayList<JsonDBItem>();
-    documentNodes.add(startDocNode);
-
-    while (++startRevision < endRevision) {
-      documentNodes.add(collection.getDocument(resourceName, startRevision));
-    }
-
-    // Both instants can resolve to the SAME revision (an interval inside one commit window) —
-    // adding endDocNode unconditionally then duplicated that revision in the result.
-    if (endRevision != startDocNode.getTrx().getRevisionNumber()) {
-      documentNodes.add(endDocNode);
-    }
-
-    return new ItemSequence(documentNodes.toArray(new JsonDBItem[0]));
+    return result;
   }
 }

@@ -139,6 +139,61 @@ public final class HotOrderedStore implements OrderedStore {
         exclusiveEnd, out);
   }
 
+  /**
+   * Both interval stores have the same forks. The immediate neighbours of (point, MIN) in the lower
+   * store bound a fork-free gap. Use only a single validated leaf from this read: no extra leaf walk
+   * at a boundary, and no reuse across writes, revisions or eviction. Physical tombstones can only
+   * narrow the gap.
+   */
+  @Override
+  public long emptyForkRadius(final long point) {
+    if (writer != null || reader == null || store != ValidTimeKey.STORE_LOWER) {
+      return 0;
+    }
+    final var root = reader.getRootReference();
+    if (root == null) {
+      return 0;
+    }
+    final byte[] probe = new byte[ValidTimeKeySerializer.KEY_BYTES];
+    ValidTimeKeySerializer.INSTANCE.serialize(new ValidTimeKey(store, point, Long.MIN_VALUE), probe, 0);
+    // Closing a HOTTrieReader ends just this walk and releases any acquired guard.
+    try (final HOTTrieReader walker = trie(reader)) {
+      final var bound = walker.lowerBound(root, probe);
+      return validatedForkRadius(walker, bound.leaf, bound.indexInLeaf, point);
+    }
+  }
+
+  /** Decode both neighbouring forks under one optimistic stamp. */
+  static long validatedForkRadius(final HOTTrieReader walker, final @Nullable HOTLeafPage leaf, final int right,
+      final long point) {
+    // Both neighbours must be in this one leaf. An exhausted bound has no leaf.
+    if (leaf == null || right <= 0) {
+      return 0;
+    }
+    try {
+      // STORE_LOWER sorts first. If the successor is still in it, so is its predecessor.
+      if (leaf.readKeyIntBE(right, 0) >>> 24 != ValidTimeKey.STORE_LOWER) {
+        return 0;
+      }
+      final long distance = Math.min(point - fork(leaf, right - 1), fork(leaf, right) - point);
+      return walker.validateCurrentLeaf()
+          ? distance
+          : 0;
+    } catch (final RuntimeException failure) {
+      if (walker.validateCurrentLeaf()) {
+        throw failure;
+      }
+      return 0;
+    }
+  }
+
+  private static long fork(final HOTLeafPage leaf, final int index) {
+    // The fork follows the discriminator and is a sign-flipped big-endian long.
+    final long high = leaf.readKeyIntBE(index, 1);
+    final long low = Integer.toUnsignedLong(leaf.readKeyIntBE(index, 1 + Integer.BYTES));
+    return ((high << Integer.SIZE) | low) ^ Long.MIN_VALUE;
+  }
+
   private HOTTrieReader trie(final HOTIndexReader<ValidTimeKey> r) {
     HOTTrieReader t = trie;
     if (t == null) {

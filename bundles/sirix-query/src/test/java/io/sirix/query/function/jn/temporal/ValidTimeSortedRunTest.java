@@ -1,5 +1,8 @@
 package io.sirix.query.function.jn.temporal;
 
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.sirix.index.interval.PostingMask;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex.ChunkCandidates;
@@ -135,5 +138,30 @@ final class ValidTimeSortedRunTest {
     assertEquals(0, candidates.evidence().members().length);
     handOver(candidates, buffer, 65536, new long[] {4, 5, 6, 70}, false);
     assertArrayEquals(new long[] {65536 + 5, 65536 + 70}, candidates.evidence().members());
+  }
+
+  @Test
+  void singleMatchDoesNotAllocateChunkSizedScratch() {
+    final var threads = ManagementFactory.getThreadMXBean();
+    assumeTrue(threads instanceof ThreadMXBean);
+    final ThreadMXBean bean = (ThreadMXBean) threads;
+    assumeTrue(bean.isThreadAllocatedMemorySupported() && bean.isThreadAllocatedMemoryEnabled());
+    final long[] run = {65535};
+    final PostingMask members = PostingMask.from(NodeReferences.ofSortedArray(run));
+    final PostingMask exact = PostingMask.from(null);
+    final LongFunction<PostingMask> membership = base -> members;
+    final LongFunction<PostingMask> verification = base -> exact;
+    for (int pass = 0; pass < 2; pass++) {
+      final long before = bean.getCurrentThreadAllocatedBytes();
+      for (int i = 0; i < 256; i++) {
+        final var selection = new ChunkCandidates(membership, verification);
+        selection.acceptSorted(0, run, 1, false);
+        assertArrayEquals(run, selection.evidence().members());
+      }
+      final long allocated = (bean.getCurrentThreadAllocatedBytes() - before) / 256;
+      if (pass == 1) {
+        assertTrue(allocated < 4096, "single-run bytes per lookup = " + allocated);
+      }
+    }
   }
 }
