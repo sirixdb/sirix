@@ -63,7 +63,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
 
   /** Validate the restart marker before a database installs an existing derived resource. */
   public static void validateSnapshot(final JsonResourceSession derived) {
-    try (StorageEngineReader reader = derived.createStorageEngineReader()) {
+    try (StorageEngineReader reader = derived.beginStorageEngineReader()) {
       validateSnapshot(reader);
     }
   }
@@ -344,7 +344,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
             return null;
           }
         }
-        return derived.createStorageEngineReader(mapping.indexRevision());
+        return derived.beginStorageEngineReader(mapping.indexRevision());
       } catch (final RuntimeException unavailable) {
         LOGGER.warn("Derived revision unavailable for {} at {}", source.getResourcePath(),
             sourceReader.getRevisionNumber(), unavailable);
@@ -361,14 +361,14 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       DerivedRevisionMapping selected = mappings.get(revision);
       if (selected == null) {
         // A cached floor is not necessarily the durable floor after eviction or cold startup.
-        try (StorageEngineReader latest = derived.createStorageEngineReader()) {
+        try (StorageEngineReader latest = derived.beginStorageEngineReader()) {
           selected = DerivedRevisionMapping.floor(latest, revision);
         }
       }
       if (selected == null || selected.projection() < 0 || !selected.matchesIdentity(sourceReader)) {
         return null;
       }
-      return new DerivedIndexSnapshot(derived.createStorageEngineReader(selected.indexRevision()),
+      return new DerivedIndexSnapshot(derived.beginStorageEngineReader(selected.indexRevision()),
           selected.sourceRevision());
     }
 
@@ -376,7 +376,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
      * The caller owns this immutable publication and validates each folded range against its source.
      */
     public StorageEngineReader openSummaryReader() {
-      return derived.createStorageEngineReader();
+      return derived.beginStorageEngineReader();
     }
 
     /**
@@ -410,8 +410,8 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
     }
 
     private boolean foldSummaries() {
-      try (StorageEngineReader sourceReader = source.createStorageEngineReader();
-          StorageEngineReader derivedReader = derived.createStorageEngineReader()) {
+      try (StorageEngineReader sourceReader = source.beginStorageEngineReader();
+          StorageEngineReader derivedReader = derived.beginStorageEngineReader()) {
         final int frontier = Math.max(maintained, TemporalAggregateSummaryFolds.frontier(derivedReader, sourceReader));
         if (frontier >= sourceReader.getRevisionNumber()) {
           return false;
@@ -441,7 +441,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
     private @Nullable DerivedRevisionMapping loadMapping(final StorageEngineReader sourceReader) {
       DerivedRevisionMapping mapping = null;
       final boolean locked = historyLock.tryLock();
-      try (StorageEngineReader latest = derived.createStorageEngineReader()) {
+      try (StorageEngineReader latest = derived.beginStorageEngineReader()) {
         final List<DerivedRevisionMapping> window =
             DerivedRevisionMapping.readWindow(latest, sourceReader.getRevisionNumber());
         for (final DerivedRevisionMapping adjacent : window) {
@@ -464,7 +464,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
 
     private void cacheMappingWindow(final List<DerivedRevisionMapping> window, final boolean locked) {
       if (locked && initialized && !truncatePending) {
-        try (StorageEngineReader current = source.createStorageEngineReader()) {
+        try (StorageEngineReader current = source.beginStorageEngineReader()) {
           for (final DerivedRevisionMapping adjacent : window) {
             if (adjacent.sourceRevision() <= maintained && adjacent.matchesIdentity(current)) {
               mappings.putIfAbsent(adjacent.sourceRevision(), adjacent);
@@ -572,12 +572,12 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
 
     private void initializeFrontier() {
       final int latest = source.getMostRecentRevisionNumber();
-      try (StorageEngineReader reader = derived.createStorageEngineReader()) {
+      try (StorageEngineReader reader = derived.beginStorageEngineReader()) {
         int candidate = Math.min(DerivedRevisionMapping.frontier(reader), latest);
         while (candidate > 0) {
           final DerivedRevisionMapping mapping = DerivedRevisionMapping.read(reader, candidate);
           if (mapping != null) {
-            try (StorageEngineReader sourceReader = source.createStorageEngineReader(candidate)) {
+            try (StorageEngineReader sourceReader = source.beginStorageEngineReader(candidate)) {
               if (mapping.matches(sourceReader)) {
                 mappings.put(candidate, mapping);
                 maintained = candidate;
@@ -670,12 +670,12 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       if (cached != null || revision == 0) {
         return cached;
       }
-      try (StorageEngineReader reader = derived.createStorageEngineReader()) {
+      try (StorageEngineReader reader = derived.beginStorageEngineReader()) {
         final DerivedRevisionMapping mapping = DerivedRevisionMapping.read(reader, revision);
         if (mapping == null) {
           return null;
         }
-        try (StorageEngineReader current = source.createStorageEngineReader(revision)) {
+        try (StorageEngineReader current = source.beginStorageEngineReader(revision)) {
           return mapping.matches(current)
               ? mapping
               : null;
@@ -743,7 +743,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
         applyRevision(replay);
       }
       // Reverting a snapshot also reverts its mapping tree. Preserve published branches.
-      try (StorageEngineReader latest = derived.createStorageEngineReader()) {
+      try (StorageEngineReader latest = derived.beginStorageEngineReader()) {
         for (final DerivedRevisionMapping existing : DerivedRevisionMapping.readAll(latest)) {
           existing.write(transaction.getStorageEngineWriter());
         }

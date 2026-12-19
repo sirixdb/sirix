@@ -56,7 +56,7 @@ public final class LastExisting extends AbstractFunction {
     }
 
     final int[] revisions;
-    try (final var pageReadOnlyTrx = resourceSession.createStorageEngineReader(mostRecent)) {
+    try (final var pageReadOnlyTrx = resourceSession.beginStorageEngineReader(mostRecent)) {
       revisions = RecordRevisionsLookup.revisionsFor(pageReadOnlyTrx, item.getNodeKey());
     } catch (final Exception e) {
       throw new QueryException(new QNm(e.getMessage()), e);

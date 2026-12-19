@@ -218,8 +218,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    *
    * @return new {@link StorageEngineReader} instance
    */
-  default StorageEngineReader createStorageEngineReader() {
-    return createStorageEngineReader(getMostRecentRevisionNumber());
+  default StorageEngineReader beginStorageEngineReader() {
+    return beginStorageEngineReader(getMostRecentRevisionNumber());
   }
 
   /**
@@ -229,7 +229,7 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * @return new {@link StorageEngineReader} instance
    * @throws IllegalArgumentException if {@code revision < 0}
    */
-  StorageEngineReader createStorageEngineReader(int revision);
+  StorageEngineReader beginStorageEngineReader(int revision);
 
   /**
    * Begin a new {@link StorageEngineWriter}.
@@ -237,8 +237,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * @return new {@link StorageEngineWriter} instance
    * @throws SirixException if Sirix fails to create a new instance
    */
-  default StorageEngineWriter createStorageEngineWriter() {
-    return createStorageEngineWriter(getMostRecentRevisionNumber());
+  default StorageEngineWriter beginStorageEngineWriter() {
+    return beginStorageEngineWriter(getMostRecentRevisionNumber());
   }
 
   /**
@@ -259,7 +259,7 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * @throws SirixException if Sirix fails to create a new instance
    * @throws IllegalArgumentException if {@code revision < 0}
    */
-  StorageEngineWriter createStorageEngineWriter(int revision);
+  StorageEngineWriter beginStorageEngineWriter(int revision);
 
   /**
    * Begin a read-only transaction on the given revision number.

@@ -265,7 +265,7 @@ tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.siri
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest"]
+tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest"]
 
 [[association]]
 class = "io.sirix.io.IOStorage"

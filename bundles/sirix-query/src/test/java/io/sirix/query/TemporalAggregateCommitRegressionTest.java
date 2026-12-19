@@ -67,10 +67,10 @@ final class TemporalAggregateCommitRegressionTest {
         JsonResourceSession session = store.lookup("lineage").getDatabase().beginResourceSession("records")) {
       assertEquals("{\"g\":1,\"count\":1,\"sum\":2}", run(chain, context, grouped(2)));
       final StorageEngineReader original;
-      try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+      try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
         original = Objects.requireNonNull(context.borrowDerivedAggregateReader(source));
       }
-      try (StorageEngineReader freshSource = session.createStorageEngineReader(2)) {
+      try (StorageEngineReader freshSource = session.beginStorageEngineReader(2)) {
         assertSame(original, context.borrowDerivedAggregateReader(freshSource));
       }
       assertFalse(original.isClosed(), "The context owns the snapshot beyond an individual source cursor");
@@ -83,7 +83,7 @@ final class TemporalAggregateCommitRegressionTest {
       }
       assertEquals("{\"g\":1,\"count\":1,\"sum\":99}", run(chain, context, grouped(2)));
       assertTrue(original.isClosed(), "The old publication was evicted");
-      try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+      try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
         assertNotSame(original, context.borrowDerivedAggregateReader(source));
       }
     }

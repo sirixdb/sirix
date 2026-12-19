@@ -61,7 +61,7 @@ public class CacheTestHelper {
   @SuppressWarnings("MustBeClosedChecker") // fixture-scoped arena, closed in teardown
   public static void setUp(final Cache<Long, PageContainer> cache) throws SirixException {
     arena = Arena.ofConfined();
-    STORAGE_ENGINE_READER = Holder.openResourceSession().getResourceSession().createStorageEngineReader();
+    STORAGE_ENGINE_READER = Holder.openResourceSession().getResourceSession().beginStorageEngineReader();
     PAGES = new KeyValueLeafPage[LRUCache.CACHE_CAPACITY + 1][VERSIONSTORESTORE + 1];
     for (int i = 0; i < PAGES.length; i++) {
       final KeyValueLeafPage page =

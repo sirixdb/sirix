@@ -104,7 +104,7 @@ final class SharedCallbackLifetimeTest {
             assertThrows(IllegalStateException.class, () -> writer.getStorageEngineWriter().truncateTo(1));
             assertThrows(IllegalStateException.class, () -> writer.truncateTo(1));
             assertEquals(revision, fixture.first.getMostRecentRevisionNumber());
-            try (StorageEngineWriter independent = other.second.createStorageEngineWriter()) {
+            try (StorageEngineWriter independent = other.second.beginStorageEngineWriter()) {
               independent.truncateTo(1);
             }
             other.first.close();
@@ -253,7 +253,7 @@ final class SharedCallbackLifetimeTest {
         navigated.get(10, TimeUnit.SECONDS);
         assertEquals(1, fixture.second.getMostRecentRevisionNumber());
         if (failClose) {
-          final StorageEngineReader independent = owner.createStorageEngineReader(1);
+          final StorageEngineReader independent = owner.beginStorageEngineReader(1);
           final StorageEngineReader failing = mock(StorageEngineReader.class, delegatesTo(independent));
           doAnswer(invocation -> {
             independent.close();
@@ -338,7 +338,7 @@ final class SharedCallbackLifetimeTest {
   private static void openAndRead(final AbstractResourceSession<?, ?> owner, final String kind,
       final AtomicReference<NodeReadOnlyTrx> node, final AtomicReference<StorageEngineReader> page) {
     if (kind.equals("page")) {
-      page.set(owner.createStorageEngineReader(1));
+      page.set(owner.beginStorageEngineReader(1));
     } else {
       node.set(kind.equals("shared")
           ? owner.getOrCreateSharedReadOnlyTrx(1)

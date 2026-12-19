@@ -102,7 +102,7 @@ final class DerivedIndexCrashRecoveryTest {
   private static void assertHistory(final JsonResourceSession source, final DerivedIndexMaintainer.Resource resource) {
     for (int revision = 1; revision <= 4; revision++) {
       final int expected = revision * 10;
-      try (StorageEngineReader reader = source.createStorageEngineReader(revision);
+      try (StorageEngineReader reader = source.beginStorageEngineReader(revision);
           DerivedIndexSnapshot snapshot = resource.openCatchUpSnapshot(reader)) {
         assertNotNull(snapshot);
         final var indexes = source.getRtxIndexController(revision).getIndexes();

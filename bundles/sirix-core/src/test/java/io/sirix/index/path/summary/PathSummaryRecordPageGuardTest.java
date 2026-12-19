@@ -61,7 +61,7 @@ final class PathSummaryRecordPageGuardTest {
           sentinelKey = trx.getNodeKey();
           trx.commit();
         }
-        try (final StorageEngineReader reader = session.createStorageEngineReader(1);
+        try (final StorageEngineReader reader = session.beginStorageEngineReader(1);
             final PathSummaryReader summary = PathSummaryReader.getInstance(reader, session)) {
           final ValueNode sentinel =
               assertInstanceOf(ValueNode.class, reader.getRecord(sentinelKey, IndexType.DOCUMENT, -1));
