@@ -21,7 +21,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
+import static io.sirix.service.xml.serialize.XmlSerializationAssertions.METADATA_URI;
 import static io.sirix.service.xml.serialize.XmlSerializationAssertions.assertElement;
+import static io.sirix.service.xml.serialize.XmlSerializationAssertions.assertMetadata;
 import static io.sirix.service.xml.serialize.XmlSerializationAssertions.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,7 +34,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 final class XmlRevisionMetadataNamespaceTest {
-  private static final String URI = "https://sirix.io/rest";
   @TempDir
   Path directory;
 
@@ -89,21 +90,10 @@ final class XmlRevisionMetadataNamespaceTest {
     }
   }
 
-  private static void assertMetadata(final Element element) {
-    assertTrue(element.hasAttributeNS(URI, "id"));
-    assertEquals("1", element.getAttributeNS(URI, "lastModifiedRevision"));
-    assertEquals("-1", element.getAttributeNS(URI, "previousRevision"));
-    for (var child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
-      if (child instanceof Element nested) {
-        assertMetadata(nested);
-      }
-    }
-  }
-
   @ParameterizedTest
   @ValueSource(strings = {"id", "lastModifiedRevision", "previousRevision"})
   void expandedNameConflictsAreRejectedInEveryEnvelope(final String local) throws Exception {
-    final String input = "<r xmlns:p=\"" + URI + "\" p:" + local + "=\"stored\"/>";
+    final String input = "<r xmlns:p=\"" + METADATA_URI + "\" p:" + local + "=\"stored\"/>";
     Databases.createXmlDatabase(new DatabaseConfiguration(directory));
     try (final var database = Databases.openXmlDatabase(directory)) {
       database.createResource(ResourceConfiguration.newBuilder("res").build());
@@ -166,8 +156,8 @@ final class XmlRevisionMetadataNamespaceTest {
           when(source.getMostRecentRevisionNumber()).thenReturn(1);
           when(source.beginNodeReadOnlyTrx(1)).thenReturn(values);
           final Element element = parse(serialize(source, 0, true)).getDocumentElement();
-          assertEquals(expected, element.getAttributeNS(URI, "lastModifiedRevision"));
-          assertEquals(expected, element.getAttributeNS(URI, "previousRevision"));
+          assertEquals(expected, element.getAttributeNS(METADATA_URI, "lastModifiedRevision"));
+          assertEquals(expected, element.getAttributeNS(METADATA_URI, "previousRevision"));
         }
       }
     }
@@ -251,13 +241,13 @@ final class XmlRevisionMetadataNamespaceTest {
               final Element element = (Element) nodes.item(i);
               assertEquals(Integer.toString(i % emittedDepth + (selectedRoot == 0
                   ? 1
-                  : selectedRoot)), element.getAttributeNS(URI, "id"));
-              assertEquals("1", element.getAttributeNS(URI, "lastModifiedRevision"));
-              assertEquals("-1", element.getAttributeNS(URI, "previousRevision"));
+                  : selectedRoot)), element.getAttributeNS(METADATA_URI, "id"));
+              assertEquals("1", element.getAttributeNS(METADATA_URI, "lastModifiedRevision"));
+              assertEquals("-1", element.getAttributeNS(METADATA_URI, "previousRevision"));
               final String expectedPrefix = mode >= 2
                   ? "sdb"
                   : "rest";
-              assertEquals(expectedPrefix, element.getAttributeNodeNS(URI, "id").getPrefix());
+              assertEquals(expectedPrefix, element.getAttributeNodeNS(METADATA_URI, "id").getPrefix());
               assertEquals(mode == 0 && i == 0, element.hasAttribute("xmlns:" + expectedPrefix),
                   "REST-222: descendants reuse the generated ancestor binding");
             }
@@ -290,7 +280,7 @@ final class XmlRevisionMetadataNamespaceTest {
           assertMetadata(root);
           assertEquals("urn:a", ((Element) root.getElementsByTagName("a").item(0)).lookupNamespaceURI("rest"));
           assertEquals("urn:b", ((Element) root.getElementsByTagName("b").item(0)).lookupNamespaceURI("rest"));
-          assertEquals(URI, ((Element) root.getElementsByTagName("c").item(0)).lookupNamespaceURI("rest"));
+          assertEquals(METADATA_URI, ((Element) root.getElementsByTagName("c").item(0)).lookupNamespaceURI("rest"));
           assertFalse(((Element) root.getElementsByTagName("c").item(0)).hasAttribute("xmlns:rest"),
               "REST-222: leaving a shadowing sibling must restore the generated parent binding");
         }
@@ -332,7 +322,7 @@ final class XmlRevisionMetadataNamespaceTest {
                   : "2",
                   element.getAttributeNS(mode == 0
                       ? null
-                      : URI, "id"));
+                      : METADATA_URI, "id"));
               assertEquals(1, element.getAttributes().getLength());
             }
           }
@@ -362,7 +352,7 @@ final class XmlRevisionMetadataNamespaceTest {
           writer.commit();
           writer.moveTo(root);
           writer.moveToNamespace(0);
-          writer.setName(new QNm(URI, "sdb", ""));
+          writer.setName(new QNm(METADATA_URI, "sdb", ""));
           after = writer.getRevisionNumber();
           writer.commit();
         }
@@ -370,8 +360,8 @@ final class XmlRevisionMetadataNamespaceTest {
         XmlSerializer.newBuilder(session, output, before, after).startNodeKey(child).emitMetaData().build().call();
         final var children = parse(output.toString(StandardCharsets.UTF_8)).getElementsByTagName("c");
         assertEquals(2, children.getLength());
-        assertEquals("rest1", ((Element) children.item(0)).getAttributeNodeNS(URI, "id").getPrefix());
-        assertEquals("sdb", ((Element) children.item(1)).getAttributeNodeNS(URI, "id").getPrefix());
+        assertEquals("rest1", ((Element) children.item(0)).getAttributeNodeNS(METADATA_URI, "id").getPrefix());
+        assertEquals("sdb", ((Element) children.item(1)).getAttributeNodeNS(METADATA_URI, "id").getPrefix());
       }
     }
   }
@@ -420,14 +410,14 @@ final class XmlRevisionMetadataNamespaceTest {
               final var document = parse(sequence
                   ? xml
                   : "<wrapper>" + xml + "</wrapper>");
-              final var items = document.getElementsByTagNameNS(URI, "item");
+              final var items = document.getElementsByTagNameNS(METADATA_URI, "item");
               assertEquals(revisions[0] == -1
                   ? session.getMostRecentRevisionNumber()
                   : revisions.length, items.getLength());
               for (int i = 0; i < items.getLength(); i++) {
                 final Element item = (Element) items.item(i);
-                assertEquals("1", item.getAttributeNS(URI, "lastModifiedRevision"));
-                assertEquals("-1", item.getAttributeNS(URI, "previousRevision"));
+                assertEquals("1", item.getAttributeNS(METADATA_URI, "lastModifiedRevision"));
+                assertEquals("-1", item.getAttributeNS(METADATA_URI, "previousRevision"));
               }
             }
           }
