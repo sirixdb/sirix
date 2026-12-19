@@ -80,8 +80,7 @@ final class XmlRevisionMetadataNamespacePropertyTest {
   void exactCollisionsFailBeforeTheStartTag(@ForAll("localNames") final String local,
       @ForAll("prefixes") final String prefix, @ForAll final boolean inherited) throws Exception {
     final String binding = " xmlns:" + prefix + "=\"" + METADATA_URI + "\"";
-    final String attributes =
-        " pad=\"" + PADDING + "\" " + local + "=\"safe\" " + prefix + ":" + local + "=\"stored\"";
+    final String attributes = " pad=\"" + PADDING + "\" " + local + "=\"safe\" " + prefix + ":" + local + "=\"stored\"";
     final String input = inherited
         ? "<root" + binding + "><conflict" + attributes + "/></root>"
         : "<conflict" + binding + attributes + "/>";
