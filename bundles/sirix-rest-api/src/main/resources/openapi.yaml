@@ -1184,7 +1184,10 @@ components:
     maxLevel:
       name: maxLevel
       in: query
-      description: Serialize at most this many levels below the start node (deeper structure is pruned).
+      description: |
+        Serialize at most this many levels, counting the start node as level 1.
+        Deeper structure is pruned, so `maxLevel=1` serializes the start node
+        alone.
       schema: { type: integer, format: int64 }
     maxChildren:
       name: maxChildren
@@ -1458,8 +1461,8 @@ components:
 
         XML nodes (including index-definition nodes returned by index-creation
         queries), function items and other unsupported result items cause a
-        400 error instead of a result envelope. For XML results, request
-        `Accept: application/xml`.
+        400 error instead of a result envelope. For XML results, run the query
+        on the XML pipeline; the API description above says how it is selected.
       required: [rest]
       properties:
         rest:
