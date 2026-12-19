@@ -244,21 +244,26 @@ final class TransactionFailureConformanceTest {
   }
 
   @Test
-  void preparationFailureLetsCloseRollBackEveryEnlistedWriter(@TempDir final Path root) {
+  void preparationFailureLeavesEveryParticipantEnlistedAndUncommitted(@TempDir final Path root) {
     final Path path = root.resolve("db");
-    try (final var db = createDatabase(path, 2); final var manager = new TransactionManagerImpl()) {
+    final var manager = new TransactionManagerImpl();
+    try (final var db = createDatabase(path, 2)) {
       final var writers = pendingWriters(db, 2);
       final var cause = new IllegalStateException("Transaction is already closed.");
       final var unreadable = mock(JsonNodeTrx.class, delegatesTo(writers.get(1)));
       doThrow(cause).when(unreadable).getRevisionNumber();
       final Transaction transaction = manager.beginTransaction().add(writers.get(0)).add(unreadable);
       assertSame(cause, assertThrows(IllegalStateException.class, transaction::commit));
-      assertDoesNotThrow(transaction::close);
-      assertDoesNotThrow(writers.get(0)::close);
-      assertDoesNotThrow(writers.get(1)::close);
-      assertDoesNotThrow(manager::close);
       verify(unreadable, never()).commit();
-      verify(unreadable).rollback();
+      // Still registered, so shutdown attempts the pending transaction again and refuses again.
+      assertSame(cause, assertThrows(IllegalStateException.class, manager::close));
+      verify(unreadable, never()).commit();
+      for (final var writer : writers) {
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.isArray());
+      }
+      writers.forEach(JsonNodeTrx::rollback);
     }
     assertReopenedHeads(path, 0, 0);
   }

@@ -144,8 +144,9 @@ or notifications. This is local cleanup, with no distributed crash guarantee. Th
 recovery API remains governed by JAPI-106 and TXN-705.
 
 Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
-refusal before the first participant commit is attempted, including reading the pre-commit heads,
-so a subsequent close still rolls back every enlisted writer. Once a commit attempt starts, the
+refusal before the first participant commit is attempted, including reading the pre-commit heads:
+no participant is committed, no writer's state changes, and the facade keeps both its participants
+and its manager registration. Once a commit attempt starts, the
 facade MUST clear its participants and deregister in terminal cleanup, including after
 compensation failure or a fatal error. Subsequent close or manager shutdown MUST
 NOT replay the attempt. `TransactionManager.close()` MUST preserve commit-on-close, snapshot
