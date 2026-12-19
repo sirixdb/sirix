@@ -266,7 +266,9 @@ final class TwoCrashRecoveryTest {
     // The materializer starts empty. Seed both files with exactly the bytes from the previous open.
     recorder.recordWrite(DATA, 0, Files.readAllBytes(dataFilePath(path)), WriteDurability.SYNC);
     recorder.recordWrite(REVISIONS, 0, Files.readAllBytes(revisionsFilePath(path)), WriteDurability.SYNC);
-    PowerLossRecordingStorage.install(path, recorder);
+    // Database opens canonicalize paths; the recording provider must see the same root on macOS,
+    // whose temp roots live behind the /var -> /private/var symlink.
+    PowerLossRecordingStorage.install(path.toRealPath(), recorder);
     try (final var db = Databases.openJsonDatabase(path);
         final var session = db.beginResourceSession(RESOURCE);
         final var writer = session.beginNodeTrx()) {
