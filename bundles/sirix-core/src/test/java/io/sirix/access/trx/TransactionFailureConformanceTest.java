@@ -161,6 +161,12 @@ final class TransactionFailureConformanceTest {
       final Transaction transaction =
           manager.beginTransaction().add(writers.get(0)).add(writers.get(1)).add(writers.get(2));
       assertSame(fatal, assertThrows(AssertionError.class, transaction::commit));
+      assertEquals(1, fatal.getSuppressed().length);
+      final var failure = assertInstanceOf(TransactionCommitException.class, fatal.getSuppressed()[0]);
+      assertEquals(1, failure.getFailedParticipantIndex());
+      assertEquals(Outcome.COMPENSATED, failure.getOutcome());
+      assertSame(fatal, failure.getCause());
+      assertEquals(0, failure.getSuppressed().length);
       for (final int i : new int[] {1, 2}) {
         final var writer = writers.get(i);
         writer.moveToDocumentRoot();
@@ -186,6 +192,7 @@ final class TransactionFailureConformanceTest {
           manager.beginTransaction().add(writers.get(0)).add(writers.get(1)).add(later).add(writers.get(3));
       assertSame(fatal, assertThrows(AssertionError.class, transaction::commit));
       final var failure = assertInstanceOf(TransactionCommitException.class, fatal.getSuppressed()[0]);
+      assertEquals(1, failure.getFailedParticipantIndex());
       assertEquals(Outcome.INCOMPLETE, failure.getOutcome());
       assertSame(cause, failure.getCause());
       assertTrue(fatal.getSuppressed()[1].getMessage().contains("2"));
@@ -221,7 +228,7 @@ final class TransactionFailureConformanceTest {
   }
 
   @Test
-  void preparationFailureAlsoDeregistersTheFacade() {
+  void preparationFailureLeavesTheFacadePending() {
     try (final var manager = new TransactionManagerImpl()) {
       final var writer = mock(JsonNodeTrx.class);
       final var cause = new IllegalStateException("cannot read head");
@@ -232,8 +239,28 @@ final class TransactionFailureConformanceTest {
       assertDoesNotThrow(manager::close);
       verify(writer).getRevisionNumber();
       verify(writer, never()).commit();
-      verify(writer, never()).rollback();
+      verify(writer).rollback();
     }
+  }
+
+  @Test
+  void preparationFailureLetsCloseRollBackEveryEnlistedWriter(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 2); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 2);
+      final var cause = new IllegalStateException("Transaction is already closed.");
+      final var unreadable = mock(JsonNodeTrx.class, delegatesTo(writers.get(1)));
+      doThrow(cause).when(unreadable).getRevisionNumber();
+      final Transaction transaction = manager.beginTransaction().add(writers.get(0)).add(unreadable);
+      assertSame(cause, assertThrows(IllegalStateException.class, transaction::commit));
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(writers.get(0)::close);
+      assertDoesNotThrow(writers.get(1)::close);
+      assertDoesNotThrow(manager::close);
+      verify(unreadable, never()).commit();
+      verify(unreadable).rollback();
+    }
+    assertReopenedHeads(path, 0, 0);
   }
 
   @Test

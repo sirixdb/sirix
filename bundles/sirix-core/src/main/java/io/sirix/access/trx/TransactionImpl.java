@@ -29,14 +29,16 @@ public final class TransactionImpl implements Transaction {
   @SuppressWarnings("java:S1181")
   public Transaction commit() {
     assertNotInCallback();
+    final int size = resourceTrxs.size();
+    // Each participant's committed head before this commit: a writer's revision number is the
+    // revision it builds, and after its commit it already names the next one. Reading the heads
+    // precedes the commit attempt, so a refusal here leaves the facade pending like a callback
+    // refusal does.
+    final int[] heads = new int[size];
+    for (int i = 0; i < size; i++) {
+      heads[i] = resourceTrxs.get(i).getRevisionNumber() - 1;
+    }
     try {
-      final int size = resourceTrxs.size();
-      // Each participant's committed head before this commit: a writer's revision number is the
-      // revision it builds, and after its commit it already names the next one.
-      final int[] heads = new int[size];
-      for (int i = 0; i < size; i++) {
-        heads[i] = resourceTrxs.get(i).getRevisionNumber() - 1;
-      }
       for (int i = 0; i < size; i++) {
         final NodeTrx trx = resourceTrxs.get(i);
         try {
@@ -99,17 +101,18 @@ public final class TransactionImpl implements Transaction {
     } else {
       outcome = Outcome.INCOMPLETE;
     }
-    final Throwable primary = cause instanceof Error
-        ? cause
-        : new TransactionCommitException(failed, outcome, cause);
-    Error fatal = cause instanceof Error error
-        ? error
-        : null;
+    final TransactionCommitException primary = new TransactionCommitException(failed, outcome, cause);
+    Error fatal = null;
+    if (cause instanceof Error error) {
+      // Propagate the fatal error itself, with the participant index and outcome riding along.
+      fatal = error;
+      fatal.addSuppressed(primary);
+    }
     for (final CleanupFailure cleanup : cleanupFailures) {
       final String detail = "Participant " + cleanup.participant() + " " + cleanup.operation() + " failed";
       if (fatal == null && cleanup.cause() instanceof Error error) {
         // Propagate the fatal error itself while retaining the participant failure and its
-        // diagnostics. Do not create a circular cause/suppression chain.
+        // diagnostics. The propagated error is never suppressed onto itself.
         fatal = error;
         fatal.addSuppressed(primary);
         fatal.addSuppressed(new SirixException(detail));
@@ -122,7 +125,7 @@ public final class TransactionImpl implements Transaction {
     if (fatal != null) {
       throw fatal;
     }
-    return (RuntimeException) primary;
+    return primary;
   }
 
   private record CleanupFailure(int participant, String operation, Throwable cause) {

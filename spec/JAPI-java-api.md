@@ -117,7 +117,8 @@ On a participant commit failure it MUST throw an unchecked `TransactionCommitExc
 (a `SirixException`) with the zero-based failed participant index in enlistment order, the
 outcome, and the original commit exception as its cause. The exception requires a non-negative
 index, a non-null outcome and a non-null cause. A fatal `Error` MUST propagate
-unwrapped.
+unwrapped, carrying that `TransactionCommitException` as a suppressed exception so the index and
+the outcome reach the caller; no throwable may be suppressed onto itself.
 
 For a proven pre-publication failure, the coordinator MUST roll back the failed and
 unattempted writers in enlistment order, then truncate successful participants in reverse
@@ -142,10 +143,11 @@ can throw after it changes the durable head. Compensation cannot retract earlier
 or notifications. This is local cleanup, with no distributed crash guarantee. The resource
 recovery API remains governed by JAPI-106 and TXN-705.
 
-Callback lifecycle refusal MUST precede mutation and leave the facade pending. Once a commit
-attempt starts (including capturing pre-commit heads), the facade MUST clear its participants
-and deregister in terminal cleanup, including after compensation failure or a fatal error.
-Subsequent close or manager shutdown MUST
+Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
+refusal before the first participant commit is attempted, including reading the pre-commit heads,
+so a subsequent close still rolls back every enlisted writer. Once a commit attempt starts, the
+facade MUST clear its participants and deregister in terminal cleanup, including after
+compensation failure or a fatal error. Subsequent close or manager shutdown MUST
 NOT replay the attempt. `TransactionManager.close()` MUST preserve commit-on-close, snapshot
 its pending transactions, attempt each once, and throw the first failure with later failures
 suppressed. A failed manager close does not undo successful independent transactions, and a
