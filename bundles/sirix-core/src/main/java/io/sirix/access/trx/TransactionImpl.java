@@ -3,7 +3,12 @@ package io.sirix.access.trx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
+import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.access.trx.node.AbstractNodeTrxImpl.PrePublicationCommitFailure;
 import io.sirix.access.trx.node.InternalResourceSession;
+import io.sirix.exception.SirixException;
+import io.sirix.exception.TransactionCommitException;
+import io.sirix.exception.TransactionCommitException.Outcome;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,42 +26,106 @@ public final class TransactionImpl implements Transaction {
   }
 
   @Override
+  @SuppressWarnings("java:S1181")
   public Transaction commit() {
     assertNotInCallback();
-    final int size = resourceTrxs.size();
-    // Each participant's committed head before this commit: a writer's revision number is the
-    // revision it builds, and after its commit it already names the next one.
-    final int[] heads = new int[size];
-    for (int i = 0; i < size; i++) {
-      heads[i] = resourceTrxs.get(i).getRevisionNumber() - 1;
+    try {
+      final int size = resourceTrxs.size();
+      // Each participant's committed head before this commit: a writer's revision number is the
+      // revision it builds, and after its commit it already names the next one.
+      final int[] heads = new int[size];
+      for (int i = 0; i < size; i++) {
+        heads[i] = resourceTrxs.get(i).getRevisionNumber() - 1;
+      }
+      for (int i = 0; i < size; i++) {
+        final NodeTrx trx = resourceTrxs.get(i);
+        try {
+          if (trx instanceof AbstractNodeTrxImpl<?, ?, ?, ?, ?> participant) {
+            participant.commitForCoordinator();
+          } else {
+            trx.commit();
+          }
+        } catch (final PrePublicationCommitFailure failure) {
+          throw compensate(i, heads, failure.getCause(), true);
+        } catch (final RuntimeException | Error failure) {
+          throw compensate(i, heads, failure, false);
+        }
+      }
+      return this;
+    } finally {
+      resourceTrxs.clear();
+      trxMgr.closeTransaction(this);
     }
-    int failed = size;
-    for (int i = 0; i < size; i++) {
+  }
+
+  // Only collect diagnostics on the failure path. A truncation can throw after publishing the
+  // target head, so a failed truncation by itself cannot establish a split outcome.
+  @SuppressWarnings("java:S1181")
+  private RuntimeException compensate(final int failed, final int[] heads, final Throwable cause,
+      final boolean prePublication) {
+    final List<CleanupFailure> cleanupFailures = new ArrayList<>();
+    // Leave an uncertain write to resource recovery, and clean up its independent siblings.
+    for (int i = prePublication
+        ? failed
+        : failed + 1; i < heads.length; i++) {
+      try {
+        resourceTrxs.get(i).rollback();
+      } catch (final RuntimeException | Error failure) {
+        cleanupFailures.add(new CleanupFailure(i, "rollback", failure));
+      }
+    }
+    boolean split = false;
+    for (int i = failed - 1; i >= 0; i--) {
       final NodeTrx trx = resourceTrxs.get(i);
       try {
-        trx.commit();
-      } catch (final Exception e) {
-        failed = i;
-        break;
+        trx.truncateTo(heads[i]);
+      } catch (final RuntimeException | Error failure) {
+        cleanupFailures.add(new CleanupFailure(i, "truncate", failure));
+        // TXN-307: this acknowledged commit made its writer terminal. Truncation on that writer
+        // refuses before entering storage maintenance, so the committed head survives.
+        if (trx instanceof AbstractNodeTrxImpl<?, ?, ?, ?, ?> participant && participant.hasTerminalDurableCommit()) {
+          split = true;
+        }
       }
     }
 
-    if (failed < size) {
-      // JAPI-108: roll back the failed and the unattempted participants, then compensate every
-      // participant that committed, newest first, back to its own pre-commit head. The failed
-      // participant may be the last one, so the bound is the failure index, not how far a loop
-      // counter advanced.
-      for (int i = failed; i < size; i++) {
-        resourceTrxs.get(i).rollback();
-      }
-      for (int i = failed - 1; i >= 0; i--) {
-        resourceTrxs.get(i).truncateTo(heads[i]);
+    final Outcome outcome;
+    if (!prePublication) {
+      outcome = Outcome.UNKNOWN;
+    } else if (split) {
+      outcome = Outcome.MIXED;
+    } else if (cleanupFailures.isEmpty()) {
+      outcome = Outcome.COMPENSATED;
+    } else {
+      outcome = Outcome.INCOMPLETE;
+    }
+    final Throwable primary = cause instanceof Error
+        ? cause
+        : new TransactionCommitException(failed, outcome, cause);
+    Error fatal = cause instanceof Error error
+        ? error
+        : null;
+    for (final CleanupFailure cleanup : cleanupFailures) {
+      final String detail = "Participant " + cleanup.participant() + " " + cleanup.operation() + " failed";
+      if (fatal == null && cleanup.cause() instanceof Error error) {
+        // Propagate the fatal error itself while retaining the participant failure and its
+        // diagnostics. Do not create a circular cause/suppression chain.
+        fatal = error;
+        fatal.addSuppressed(primary);
+        fatal.addSuppressed(new SirixException(detail));
+      } else {
+        primary.addSuppressed(new SirixException(detail, cleanup.cause() == fatal
+            ? null
+            : cleanup.cause()));
       }
     }
+    if (fatal != null) {
+      throw fatal;
+    }
+    return (RuntimeException) primary;
+  }
 
-    resourceTrxs.clear();
-    trxMgr.closeTransaction(this);
-    return this;
+  private record CleanupFailure(int participant, String operation, Throwable cause) {
   }
 
   @Override
