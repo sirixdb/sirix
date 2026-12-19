@@ -76,7 +76,10 @@ The schema identifies experimental capabilities; REST-102 owns their compatibili
 treatment. Other caveats below record implementation/schema conflicts rather than
 additional compatibility exemptions.
 
-* `GET /{database}/{resource}/pathSummary` — the whole endpoint.
+* `GET /{database}/{resource}/pathSummary` — the whole endpoint. The schema
+  describes the typed rows and refusals of
+  [REST-501 to REST-503](../spec/REST-api.md#rest-501--path-summary-request-and-revision-selection)
+  ahead of the handler; the chapter records where the served route diverges.
 * `plan` / `planStage` on queries, and especially the **plan JSON shape**,
   which serializes an internal compiler structure.
 * `maxNodes`, `validFromPath`, `validToPath`, `useConventionalValidTime` on
