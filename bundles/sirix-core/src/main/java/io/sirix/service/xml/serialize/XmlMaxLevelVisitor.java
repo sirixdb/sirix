@@ -4,7 +4,6 @@ import io.sirix.api.visitor.VisitResult;
 import io.sirix.api.visitor.VisitResultType;
 import io.sirix.api.visitor.XmlNodeVisitor;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
-import io.sirix.node.interfaces.immutable.ImmutableStructNode;
 import io.sirix.node.immutable.xml.ImmutableAttributeNode;
 import io.sirix.node.immutable.xml.ImmutableComment;
 import io.sirix.node.immutable.xml.ImmutableXmlDocumentRootNode;
@@ -19,9 +18,13 @@ public final class XmlMaxLevelVisitor implements XmlNodeVisitor {
 
   private XmlNodeReadOnlyTrx rtx;
 
+  /**
+   * Level of the node the cursor is on; the serialized root (or a child of the document) has level 0.
+   */
   private long currentLevel;
 
-  private VisitResultType lastVisitResultType;
+  /** The axis visits its start node once before it returns it and again when it leaves it. */
+  private boolean startReturned;
 
   public XmlMaxLevelVisitor(final long maxLevel) {
     this.maxLevel = maxLevel;
@@ -29,11 +32,10 @@ public final class XmlMaxLevelVisitor implements XmlNodeVisitor {
 
   public XmlMaxLevelVisitor setTrx(final XmlNodeReadOnlyTrx rtx) {
     this.rtx = rtx;
+    // A serializer visits each revision with the same visitor.
+    currentLevel = 0;
+    startReturned = false;
     return this;
-  }
-
-  public VisitResultType getLastVisitResultType() {
-    return lastVisitResultType;
   }
 
   public long getCurrentLevel() {
@@ -44,25 +46,25 @@ public final class XmlMaxLevelVisitor implements XmlNodeVisitor {
     return maxLevel;
   }
 
-  private void adaptLevel(ImmutableStructNode node) {
-    if (node.hasFirstChild())
-      currentLevel++;
-    else if (!node.hasRightSibling()) {
-      do {
-        rtx.moveToParent();
-        currentLevel--;
-      } while (!rtx.hasRightSibling() && currentLevel > 0);
-    }
-  }
-
+  /**
+   * Move {@link #currentLevel} from the visited node to the node the axis returns next: its first
+   * child if the limit admits it, otherwise the right sibling of the node or of its nearest ancestor
+   * that has one.
+   */
   private VisitResult getVisitResultType() {
-    if (currentLevel >= maxLevel) {
-      currentLevel--;
-      lastVisitResultType = VisitResultType.SKIPSUBTREE;
-      return lastVisitResultType;
+    final boolean descend = !startReturned || (rtx.hasFirstChild() && currentLevel + 1 < maxLevel);
+    if (!startReturned) {
+      startReturned = true;
+    } else if (descend) {
+      currentLevel++;
+    } else {
+      while (!rtx.hasRightSibling() && rtx.moveToParent()) {
+        currentLevel--;
+      }
     }
-    lastVisitResultType = VisitResultType.CONTINUE;
-    return lastVisitResultType;
+    return descend
+        ? VisitResultType.CONTINUE
+        : VisitResultType.SKIPSUBTREE;
   }
 
   @Override
@@ -77,7 +79,6 @@ public final class XmlMaxLevelVisitor implements XmlNodeVisitor {
 
   @Override
   public VisitResult visit(ImmutableElement node) {
-    adaptLevel(node);
     final var visitResult = getVisitResultType();
     return visitResult;
   }
@@ -99,6 +100,7 @@ public final class XmlMaxLevelVisitor implements XmlNodeVisitor {
 
   @Override
   public VisitResult visit(ImmutableXmlDocumentRootNode node) {
+    startReturned = true;
     return VisitResultType.CONTINUE;
   }
 

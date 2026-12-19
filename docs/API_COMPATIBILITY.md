@@ -58,8 +58,9 @@ The schema covers:
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
   [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
   owns the interim node-hash requirement and its error contract.
-* Content negotiation (`application/json` default, `application/xml` via
-  `Accept`).
+* Content negotiation: a GET of a resource answers in the format it stores
+  unless `Accept` names only the other one; a query without a resource answers
+  in `application/json` by default and in `application/xml` via `Accept`.
 * Cross-origin access: every documented response header is listed in
   `Access-Control-Expose-Headers`, and every documented request header — the
   `If-Match`/`If-None-Match` preconditions above — in the preflight's
@@ -148,9 +149,10 @@ path-summary readers explicitly reject the operation with
 * **Multi-revision envelope.** Range reads (`start-revision`/`end-revision`
   and timestamp forms) wrap results in `{"sirix": […]}` (JSON) /
   `<sdb:sirix>` (XML); single-revision reads stay unwrapped.
-* **XML responses are `application/xml`.** Selecting the XML pipeline via
-  `Accept: application/xml` yields `<rest:item>`-wrapped output with
-  `rest:id` node keys.
+* **XML responses are `application/xml`.** The XML pipeline — selected by the
+  content negotiation above, owned by
+  [REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection) —
+  yields `<rest:item>`-wrapped output with `rest:id` node keys.
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).

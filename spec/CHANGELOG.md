@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
+  the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
+  request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
 - Require the existing TXN-302 and TXN-303 crash harnesses on each release candidate, weekly and on demand. Missing or skipped evidence blocks publication.
 

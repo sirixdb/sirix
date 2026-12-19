@@ -1,0 +1,13 @@
+# Bug: XML resources could not be read with `Accept: */*`, and `maxLevel` dropped XML content
+
+- Fix / issue: found in the 2026-12-19 demo smoke test; [REST-203](../../spec/REST-api.md#rest-203--serialization-revision-selection).
+- Symptom: `GET /{db}/{xml-resource}?withMetaData=nodeKeyAndChildCount&maxLevel=4&maxChildren=50` answered 500 "Internal server error". History and HEAD requests on the resource succeeded, and so did the same GET on JSON resources.
+- Trigger: any GET of an XML resource whose `Accept` does not contain `application/xml`. The query parameters do not matter: the plain read fails too, and the full request succeeds with `Accept: application/xml`.
+- Root cause: `GetHandler` chose the pipeline from `Accept` alone and fell back to JSON, so it opened an XML database as JSON. `Databases.checkDatabaseType` refuses that with `SirixUsageException: ... has type XML; requested JSON`. The history handler reads the database type first, and HEAD's XML route happens to match `*/*`, which is why both worked.
+- Masking condition: JSON is the fallback, so `*/*` works on every JSON resource, and every XML test named `application/xml`. The client saw only the generic 500 of REST-209; the server log held the exception.
+- History: the fallback dates from the first JSON support and the type check from [PR 1238](https://github.com/sirixdb/sirix/pull/1238). [PR 1595](https://github.com/sirixdb/sirix/pull/1595) (REST-222) did not cause it: the request fails before `XmlGet` or `XmlSerializer` runs.
+- Second defect on the same request: `XmlMaxLevelVisitor` left its level unchanged after a last child that was a text, comment, processing instruction or closed element, counted the start node of a subtree read twice, and kept the level between revisions. `<r><a><t>x</t></a><b><c>y</c></b></r>` at `maxLevel=4` lost everything below `b`. The 500 hid it from the GUI.
+- Why tests missed it: no test sent `*/*` to an XML resource. The `maxLevel` fixtures used `maxLevel=2`, where every branch is closed at the first level and the wrong level cannot show.
+- Regression test: `GetHandlerFormatTest`, `XmlMaxLevelVisitorTest` (8 of 12 cases fail before the fix) and the property `XmlLimitedReadProperty`. Run `./gradlew :sirix-core:test --tests '*XmlMaxLevelVisitorTest' :sirix-rest-api:offlineTest --tests '*GetHandlerFormatTest' --tests '*XmlLimitedReadProperty'`.
+- Smallest counterfactual: the same request with only `Accept: application/xml` changed answers 200. Disconfirming check: the plain read with `*/*` and no parameters fails with the same exception, so neither the metadata nor the limits are involved.
+- Lesson: choose a pipeline from the stored type, and treat a header as a constraint on it; see [LESSONS.md](../LESSONS.md).

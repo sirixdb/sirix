@@ -47,6 +47,11 @@ dependencies {
     testImplementation testLibraries.jsonassert
     testImplementation 'org.yaml:snakeyaml:2.7'
     testImplementation testLibraries.mockitoCore
+    // XmlLimitedReadProperty is a jqwik property.
+    testImplementation testLibraries.jqwik
+    // GetHandlerFormatTest asserts that a 500 is logged with its cause.
+    testImplementation implLibraries.logbackClassic
+    testImplementation implLibraries.logbackCore
 
 }
 
@@ -123,6 +128,8 @@ tasks.register('offlineTest', Test) {
     useJUnitPlatform {
         includeTags 'offline'
     }
+    // One fork runs the whole suite. Gradle's 512 MB default is nearly full by its end.
+    maxHeapSize = '2g'
     jvmArgs = [
         '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
         '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
