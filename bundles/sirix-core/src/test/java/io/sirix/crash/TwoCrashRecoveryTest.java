@@ -110,6 +110,7 @@ final class TwoCrashRecoveryTest {
       @ForAll @IntRange(min = 0, max = 1000) final int secondCut, @ForAll final long secondSeed,
       @ForAll final boolean secondMarker) throws IOException {
     final Path root = Files.createTempDirectory("sirix-two-crash-");
+    boolean verified = false;
     try {
       final Path initial = createBase(root);
       final Attempt a = record(initial, 1, 2);
@@ -129,8 +130,13 @@ final class TwoCrashRecoveryTest {
           ? accepted + 1
           : accepted, accepted + 1);
       checkRecovery(second, Arrays.copyOf(next, recovered));
+      verified = true;
     } finally {
-      PowerLossSimulationTest.deleteRecursive(root);
+      if (verified) {
+        PowerLossSimulationTest.deleteRecursive(root);
+      } else {
+        System.err.println("kept the failing two-crash image at " + root);
+      }
     }
   }
 
