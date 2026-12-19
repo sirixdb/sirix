@@ -817,7 +817,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // TXN-604: recovery may have accepted this frontier from one slot while the other is stale or
       // torn. Buffered beacons rewrite both slots under one force, so a crash could tear the only
       // copy naming this frontier and fall back to an older revision. Give it a durable twin first.
-      // Free when the slots agree; a predecessor's handoff above implies they do.
+      // Free when the slots agree; the handoff adopted above only establishes that the
+      // primary-selected durable revision equals the cached one, not that both slots name it.
       alignBeaconSlots(lastRevision);
     }
     frontiersInitialised = true;
@@ -1267,13 +1268,18 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
    * attempt at the same revision number writes this slot. The read sees the page cache, not the
    * device. That is enough: a slot beyond a truncation is beyond the preallocated end, and
    * ensureRevisionsCapacity zero-fills and forces it before this record is written. One 32-byte pread
-   * per lazy commit; a regular file returns fewer bytes only where the slot passes its end, and an
-   * incomplete record there cannot shadow anything.
+   * per lazy commit on a regular file; fewer bytes arrive only where the slot passes the file's end,
+   * and an incomplete record there cannot shadow anything.
    */
   private boolean slotHoldsValidRecord(final ByteBuffer buffer, final long recordOffset) throws IOException {
     buffer.clear().limit(IOStorage.REVISIONS_FILE_RECORD_SIZE);
-    if (readAt(revisionsFileChannel, buffer, recordOffset) < IOStorage.REVISIONS_FILE_RECORD_SIZE) {
-      return false;
+    long readOffset = recordOffset;
+    while (buffer.hasRemaining()) {
+      final int read = readAt(revisionsFileChannel, buffer, readOffset);
+      if (read <= 0) {
+        return false;
+      }
+      readOffset += read;
     }
     return buffer.getLong(16) == IOStorage.revisionRecordChecksum(buffer.getLong(0), buffer.getLong(8),
         buffer.getLong(24));

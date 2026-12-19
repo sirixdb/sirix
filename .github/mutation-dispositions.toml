@@ -1668,9 +1668,12 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueRet
 indexes = [20]
 description = "replaced boolean return with true for io/sirix/io/filechannel/FileChannelWriter::slotHoldsValidRecord"
 kind = "equivalent"
-checked_at = "3bf6be66a526cfc9666dd44019fc3d1930e7b704"
-justification = """The mutated return is the short-read branch. The probe runs only in the lazy profile,
-which requires preallocation, and ensureRevisionsCapacity has already extended the regular file past
-the slot's end, so a positional read of the 32-byte slot returns all 32 bytes and the branch is not
-taken. Only a mocked channel that returns 0 for a read inside the file reaches it, which is outside the
-FileChannel contract for a regular file. No result, error, persisted state or cost differs."""
+checked_at = "6ae574c5dde4664279c1d627dbcb0959039b08f8"
+justification = """The mutated return is the loop's end-of-data exit, taken only when a positional read
+returns 0 or -1 before the 32-byte slot is complete. The probe runs only in the lazy profile, which
+requires preallocation, and ensureRevisionsCapacity has already extended the regular file past the
+slot's end, so every iteration makes progress and the loop fills the buffer. Only a mocked channel
+whose reads return 0 inside the file exits there, and no test observes the difference: the extra
+revisions fsync the mutant's `true` would schedule needs a revision-root write and a beacon phase for
+the same revision in one writer, which no mocked-channel test performs. No result, error, persisted
+state or cost differs on a regular file."""
