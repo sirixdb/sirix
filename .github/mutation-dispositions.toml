@@ -1665,10 +1665,10 @@ class = "io.sirix.io.filechannel.FileChannelWriter"
 method = "slotHoldsValidRecord"
 descriptor = "(Ljava/nio/ByteBuffer;J)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [20]
+indexes = [33]
 description = "replaced boolean return with true for io/sirix/io/filechannel/FileChannelWriter::slotHoldsValidRecord"
 kind = "equivalent"
-checked_at = "6ae574c5dde4664279c1d627dbcb0959039b08f8"
+checked_at = "e25f0bf38c3734f27414638c07e906f7b3103c6c"
 justification = """The mutated return is the loop's end-of-data exit, taken only when a positional read
 returns 0 or -1 before the 32-byte slot is complete. The probe runs only in the lazy profile, which
 requires preallocation, and ensureRevisionsCapacity has already extended the regular file past the

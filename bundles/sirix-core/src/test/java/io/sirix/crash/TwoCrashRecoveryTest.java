@@ -42,7 +42,7 @@ import static io.sirix.crash.PowerLossSimulationTest.writeStateDir;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** TXN-302/304/604, FMT-106/108. Replay the second attempt against the actual first crash image. */
+/** FMT-106, TXN-604. Replay the second attempt against the actual first crash image. */
 final class TwoCrashRecoveryTest {
   private static final int RECORD = IOStorage.REVISIONS_FILE_RECORD_SIZE;
   private static final String LAZY = "sirix.commit.lazyRevisionRecord";
