@@ -3,7 +3,10 @@
 # Source of truth: the route definitions in io.sirix.rest.SirixVerticle and the
 # handler classes under io.sirix.rest.crud. Where behavior is unusual it is
 # documented as implemented, not as one might wish it were; anything uncertain
-# carries a TODO comment instead of an invented contract.
+# carries a TODO comment instead of an invented contract. One operation is
+# ahead of its handler by maintainer decision: getPathSummary states the typed
+# path summary of REST-501 to REST-503, and spec/REST-api.md lists how the
+# served route still diverges under "Deferred endpoint conformance work".
 #
 # Served at runtime via GET /openapi.yaml (unauthenticated, like /health and
 # /metrics — it is static documentation).
