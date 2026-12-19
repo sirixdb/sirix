@@ -59,7 +59,7 @@ final class TemporalAggregateSummaryLogTest {
         assertTrue(work.slots() < 20, "Small groups share slots instead of a slot per group");
         assertTrue(work.bytes() < 15000);
         writer.commit();
-        try (StorageEngineReader source = session.createStorageEngineReader(1)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(1)) {
           verifyGroups(source, groups);
         }
         write(writer, groups, 0, false);
@@ -67,7 +67,7 @@ final class TemporalAggregateSummaryLogTest {
         replacement.put(key(499), new byte[] {9, 8, 7});
         write(writer, replacement, 0, false);
         writer.commit();
-        try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
           verifyGroups(source, replacement);
         }
       }
@@ -75,7 +75,7 @@ final class TemporalAggregateSummaryLogTest {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("records");
-        StorageEngineReader source = session.createStorageEngineReader(1)) {
+        StorageEngineReader source = session.beginStorageEngineReader(1)) {
       verifyGroups(source, groups);
     }
   }
@@ -93,7 +93,7 @@ final class TemporalAggregateSummaryLogTest {
         groups.put(key(1), null);
         write(writer, groups, 0, false);
         writer.commit();
-        try (StorageEngineReader source = session.createStorageEngineReader()) {
+        try (StorageEngineReader source = session.beginStorageEngineReader()) {
           assertThrows(TemporalAggregateCatchUpBudget.LimitExceeded.class,
               () -> new TemporalAggregateSummaryLog.Reader(source, 0, 1, 8,
                   new TemporalAggregateCatchUpBudget.Budget()));
@@ -106,7 +106,7 @@ final class TemporalAggregateSummaryLogTest {
         }
         write(writer, groups, -1, true);
         writer.commit();
-        try (StorageEngineReader source = session.createStorageEngineReader()) {
+        try (StorageEngineReader source = session.beginStorageEngineReader()) {
           assertThrows(TemporalAggregateCatchUpBudget.LimitExceeded.class,
               () -> new TemporalAggregateSummaryLog.Reader(source, 0, 2, 7,
                   new TemporalAggregateCatchUpBudget.Budget()));

@@ -14,9 +14,12 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Independent XML parser oracle shared by core and query serialization regressions. */
 public final class XmlSerializationAssertions {
+  /** REST-222 emits the generated node metadata in this namespace. */
+  public static final String METADATA_URI = "https://sirix.io/rest";
   public static final List<String> ENCODED_VALUES =
       List.of("plain", "&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "a=1&amp;b=2&lt;tag&gt;&quot;&apos;é😀&amp;amp;");
   public static final List<String> DECODED_VALUES =
@@ -35,6 +38,18 @@ public final class XmlSerializationAssertions {
     factory.setNamespaceAware(true);
     factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
     return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
+  }
+
+  /** REST-222: every emitted element carries a positive node id and its stored revision pair. */
+  public static void assertMetadata(final Element element) {
+    assertTrue(Long.parseLong(element.getAttributeNS(METADATA_URI, "id")) > 0);
+    assertEquals("1", element.getAttributeNS(METADATA_URI, "lastModifiedRevision"));
+    assertEquals("-1", element.getAttributeNS(METADATA_URI, "previousRevision"));
+    for (Node child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
+      if (child instanceof Element nested) {
+        assertMetadata(nested);
+      }
+    }
   }
 
   /** Compare names, effective namespace bindings, attributes and every text node. */

@@ -53,6 +53,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RevisionIndexTest {
 
   @Test
+  void validatedPrefixSurvivesAppendButNeverReachesReusedRevisionNumbers() {
+    var index = RevisionIndex.fromOwnedArrays(new long[] {1, 2, 3}, new long[] {40, 60, 80}, new long[] {55, 44, 33});
+    assertEquals(55, index.rootHash(0));
+    assertEquals(33, index.rootHash(2));
+    assertEquals(0, index.rootHash(-1));
+    assertEquals(0, index.rootHash(3));
+    for (int i = 0; i < 1200; i++)
+      index = index.withNewRevision(90 + i, 4 + i);
+    assertEquals(44, index.rootHash(1));
+    assertEquals(0, index.rootHash(3));
+    assertEquals(0, index.truncateTo(1).withNewRevision(500, 500).rootHash(2));
+  }
+
+
+  @Test
   void truncationAllowsEarlierReplacementWithoutMutatingHistoricalIndex() {
     final RevisionIndex original = RevisionIndex.create(new long[] {0, 10, 20, 30}, new long[] {100, 200, 300, 400});
     final RevisionIndex surviving = original.truncateTo(1);

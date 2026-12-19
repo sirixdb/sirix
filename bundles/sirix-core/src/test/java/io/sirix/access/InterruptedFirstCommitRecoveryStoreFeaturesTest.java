@@ -326,7 +326,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
         assertEquals(1, reader.getRevisionNumber());
       }
       assertThrows(UnsupportedStoreFeatureException.class, session::beginNodeTrx);
-      assertThrows(UnsupportedStoreFeatureException.class, session::createStorageEngineWriter);
+      assertThrows(UnsupportedStoreFeatureException.class, session::beginStorageEngineWriter);
       final var internal = (InternalResourceSession<?, ?>) session;
       assertThrows(UnsupportedStoreFeatureException.class, () -> {
         try (final var ignored = internal.createPageTransaction(99, 1, 1, Abort.NO, false)) {
@@ -686,7 +686,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     try (
         final var session = sessionBoundary(new StoreFeatures(0, UNKNOWN_READ_ONLY_COMPAT, 0), unavailableWriterLock)) {
       assertThrows(UnsupportedStoreFeatureException.class, session::beginNodeTrx);
-      assertThrows(UnsupportedStoreFeatureException.class, session::createStorageEngineWriter);
+      assertThrows(UnsupportedStoreFeatureException.class, session::beginStorageEngineWriter);
       verifyNoInteractions(unavailableWriterLock);
     }
   }
@@ -1100,7 +1100,7 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
         trx.getStorageEngineWriter().getUberPage().addFeatures(features);
         trx.commit();
       }
-      try (final var writer = session.createStorageEngineWriter()) {
+      try (final var writer = session.beginStorageEngineWriter()) {
         writer.truncateTo(1);
         assertEquals(1, session.getMostRecentRevisionNumber());
         try (final var reader = session.beginNodeReadOnlyTrx()) {

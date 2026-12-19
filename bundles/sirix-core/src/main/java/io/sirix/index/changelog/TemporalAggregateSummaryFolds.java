@@ -59,7 +59,7 @@ public final class TemporalAggregateSummaryFolds {
       }
       // A source revert changes its current log root, but retains the older publications.
       // Maintenance follows that publication history, whereas query ranges follow their pinned root.
-      try (StorageEngineReader publication = source.getResourceSession().createStorageEngineReader(revision)) {
+      try (StorageEngineReader publication = source.getResourceSession().beginStorageEngineReader(revision)) {
         return Arrays.equals(Arrays.copyOfRange(value, 8, HEADER_BYTES),
             ChangeLogStorage.identity(publication, projection, revision))
                 ? revision
@@ -89,13 +89,13 @@ public final class TemporalAggregateSummaryFolds {
               ? projection
               : Math.min(identityProjection, projection);
           if ((revision & 1) == 0) {
-            try (StorageEngineReader publication = session.createStorageEngineReader(revision)) {
+            try (StorageEngineReader publication = session.beginStorageEngineReader(revision)) {
               fold(storage, destination, publication, definition, revision);
             }
           }
         }
       }
-      try (StorageEngineReader publication = session.createStorageEngineReader(last)) {
+      try (StorageEngineReader publication = session.beginStorageEngineReader(last)) {
         final byte[] identity = identityProjection < 0
             ? new byte[16]
             : Objects.requireNonNull(ChangeLogStorage.identity(publication, identityProjection, last));

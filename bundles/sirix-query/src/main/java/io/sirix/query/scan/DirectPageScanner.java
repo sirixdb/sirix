@@ -38,7 +38,7 @@ public final class DirectPageScanner {
     parallel(eff, i -> {
       long s = (long) i * ppt, e = Math.min(s + ppt, totalPages);
       long local = 0;
-      try (var reader = session.createStorageEngineReader(revision)) {
+      try (var reader = session.beginStorageEngineReader(revision)) {
         for (long pk = s; pk < e; pk++) {
           var res = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, pk, 0, revision));
           if (res != null && res.page() instanceof KeyValueLeafPage kv)
@@ -65,7 +65,7 @@ public final class DirectPageScanner {
     parallel(eff, i -> {
       long[] counts = perThread[i];
       long s = (long) i * ppt, e = Math.min(s + ppt, totalPages);
-      try (var reader = session.createStorageEngineReader(revision)) {
+      try (var reader = session.beginStorageEngineReader(revision)) {
         for (long pk = s; pk < e; pk++) {
           var res = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, pk, 0, revision));
           if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
@@ -115,7 +115,7 @@ public final class DirectPageScanner {
       ScanResult.GroupByResult result = perThread[i];
       long s = (long) i * ppt, e = Math.min(s + ppt, totalPages);
       try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision);
-          StorageEngineReader reader = session.createStorageEngineReader(revision)) {
+          StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
         for (long pk = s; pk < e; pk++) {
           var res = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, pk, 0, revision));
           if (res == null || !(res.page() instanceof KeyValueLeafPage kv))

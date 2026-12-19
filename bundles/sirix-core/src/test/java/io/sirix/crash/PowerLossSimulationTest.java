@@ -12,6 +12,7 @@ import io.sirix.io.StorageType;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -93,9 +94,11 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * State count is bounded by -Dsirix.crash.powerloss.maxStates (default 320); subset choices are
  * seeded deterministically.
  */
+@Verifies("TXN-302")
+@Verifies("TXN-303")
 public final class PowerLossSimulationTest {
 
-  private static final String RESOURCE = "powerloss-resource";
+  static final String RESOURCE = "powerloss-resource";
 
   private static final int MAX_STATES = Integer.getInteger("sirix.crash.powerloss.maxStates", 320);
 
@@ -377,7 +380,7 @@ public final class PowerLossSimulationTest {
     }
   }
 
-  private static String serializeRevision(final JsonResourceSession session, final int revision) {
+  static String serializeRevision(final JsonResourceSession session, final int revision) {
     final StringWriter out = new StringWriter();
     JsonSerializer.newBuilder(session, out, revision).build().call();
     return out.toString();
@@ -664,8 +667,8 @@ public final class PowerLossSimulationTest {
   // state materialization on disk
   // =====================================================================================
 
-  private static void writeStateDir(final Path templateDb, final Path stateDir, final byte[] data,
-      final byte[] revisions, final boolean commitMarkerPresent) throws IOException {
+  static void writeStateDir(final Path templateDb, final Path stateDir, final byte[] data, final byte[] revisions,
+      final boolean commitMarkerPresent) throws IOException {
     copyRecursive(templateDb, stateDir);
     Files.write(dataFilePath(stateDir), data);
     Files.write(revisionsFilePath(stateDir), revisions);
@@ -684,11 +687,11 @@ public final class PowerLossSimulationTest {
     return dbPath.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(RESOURCE);
   }
 
-  private static Path dataFilePath(final Path dbPath) {
+  static Path dataFilePath(final Path dbPath) {
     return resourceDir(dbPath).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve("sirix.data");
   }
 
-  private static Path revisionsFilePath(final Path dbPath) {
+  static Path revisionsFilePath(final Path dbPath) {
     return resourceDir(dbPath).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve("sirix.revisions");
   }
 
@@ -886,7 +889,7 @@ public final class PowerLossSimulationTest {
     }
   }
 
-  private static void deleteRecursive(final Path root) {
+  static void deleteRecursive(final Path root) {
     if (root == null || !Files.exists(root)) {
       return;
     }

@@ -183,7 +183,9 @@ public final class RelationalIntervalTree {
         : -1;
     long node = 1L << (height - 1);
     int level = height - 1;
-    while (true) {
+    // Every remaining node is strictly less than 2^level away from x.
+    final long radius = lower.emptyForkRadius(x);
+    while ((1L << level) > radius) {
       if (node == x) {
         if (strictEnd) {
           upper.scanChunks(node, x, maxValue, exclusiveEnd, out);
@@ -216,7 +218,9 @@ public final class RelationalIntervalTree {
     }
     long node = 1L << (height - 1);
     int level = height - 1;
-    while (true) {
+    // Every remaining node is strictly less than 2^level away from x.
+    final long radius = lower.emptyForkRadius(x);
+    while ((1L << level) > radius) {
       if (node == x) {
         upper.scanChunks(node, x + 1, maxValue, -1, out);
         return;

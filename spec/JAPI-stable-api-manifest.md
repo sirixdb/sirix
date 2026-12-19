@@ -58,7 +58,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
 | `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | `cb1bb9de1c97472f3871a99a2d24f9b6cfcfeec213aa4b83a88925a05f468d26` |
 | `io.sirix.api.RecordRunVisitor` | expert | [RecordRunVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordRunVisitor.java) | `df3e035a2bee35a8aac3a2dcc9bfda74bfa271fc059bcdc4b3f1b0c3c333d870` |
-| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `3bf40edf1bbbf923379e1292cf963d2119118b39abcb4bc7d97274de73947111` |
+| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `87e6beb5cc8482741ea4728efe79095f0032ce6acfda3dd46901fe63ed25b39f` |
 | `io.sirix.api.RevisionInfo` | stable | [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java) | `99730608dfa0c9f220695d1857aa314ca715d8bb66a1faca138a217bbe26beaa` |
 | `io.sirix.api.SirixAxis` | expert | [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java) | `31c7981411ab28a693c301d86d0adef2ead62f6233d93aaf5e7e1a6c7801c38f` |
 | `io.sirix.api.StorageEngineReader` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | `8ab08eb98512b7153f8e603aae7009729eccd75af302b7bedcdd3ddc1777c2d2` |
@@ -368,11 +368,11 @@ Source: [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/
 [expert] void scanValueRuns(long nodeKey, RecordRunVisitor visitor);
 [stable] Optional<W> getNodeTrx();
 [internal] int activeTrxCount();
-[internal] default StorageEngineReader createStorageEngineReader();
-[internal] StorageEngineReader createStorageEngineReader(int revision);
-[internal] default StorageEngineWriter createStorageEngineWriter();
+[internal] default StorageEngineReader beginStorageEngineReader();
+[internal] StorageEngineReader beginStorageEngineReader(int revision);
+[internal] default StorageEngineWriter beginStorageEngineWriter();
 [stable] default R beginNodeReadOnlyTrx();
-[internal] StorageEngineWriter createStorageEngineWriter(int revision);
+[internal] StorageEngineWriter beginStorageEngineWriter(int revision);
 [stable] R beginNodeReadOnlyTrx(int revision);
 [stable] R beginNodeReadOnlyTrx(Instant pointInTime);
 [stable] W beginNodeTrx(AfterCommitState afterCommitState);

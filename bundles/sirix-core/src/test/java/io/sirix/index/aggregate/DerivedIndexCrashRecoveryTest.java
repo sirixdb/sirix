@@ -23,6 +23,7 @@ import io.sirix.io.StorageProviders;
 import io.sirix.io.StorageType;
 import io.sirix.io.Writer;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Process death before/after the derived beacon must replay from the last durable mapping. */
+@Verifies("TXN-302")
 final class DerivedIndexCrashRecoveryTest {
   @TempDir
   File directory;
@@ -100,7 +102,7 @@ final class DerivedIndexCrashRecoveryTest {
   private static void assertHistory(final JsonResourceSession source, final DerivedIndexMaintainer.Resource resource) {
     for (int revision = 1; revision <= 4; revision++) {
       final int expected = revision * 10;
-      try (StorageEngineReader reader = source.createStorageEngineReader(revision);
+      try (StorageEngineReader reader = source.beginStorageEngineReader(revision);
           DerivedIndexSnapshot snapshot = resource.openCatchUpSnapshot(reader)) {
         assertNotNull(snapshot);
         final var indexes = source.getRtxIndexController(revision).getIndexes();

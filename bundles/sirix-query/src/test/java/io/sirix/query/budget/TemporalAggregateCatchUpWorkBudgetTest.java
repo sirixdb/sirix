@@ -228,7 +228,7 @@ final class TemporalAggregateCatchUpWorkBudgetTest {
           assertTrue(resource.maintainNextBatch());
           assertEquals(publication + 1, resource.maintainedRevision());
         }
-        try (StorageEngineReader source = session.createStorageEngineReader();
+        try (StorageEngineReader source = session.beginStorageEngineReader();
             StorageEngineReader derived = resource.openSummaryReader()) {
           assertEquals(0, TemporalAggregateSummaryFolds.frontier(derived, source));
         }
@@ -242,7 +242,7 @@ final class TemporalAggregateCatchUpWorkBudgetTest {
           }
           assertTrue(resource.maintainNextBatch());
           assertEquals(65 + 8 * batch, resource.maintainedRevision(), "Each call must advance the base");
-          try (StorageEngineReader source = session.createStorageEngineReader();
+          try (StorageEngineReader source = session.beginStorageEngineReader();
               StorageEngineReader derived = resource.openSummaryReader()) {
             assertEquals(73 + 16 * batch, TemporalAggregateSummaryFolds.frontier(derived, source),
                 "Automatic folds must get ahead of the advanced base without folding old history");

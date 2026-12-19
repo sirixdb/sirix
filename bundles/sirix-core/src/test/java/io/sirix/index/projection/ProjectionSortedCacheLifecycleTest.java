@@ -83,7 +83,7 @@ final class ProjectionSortedCacheLifecycleTest {
           assertPayload(reader.getStorageEngineReader(), keys[0], 2);
         }
         final long generation = cache.generation();
-        try (final var writer = session.createStorageEngineWriter()) {
+        try (final var writer = session.beginStorageEngineWriter()) {
           writer.truncateTo(1);
         }
         assertTrue(cache.generation() > generation, "truncation must fence in-flight admissions");

@@ -160,8 +160,8 @@ final class SparseRevisionHistoryTest {
         }
         assertThrows(SirixRevisionPrunedException.class, () -> session.beginNodeReadOnlyTrx(2));
         assertThrows(SirixRevisionPrunedException.class, () -> session.beginNodeReadOnlyTrx(FIRST.plusMillis(2500)));
-        assertThrows(SirixRevisionPrunedException.class, () -> session.createStorageEngineReader(2));
-        assertThrows(SirixRevisionPrunedException.class, () -> session.createStorageEngineWriter(2));
+        assertThrows(SirixRevisionPrunedException.class, () -> session.beginStorageEngineReader(2));
+        assertThrows(SirixRevisionPrunedException.class, () -> session.beginStorageEngineWriter(2));
         assertThrows(SirixRevisionPrunedException.class, () -> session.openPathSummary(2));
         assertThrows(SirixRevisionPrunedException.class,
             () -> ((InternalResourceSession<?, ?>) session).createPageTransaction(100, 2, 5,

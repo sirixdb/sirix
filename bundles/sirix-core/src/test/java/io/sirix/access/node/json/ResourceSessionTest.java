@@ -14,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import io.sirix.JsonTestHelper;
 import io.sirix.JsonTestHelper.PATHS;
+import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.settings.VersioningType;
 
@@ -48,6 +49,26 @@ public final class ResourceSessionTest {
   @AfterEach
   public void tearDown() {
     JsonTestHelper.deleteEverything();
+  }
+
+  @Test
+  void storageEngineWriterStartsFromTheLatestCommittedDocument() {
+    createTransactions(session -> {
+      final long arrayKey;
+      try (final var trx = session.beginNodeTrx()) {
+        trx.insertArrayAsFirstChild();
+        arrayKey = trx.getNodeKey();
+        trx.commit();
+      }
+      final int committed = session.getMostRecentRevisionNumber();
+      try (final var reader = session.beginStorageEngineReader();
+          final var writer = session.beginStorageEngineWriter()) {
+        assertEquals(committed, reader.getRevisionNumber());
+        assertEquals(committed + 1, writer.getRevisionNumber());
+        assertEquals(arrayKey, writer.getRecord(arrayKey, IndexType.DOCUMENT, -1).getNodeKey());
+      }
+      assertEquals(committed, session.getMostRecentRevisionNumber());
+    });
   }
 
   @DisplayName("throw exception when multiple read-write transactions are started")
@@ -278,7 +299,7 @@ public final class ResourceSessionTest {
                                                    .build());
       try (final JsonResourceSession session = database.beginResourceSession(resource)) {
         final var internals = (AbstractResourceSession<?, ?>) session;
-        final StorageEngineReader standalone = session.createStorageEngineReader();
+        final StorageEngineReader standalone = session.beginStorageEngineReader();
         try {
           assertEquals(1, internals.activeStorageEngineReaderCount(), "the standalone reader must be tracked");
 

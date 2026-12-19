@@ -9,6 +9,7 @@ import io.brackit.query.jdm.json.Object;
 import io.brackit.query.jsonitem.AbstractJsonItemCollection;
 import io.brackit.query.jsonitem.object.ArrayObject;
 import io.brackit.query.node.stream.ArrayStream;
+import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
@@ -26,6 +27,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -144,6 +146,49 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   @Override
   public JsonDBItem getDocument(String name, Instant pointInTime) {
     return getDocumentInternal(name, pointInTime);
+  }
+
+  /**
+   * Resolve a JSON range against one committed ceiling. The database owns the borrowed session. Each
+   * returned document owns its reader. A revision that holds no document contributes no item, so a
+   * range of such revisions yields the empty sequence. {@code null} reports that no revision exists
+   * at {@code from}. No reader escapes an unsuccessful range.
+   */
+  @Override
+  public @Nullable Sequence openRevisions(final String resourceName, final Instant from, final Instant to) {
+    requireNonNull(resourceName);
+    if (requireNonNull(to).isBefore(requireNonNull(from))) {
+      throw new IllegalArgumentException("The end instant precedes the start instant: " + from + " > " + to);
+    }
+    final JsonResourceSession session = database.beginResourceSession(resourceName);
+    final int ceiling = session.getMostRecentRevisionNumber();
+    final int first = session.getRevisionNumber(from, ceiling);
+    if (first == 0) {
+      return null;
+    }
+    final int last = session.getRevisionNumber(to, ceiling);
+    final JsonDBItem[] documents = new JsonDBItem[last - first + 1];
+    int opened = 0;
+    boolean transferred = false;
+    try {
+      for (int revision = first; revision <= last; revision++) {
+        final JsonDBItem document = openDocument(session, revision);
+        if (document != null) {
+          documents[opened++] = document;
+        }
+      }
+      final var result = new ItemSequence(opened == documents.length
+          ? documents
+          : Arrays.copyOf(documents, opened));
+      transferred = true;
+      return result;
+    } finally {
+      if (!transferred) {
+        for (int i = 0; i < opened; i++) {
+          documents[i].getTrx().close();
+        }
+      }
+    }
   }
 
   private JsonDBItem getDocumentInternal(final String resName, final Instant pointInTime) {

@@ -46,7 +46,7 @@ final class StorageEngineReaderContractTest {
         try (final NodeTrx writer = session.beginNodeTrx()) {
           writer.commit();
         }
-        final StorageEngineReader bound = session.createStorageEngineReader();
+        final StorageEngineReader bound = session.beginStorageEngineReader();
         try (bound) {
           assertSame(session, bound.getResourceSession());
           assertEquals(0, bound.loadRevRoot(0).getRevision());
@@ -91,14 +91,14 @@ final class StorageEngineReaderContractTest {
           ResourceConfiguration.newBuilder("resource").storageType(StorageType.FILE_CHANNEL).build());
       try (final ResourceSession<?, ?> session = database.beginResourceSession("resource")) {
         final var epochs = ((AbstractResourceSession<?, ?>) session).getRevisionEpochTracker();
-        try (final StorageEngineReader reader = session.createStorageEngineReader()) {
+        try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
           try (final NodeTrx writer = session.beginNodeTrx()) {
             writer.commit();
           }
           assertEquals(0, epochs.minActiveRevision(), "an open revision-0 reader prevents reclamation past 0");
           assertEquals(0, reader.getRevisionNumber());
         }
-        try (final StorageEngineReader current = session.createStorageEngineReader()) {
+        try (final StorageEngineReader current = session.beginStorageEngineReader()) {
           assertEquals(1, current.getRevisionNumber());
           assertEquals(1, epochs.minActiveRevision(), "closed readers must no longer hold back the current reader");
         }

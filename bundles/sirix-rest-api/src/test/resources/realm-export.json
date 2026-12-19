@@ -92,6 +92,14 @@
         "clientRole": false,
         "containerId": "sirixdb",
         "attributes": {}
+      },
+      {
+        "id": "914423b5-75a1-4abd-89bb-6737ce821451",
+        "name": "summary-visible-view",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "sirixdb",
+        "attributes": {}
       }
     ],
     "client": {

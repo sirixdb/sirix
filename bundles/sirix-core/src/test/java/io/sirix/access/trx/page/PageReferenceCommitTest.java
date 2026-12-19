@@ -50,7 +50,7 @@ final class PageReferenceCommitTest {
     database = Databases.openJsonDatabase(directory.resolve("commit"));
     database.createResource(ResourceConfiguration.newBuilder("r").storeDiffs(false).build());
     session = database.beginResourceSession("r");
-    writer = session.createStorageEngineWriter();
+    writer = session.beginStorageEngineWriter();
   }
 
   @AfterEach

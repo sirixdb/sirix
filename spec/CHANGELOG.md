@@ -2,12 +2,56 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
+  the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
+  request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
+- Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
+- Require the existing TXN-302 and TXN-303 crash harnesses on each release candidate, weekly and on demand. Missing or skipped evidence blocks publication.
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  Reserve chunk-sized scratch only for operations that need it.
+
+- Clarify [FMT-104](FMT-disk-format.md#fmt-104--revision-directory-geometry).
+  Bound outstanding cache requests during revision-directory preload and retry after read failures.
+
+- Clarify [FMT-102](FMT-disk-format.md#fmt-102--superblock-bytes).
+  Repeated channel opens can reuse a validated path while preserving resource invalidation.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  An opt-in prepared lookup requires proof of an unchanged interval index and array membership.
+
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence).
+  A prepared integer reader answers an exact read at the pinned revision from the caller's pin.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  A JSON revision range is one collection operation that decorators delegate: one borrowed session
+  and revision ceiling, and a revision holding no JSON document contributes no item instead of
+  failing the range.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  Only a gap proven within the selected revision permits skipping valid-time fork probes.
+
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence).
+  A differential record page keeps one full base and accumulates the changes made since that base.
+
+- Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence).
+  A revision-root read with the window off fetches nothing but the length header and the root body,
+  and the look-behind stays at the default without published offsets.
+
+- Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
+  A reversed JSON revision range is rejected before a session is borrowed, and a declined prepared
+  valid-time candidate leaves the next one the root array.
+
 VER-206 and REST-222: exclude synthetic document key 0 from node history, preserve base compact and slotted bytes, and make XML withMetaData=false match omission.
 
 REST-222: XML full metadata uses the existing REST namespace, resolves prefix bindings and refuses expanded-name conflicts before emitting the affected start tag.
 
 - Clarify [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) for direct child edits, repeated mutations, document roots and replay.
   Add [REST-222](REST-api.md#rest-222--node-revision-metadata) for the corresponding JSON and XML metadata.
+- Clarify TXN-604 and FMT-106 for repeated power loss. A recovered prefix survives an interrupted
+  append and a discarded attempt cannot shadow a reused revision number. Document internal
+  compensation through the last participant under JAPI-108. The writer meets these rules on the
+  default preallocated FILE_CHANNEL profile, verified by `TwoCrashRecoveryTest` and
+  `TransactionImplTest`. No new public API or default.
 
 - Scope [REST-402](REST-api.md#rest-402--snapshot-token-of-a-query-request) /
   [REST-403](REST-api.md#rest-403--revision-pinning-by-a-snapshot) to query requests: `snapshot` is
@@ -21,6 +65,13 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
   pin records, so the database and resource names it used to be passed told it nothing its one
   argument does not. Resolution is a per-row path, and it now reads that identity once per open
   resource. No new default.
+- Add [REST-501 to REST-504](REST-api.md#rest-501--path-summary-request-and-revision-selection).
+  The existing experimental path-summary route always returns the served revision and typed JSON
+  or XML path segments alongside its display fields. It validates revision selection even for
+  disabled indexes and gives explicit refusals for invalid requests, absent resources and pruned
+  revisions. The contract bounds indexed read work independently of document multiplicity.
+  Pre-1.0 change to the default response and error statuses, approved by the maintainer.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the interceptor, the
   PR mutation lane and the weekly curated core run pin PIT 1.30.2, whose feature parser reads
   comma-separated parameters. The census still follows from the changed-line map rather than from a

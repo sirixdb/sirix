@@ -324,6 +324,21 @@ test {
     }
 }
 
+// Run only the three fork-heavy recovery harnesses. The normal test task also depends on
+// unrelated startup and allocation checks, which have their own PR lanes.
+def durabilityTest = tasks.register('durabilityTest', Test) {
+    group = 'verification'
+    description = 'Exercises commit durability and recovery with -Dsirix.crash.run=true.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching 'io.sirix.crash.PowerLossSimulationTest'
+        includeTestsMatching 'io.sirix.crash.CrashRecoveryInjectionTest'
+        includeTestsMatching 'io.sirix.index.aggregate.DerivedIndexCrashRecoveryTest'
+    }
+}
+
 def validTimeDisabledLookupCacheTest = tasks.register('validTimeDisabledLookupCacheTest', Test) {
     group = 'verification'
     description = 'Checks valid-time revision reuse with the HOT lookup cache disabled in a separate JVM.'
@@ -544,7 +559,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only

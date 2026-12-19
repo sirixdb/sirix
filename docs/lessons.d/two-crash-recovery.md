@@ -1,0 +1,6 @@
+---
+kind: row
+---
+| A checksum-valid revision record from an abandoned attempt outvoted the tail-log copy of an acknowledged retry, because the salvage copy only fills gaps. | When a write reuses a slot whose stale contents a reader would accept, make the replacement durable before anything points at it. Test with the crash image of one attempt replayed into a recorded second attempt. | [Shadowed retry](postmortems/2026-12-two-crash-shadowed-retry.md), `TwoCrashRecoveryTest` |
+| Recovery accepted a frontier from one beacon slot, and the next buffered-beacon commit risked that only copy. | Before overwriting the copies of an accepted outcome, give it as many durable copies as a normal commit has. Crash a second time after every single-copy acceptance. | [Receding frontier](postmortems/2026-12-two-crash-receding-frontier.md), `TwoCrashRecoveryTest.acceptedFrontierSurvivesTornPrimary` |
+| A compensation loop read its bound from a counter that had already advanced, and its target from a revision number that the commit had moved. | Capture undo targets before the operation that changes them, and bound the undo range by the recorded failure index. | [Compensation skip](postmortems/2026-12-multi-resource-compensation-skip.md), `TransactionImplTest` |

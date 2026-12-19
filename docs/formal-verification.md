@@ -328,8 +328,8 @@ id ever equals the id of a *different* storage engine reader/writer in the same
 session.
 
 **Pf:** every id in the session — node transactions (`beginNodeReadOnlyTrx`,
-`beginNodeTrx`) and storage engine instances (`createStorageEngineReader`,
-`createStorageEngineWriter`) alike — comes from a single `trxIDCounter`
+`beginNodeTrx`) and storage engine instances (`beginStorageEngineReader`,
+`beginStorageEngineWriter`) alike — comes from a single `trxIDCounter`
 `incrementAndGet()`, which is strictly monotonic. The one case where two objects
 share an id is a read-write node transaction and its bound storage engine
 writer, which are handed the SAME single increment on purpose. ∎
@@ -338,7 +338,7 @@ writer, which are handed the SAME single increment on purpose. ∎
 for a storage engine reader iff that reader has not been closed; in particular a
 loop of open/close leaves its size constant.
 
-**Pf:** `createStorageEngineReader` / `createStorageEngineWriter` are the only
+**Pf:** `beginStorageEngineReader` / `beginStorageEngineWriter` are the only
 producers, each inserting under the id it just drew. `NodeStorageEngineReader.close()`
 removes unconditionally — no predicate can suppress it — and
 `NodeStorageEngineWriter.close()` removes the unbound writer it registered.

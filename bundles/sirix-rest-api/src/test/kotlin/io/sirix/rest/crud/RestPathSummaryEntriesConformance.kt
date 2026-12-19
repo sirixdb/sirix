@@ -1,0 +1,194 @@
+package io.sirix.rest.crud
+
+import io.sirix.access.Databases
+import io.sirix.axis.DescendantAxis
+import io.sirix.node.NodeKind
+import io.vertx.core.json.JsonArray
+import io.vertx.core.json.JsonObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import kotlin.random.Random
+
+@PlannedRestPathSummary
+internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
+    @Test
+    fun jsonNamesAndArrayStepsKeepTheirIdentityAfterColdReopen() {
+        val controls = (0..31).map { "control" + it.toChar() }
+        val names = listOf("", "0", "01", " left ", "__array__", "quote\"and\\slash", "é", "e\u0301", "𐐷") + controls
+        val document = JsonObject().put("a/b", 1).put("a", JsonObject().put("b", 2))
+        for (name in names) document.put(name, true)
+        json("names", document.encode())
+        json("arrays", """[{"[]":true},[],[0,1],[[],[]]]""")
+        json("emptyArray", "[]")
+        json("arrayMember", """[{"values":[0,1]},{"values":[]}]""")
+
+        Databases.clearGlobalCaches()
+        http {
+            val storedNames = summary("json", "names", 1)
+            assertClasses(
+                storedNames,
+                (names.map { listOf(key(it)) } + listOf(listOf(key("a/b")), listOf(key("a")), listOf(key("a"), key("b"))))
+                    .associateWith { 1 }
+            )
+            val oneKey = storedNames.single { it.segments == listOf(key("a/b")) }
+            val twoKeys = storedNames.single { it.segments == listOf(key("a"), key("b")) }
+            assertNotEquals(oneKey.nodeKey, twoKeys.nodeKey)
+            assertEquals(1, oneKey.level)
+            assertEquals(2, twoKeys.level)
+
+            val arrays = summary("json", "arrays", 1)
+            assertClasses(arrays, mapOf(
+                listOf(array()) to 1,
+                listOf(array(), key("[]")) to 1,
+                listOf(array(), array()) to 3,
+                listOf(array(), array(), array()) to 2
+            ))
+            val literal = arrays.single { it.segments == listOf(array(), key("[]")) }
+            val traversal = arrays.single { it.segments == listOf(array(), array()) }
+            assertEquals(literal.path, traversal.path)
+            assertEquals(literal.level, traversal.level)
+
+            assertClasses(summary("json", "emptyArray", 1), mapOf(listOf(array()) to 1))
+            assertClasses(summary("json", "arrayMember", 1), mapOf(
+                listOf(array()) to 1,
+                listOf(array(), key("values")) to 2,
+                listOf(array(), key("values"), array()) to 2
+            ))
+            assertEquals(jsonReaderRows("names", 1), storedNames, "stored keys, counts, order and decoded labels")
+        }
+    }
+
+    @Test
+    fun fusedMemberStoresItsExactKeyStep() {
+        json("layout", """{"member":42}""")
+        Databases.clearGlobalCaches()
+        withResource("json", "layout") { session ->
+            session.beginNodeReadOnlyTrx(1).use { document ->
+                check(document.moveToFirstChild())
+                check(document.moveToFirstChild())
+                assertEquals(NodeKind.OBJECT_NAMED_NUMBER, document.kind)
+            }
+        }
+        http {
+            val rows = summary("json", "layout", 1)
+            assertClasses(rows, mapOf(listOf(key("member")) to 1))
+            assertEquals(jsonReaderRows("layout", 1), rows)
+        }
+    }
+
+    @Test
+    fun xmlClassesUseExpandedNamesBindingsAndPiTargets() {
+        xml("names", """
+            <root xmlns="urn:default" xmlns:p="urn:p" xmlns:q="urn:p" xmlns:r="urn:r" p:item="a" plain="b">
+              text<!-- comment --><p:item p:code="1"/><q:item q:code="2"/><r:item/>
+            </root>
+        """.trimIndent()) {
+            moveToDocumentRoot()
+            check(moveToFirstChild())
+            insertPIAsFirstChild("first", "one")
+            insertPIAsRightSibling("second", "two")
+            insertPIAsRightSibling("first", "three")
+            commit()
+        }
+
+        Databases.clearGlobalCaches()
+        http {
+            val rows = summary("xml", "names", 2)
+            val root = xmlStep("element", "root", "urn:default")
+            val item = xmlStep("element", "item", "urn:p")
+            val first = JsonObject().put("kind", "processingInstruction").put("name", "first")
+            val second = JsonObject().put("kind", "processingInstruction").put("name", "second")
+            assertClasses(rows, mapOf(
+                listOf(root) to 1,
+                listOf(root, xmlStep("namespace", "", "urn:default")) to 1,
+                listOf(root, xmlStep("namespace", "p", "urn:p")) to 1,
+                listOf(root, xmlStep("namespace", "q", "urn:p")) to 1,
+                listOf(root, xmlStep("namespace", "r", "urn:r")) to 1,
+                listOf(root, xmlStep("attribute", "item", "urn:p")) to 1,
+                listOf(root, xmlStep("attribute", "plain", "")) to 1,
+                listOf(root, item) to 2,
+                listOf(root, item, xmlStep("attribute", "code", "urn:p")) to 2,
+                listOf(root, xmlStep("element", "item", "urn:r")) to 1,
+                listOf(root, first) to 2,
+                listOf(root, second) to 1
+            ))
+            val stored = withSummary("xml", "names", 2) { reader ->
+                val axis = DescendantAxis(reader)
+                buildList {
+                    while (axis.hasNext()) {
+                        axis.nextLong()
+                        add(listOf(reader.nodeKey, reader.path.toString(), reader.references, reader.level))
+                    }
+                }
+            }
+            assertEquals(stored, rows.map { listOf(it.nodeKey, it.path, it.references, it.level) })
+        }
+    }
+
+    @Test
+    fun seededJsonDocumentsMatchThePersistedReader() {
+        val seeds = listOf(23, 1009, 8243, 104729, 185161, 297121, 378661, 433494)
+        for (seed in seeds) json("seed$seed", generatedDocument(seed))
+        Databases.clearGlobalCaches()
+        http {
+            for (seed in seeds) {
+                val resource = "seed$seed"
+                val actual = summary("json", resource, 1, "?revision=1")
+                assertTrue(actual.isNotEmpty(), "seed=$seed")
+                assertEquals(jsonReaderRows(resource, 1), actual, "seed=$seed")
+                assertOrderedPrefixes(actual)
+            }
+        }
+    }
+
+    /** The reader defines the stored row order, metadata and ancestry. It supplies no wire JSON. */
+    private fun jsonReaderRows(resource: String, revision: Int): List<Row> = withSummary("json", resource, revision) { reader ->
+        val axis = DescendantAxis(reader)
+        val paths = mutableMapOf(0L to emptyList<JsonObject>())
+        buildList {
+            while (axis.hasNext()) {
+                axis.nextLong()
+                val step: JsonObject = when (reader.pathKind) {
+                    NodeKind.ARRAY -> array()
+                    NodeKind.OBJECT_NAMED_OBJECT -> key(reader.name.localName)
+                    else -> throw AssertionError("Unexpected index kind ${reader.pathKind}")
+                }
+                val segments = paths.getValue(reader.parentKey) + listOf(step)
+                paths[reader.nodeKey] = segments
+                add(Row(reader.nodeKey, reader.path.toString(), reader.references, reader.level, segments))
+            }
+        }
+    }
+
+    private fun assertClasses(rows: List<Row>, expected: Map<List<JsonObject>, Int>) {
+        assertOrderedPrefixes(rows)
+        assertEquals(expected, rows.associate { it.segments to it.references })
+    }
+
+    private fun assertOrderedPrefixes(rows: List<Row>) {
+        val visited = mutableSetOf<List<JsonObject>>()
+        val keys = mutableSetOf<Long>()
+        for (row in rows) {
+            for (length in 1 until row.level) {
+                assertTrue(row.segments.take(length) in visited, "missing earlier prefix for $row")
+            }
+            assertTrue(visited.add(row.segments), "duplicate path class $row")
+            assertTrue(keys.add(row.nodeKey), "duplicate path-node key $row")
+        }
+    }
+
+    private fun generatedDocument(seed: Int): String {
+        val random = Random(seed)
+        val names = listOf("a", "b", "a/b", "[]", "__array__", "", "0", "é", "e\u0301", "line\nbreak")
+        fun value(depth: Int): Any = when (if (depth == 0) 0 else random.nextInt(4)) {
+            0 -> random.nextInt()
+            1 -> JsonArray(List(random.nextInt(4)) { value(depth - 1) })
+            else -> JsonObject().apply {
+                for (name in names.shuffled(random).take(random.nextInt(4))) put(name, value(depth - 1))
+            }
+        }
+        return JsonArray(List(8) { JsonObject().put("root", value(4)) }).encode()
+    }
+}
