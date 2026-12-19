@@ -117,9 +117,7 @@ public final class TransactionImpl implements Transaction {
         fatal.addSuppressed(primary);
         fatal.addSuppressed(new SirixException(detail));
       } else {
-        primary.addSuppressed(new SirixException(detail, cleanup.cause() == fatal
-            ? null
-            : cleanup.cause()));
+        primary.addSuppressed(new SirixException(detail, cleanup.cause()));
       }
     }
     if (fatal != null) {

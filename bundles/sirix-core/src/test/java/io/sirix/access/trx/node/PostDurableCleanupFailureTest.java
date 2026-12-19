@@ -755,6 +755,80 @@ final class PostDurableCleanupFailureTest {
     }
   }
 
+  /** JAPI-108: a terminal writer refuses before any page is touched, so publication is ruled out. */
+  @Test
+  void terminalParticipantRefusalIsAProvenPrePublicationFailure() {
+    final Path databasePath = createDatabase();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final JsonNodeTrx terminal = session.beginNodeTrx();
+      terminal.insertArrayAsFirstChild();
+      final FaultInjectingWriter injector = FaultInjectingStorage.lastWriter();
+      injector.injectAt(Point.BEFORE_DISCARD_SPILLED_WRITES, 1);
+      assertSame(terminal, terminal.commit());
+      database.createResource(
+          ResourceConfiguration.newBuilder("earlier").storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession earlierSession = database.beginResourceSession("earlier");
+          final JsonNodeTrx earlier = earlierSession.beginNodeTrx()) {
+        earlier.insertArrayAsFirstChild();
+        final var transaction = manager.beginTransaction().add(earlier).add(terminal);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertEquals(1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.INCOMPLETE, failure.getOutcome());
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(1, failure.getSuppressed().length);
+        assertTrue(failure.getSuppressed()[0].getMessage().contains("1"));
+        assertTrue(failure.getSuppressed()[0].getMessage().contains("rollback"));
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+      assertEquals(1, session.getMostRecentRevisionNumber());
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonResourceSession earlierSession = database.beginResourceSession("earlier")) {
+      assertEquals(1, session.getMostRecentRevisionNumber());
+      assertEquals(0, earlierSession.getMostRecentRevisionNumber());
+    }
+  }
+
+  /** JAPI-108: draining the pipeline can publish, so a refusal that follows it stays UNKNOWN. */
+  @Test
+  void pendingAsyncAcknowledgementFailureLeavesTheParticipantUnknown() {
+    final Path databasePath = createDatabase();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final JsonNodeTrx uncertain = session.beginNodeTrx(1, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+      uncertain.insertArrayAsFirstChild();
+      uncertain.insertStringValueAsFirstChild("speculative");
+      final AtomicBoolean fired = new AtomicBoolean();
+      AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
+        if (stage.equals("before-catalogue-acknowledgement") && fired.compareAndSet(false, true)) {
+          throw new SimulatedCrashException(stage);
+        }
+      };
+      database.createResource(
+          ResourceConfiguration.newBuilder("earlier").storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession earlierSession = database.beginResourceSession("earlier");
+          final JsonNodeTrx earlier = earlierSession.beginNodeTrx()) {
+        earlier.insertArrayAsFirstChild();
+        final var transaction = manager.beginTransaction().add(earlier).add(uncertain);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertEquals(1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.UNKNOWN, failure.getOutcome());
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(0, failure.getSuppressed().length);
+        assertTrue(fired.get());
+        assertEquals(0, earlierSession.getMostRecentRevisionNumber());
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+    }
+  }
+
   private Path createDatabase() {
     return createDatabase(false);
   }
