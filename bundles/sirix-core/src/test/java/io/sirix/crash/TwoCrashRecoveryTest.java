@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
+import static io.sirix.crash.PowerLossRecorder.OpKind.FORCE;
 import static io.sirix.crash.PowerLossRecorder.OpKind.WRITE;
 import static io.sirix.crash.PowerLossRecorder.TargetFile.DATA;
 import static io.sirix.crash.PowerLossRecorder.TargetFile.REVISIONS;
@@ -156,6 +157,15 @@ final class TwoCrashRecoveryTest {
     a.crash(first, staged.seq, Set.of(), Map.of(staged.seq, prefix), marker);
     // B reuses 2 with different bytes and time. Lose every unforced directory change, even a trim.
     final Attempt b = record(first, 1, 3);
+    if (Boolean.parseBoolean(System.getProperty(LAZY, "true"))) {
+      // Lazy records cost no revisions round trip unless a valid record would otherwise survive.
+      final long reused = b.write(REVISIONS, IOStorage.revisionsFileOffset(2)).seq;
+      final long forces =
+          b.ops.stream().filter(op -> op.seq > reused && op.file == REVISIONS && op.kind == FORCE).count();
+      assertEquals(prefix == RECORD && !marker
+          ? 1
+          : 0, forces);
+    }
     final Op primary = b.write(DATA, IOStorage.PRIMARY_BEACON_OFFSET);
     b.crash(second, acknowledged
         ? b.ops.size()

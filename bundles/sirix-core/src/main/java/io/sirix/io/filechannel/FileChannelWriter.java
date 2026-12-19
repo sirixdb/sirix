@@ -338,10 +338,10 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   private long highestWrittenRevision = -1L;
 
   /**
-   * Revision whose staged record overwrote a different checksum-valid record, or {@code -1}. That
-   * record belongs to an abandoned attempt at the same revision number; if the buffered replacement
-   * were lost, it would shadow the published identity (FMT-106), so the beacon phase forces the
-   * revisions file first.
+   * Revision whose staged record overwrote a checksum-valid record, or {@code -1}. That record
+   * belongs to an earlier attempt at the same revision number; if the buffered replacement were lost,
+   * it would shadow the published identity (FMT-106), so the beacon phase forces the revisions file
+   * first.
    */
   private int shadowedRecordRevision = -1;
 
@@ -1222,8 +1222,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         try (ScratchLease lease = ScratchLease.of(IOStorage.REVISIONS_FILE_RECORD_SIZE, ScratchUse.WRITE_IO)) {
           final ByteBuffer buffer = lease.buffer();
           final long timestampMicros = revisionRootPage.getRevisionTimestampMicros();
-          if (lazyRevisionRecords && replacesOtherValidRecord(buffer, revisionsFileOffset, referenceOffset,
-              timestampMicros, storedPageHash)) {
+          if (lazyRevisionRecords && slotHoldsValidRecord(buffer, revisionsFileOffset)) {
             shadowedRecordRevision = revisionRootPage.getRevision();
           }
           buffer.clear();
@@ -1264,33 +1263,20 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   /**
-   * Whether the record slot at {@code recordOffset} currently holds a checksum-valid record with a
-   * different identity. Only an earlier attempt at the same revision number writes this slot, so such
-   * a record is abandoned. The read sees the page cache, not the device. That is enough: a slot
-   * beyond a truncation is beyond the preallocated end, and ensureRevisionsCapacity zero-fills and
-   * forces it before this record is written. One 32-byte pread per lazy commit.
+   * Whether the record slot at {@code recordOffset} holds a checksum-valid record. Only an earlier
+   * attempt at the same revision number writes this slot. The read sees the page cache, not the
+   * device. That is enough: a slot beyond a truncation is beyond the preallocated end, and
+   * ensureRevisionsCapacity zero-fills and forces it before this record is written. One 32-byte pread
+   * per lazy commit; a regular file returns fewer bytes only where the slot passes its end, and an
+   * incomplete record there cannot shadow anything.
    */
-  private boolean replacesOtherValidRecord(final ByteBuffer buffer, final long recordOffset, final long offset,
-      final long timestampMicros, final long pageHash) throws IOException {
+  private boolean slotHoldsValidRecord(final ByteBuffer buffer, final long recordOffset) throws IOException {
     buffer.clear().limit(IOStorage.REVISIONS_FILE_RECORD_SIZE);
-    int read = 0;
-    while (buffer.hasRemaining()) {
-      final int n = readAt(revisionsFileChannel, buffer, recordOffset + read);
-      if (n <= 0) {
-        break; // short file: nothing of an earlier attempt can be durable there
-      }
-      read += n;
-    }
-    if (read < IOStorage.REVISIONS_FILE_RECORD_SIZE) {
+    if (readAt(revisionsFileChannel, buffer, recordOffset) < IOStorage.REVISIONS_FILE_RECORD_SIZE) {
       return false;
     }
-    final long oldOffset = buffer.getLong(0);
-    final long oldTimestampMicros = buffer.getLong(8);
-    final long oldPageHash = buffer.getLong(24);
-    if (buffer.getLong(16) != IOStorage.revisionRecordChecksum(oldOffset, oldTimestampMicros, oldPageHash)) {
-      return false; // zero-filled or torn: the reader falls back to the tail log
-    }
-    return oldOffset != offset || oldTimestampMicros != timestampMicros || oldPageHash != pageHash;
+    return buffer.getLong(16) == IOStorage.revisionRecordChecksum(buffer.getLong(0), buffer.getLong(8),
+        buffer.getLong(24));
   }
 
   // Sonar S3776: runs for every page and is kept as one compiled unit. Splitting it changes what the
@@ -1641,10 +1627,9 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           persistTailLogToSlots();
           if (shadowedRecordRevision == uberRevision) {
             // FMT-106: the tail log cannot outvote a checksum-valid directory record, so the
-            // abandoned attempt's record must not survive a crash once a beacon names this
+            // earlier attempt's record must not survive a crash once a beacon names this
             // revision. Make the replacement durable ahead of the barrier.
             revisionsFileChannel.force(false);
-            durability.advance(uberRevision - 1);
           }
         } else {
           // This writer never staged the revision's record (unexpected flow) — fall back to the
