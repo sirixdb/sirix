@@ -1082,7 +1082,7 @@ public final class FileChannelReader extends AbstractReader {
     if (revision == 0 || index.isPruned(revision - 1)) {
       return ROOT_LOOK_BEHIND;
     }
-    return (int) Math.clamp(offset - index.getOffset(revision - 1), ROOT_LOOK_BEHIND, 16 * 1024);
+    return Math.clamp(offset - index.getOffset(revision - 1), ROOT_LOOK_BEHIND, 16 * 1024);
   }
 
   static void readRootPrefix(final FileChannel channel, final ByteBuffer buffer, final long offset,
@@ -1143,10 +1143,10 @@ public final class FileChannelReader extends AbstractReader {
           lookBehindBytes = lookBehind(index, revision, dataFileOffset);
         }
       } else {
-        final RevisionFileData record = cache.get(revision, (unused) -> getRevisionFileData(revision));
-        record.requireReadable(revision);
-        dataFileOffset = record.offset();
-        pageHash = record.pageHash();
+        final RevisionFileData metadata = cache.get(revision, this::getRevisionFileData);
+        metadata.requireReadable(revision);
+        dataFileOffset = metadata.offset();
+        pageHash = metadata.pageHash();
       }
       readRootPrefix(dataFileChannel, buffer, dataFileOffset, revisionRootWindow, lookBehindBytes);
       final int dataLength = buffer.getInt();

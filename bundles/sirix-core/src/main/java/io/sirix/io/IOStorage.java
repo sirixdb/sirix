@@ -436,7 +436,8 @@ public interface IOStorage {
         final int last = uberPage.getRevisionNumber();
         final int window = 256;
         final var revisions = new ArrayList<Integer>(window);
-        for (int loaded = 0; loaded < last;) {
+        int loaded = 0;
+        while (loaded < last) {
           final int first = loaded + 1;
           final int count = Math.min(window, last - loaded);
           revisions.clear();

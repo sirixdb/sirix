@@ -88,7 +88,8 @@ final class OpenRevisionsTest {
           }
           assertNull(items.next());
         }
-        assertThrows(QueryException.class, () -> range(collection, FIRST.minusSeconds(1), LAST));
+        final Instant beforeFirst = FIRST.minusSeconds(1);
+        assertThrows(QueryException.class, () -> range(collection, beforeFirst, LAST));
         assertEquals(baseline, session.activeTrxCount());
         try (var writer = session.beginNodeTrx()) {
           writer.moveToDocumentRoot();
@@ -105,7 +106,8 @@ final class OpenRevisionsTest {
           assertNull(items.next());
         }
         assertEquals(baseline, session.activeTrxCount());
-        final Sequence allEmpty = range(collection, LAST.plusSeconds(1), LAST.plusSeconds(2));
+        final Instant recreated = LAST.plusSeconds(2);
+        final Sequence allEmpty = range(collection, LAST.plusSeconds(1), recreated);
         assertNotNull(allEmpty);
         assertEquals(0, allEmpty.size().intValue());
         try (var items = allEmpty.iterate()) {
@@ -115,9 +117,9 @@ final class OpenRevisionsTest {
         try (var writer = session.beginNodeTrx()) {
           writer.moveToDocumentRoot();
           writer.insertArrayAsFirstChild();
-          writer.commit(null, LAST.plusSeconds(2));
+          writer.commit(null, recreated);
         }
-        try (var items = range(collection, FIRST, LAST.plusSeconds(2)).iterate()) {
+        try (var items = range(collection, FIRST, recreated).iterate()) {
           for (final int revision : new int[] {1, 2, 3, 5}) {
             try (var reader = ((JsonDBItem) items.next()).getTrx()) {
               assertEquals(revision, reader.getRevisionNumber());
@@ -126,7 +128,7 @@ final class OpenRevisionsTest {
           assertNull(items.next());
         }
         assertEquals(baseline, session.activeTrxCount());
-        assertThrows(QueryException.class, () -> range(collection, FIRST.minusSeconds(1), LAST.plusSeconds(2)));
+        assertThrows(QueryException.class, () -> range(collection, beforeFirst, recreated));
         assertEquals(baseline, session.activeTrxCount());
         assertFalse(session.isClosed());
       }

@@ -173,6 +173,18 @@ final class PreparedLongReaderTest {
     verify(f.pin, times(1)).getRecord(1030L, IndexType.DOCUMENT, -1);
   }
 
+  private static void assertInitialStateAndInvalidBindings(final PreparedLongReader history,
+      final StorageEngineReader pin, final int name, final long pathKey, final long a, final long b) {
+    assertEquals(0, history.historyBytes());
+    assertThrows(IllegalStateException.class, history::value);
+    assertThrows(IllegalArgumentException.class,
+        () -> PreparedLongReader.forPersistentMembers(pin, name, pathKey, -1, a));
+    assertThrows(IllegalArgumentException.class,
+        () -> PreparedLongReader.forPersistentMembers(pin, name, pathKey, 8, b, b));
+    assertThrows(IllegalArgumentException.class,
+        () -> PreparedLongReader.forPersistentMembers(pin, name, pathKey, 8, -1));
+  }
+
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void historyAndOrdinaryReadsAgreeAcrossWindows(final VersioningType type, @TempDir final Path dir) {
@@ -216,14 +228,7 @@ final class PreparedLongReaderTest {
           final var history = PreparedLongReader.forPersistentMembers(pin, name, pathKey, 4096, b, a);
           final var bounded = PreparedLongReader.forPersistentMembers(pin, name, pathKey, 1, a, b);
           final var exact = new PreparedLongReader(pin);
-          assertEquals(0, history.historyBytes());
-          assertThrows(IllegalStateException.class, history::value);
-          assertThrows(IllegalArgumentException.class,
-              () -> PreparedLongReader.forPersistentMembers(pin, name, pathKey, -1, a));
-          assertThrows(IllegalArgumentException.class,
-              () -> PreparedLongReader.forPersistentMembers(pin, name, pathKey, 8, b, b));
-          assertThrows(IllegalArgumentException.class,
-              () -> PreparedLongReader.forPersistentMembers(pin, name, pathKey, 8, -1));
+          assertInitialStateAndInvalidBindings(history, pin, name, pathKey, a, b);
           for (int r : new int[] {8, 2, 6, 9, 7, 3, 5, 1, 4, 9}) {
             try (var cursor = session.beginNodeReadOnlyTrx(r)) {
               for (long key : new long[] {a, b, other}) {
