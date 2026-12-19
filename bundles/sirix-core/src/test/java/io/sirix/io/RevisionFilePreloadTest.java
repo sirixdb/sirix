@@ -34,7 +34,7 @@ final class RevisionFilePreloadTest {
     when(page.getRevisionNumber()).thenReturn(count);
   }
 
-  private static RevisionFileData record(final int revision) {
+  private static RevisionFileData revisionData(final int revision) {
     final Instant instant = Instant.ofEpochSecond(revision);
     return revision == 256
         ? RevisionFileData.pruned(instant)
@@ -44,7 +44,7 @@ final class RevisionFilePreloadTest {
   private static RevisionFileData[] records(final int first, final int count) {
     final var records = new RevisionFileData[count];
     for (int i = 0; i < count; i++) {
-      records[i] = record(first + i);
+      records[i] = revisionData(first + i);
     }
     return records;
   }
@@ -65,7 +65,7 @@ final class RevisionFilePreloadTest {
     verify(reader, never()).getRevisionFileData(anyInt());
     assertEquals(513, cache.asMap().size());
     for (int i = 1; i <= 513; i++) {
-      assertEquals(record(i), cache.synchronous().getIfPresent(i));
+      assertEquals(revisionData(i), cache.synchronous().getIfPresent(i));
     }
     storage.loadRevisionFileDataIntoMemory(cache, page);
     verify(storage).createReader();
@@ -85,17 +85,17 @@ final class RevisionFilePreloadTest {
   void lateFailureDropsOnlyThisResourcesPartialPreloadAndPermitsRetry() {
     prepare(512);
     final var sibling = new PerResourceRevisionFileDataCache(Path.of("b"), global);
-    sibling.synchronous().put(1, record(1));
+    sibling.synchronous().put(1, revisionData(1));
     when(reader.getRevisionFileData(1, 256)).thenReturn(records(1, 256));
     when(reader.getRevisionFileData(257, 256)).thenThrow(new SirixIOException("damaged directory"))
                                               .thenReturn(records(257, 256));
     assertThrows(RuntimeException.class, () -> storage.loadRevisionFileDataIntoMemory(cache, page));
     assertTrue(cache.asMap().isEmpty());
-    assertEquals(record(1), sibling.synchronous().getIfPresent(1));
+    assertEquals(revisionData(1), sibling.synchronous().getIfPresent(1));
     storage.loadRevisionFileDataIntoMemory(cache, page);
     verify(reader, times(2)).close();
     assertEquals(512, cache.asMap().size());
-    assertEquals(record(512), cache.synchronous().getIfPresent(512));
+    assertEquals(revisionData(512), cache.synchronous().getIfPresent(512));
   }
 
   @Test

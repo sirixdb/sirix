@@ -47,8 +47,8 @@ public final class PreparedScalarReader implements AutoCloseable {
     final StorageEngineReader reader = revision == pin.getRevisionNumber()
         ? pin
         : historical(revision);
-    final DataRecord record = reader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    if (!(record instanceof Node node)) {
+    final DataRecord data = reader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
+    if (!(data instanceof Node node)) {
       return false;
     }
     switch (node.getKind()) {
@@ -57,6 +57,7 @@ public final class PreparedScalarReader implements AutoCloseable {
       case OBJECT_NAMED_BOOLEAN -> value = ((ObjectNamedBooleanNode) node).getValue();
       case BOOLEAN_VALUE -> value = ((BooleanValueNode) node).getValue();
       case NULL_VALUE, OBJECT_NAMED_NULL -> {
+        // JSON null is present. Keep the cleared value and report a successful read.
       }
       default -> {
         return false;

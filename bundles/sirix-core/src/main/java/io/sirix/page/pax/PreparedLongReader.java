@@ -86,53 +86,62 @@ public final class PreparedLongReader {
     }
     session.assertAccess(revision);
     final int field = Arrays.binarySearch(keys, nodeKey);
-    if (field >= 0 && budget > 0) {
-      if (changes[field] == null) {
-        bindPage(field);
-      }
-      final int index = floor(field, revision);
-      if (index >= 0) {
-        try {
-          final int changed = changes[field][index];
-          session.assertAccess(changed);
-          if (!contains(field, index)) {
-            fill(nodeKey, changed);
-          }
-          if (contains(field, index)) {
-            value = values[field][index];
-            available = true;
-            return true;
-          }
-        } catch (final SirixRevisionPrunedException ignored) {
-          // A retained snapshot can still contain a value whose change revision is gone.
+    available = field >= 0 && budget > 0 && tryHistory(field, revision);
+    if (!available) {
+      available = exact(nodeKey, revision);
+    }
+    return available;
+  }
+
+  private boolean tryHistory(final int field, final int revision) {
+    if (changes[field] == null) {
+      bindPage(field);
+    }
+    final int index = floor(field, revision);
+    if (index < 0) {
+      return false;
+    }
+    final int changed = changes[field][index];
+    try {
+      session.assertAccess(changed);
+      if (!contains(field, index)) {
+        fill(keys[field], changed);
+        if (!contains(field, index)) {
+          return false;
         }
       }
+      value = values[field][index];
+      return true;
+    } catch (final SirixRevisionPrunedException _) {
+      // A retained snapshot can still contain a value whose change revision is gone.
+      return false;
     }
-    available = exact(nodeKey, revision);
-    return available;
   }
 
   private void bindPage(final int field) {
     final long base = keys[field] & -((long) Constants.NDP_NODE_COUNT);
     for (int i = lowerBound(base); i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
-      if (changes[i] != null) {
-        continue;
+      if (changes[i] == null) {
+        bindHistory(i);
       }
-      final int[] history = RecordRevisionsLookup.revisionsFor(pin, keys[i]);
-      if (history == null) {
-        changes[i] = UNAVAILABLE;
-        continue;
-      }
-      final int words = (history.length + 63) >>> 6;
-      final long payload = (long) history.length * (Integer.BYTES + Long.BYTES) + (long) words * Long.BYTES;
-      if (payload <= budget - bytes) {
-        changes[i] = history.clone();
-        values[i] = new long[history.length];
-        present[i] = new long[words];
-        bytes += payload;
-      } else {
-        changes[i] = UNAVAILABLE;
-      }
+    }
+  }
+
+  private void bindHistory(final int i) {
+    final int[] history = RecordRevisionsLookup.revisionsFor(pin, keys[i]);
+    if (history == null) {
+      changes[i] = UNAVAILABLE;
+      return;
+    }
+    final int words = (history.length + 63) >>> 6;
+    final long payload = (long) history.length * (Integer.BYTES + Long.BYTES) + (long) words * Long.BYTES;
+    if (payload <= budget - bytes) {
+      changes[i] = history.clone();
+      values[i] = new long[history.length];
+      present[i] = new long[words];
+      bytes += payload;
+    } else {
+      changes[i] = UNAVAILABLE;
     }
   }
 
@@ -194,8 +203,8 @@ public final class PreparedLongReader {
     }
   }
 
-  private boolean readInteger(final @Nullable DataRecord record) {
-    if (record instanceof NumericValueNode numeric) {
+  private boolean readInteger(final @Nullable DataRecord data) {
+    if (data instanceof NumericValueNode numeric) {
       final Number number = numeric.getValue();
       if (number instanceof Integer || number instanceof Long) {
         value = number.longValue();

@@ -95,24 +95,30 @@ public final class PreparedValidTimeLookup {
         return Optional.empty();
       }
       final JsonIndexController controller = session.getRtxIndexController(read.getRevisionNumber());
-      final var indexes = controller.getIndexes();
-      if (indexes.catalogueRevision() == Indexes.NO_CATALOGUE_FILE || indexes.differsFromPersisted()) {
-        return Optional.empty();
-      }
-      final long arrayKey = read.getNodeKey();
-      for (final var definition : indexes.getIndexDefs()) {
-        if (definition.isValidTimeIndex() && ValidTimeIntervalIndexFactory.hasMetadataIndex(definition.getID())
-            && controller.isExactValidTimeArray(reader, definition, arrayKey, (int) count)) {
-          final var plan = new PreparedValidTimeLookup(read, arrayKey, indexes.catalogueRevision(), definition.getID(),
-              (int) count, buffers.getHOTLookupCache());
-          if (plan.intervals.offset != Constants.NULL_ID_LONG && plan.membership.offset != Constants.NULL_ID_LONG
-              && plan.load(read)) {
-            return Optional.of(plan);
-          }
-        }
-      }
+      return findPlan(read, controller, buffers.getHOTLookupCache(), (int) count);
+    }
+  }
+
+  private static Optional<PreparedValidTimeLookup> findPlan(final JsonNodeReadOnlyTrx read,
+      final JsonIndexController controller, final HOTLookupCache cache, final int count) {
+    final var reader = read.getStorageEngineReader();
+    final var indexes = controller.getIndexes();
+    if (indexes.catalogueRevision() == Indexes.NO_CATALOGUE_FILE || indexes.differsFromPersisted()) {
       return Optional.empty();
     }
+    final long arrayKey = read.getNodeKey();
+    for (final var definition : indexes.getIndexDefs()) {
+      if (definition.isValidTimeIndex() && ValidTimeIntervalIndexFactory.hasMetadataIndex(definition.getID())
+          && controller.isExactValidTimeArray(reader, definition, arrayKey, count)) {
+        final var plan =
+            new PreparedValidTimeLookup(read, arrayKey, indexes.catalogueRevision(), definition.getID(), count, cache);
+        if (plan.intervals.offset != Constants.NULL_ID_LONG && plan.membership.offset != Constants.NULL_ID_LONG
+            && plan.load(read)) {
+          return Optional.of(plan);
+        }
+      }
+    }
+    return Optional.empty();
   }
 
   private boolean load(final JsonNodeReadOnlyTrx read) {
