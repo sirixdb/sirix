@@ -1,0 +1,357 @@
+package io.sirix.access.trx;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.api.Transaction;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixException;
+import io.sirix.exception.SirixUsageException;
+import io.sirix.exception.TransactionCommitException;
+import io.sirix.exception.TransactionCommitException.Outcome;
+import io.sirix.io.StorageType;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+/** JAPI-108: the caller's receipt and independent resource histories agree. */
+final class TransactionFailureConformanceTest {
+  @Test
+  void cleanupFailuresDoNotPreventOtherCleanupOrReplay(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 5); final var manager = new TransactionManagerImpl()) {
+      final List<JsonNodeTrx> writers = pendingWriters(db, 5);
+      final var truncateFailure = new IllegalStateException("truncate failed");
+      final var rollbackFailure = new IllegalStateException("rollback failed");
+      final var cause = new IllegalStateException("veto");
+      final var earlier = mock(JsonNodeTrx.class, delegatesTo(writers.get(1)));
+      final var later = mock(JsonNodeTrx.class, delegatesTo(writers.get(3)));
+      doThrow(truncateFailure).when(earlier).truncateTo(0);
+      doThrow(rollbackFailure).when(later).rollback();
+      veto(writers.get(2), cause);
+      final Transaction transaction = manager.beginTransaction()
+                                             .add(writers.get(0))
+                                             .add(earlier)
+                                             .add(writers.get(2))
+                                             .add(later)
+                                             .add(writers.get(4));
+      final TransactionCommitException failure = assertFailure(transaction, 2, Outcome.INCOMPLETE, cause);
+      assertEquals(2, failure.getSuppressed().length);
+      assertCleanup(failure.getSuppressed()[0], 3, "rollback", rollbackFailure);
+      assertCleanup(failure.getSuppressed()[1], 1, "truncate", truncateFailure);
+      for (final int i : new int[] {2, 4}) {
+        final var writer = writers.get(i);
+        writer.moveToDocumentRoot();
+        assertFalse(writer.moveToFirstChild());
+      }
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+      assertDoesNotThrow(manager::close);
+      verify(earlier).commit();
+      verify(earlier).truncateTo(0);
+      verify(later).rollback();
+      verify(later, never()).commit();
+      // The failed cleanup belongs to the resource owner. Discard its remaining pending changes.
+      writers.get(3).rollback();
+    }
+    assertReopenedHeads(path, 0, 1, 0, 0, 0);
+  }
+
+  @Test
+  void ambiguousFailureTakesPrecedenceOverCleanupFailure(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 4); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 4);
+      final var uncertain = mock(JsonNodeTrx.class, delegatesTo(writers.get(1)));
+      // The same exception as a pre-hook veto can occur after publication. The coordinator
+      // has no reliable phase information for this decorated writer.
+      final var cause = new IllegalStateException("veto");
+      doAnswer(invocation -> {
+        writers.get(1).commit();
+        throw cause;
+      }).when(uncertain).commit();
+      final var rollbackFailure = new IllegalStateException("rollback failed");
+      final var later = mock(JsonNodeTrx.class, delegatesTo(writers.get(2)));
+      doThrow(rollbackFailure).when(later).rollback();
+      final Transaction transaction =
+          manager.beginTransaction().add(writers.get(0)).add(uncertain).add(later).add(writers.get(3));
+      final var failure = assertFailure(transaction, 1, Outcome.UNKNOWN, cause);
+      assertEquals(1, failure.getSuppressed().length);
+      assertCleanup(failure.getSuppressed()[0], 2, "rollback", rollbackFailure);
+      writers.get(3).moveToDocumentRoot();
+      assertFalse(writers.get(3).moveToFirstChild());
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+      verify(uncertain).commit();
+      verify(uncertain, never()).rollback();
+      verify(later).rollback();
+      writers.get(2).rollback();
+    }
+    assertReopenedHeads(path, 0, 1, 0, 0);
+  }
+
+  @Test
+  void managerAttemptsEveryPendingTransactionAndAggregatesFailures(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final List<RuntimeException> failuresInOrder = new ArrayList<>();
+      final var first = new IllegalStateException("first veto");
+      final var second = new IllegalStateException("second veto");
+      writers.get(0).addPreCommitHook(view -> {
+        failuresInOrder.add(first);
+        throw first;
+      });
+      writers.get(2).addPreCommitHook(view -> {
+        failuresInOrder.add(second);
+        throw second;
+      });
+      manager.beginTransaction().add(writers.get(0));
+      manager.beginTransaction().add(writers.get(1));
+      manager.beginTransaction().add(writers.get(2));
+      final var failure = assertThrows(TransactionCommitException.class, manager::close);
+      assertEquals(2, failuresInOrder.size());
+      assertSame(failuresInOrder.get(0), failure.getCause());
+      assertEquals(Outcome.COMPENSATED, failure.getOutcome());
+      assertEquals(0, failure.getFailedParticipantIndex());
+      assertEquals(1, failure.getSuppressed().length);
+      final var secondary = assertInstanceOf(TransactionCommitException.class, failure.getSuppressed()[0]);
+      assertSame(failuresInOrder.get(1), secondary.getCause());
+      assertEquals(Outcome.COMPENSATED, secondary.getOutcome());
+      assertEquals(0, secondary.getFailedParticipantIndex());
+      assertDoesNotThrow(manager::close);
+      assertEquals(2, failuresInOrder.size());
+    }
+    assertReopenedHeads(path, 0, 1, 0);
+  }
+
+  @Test
+  void fatalCommitFailureIsUnwrappedAndDoesNotReplay(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final var fatal = new AssertionError("fatal veto");
+      writers.get(1).addPreCommitHook(view -> {
+        throw fatal;
+      });
+      final Transaction transaction =
+          manager.beginTransaction().add(writers.get(0)).add(writers.get(1)).add(writers.get(2));
+      assertSame(fatal, assertThrows(AssertionError.class, transaction::commit));
+      assertEquals(1, fatal.getSuppressed().length);
+      final var failure = assertInstanceOf(TransactionCommitException.class, fatal.getSuppressed()[0]);
+      assertEquals(1, failure.getFailedParticipantIndex());
+      assertEquals(Outcome.COMPENSATED, failure.getOutcome());
+      assertSame(fatal, failure.getCause());
+      assertEquals(0, failure.getSuppressed().length);
+      for (final int i : new int[] {1, 2}) {
+        final var writer = writers.get(i);
+        writer.moveToDocumentRoot();
+        assertFalse(writer.moveToFirstChild());
+      }
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
+  @Test
+  void fatalCleanupFailureIsUnwrappedAndRetainsVeto(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 4); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 4);
+      final var cause = new IllegalStateException("veto");
+      final var fatal = new AssertionError("fatal rollback");
+      final var later = mock(JsonNodeTrx.class, delegatesTo(writers.get(2)));
+      doThrow(fatal).when(later).rollback();
+      veto(writers.get(1), cause);
+      final Transaction transaction =
+          manager.beginTransaction().add(writers.get(0)).add(writers.get(1)).add(later).add(writers.get(3));
+      assertSame(fatal, assertThrows(AssertionError.class, transaction::commit));
+      final var failure = assertInstanceOf(TransactionCommitException.class, fatal.getSuppressed()[0]);
+      assertEquals(1, failure.getFailedParticipantIndex());
+      assertEquals(Outcome.INCOMPLETE, failure.getOutcome());
+      assertSame(cause, failure.getCause());
+      assertTrue(fatal.getSuppressed()[1].getMessage().contains("2"));
+      assertTrue(fatal.getSuppressed()[1].getMessage().contains("rollback"));
+      writers.get(3).moveToDocumentRoot();
+      assertFalse(writers.get(3).moveToFirstChild());
+      assertDoesNotThrow(manager::close);
+      assertDoesNotThrow(transaction::close);
+      verify(later).rollback();
+      writers.get(2).rollback();
+    }
+    assertReopenedHeads(path, 0, 0, 0, 0);
+  }
+
+  @Test
+  void managerDoesNotSuppressAnErrorOntoItself(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final var fatal = new AssertionError("shared fatal failure");
+      for (final int i : new int[] {0, 2}) {
+        final var writer = writers.get(i);
+        writer.addPreCommitHook(view -> {
+          throw fatal;
+        });
+        manager.beginTransaction().add(writer);
+      }
+      manager.beginTransaction().add(writers.get(1));
+      assertSame(fatal, assertThrows(AssertionError.class, manager::close));
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 1, 0);
+  }
+
+  @Test
+  void preparationFailureLeavesTheFacadePending() {
+    try (final var manager = new TransactionManagerImpl()) {
+      final var writer = mock(JsonNodeTrx.class);
+      final var cause = new IllegalStateException("cannot read head");
+      doThrow(cause).when(writer).getRevisionNumber();
+      final Transaction transaction = manager.beginTransaction().add(writer);
+      assertSame(cause, assertThrows(IllegalStateException.class, transaction::commit));
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+      verify(writer).getRevisionNumber();
+      verify(writer, never()).commit();
+      verify(writer).rollback();
+    }
+  }
+
+  @Test
+  void preparationFailureLeavesEveryParticipantEnlistedAndUncommitted(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    final var manager = new TransactionManagerImpl();
+    try (final var db = createDatabase(path, 2)) {
+      final var writers = pendingWriters(db, 2);
+      final var cause = new IllegalStateException("Transaction is already closed.");
+      final var unreadable = mock(JsonNodeTrx.class, delegatesTo(writers.get(1)));
+      doThrow(cause).when(unreadable).getRevisionNumber();
+      final Transaction transaction = manager.beginTransaction().add(writers.get(0)).add(unreadable);
+      assertSame(cause, assertThrows(IllegalStateException.class, transaction::commit));
+      verify(unreadable, never()).commit();
+      // Still registered, so shutdown attempts the pending transaction again and refuses again.
+      assertSame(cause, assertThrows(IllegalStateException.class, manager::close));
+      verify(unreadable, never()).commit();
+      for (final var writer : writers) {
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.isArray());
+      }
+      writers.forEach(JsonNodeTrx::rollback);
+    }
+    assertReopenedHeads(path, 0, 0);
+  }
+
+  @Test
+  void rollbackOnlyRefusalPrecedesPublication(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 1); final var manager = new TransactionManagerImpl()) {
+      final var writer = pendingWriters(db, 1).getFirst();
+      writer.markRollbackOnly(new IllegalStateException("atomic mutation failed"));
+      final Transaction transaction = manager.beginTransaction().add(writer);
+      final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+      assertInstanceOf(SirixUsageException.class, failure.getCause());
+      assertEquals(Outcome.COMPENSATED, failure.getOutcome());
+      assertEquals(0, failure.getFailedParticipantIndex());
+      assertEquals(0, failure.getSuppressed().length);
+      writer.moveToDocumentRoot();
+      assertFalse(writer.moveToFirstChild());
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0);
+  }
+
+  @Test
+  void exceptionRequiresAnIndexOutcomeAndCause() {
+    final var cause = new IllegalStateException("veto");
+    assertThrows(IllegalArgumentException.class, () -> new TransactionCommitException(-1, Outcome.UNKNOWN, cause));
+    assertThrows(NullPointerException.class, () -> new TransactionCommitException(0, null, cause));
+    assertThrows(NullPointerException.class, () -> new TransactionCommitException(0, Outcome.UNKNOWN, null));
+  }
+
+  private static TransactionCommitException assertFailure(final Transaction transaction, final int failed,
+      final Outcome outcome, final Throwable cause) {
+    final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+    assertEquals(failed, failure.getFailedParticipantIndex());
+    assertEquals(outcome, failure.getOutcome());
+    assertSame(cause, failure.getCause());
+    return failure;
+  }
+
+  private static void assertCleanup(final Throwable failure, final int participant, final String operation,
+      final Throwable cause) {
+    assertInstanceOf(SirixException.class, failure);
+    assertTrue(failure.getMessage().contains(Integer.toString(participant)));
+    assertTrue(failure.getMessage().contains(operation));
+    assertSame(cause, failure.getCause());
+  }
+
+  private static void veto(final JsonNodeTrx writer, final RuntimeException cause) {
+    writer.addPreCommitHook(view -> {
+      throw cause;
+    });
+  }
+
+  private static Database<JsonResourceSession> createDatabase(final Path path, final int count) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final var database = Databases.openJsonDatabase(path);
+    for (int i = 0; i < count; i++) {
+      database.createResource(
+          ResourceConfiguration.newBuilder(resource(i)).storageType(StorageType.FILE_CHANNEL).build());
+    }
+    return database;
+  }
+
+  private static List<JsonNodeTrx> pendingWriters(final Database<JsonResourceSession> database, final int count) {
+    final List<JsonNodeTrx> writers = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) {
+      final var writer = database.beginResourceSession(resource(i)).beginNodeTrx();
+      writer.insertArrayAsFirstChild();
+      writers.add(writer);
+    }
+    return writers;
+  }
+
+  private static String resource(final int index) {
+    return "participant-" + index;
+  }
+
+  private static void assertReopenedHeads(final Path path, final int... heads) {
+    Databases.clearGlobalCaches();
+    try (final var db = Databases.openJsonDatabase(path)) {
+      for (int i = 0; i < heads.length; i++) {
+        try (final var session = db.beginResourceSession(resource(i));
+            final var reader = session.beginNodeReadOnlyTrx()) {
+          assertEquals(heads[i], reader.getRevisionNumber(), resource(i));
+          if (heads[i] == 0) {
+            assertFalse(reader.moveToFirstChild(), resource(i));
+          } else {
+            assertTrue(reader.moveToFirstChild(), resource(i));
+            assertFalse(reader.moveToFirstChild(), resource(i));
+          }
+        }
+      }
+    }
+  }
+}

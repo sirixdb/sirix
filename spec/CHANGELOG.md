@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Clarify [JAPI-108](JAPI-java-api.md#japi-108--resource-local-transaction-scope).
+  Internal sequential commit throws with its failed participant, compensation outcome and cause;
+  manager shutdown attempts each pending transaction once and aggregates failures.
+
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
