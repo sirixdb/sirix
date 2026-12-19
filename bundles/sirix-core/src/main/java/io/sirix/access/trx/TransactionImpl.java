@@ -32,8 +32,9 @@ public final class TransactionImpl implements Transaction {
     }
     int failed = size;
     for (int i = 0; i < size; i++) {
+      final NodeTrx trx = resourceTrxs.get(i);
       try {
-        resourceTrxs.get(i).commit();
+        trx.commit();
       } catch (final Exception e) {
         failed = i;
         break;
@@ -42,12 +43,13 @@ public final class TransactionImpl implements Transaction {
 
     if (failed < size) {
       // JAPI-108: roll back the failed and the unattempted participants, then compensate every
-      // participant that committed back to its own pre-commit head. The failed participant may be
-      // the last one, so the bound is the failure index, not how far a loop counter advanced.
+      // participant that committed, newest first, back to its own pre-commit head. The failed
+      // participant may be the last one, so the bound is the failure index, not how far a loop
+      // counter advanced.
       for (int i = failed; i < size; i++) {
         resourceTrxs.get(i).rollback();
       }
-      for (int i = 0; i < failed; i++) {
+      for (int i = failed - 1; i >= 0; i--) {
         resourceTrxs.get(i).truncateTo(heads[i]);
       }
     }

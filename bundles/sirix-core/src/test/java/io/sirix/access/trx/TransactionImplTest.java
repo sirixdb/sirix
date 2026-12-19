@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.io.StorageType;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -18,6 +19,45 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** JAPI-108 internal compensation with synchronous KEEP_OPEN writers. */
 final class TransactionImplTest {
+  @Test
+  void withoutFailureEveryParticipantCommits(@TempDir final Path root) {
+    final Path path = root.resolve("database");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      for (final String name : List.of("first", "second", "third")) {
+        database.createResource(ResourceConfiguration.newBuilder(name).storageType(StorageType.FILE_CHANNEL).build());
+      }
+      try (final var first = database.beginResourceSession("first");
+          final var second = database.beginResourceSession("second");
+          final var third = database.beginResourceSession("third");
+          final var a = first.beginNodeTrx();
+          final var b = second.beginNodeTrx();
+          final var c = third.beginNodeTrx();
+          final var manager = new TransactionManagerImpl()) {
+        a.insertArrayAsFirstChild();
+        a.commit();
+        a.moveToDocumentRoot();
+        assertTrue(a.moveToFirstChild());
+        a.insertNumberValueAsFirstChild(1);
+        b.insertArrayAsFirstChild();
+        c.insertArrayAsFirstChild();
+        manager.beginTransaction().add(a).add(b).add(c).commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var first = database.beginResourceSession("first");
+        final var second = database.beginResourceSession("second");
+        final var third = database.beginResourceSession("third");
+        final var reader = first.beginNodeReadOnlyTrx()) {
+      assertEquals(2, reader.getRevisionNumber());
+      assertTrue(reader.moveToFirstChild());
+      assertTrue(reader.moveToFirstChild());
+      assertEquals(1, second.getMostRecentRevisionNumber());
+      assertEquals(1, third.getMostRecentRevisionNumber());
+    }
+  }
+
   @ParameterizedTest(name = "veto at participant {0}")
   @ValueSource(ints = {3, 2, 1})
   void vetoRestoresEveryResourceToItsOwnHead(final int veto, @TempDir final Path root) {
