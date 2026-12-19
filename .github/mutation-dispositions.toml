@@ -1668,12 +1668,12 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueRet
 indexes = [33]
 description = "replaced boolean return with true for io/sirix/io/filechannel/FileChannelWriter::slotHoldsValidRecord"
 kind = "equivalent"
-checked_at = "e25f0bf38c3734f27414638c07e906f7b3103c6c"
+checked_at = "18fb89c426ee5d6ab5e3f28a34d3bc758b45d4cd"
 justification = """The mutated return is the loop's end-of-data exit, taken only when a positional read
 returns 0 or -1 before the 32-byte slot is complete. The probe runs only in the lazy profile, which
 requires preallocation, and ensureRevisionsCapacity has already extended the regular file past the
-slot's end, so every iteration makes progress and the loop fills the buffer. Only a mocked channel
-whose reads return 0 inside the file exits there, and no test observes the difference: the extra
-revisions fsync the mutant's `true` would schedule needs a revision-root write and a beacon phase for
-the same revision in one writer, which no mocked-channel test performs. No result, error, persisted
+slot's end before the record is written, so every positional read of the slot is inside the file and
+makes progress: the loop always fills the buffer and the mutated return is unreachable for any input
+the contract admits. The legal short read the loop does admit resumes at the offset already reached
+and completes the record, so it does not reach the mutated return either. No result, error, persisted
 state or cost differs on a regular file."""
