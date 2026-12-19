@@ -39,8 +39,8 @@ internal class RestPathSummaryErrorConformance : RestPathSummaryFixture() {
         http {
             val invalidQueries = listOf(
                 "revision=", "revision", "revision=0&revision=1", "revision=1&revision=1",
-                "revision=-1", "revision=abc", "revision=1.0", "revision=%2B1", "revision=%201",
-                "revision=2147483648", "revision=2", "revision=2147483647"
+                "revision=-1", "revision=abc", "revision=1.0", "revision=%2B1", "revision=%D9%A1",
+                "revision=%201", "revision=2147483648", "revision=2", "revision=2147483647"
             )
             for (resource in listOf("indexed", "disabled")) {
                 for (query in invalidQueries) {

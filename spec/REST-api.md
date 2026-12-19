@@ -1557,13 +1557,16 @@ mechanism rather than the retired hash form:
   `segments` ([REST-502](#rest-502--typed-entries-and-display-fields)); an absent database or
   resource answers 500 instead of 404 and a pruned revision answers no 410
   ([REST-503](#rest-503--empty-summaries-and-refusal)); and a disabled summary index answers 200
-  with an empty list for any `revision` value instead of validating it (REST-501, REST-503). Two
+  with an empty list for any `revision` value instead of validating it (REST-501, REST-503). Three
   revision forms answer 200 even on an indexed resource, where REST-501's digits-only form and
   REST-503's 400 row require a refusal: a repeated `revision` parameter silently serves the first
-  value, and a leading plus sign parses, so `?revision=%2B1` serves revision 1. Every other
-  invalid revision form (empty, absent value, negative, malformed, int32 overflow and greater
-  than the head) already answers 400. The gated conformance suites named under those
-  requirements cover each divergence and stay skipped until the handler lands.
+  value, a leading plus sign parses, so `?revision=%2B1` serves revision 1, and non-ASCII decimal
+  digits parse, so `?revision=%D9%A1` serves revision 1. The success body itself can be invalid
+  JSON: the handler escapes only the backslash and the double quote of the display label, so a
+  member name holding U+0000 to U+001F is written raw inside a JSON string, where REST-502
+  requires names and display text to serialize as valid JSON strings. The gated conformance
+  suites named under those requirements cover each divergence and stay skipped until the handler
+  lands.
 - Pruned-read HTTP mapping is deferred for routes other than revert and
   [path summary](#rest-503--empty-summaries-and-refusal). Document-root and query precondition scope is no longer
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.

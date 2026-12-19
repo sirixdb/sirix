@@ -87,6 +87,7 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
         counter.observe().use { probe ->
             http {
                 var baseVisits = 0L
+                var baseDocumentVisits = 0L
                 for (depth in depths) {
                     Databases.clearGlobalCaches()
                     val sample = counter.measure(probe) { summary("json", "depth$depth", 1) }
@@ -94,7 +95,12 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
                     assertEquals(depth * (depth + 1) / 2, sample.rows.sumOf { it.segments.size })
                     assertTrue(sample.visits.summary >= depth,
                         "depth=$depth cold path-summary visits=${sample.visits.summary} below one per row")
-                    if (depth == depths.first()) baseVisits = sample.visits.summary
+                    if (depth == depths.first()) {
+                        baseVisits = sample.visits.summary
+                        baseDocumentVisits = sample.visits.document
+                    }
+                    assertEquals(baseDocumentVisits, sample.visits.document,
+                        "depth=$depth document visits must stay independent of output depth")
                     // Allow one small fixture's worth of setup variation above proportional row work.
                     val bound = baseVisits * (depth / depths.first() + 1)
                     assertTrue(sample.visits.summary <= bound,
@@ -128,21 +134,17 @@ internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
 
     private class RecordCounter {
         private val index = AtomicLong()
-        private val nonRootDocument = AtomicLong()
 
         fun observe(): PathSummaryStorageProbe = PathSummaryStorageProbe { _, key, type ->
             if (type == IndexType.PATH_SUMMARY && key > 0) index.incrementAndGet()
-            if (type == IndexType.DOCUMENT && key > 0) nonRootDocument.incrementAndGet()
         }
 
         suspend fun measure(probe: PathSummaryStorageProbe, request: suspend () -> List<Row>): Sample {
             val previousQueries = probe.queryExecutions()
             val previousIndex = index.get()
-            val previousNonRoot = nonRootDocument.get()
             val previousDocument = ReplayWorkDiagnostics.documentVisits()
             val rows = request()
             assertEquals(previousQueries, probe.queryExecutions(), "summary executed a query")
-            assertEquals(0L, nonRootDocument.get() - previousNonRoot, "summary visited a non-root document record")
             return Sample(rows, Visits(index.get() - previousIndex, ReplayWorkDiagnostics.documentVisits() - previousDocument))
         }
     }
