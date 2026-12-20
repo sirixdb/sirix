@@ -1066,4 +1066,4 @@ tests = ["io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.Intege
 
 [[association]]
 class = "io.sirix.page.pax.CoveringLongHistory"
-tests = ["io.sirix.page.pax.IntegerHistoryAddressTest", "io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.pax.IntegerHistoryContractTest", "io.sirix.io.SparseRevisionHistoryTest"]
+tests = ["io.sirix.page.pax.IntegerHistoryDeletionTest", "io.sirix.page.pax.IntegerHistoryAddressTest", "io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.pax.IntegerHistoryContractTest", "io.sirix.io.SparseRevisionHistoryTest"]
