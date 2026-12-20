@@ -21,7 +21,12 @@ signed long are values. Deletion is distinct from absence before creation.
 An unsupported update or a list over 256 events must use a plain list.
 Missing, plain, reverted or pruned history must use the exact requested
 snapshot where accessible. A read cannot exceed its pin or bypass pruning.
-A closed pin, a writer and a negative cache budget are invalid.
+Construction with a closed pin, a writer or a negative cache budget throws
+`IllegalArgumentException`. A lookup with a negative key, a negative revision
+or a revision beyond the pin throws `IllegalArgumentException`. Calling
+`prepare` or `tryRead` after closing the pin throws `IllegalStateException`.
+Calling `value()` before the first successful lookup, after an unsuccessful
+lookup or after clearing values throws `IllegalStateException`.
 
 ## Record encoding
 
