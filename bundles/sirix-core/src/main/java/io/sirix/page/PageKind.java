@@ -92,6 +92,8 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import io.sirix.node.BytesOut;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.NodeKind;
+import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.SegmentAccess;
 
 import java.io.ByteArrayOutputStream;
@@ -325,6 +327,87 @@ public enum PageKind {
           }
         }
         throw failure;
+      }
+    }
+
+    private static void unpackDirectory(final MemorySegment blob, final int[] directory, final int count,
+        final int heapSize, final long pageKey, final boolean chunked) {
+      for (int i = 0; i < count; i++)
+        directory[i] = PageLayout.readCompactDirEntry(blob, (long) i * PageLayout.COMPACT_DIR_ENTRY_SIZE);
+      validateCompactDirectory(pageKey, directory, count, heapSize, false, chunked);
+    }
+
+    /** The normal page reader and single-record reader share framing, codec and size checks. */
+    private static MemorySegment decodeInlineBody(final BytesIn<?> source, final long pageKey, final int size) {
+      final int length = source.readInt();
+      final byte codec = source.readByte();
+      validateEncodedLength(pageKey, "inline encoded body", length, source);
+      if (codec != 0 && codec != 2 && codec != 3)
+        throw new SirixIOException(
+            FormatReservations.refusedCodecMessage(codec, "unknown inline-body codec: " + codec));
+      final MemorySegment blob = v1StagingScratch(size);
+      // Share the normal growable byte scratch. The zero-run worst-case bound leaves room
+      // for any encoded input of this length, including the native decoder's lookahead on large frames.
+      final byte[] encoded = zeroRunScratch(length);
+      source.read(encoded, 0, length);
+      final int decoded = switch (codec) {
+        case 0 -> ZeroRunByteCodec.decode(encoded, 0, length, blob, 0L);
+        case 2 -> ByteRunCodec.decode(encoded, 0, length, blob, 0L);
+        default -> SirixLZ77Codec.decode(encoded, 0, length, blob, 0L);
+      };
+      if (decoded != size)
+        throw new SirixIOException(
+            "page " + pageKey + " inline body decoded to " + decoded + " bytes, expected " + size);
+      return blob;
+    }
+
+    @Override
+    public @Nullable RevisionReferencesNode readHistory(final ResourceConfiguration config, final BytesIn<?> source,
+        final long key, final int revision) {
+      final long pageKey = key >>> Constants.NDP_NODE_COUNT_EXPONENT;
+      if (readVersionAndFlagsAllowing(source, ALLOWED_FLAGS) != 0 || Utils.getVarLong(source) != pageKey
+          || source.readInt() != revision || IndexType.getType(source.readByte()) != IndexType.RECORD_TO_REVISIONS)
+        return null;
+      final byte[] header = headerBitmapScratch.get();
+      source.read(header);
+      final int count = PageLayout.getPopulatedCount(header);
+      validatePopulatedCount(pageKey, header, count);
+      if (source.readInt() != count)
+        return null;
+      final int heapSize = source.readInt();
+      validateOnDiskHeapSize(pageKey, count, heapSize);
+      if (source.readByte() != 0 || source.readInt() != 0)
+        return null;
+      // Each bit before this slot contributes exactly one compact directory entry.
+      final int slot = StorageEngineReader.recordPageOffset(key);
+      final int word = slot >>> 6;
+      final long bit = 1L << slot;
+      final long bits = PageLayout.getBitmapWord(header, word);
+      if ((bits & bit) == 0)
+        return null;
+      int rank = Long.bitCount(bits & (bit - 1));
+      for (int i = 0; i < word; i++)
+        rank += Long.bitCount(PageLayout.getBitmapWord(header, i));
+      final BodyScratch scratch = BODY_SCRATCH.get();
+      scratch.enter();
+      try {
+        final int start = PageLayout.COMPACT_DIR_ENTRY_SIZE * count;
+        final var blob = decodeInlineBody(source, pageKey, start + heapSize);
+        final int[] directory = compactDirScratch.get();
+        unpackDirectory(blob, directory, count, heapSize, pageKey, false);
+        int offset = start;
+        for (int i = 0; i < rank; i++)
+          offset += PageLayout.unpackDataLength(directory[i]);
+        final int entry = directory[rank];
+        final int length = PageLayout.unpackDataLength(entry);
+        if (PageLayout.unpackNodeKindId(entry) != 0 || length == 0)
+          return null;
+        final var record = new MemorySegmentBytesIn(blob.asSlice(offset, length));
+        if (record.readByte() != NodeKind.REVISION_REFERENCES_NODE.getId())
+          return null;
+        return (RevisionReferencesNode) NodeKind.REVISION_REFERENCES_NODE.deserialize(record, key, null, config);
+      } finally {
+        scratch.exit();
       }
     }
 
@@ -578,7 +661,6 @@ public enum PageKind {
           final int totalBlobBytes =
               checkedPageBodySize(recordPageKey, "inline decoded body", (long) compactDirBytes + onDiskHeapSize);
           final MemorySegment blobStaging;
-          final int decodedBlobBytes;
           if (chunkedBody) {
             // Degenerate twin of the chunked body: META is the compact dir alone and the chunks
             // hold the verbatim inline records. One framing, two semantics — mirroring the
@@ -587,65 +669,16 @@ public enum PageKind {
             final int bodyTotalLen = source.readInt();
             blobStaging = readChunkedBody(source, recordPageKey, populatedCount, onDiskHeapSize, bodyTotalLen,
                 compactDirBytes, compactDirBytes, lazyChunks);
-            decodedBlobBytes = totalBlobBytes;
             final int metaRawLen = READ_CHUNK_TABLE.get().metaRawLen;
             if (metaRawLen != compactDirBytes) {
               throw new SirixIOException("page " + recordPageKey + " has a degenerate META section of " + metaRawLen
                   + " bytes, expected the " + compactDirBytes + "-byte compact dir");
             }
           } else {
-            final int compressedLen = source.readInt();
-            final byte codec = source.readByte();
-            validateEncodedLength(recordPageKey, "inline encoded body", compressedLen, source);
-            if (codec != 0 && codec != 2 && codec != 3) {
-              throw new SirixIOException(
-                  FormatReservations.refusedCodecMessage(codec, "unknown inline-body codec: " + codec));
-            }
-
-            blobStaging = v1StagingScratch(totalBlobBytes);
-            if (codec == 0) {
-              final byte[] rleBuf = V1_HEAP_RLE_SCRATCH.get();
-              final byte[] rle = rleBuf.length >= compressedLen
-                  ? rleBuf
-                  : new byte[compressedLen];
-              if (rle != rleBuf) {
-                V1_HEAP_RLE_SCRATCH.set(rle);
-              }
-              source.read(rle, 0, compressedLen);
-              decodedBlobBytes = ZeroRunByteCodec.decode(rle, 0, compressedLen, blobStaging, 0L);
-            } else if (codec == 2) {
-              final byte[] rleBuf = V1_HEAP_RLE_SCRATCH.get();
-              final byte[] rle = rleBuf.length >= compressedLen
-                  ? rleBuf
-                  : new byte[compressedLen];
-              if (rle != rleBuf) {
-                V1_HEAP_RLE_SCRATCH.set(rle);
-              }
-              source.read(rle, 0, compressedLen);
-              decodedBlobBytes = ByteRunCodec.decode(rle, 0, compressedLen, blobStaging, 0L);
-            } else {
-              final byte[] rleBuf = V1_HEAP_RLE_SCRATCH.get();
-              final byte[] rle = rleBuf.length >= compressedLen
-                  ? rleBuf
-                  : new byte[compressedLen];
-              if (rle != rleBuf) {
-                V1_HEAP_RLE_SCRATCH.set(rle);
-              }
-              source.read(rle, 0, compressedLen);
-              decodedBlobBytes = SirixLZ77Codec.decode(rle, 0, compressedLen, blobStaging, 0L);
-            }
+            blobStaging = decodeInlineBody(source, recordPageKey, totalBlobBytes);
           }
 
-          if (decodedBlobBytes != totalBlobBytes) {
-            throw new SirixIOException("page " + recordPageKey + " inline body decoded to " + decodedBlobBytes
-                + " bytes, expected " + totalBlobBytes);
-          }
-
-          // Parse compactDir from the first section of the blob.
-          for (int i = 0; i < populatedCount; i++) {
-            compactDir[i] = PageLayout.readCompactDirEntry(blobStaging, (long) i * PageLayout.COMPACT_DIR_ENTRY_SIZE);
-          }
-          validateCompactDirectory(recordPageKey, compactDir, populatedCount, onDiskHeapSize, false, chunkedBody);
+          unpackDirectory(blobStaging, compactDir, populatedCount, onDiskHeapSize, recordPageKey, chunkedBody);
           // Stash the staging blob and the heap offset (compactDirBytes) so
           // the record-expansion loop below consumes from the correct spot.
           BODY_SCRATCH.get().stashBlob(blobStaging, compactDirBytes);
@@ -9527,6 +9560,12 @@ public enum PageKind {
   PageKind(final byte id, final Class<? extends Page> clazz) {
     this.id = id;
     this.clazz = clazz;
+  }
+
+  /** Read an inline history from a previously verified record leaf. */
+  public @Nullable RevisionReferencesNode readHistory(final ResourceConfiguration config, final BytesIn<?> source,
+      final long key, final int revision) {
+    throw new UnsupportedOperationException("History records require a record leaf");
   }
 
   /**

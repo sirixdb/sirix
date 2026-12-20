@@ -233,6 +233,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | regionCompression | enum name | LZ77 |
 | aggregateKernel | boolean | false |
 | saltRecordPages | boolean | true |
+| storeIntegerHistory | boolean, requires storeNodeHistory when true | false, omitted when false. See [integer node history](experimental-covering-long-history.md). |
 | incarnationId | 16-digit lowercase hexadecimal string encoding an unsigned 64-bit id | required for 1.0; generated under FMT-209, with no absent-value default |
 | descendantCounts | boolean; true whenever `hashKind` is not NONE | required for 1.0, always written; absent, duplicated or non-boolean is refused, with no read default (CONF-110) |
 | requirePreconditions | boolean | false; omitted when false |

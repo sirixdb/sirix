@@ -184,6 +184,45 @@ final class FileChannelReaderBatchBoundsTest {
   }
 
   @Test
+  void finalFrameNeverRequestsBytesPastTheVisibleExtent() throws IOException {
+    final byte[] payload = payload(27, 784);
+    final byte[] frame = frame(payload);
+    final long offset = 4096;
+    final FileChannel file = mock(FileChannel.class);
+    when(file.size()).thenReturn(offset + frame.length);
+    when(file.read(any(ByteBuffer.class), anyLong())).thenAnswer(call -> {
+      final ByteBuffer target = call.getArgument(0);
+      final long position = call.getArgument(1);
+      assertEquals(offset, position);
+      assertEquals(frame.length, target.remaining());
+      target.put(frame);
+      return frame.length;
+    });
+    try (var reader = reader(file)) {
+      assertArrayEquals(payload,
+          assertInstanceOf(OverflowPage.class, reader.read(reference(offset), CONFIG)).getDataBytes());
+    }
+  }
+
+  @Test
+  void historySelectionDeclinesOtherPageKindsAndUnverifiableReads() throws IOException {
+    final byte[] bytes = frame(payload(27, 11));
+    final FileChannel file = channel(new AtomicReference<>(bytes));
+    final var reference = reference(0);
+    final var size = new FileChannelReader.FrameSize();
+    try (var reader = reader(file)) {
+      assertNull(reader.readHistory(reference, CONFIG, size, 1, 1));
+      reference.setHash(
+          PageHasher.computeLong(Arrays.copyOfRange(bytes, Integer.BYTES, bytes.length), CONFIG.hashAlgorithm));
+      final var unchecked = ResourceConfiguration.newBuilder("unchecked").verifyChecksumsOnRead(false).build();
+      assertNull(reader.readHistory(reference, unchecked, size, 1, 1));
+      verify(file, times(0)).read(any(ByteBuffer.class), anyLong());
+      assertNull(reader.readHistory(reference, CONFIG, size, 1, 1));
+      verify(file, times(1)).read(any(ByteBuffer.class), anyLong());
+    }
+  }
+
+  @Test
   void speculativeSuffixMayEndAtEofAfterTheSizeWasCaptured() throws IOException {
     final byte[] payload = payload(127, 61);
     final FileChannel channel = channel(new AtomicReference<>(frame(payload)));

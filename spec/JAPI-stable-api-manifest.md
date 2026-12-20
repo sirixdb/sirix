@@ -1111,6 +1111,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public boolean hasDescendantCounts();
 [stable] public boolean aggregateKernel();
 [stable] public boolean storeNodeHistory();
+[expert] public boolean storeIntegerHistory();
 [stable] public ValidTimeConfig getValidTimeConfig();
 [stable] public boolean hasValidTimeSupport();
 [internal] public static void serialize(final ResourceConfiguration config) throws SirixIOException;
@@ -1160,6 +1161,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public Builder storeChildCount(final boolean storeChildCount);
 [stable] public Builder customCommitTimestamps(final boolean customCommitTimestamps);
 [stable] public Builder storeNodeHistory(boolean storeNodeHistory);
+[expert] public Builder storeIntegerHistory(final boolean enabled);
 [internal] public Builder binaryEncodingVersion(BinaryEncodingVersion binaryEncodingVersion);
 [stable] public Builder regionCompressionType(RegionCompressionType regionCompressionType);
 [stable] public Builder stringCompressionType(StringCompressionType stringCompressionType);

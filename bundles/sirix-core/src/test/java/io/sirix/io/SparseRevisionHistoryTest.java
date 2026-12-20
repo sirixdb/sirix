@@ -12,6 +12,7 @@ import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.io.filechannel.FileChannelStorage;
 import io.sirix.io.memorymapped.MMStorage;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.page.pax.CoveringLongHistory;
 import io.sirix.settings.VersioningType;
 import net.openhft.hashing.LongHashFunction;
 import io.sirix.utils.CommitTimestamps;
@@ -48,6 +49,47 @@ final class SparseRevisionHistoryTest {
   @AfterEach
   void clearCaches() {
     Databases.clearGlobalCaches();
+  }
+
+  @Test
+  void coveredHistoryRespectsPrunedEventsAndRetainedSnapshots() throws Exception {
+    final Path path = directory.resolve("prices");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (var db = Databases.openJsonDatabase(path)) {
+      db.createResource(ResourceConfiguration.newBuilder("prices")
+                                             .storeIntegerHistory(true)
+                                             .customCommitTimestamps(true)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
+      try (var session = db.beginResourceSession("prices"); var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"price\":10}"), JsonNodeTrx.Commit.NO);
+        writer.commit(null, FIRST.plusSeconds(1));
+        assertTrue(writer.moveTo(2));
+        writer.setNumberValue(20);
+        writer.commit(null, FIRST.plusSeconds(2));
+        writer.commit(null, FIRST.plusSeconds(3));
+        assertTrue(writer.moveTo(2));
+        writer.setNumberValue(40);
+        writer.commit(null, FIRST.plusSeconds(4));
+      }
+    }
+    final var config = ResourceConfiguration.deserialize(path.resolve("resources/prices"));
+    writeTombstone(revisionsPath(config), 2, FIRST.plusSeconds(2));
+    Databases.clearGlobalCaches();
+    try (var db = Databases.openJsonDatabase(path);
+        var session = db.beginResourceSession("prices");
+        var pin = session.beginStorageEngineReader(4)) {
+      final var reader = new CoveringLongHistory(pin, 1024);
+      reader.prepare(2);
+      assertTrue(reader.tryRead(2, 4));
+      assertEquals(40, reader.value());
+      assertEquals(1, reader.historiesLoaded());
+      assertThrows(SirixRevisionPrunedException.class, () -> reader.tryRead(2, 2));
+      assertThrows(IllegalStateException.class, reader::value);
+      assertTrue(reader.tryRead(2, 3));
+      assertEquals(20, reader.value());
+      assertEquals(1, reader.fallbacks());
+    }
   }
 
   @Test
