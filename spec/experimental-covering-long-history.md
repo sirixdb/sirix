@@ -124,3 +124,23 @@ Reject an impossible link before loading another revision root. A bootstrap
 leaf (revision zero) cannot own a committed change and must not be probed
 for slots. Validate the heap bound before borrowing decode memory. Every
 successful or failed single-record decode must return its scratch buffers.
+
+## IH-11. Distinguish a confirmed deletion from an unknown result
+
+After a failed point lookup, `deletionConfirmed()` is true exactly when
+the reader established from a covered list that this ID's terminal
+deletion is visible at the requested revision. This includes the commit
+that deleted the node and subsequent accessible revisions. Reading an
+earlier revision of the same ID still returns the earlier value. A later
+ID reusing the name is independent.
+
+Before the first lookup, after clearing values, after an error and after
+a successful lookup the result is false. It is also false before creation,
+for unknown IDs and for exact document fallback, including plain histories.
+The signal must work with zero retention and with cached histories, with
+and without preparation. It never relaxes revision access checks.
+
+A client that knows a set of IDs represent successive, non-overlapping
+lifetimes can try them newest first and stop on a value or a confirmed
+deletion. Absence before creation must continue the search. Sirix must
+never assume a relationship between IDs or retain an extra deletion index.
