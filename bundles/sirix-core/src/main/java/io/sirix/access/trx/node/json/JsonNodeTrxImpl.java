@@ -204,6 +204,7 @@ final class JsonNodeTrxImpl extends
    * Flag to decide if to store the full node history or not.
    */
   private final boolean storeNodeHistory;
+  private final boolean storeIntegerHistory;
 
   /**
    * Determines if a value can be replaced, used for replacing an object record.
@@ -325,6 +326,7 @@ final class JsonNodeTrxImpl extends
 
     deweyIDManager = new JsonDeweyIDManager(this);
     storeNodeHistory = resourceSession.getResourceConfig().storeNodeHistory();
+    storeIntegerHistory = resourceSession.getResourceConfig().storeIntegerHistory();
 
     // Register index listeners for any existing indexes.
     // This is critical for subsequent write transactions to update indexes on node modifications.
@@ -1762,7 +1764,7 @@ final class JsonNodeTrxImpl extends
       }
 
       if (storeNodeHistory) {
-        nodeToRevisionsIndex.addToRecordToRevisionsIndex(nodeKey);
+        recordPrimitiveHistory(nodeKey, value);
       }
 
       return this;
@@ -1819,7 +1821,7 @@ final class JsonNodeTrxImpl extends
       }
 
       if (storeNodeHistory) {
-        nodeToRevisionsIndex.addToRecordToRevisionsIndex(nodeKey);
+        recordPrimitiveHistory(nodeKey, value);
       }
 
       return this;
@@ -1828,6 +1830,20 @@ final class JsonNodeTrxImpl extends
         lock.unlock();
       }
     }
+  }
+
+  private void recordPrimitiveHistory(final long nodeKey, final ObjectRecordValue<?> value) {
+    if (storeIntegerHistory && value.getKind() == NodeKind.NUMBER_VALUE) {
+      if (value instanceof PrimitiveNumberValue primitive && primitive.primitiveType() != PrimitiveNumberValue.NONE) {
+        nodeToRevisionsIndex.addInteger(nodeKey, primitive.primitiveValue());
+        return;
+      }
+      if (value.getValue() instanceof Number number && (number instanceof Integer || number instanceof Long)) {
+        nodeToRevisionsIndex.addInteger(nodeKey, number.longValue());
+        return;
+      }
+    }
+    nodeToRevisionsIndex.addToRecordToRevisionsIndex(nodeKey);
   }
 
   /**
@@ -1980,7 +1996,7 @@ final class JsonNodeTrxImpl extends
       }
 
       if (storeNodeHistory) {
-        nodeToRevisionsIndex.addToRecordToRevisionsIndex(nodeKey);
+        recordPrimitiveHistory(nodeKey, value);
       }
 
       return this;
@@ -3567,9 +3583,7 @@ final class JsonNodeTrxImpl extends
         endCountedOperation();
         nodeReadOnlyTrx.setCurrentNode(jsonNode);
 
-        if (storeNodeHistory) {
-          nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(node.getNodeKey());
-        }
+        recordRemoval(node.getNodeKey());
 
         if (node.hasRightSibling()) {
           moveTo(node.getRightSiblingKey());
@@ -3627,9 +3641,15 @@ final class JsonNodeTrxImpl extends
       // Then remove node.
       storageEngineWriter.removeRecord(currentNodeKey, IndexType.DOCUMENT, -1);
 
-      if (storeNodeHistory) {
-        nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(currentNodeKey);
-      }
+      recordRemoval(currentNodeKey);
+    }
+  }
+
+  private void recordRemoval(final long nodeKey) {
+    if (storeIntegerHistory) {
+      nodeToRevisionsIndex.recordChange(nodeKey, null, true);
+    } else if (storeNodeHistory) {
+      nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(nodeKey);
     }
   }
 
@@ -4406,7 +4426,11 @@ final class JsonNodeTrxImpl extends
     adaptUpdateOperationsForUpdate(node.getDeweyID(), node.getNodeKey());
 
     if (storeNodeHistory) {
-      nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(node.getNodeKey());
+      if (storeIntegerHistory) {
+        nodeToRevisionsIndex.recordChange(node.getNodeKey(), value, false);
+      } else {
+        nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(node.getNodeKey());
+      }
     }
 
     return this;

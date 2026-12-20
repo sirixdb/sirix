@@ -1496,6 +1496,12 @@ public enum NodeKind implements DeweyIdSerializer {
       final boolean isCompressed = source.readBoolean();
       // Use int for length to support nodes with many revision references (> 255)
       final var length = source.readInt();
+      if (length < 0) {
+        if (isCompressed || !resourceConfiguration.storeIntegerHistory()) {
+          throw new IllegalStateException("Unexpected integer history");
+        }
+        return RevisionReferencesNode.readIntegers(source, recordID, -length);
+      }
       final var revisions = new int[length];
       for (int i = 0; i < length; i++) {
         revisions[i] = source.readInt();
@@ -1513,6 +1519,13 @@ public enum NodeKind implements DeweyIdSerializer {
     public void serialize(final BytesOut<?> sink, final DataRecord record,
         final ResourceConfiguration resourceConfiguration) {
       final var revisionRefNode = (RevisionReferencesNode) record;
+      if (revisionRefNode.hasIntegerHistory()) {
+        if (!resourceConfiguration.storeIntegerHistory()) {
+          throw new IllegalStateException("Integer history is disabled");
+        }
+        revisionRefNode.writeIntegers(sink);
+        return;
+      }
       final var revisions = revisionRefNode.getRevisions();
       final int[] compressedRevisions;
       if (revisions.length > 10) {

@@ -392,6 +392,8 @@ public final class ResourceConfiguration {
    * Store the full node history of each record.
    */
   private final boolean storeNodeHistory;
+  private static final String INTEGER_HISTORY = "storeIntegerHistory";
+  private final boolean storeIntegerHistory;
 
   private final boolean aggregateKernel;
 
@@ -538,6 +540,7 @@ public final class ResourceConfiguration {
     storeDiffs = builder.storeDiffs;
     customCommitTimestamps = builder.customCommitTimestamps;
     storeNodeHistory = builder.storeNodeHistory;
+    storeIntegerHistory = builder.storeIntegerHistory;
     aggregateKernel = builder.aggregateKernel;
     binaryVersion = builder.binaryEncodingVersion;
     stringCompressionType = builder.stringCompressionType;
@@ -871,6 +874,11 @@ public final class ResourceConfiguration {
     return storeNodeHistory;
   }
 
+  /** Whether node history can also store exact JSON integer values in this resource. */
+  public boolean storeIntegerHistory() {
+    return storeIntegerHistory;
+  }
+
   /**
    * Get the valid time configuration.
    *
@@ -997,6 +1005,9 @@ public final class ResourceConfiguration {
       jsonWriter.name(INCARNATION_ID_NAME).value(formatIncarnationId(incarnationId));
       // Always written, also when false: the reader has no default for it (CONF-110).
       jsonWriter.name(DESCENDANT_COUNTS_NAME).value(config.descendantCounts);
+      if (config.storeIntegerHistory) {
+        jsonWriter.name(INTEGER_HISTORY).value(true);
+      }
       jsonWriter.endObject();
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -1151,6 +1162,8 @@ public final class ResourceConfiguration {
       boolean saltRecordPages = true;
       boolean hasIncarnationId = false;
       long incarnationId = 0L;
+      boolean storeIntegerHistory = false;
+      boolean hasIntegerHistory = false;
       boolean hasDescendantCounts = false;
       boolean descendantCounts = false;
       while (jsonReader.hasNext()) {
@@ -1204,6 +1217,15 @@ public final class ResourceConfiguration {
           }
           incarnationId = parseIncarnationId(jsonReader.nextString(), configFile);
           hasIncarnationId = true;
+        } else if (name.equals(INTEGER_HISTORY)) {
+          if (hasIntegerHistory || jsonReader.peek() != JsonToken.BOOLEAN) {
+            throw new SirixIOException(configFile + ": expected one boolean storeIntegerHistory setting");
+          }
+          hasIntegerHistory = true;
+          storeIntegerHistory = jsonReader.nextBoolean();
+          if (storeIntegerHistory && !storeNodeHistory) {
+            throw new SirixIOException(configFile + ": integer history requires node history");
+          }
         } else if (name.equals(DESCENDANT_COUNTS_NAME)) {
           if (hasDescendantCounts) {
             throw new SirixIOException(configFile + ": duplicate settings field '" + DESCENDANT_COUNTS_NAME + "'");
@@ -1263,6 +1285,7 @@ public final class ResourceConfiguration {
              .descendantCounts(descendantCounts)
              .customCommitTimestamps(customCommitTimestamps)
              .storeNodeHistory(storeNodeHistory)
+             .storeIntegerHistory(storeIntegerHistory)
              .stringCompressionType(stringCompressionType)
              .regionCompressionType(regionCompressionType)
              .aggregateKernel(aggregateKernel)
@@ -1456,6 +1479,7 @@ public final class ResourceConfiguration {
      * Determines if node history should be stored or not.
      */
     private boolean storeNodeHistory = true;
+    private boolean storeIntegerHistory;
 
     private boolean aggregateKernel;
 
@@ -1762,6 +1786,12 @@ public final class ResourceConfiguration {
       return this;
     }
 
+    /** Opt in at resource creation. Older engines cannot open resources with this setting. */
+    public Builder storeIntegerHistory(final boolean enabled) {
+      storeIntegerHistory = enabled;
+      return this;
+    }
+
     /**
      * Set the binary encoding version number.
      *
@@ -1965,6 +1995,9 @@ public final class ResourceConfiguration {
      * @return a new {@link ResourceConfiguration} instance
      */
     public ResourceConfiguration build() {
+      if (storeIntegerHistory && !storeNodeHistory) {
+        throw new IllegalArgumentException("Integer history requires node history");
+      }
       final String refusedCombination = DescendantCountSupport.refusedCombination(hashType, descendantCounts);
       if (refusedCombination != null) {
         throw new IllegalArgumentException(refusedCombination);

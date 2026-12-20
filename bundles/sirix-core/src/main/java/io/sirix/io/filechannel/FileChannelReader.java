@@ -388,7 +388,12 @@ public final class FileChannelReader extends AbstractReader {
    *         body. The caller closes it once the page is decoded.
    */
   private ScratchLease readPageImage(final PageReference reference, final long batchFileSize) throws IOException {
-    ScratchLease lease = borrow(PAGE_PREFIX_BYTES);
+    return readPageImage(reference, batchFileSize, PAGE_PREFIX_BYTES);
+  }
+
+  private ScratchLease readPageImage(final PageReference reference, final long batchFileSize, final int requestedBytes)
+      throws IOException {
+    ScratchLease lease = borrow(requestedBytes);
     try {
       ByteBuffer buffer = lease.buffer();
       final long key = reference.getKey();
@@ -404,7 +409,7 @@ public final class FileChannelReader extends AbstractReader {
           : batchFileSize < 0L
               ? dataFileChannel.size()
               : batchFileSize;
-      final int prefixBytes = (int) Math.min(PAGE_PREFIX_BYTES, Math.max(Integer.BYTES, fileSize - position));
+      final int prefixBytes = (int) Math.min(requestedBytes, Math.max(Integer.BYTES, fileSize - position));
       buffer.clear().limit(prefixBytes);
       // A concurrent truncation beyond this page may shorten only the speculative suffix.
       // Require the header and declared body below, never bytes belonging to a following page.
@@ -449,8 +454,33 @@ public final class FileChannelReader extends AbstractReader {
 
   private Page read(final PageReference reference, final @Nullable ResourceConfiguration resourceConfiguration,
       final boolean lazyRecordPage, final long batchFileSize, final boolean compactHOTFragment) {
-    try (ScratchLease lease = readPageImage(reference, batchFileSize)) {
+    return read(reference, resourceConfiguration, lazyRecordPage, batchFileSize, compactHOTFragment, null);
+  }
+
+  /**
+   * A thread-confined sizing hint for repeated reads. It never substitutes for the persisted length.
+   */
+  public static final class FrameSize {
+    private int prefix = PAGE_PREFIX_BYTES;
+  }
+
+  /** Capture the frame size on the first read to avoid a second I/O on subsequent cold misses. */
+  public Page readRecordPageLazily(final PageReference reference, final ResourceConfiguration config,
+      final FrameSize size) {
+    return read(reference, config, true, -1L, false, size);
+  }
+
+  private Page read(final PageReference reference, final @Nullable ResourceConfiguration resourceConfiguration,
+      final boolean lazyRecordPage, final long batchFileSize, final boolean compactHOTFragment,
+      final @Nullable FrameSize size) {
+    final int prefix = size == null
+        ? PAGE_PREFIX_BYTES
+        : size.prefix;
+    try (ScratchLease lease = readPageImage(reference, batchFileSize, prefix)) {
       final ByteBuffer buffer = lease.buffer();
+      if (size != null) {
+        size.prefix = Integer.BYTES + Math.min(buffer.remaining(), 64 * 1024 - Integer.BYTES);
+      }
       // Deserialize while this thread exclusively owns `buffer`. No shared monitor.
       // The lease is closed on the way out — this is safe because deserialize either
       // returns a Page with no reference back to the buffer, or copies the bytes

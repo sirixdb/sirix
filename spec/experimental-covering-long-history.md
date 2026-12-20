@@ -1,69 +1,74 @@
-# Covering history for known JSON identities
+# Versioned integer values in node history
 
-A caller can opt in to a local, derived covering index for a set of known JSON
-node keys. Retain the supplied order on disk so keys often read together can
-share one 4 KiB block. Store a complete list of signed change revisions and
-integer values per identity. Negative revisions denote confirmed tombstones.
-Use only checked document leaves selected at the actual event revision.
-Require a matching document page, node, event and checksum. Any unsupported
-event disqualifies the whole list. Never interpret a missing slot as deletion.
+A resource may opt in at creation with `storeIntegerHistory(true)` when
+`storeNodeHistory` is enabled. Omitting the setting keeps the existing
+settings and record encoding. Older readers must reject the new resource
+setting. A resource with the option enabled may contain ordinary revision
+lists and lists with integer values. No additional storage file is created.
 
-The authoritative history index and document remain unchanged. Bind the
-projection to a committed resource session, revision and both index roots.
-Readers check access on the requested revision and source event. If a reader
-cannot use a complete, validated list, read the exact requested snapshot.
-This includes reverts, absent or corrupt blocks, a stale tip, closed or partial
-updates, unbound keys, overlong lists and an insufficient reader budget.
+For a supported JSON object member, the existing RECORD_TO_REVISIONS entry
+holds one ordered list of revisions with a corresponding integer for each
+change and an explicit terminal deletion flag. Record the change in the same
+writer and transaction intent log as the document. The committed revision
+root selects both trees. Rollback must discard both edits. A reader opened
+before a later commit must never see that commit. Reopening an old revision
+must recover its own list, including any earlier value of a deleted key.
 
-A refresh may reuse validated event values only on an adjacent commit of the
-same lineage. Compare blocks and rewrite just the changed ones. Never publish
-partial updates. A fresh reader must start with zero cached block payloads.
-Test warm and cold reads, deletion and reinsertion, empty commits, corruption,
-cache budgets, cross-session misuse and exact revision selection. Compare to
-the previous direct-route reader and indexed native SQLite on identical data.
+Preserve repeated revisions for multiple edits within a transaction. The
+last edit determines the visible value. Reusing the field name allocates
+a new ID and never joins its history to the earlier ID. Zero and every
+signed long are values. Deletion is distinct from absence before creation.
+An unsupported update or a list over 256 events must use a plain list.
+Missing, plain, reverted or pruned history must use the exact requested
+snapshot where accessible. A read cannot exceed its pin or bypass pruning.
+A closed pin, a writer and a negative cache budget are invalid.
 
-## Reopen
+## Record encoding
 
-A caller may explicitly seal a completed file as a read-only snapshot. Never
-publish a partial seal. Only open a trusted private file of the expected size.
-Verify its source resource incarnation, tip, index roots, ordered keys, revision
-metadata across the history, and block checksum table before accepting it.
-Read and check each block lazily. Reject wrong generations, differently ordered
-identities, torn files and corrupt metadata. A sealed index cannot be refreshed.
-Sealing must respect the original file size limit and leave the database intact.
+Node kind 35 retains its compression boolean and signed 32-bit count.
+A negative count denotes a covered list and is valid only on opted-in
+resources with the compression flag clear. Its magnitude is the event
+count, from 1 through 256. The next byte has the value width in its low
+nibble (2, 4 or 8), bit 4 for unsigned 16-bit revisions (otherwise signed
+32-bit), and bit 5 for terminal deletion. Other bits are reserved and zero.
+Ordered positive revisions and signed values are interleaved. Each fits
+its chosen width without truncation. A deleted entry has a zero payload.
+Reject inconsistent flags, bounds, order and invalid deletion payloads.
 
 ## Acceptance checks
 
-The examples in the guide use a resource with complete node history. The caller
-must bind every historical identity it wants to query. This library API does
-not infer the history of a field name or find a valid-time interval.
+Check commit, rollback, old pins, reopen, multiple changes, actual deletion,
+new IDs, signed boundaries, no-op commits, reverts, plain and disabled
+history, access limits and cache budgets against document reads. Exercise
+all four versioning policies and both file backends. Check that the normal
+node-history API preserves its revision numbers. Compare physical database
+growth and cold and warm lookup cost using the same workload as SQLite.
 
-| Requirement | CoveringLongHistoryTest |
+## Optional preparation for repeated point reads
+
+On sliding snapshots a reader may prepare a pin-local directory of fragment
+owners for known keys. Resolve the first definition from the pinned chain,
+including unsupported slots. Check each predecessor against its own revision
+root. Verify its checksum, index, logical page, revision, slot and node key.
+Use normal index lookup if the route cannot be verified. No directory or
+decoded value may outlive or be transferred to another pin. Clearing decoded
+values must leave the reader able to reload the same histories.
+
+Preparation may retain each covered node's first change revision to rule out
+queries before its creation and a bounded frame size hint for reading a
+fragment in one request. These are pin-local metadata. A frame hint only
+sizes the initial read. Validate the actual length, checksum and identity
+on every load. Never use a later node's birth to infer an older node's death.
+
+## Verification
+
+| Invariant | Regression test |
 | --- | --- |
-| Updates, absent keys, deletion, insertion under a new node key, no-op commits, invalid blocks and reverts | coversCompleteHistoriesOnly |
-| Ordered identities, reopening after restart, stale tip, size and digest checks | reopenOnlyTheExactHistoryAndKeyOrder |
-| Oversized list and independent neighbour | partialHistoryCannotCoverAnOlderValueOrDisplaceItsNeighbour |
-| Unsupported values and resource isolation | exactFallbackForTypeChangeAndForeignSession |
-| File creation and invalid key lists | validateBeforeCreatingFile |
-| One-block cache, page boundaries and interrupted reads | evictionKeepsTheRightKeyAndRevision |
+| The document and index share commit, rollback, storage files and snapshot boundaries | `CoveringLongHistoryTest.versionedWithDocument` |
+| Prepared keys on the same logical page can belong to different fragments | `CoveringLongHistoryTest.preparedKeysUseTheirOwnFragmentsAndPin` |
+| A decimal update and disabled coverage preserve exact reads | `CoveringLongHistoryTest.exactWhenUncovered` |
+| Pruning an event cannot bypass access checks or hide a later retained value | `SparseRevisionHistoryTest.coveredHistoryRespectsPrunedEventsAndRetainedSnapshots` |
+| Record bytes, widths, invalid input and the event limit | `IntegerHistoryEncodingTest` |
 
-## Packed sealed files
-
-Mutable refresh keeps one independent 4 KiB block for every 30 supplied keys.
-Sealing packs whole groups, in order, into as few consecutive 4 KiB blocks as
-a greedy pass needs. Never split a group. Use the smallest signed 16-, 32-
-or 64-bit width that represents every value in the group exactly. Preserve
-signed revision numbers, deletion markers and each complete list. Leave
-uncovered slots empty. A lookup needs at most one covering block per group
-and no directory I/O after open. Reject an invalid directory, wrong key order,
-incomplete seal or damaged input. A damaged payload must use exact reads.
-Only publish the new layout after a successful seal. A pre-seal reader must
-never interpret packed bytes as a mutable block. Reopening with a budget equal
-to the final file length must work even when the mutable file was larger.
-
-| Requirement | CoveringLongHistoryTest |
-| --- | --- |
-| Packing, exact-size reopen, directory integrity, eviction, stale reader | evictionKeepsTheRightKeyAndRevision |
-| Width limits, deletion, sparse ordered keys, same-block reuse | packedWidthsPreserveSignedValuesAndAbsence |
-| Reject damaged input without publishing a partial seal | corruptSourceCannotBeSealed |
-| Three distinct keys under one field name never inherit values across deletion | sameFieldNameHasThreeSeparateHistories |
+See the [price example and measurements](../docs/COVERING_LONG_HISTORY.md)
+for workload details and the cost of preparation.
