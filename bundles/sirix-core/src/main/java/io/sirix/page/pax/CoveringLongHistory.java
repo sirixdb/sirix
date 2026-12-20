@@ -6,6 +6,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.index.IndexType;
+import io.sirix.io.IOStorage;
 import io.sirix.io.filechannel.FileChannelReader;
 import io.sirix.io.filechannel.FileChannelReader.FrameSize;
 import io.sirix.page.interfaces.Page;
@@ -31,7 +32,7 @@ public final class CoveringLongHistory {
   private final boolean enabled;
   private final Long2ObjectOpenHashMap<RevisionReferencesNode> histories = new Long2ObjectOpenHashMap<>();
   private final Long2ObjectOpenHashMap<Owner> owners = new Long2ObjectOpenHashMap<>();
-  private long bytes, loads, misses, value, fragmentReads;
+  private long bytes, loads, misses, value, fragmentReads, inlineReads;
   private boolean available;
 
   /** The budget covers retained revision and value arrays, excluding map and object overhead. */
@@ -62,7 +63,7 @@ public final class CoveringLongHistory {
       return;
     final long[] keys = nodeKeys.clone();
     Arrays.sort(keys);
-    if (keys.length > 0 && keys[0] < 0)
+    if (keys.length != 0 && keys[0] < 0)
       throw new IllegalArgumentException("Invalid node key");
     int first = 0;
     while (first < keys.length && keys[first] <= pin.getActualRevisionRootPage().getMaxNodeKeyInDocumentIndex()) {
@@ -89,7 +90,8 @@ public final class CoveringLongHistory {
   private void preparePage(final long pageKey, final long[] keys, final int first, final int end) {
     final IndexType type = IndexType.RECORD_TO_REVISIONS;
     final var head = pin.getLeafPageReference(pageKey, 0, type);
-    if (head == null || head.getKey() < 0 || !head.hasHash())
+    if (head == null || head.getKey() < IOStorage.DATA_REGION_START || IOStorage.isSpillKey(head.getKey())
+        || !head.hasHash())
       return;
     final var chain = head.getPageFragments();
     // Walk newest first. Even a tombstone or an unsupported slot shadows every older version.
@@ -105,10 +107,10 @@ public final class CoveringLongHistory {
       } else {
         final var older = chain.get(i - 1);
         revision = older.revision();
-        if (revision < 1 || revision > ceiling || older.key() < 0 || older.key() >= address)
+        if (revision < 1 || revision >= ceiling || older.key() < IOStorage.DATA_REGION_START || older.key() >= address)
           return;
         try {
-          session.assertAccess(revision);
+          // loadRevRoot checks access before consulting the revision-root cache.
           final var root = pin.loadRevRoot(revision);
           reference = pin.getReferenceToLeafOfSubtree(root.getIndirectRecordToRevisionsIndexPageReference(), pageKey, 0,
               type, root);
@@ -121,7 +123,7 @@ public final class CoveringLongHistory {
       final var size = new FrameSize();
       try (var raw = readFragment(reference, size)) {
         if (!(raw instanceof KeyValueLeafPage page) || page.getIndexType() != type || page.getPageKey() != pageKey
-            || page.getRevision() < 0 || page.getRevision() > revision || (i != 0 && page.getRevision() != revision))
+            || page.getRevision() <= 0 || page.getRevision() > revision || (i != 0 && page.getRevision() != revision))
           return;
         final var stable = new PageReference(reference);
         for (int k = first; k < end; k++) {
@@ -148,6 +150,15 @@ public final class CoveringLongHistory {
 
   private @Nullable DataRecord load(final long key, final @Nullable Owner owner) {
     if (owner != null) {
+      if (pin.getReader() instanceof FileChannelReader channel) {
+        final var record =
+            channel.readHistory(owner.reference, session.getResourceConfig(), owner.size, key, owner.revision);
+        if (record != null) {
+          inlineReads++;
+          fragmentReads++;
+          return record;
+        }
+      }
       try (var raw = readFragment(owner.reference, owner.size)) {
         if (raw instanceof KeyValueLeafPage page && page.getIndexType() == IndexType.RECORD_TO_REVISIONS
             && page.getPageKey() == pin.pageKey(key, IndexType.RECORD_TO_REVISIONS)
@@ -168,6 +179,11 @@ public final class CoveringLongHistory {
     histories.clear();
     bytes = 0;
     available = false;
+  }
+
+  /** Direct lookups that avoided materializing a record leaf. */
+  public long inlineReads() {
+    return inlineReads;
   }
 
   public long fragmentReads() {
@@ -201,14 +217,13 @@ public final class CoveringLongHistory {
       }
       if (history != null) {
         final int[] changes = history.getRevisions();
-        int low = 0, high = changes.length;
-        while (low < high) {
-          final int middle = (low + high) >>> 1;
-          if (changes[middle] <= revision)
-            low = middle + 1;
-          else
-            high = middle;
-        }
+        // A transaction may edit a field repeatedly. Arrays.binarySearch can return any tie.
+        final int match = Arrays.binarySearch(changes, revision);
+        int low = match < 0
+            ? ~match
+            : match + 1;
+        while (low < changes.length && changes[low] == revision)
+          low++;
         if (low == 0)
           return false;
         try {

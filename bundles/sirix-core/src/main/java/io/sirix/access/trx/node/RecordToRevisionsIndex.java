@@ -61,10 +61,7 @@ public final class RecordToRevisionsIndex {
    * @param recordKey the key of the record
    */
   public void addRevisionToRecordToRevisionsIndex(long recordKey) {
-    if (storageEngineWriter.getResourceSession().getResourceConfig().storeIntegerHistory()) {
-      recordChange(recordKey, null, false);
-      return;
-    }
+    // A generic edit carries no integer. The ordinary append also clears any prior coverage.
     final RevisionReferencesNode revisionReferencesNode =
         storageEngineWriter.prepareRecordForModification(recordKey, IndexType.RECORD_TO_REVISIONS, 0);
     revisionReferencesNode.addRevision(storageEngineWriter.getRevisionNumber());

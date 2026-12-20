@@ -41,6 +41,8 @@ import io.sirix.io.Superblock;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.RevisionReferencesNode;
+import io.sirix.node.NodeSerializerImpl;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.index.hot.page.HOTProjectionRead;
@@ -333,7 +335,7 @@ public final class FileChannelReader extends AbstractReader {
     if (!byteHandler.supportsMemorySegments()) {
       return null;
     }
-    try (ScratchLease lease = readPageImage(reference, -1L)) {
+    try (ScratchLease lease = readPageImage(reference, -1L, PAGE_PREFIX_BYTES)) {
       final ByteBuffer buffer = lease.buffer();
       if (retainImage && byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
           && buffer.remaining() <= HOTProjectionImage.MAX_BYTES
@@ -387,10 +389,6 @@ public final class FileChannelReader extends AbstractReader {
    * @return the lease holding the page; its {@link ScratchLease#buffer()} spans exactly the declared
    *         body. The caller closes it once the page is decoded.
    */
-  private ScratchLease readPageImage(final PageReference reference, final long batchFileSize) throws IOException {
-    return readPageImage(reference, batchFileSize, PAGE_PREFIX_BYTES);
-  }
-
   private ScratchLease readPageImage(final PageReference reference, final long batchFileSize, final int requestedBytes)
       throws IOException {
     ScratchLease lease = borrow(requestedBytes);
@@ -462,6 +460,29 @@ public final class FileChannelReader extends AbstractReader {
    */
   public static final class FrameSize {
     private int prefix = PAGE_PREFIX_BYTES;
+  }
+
+  /**
+   * Read a prepared, durable history fragment without constructing a leaf. The caller selected the
+   * reference through its pinned root. Verify the whole frame before interpreting even the header. A
+   * null result leaves non-inline layouts and custom pipelines to the ordinary reader.
+   */
+  public @Nullable RevisionReferencesNode readHistory(final PageReference reference, final ResourceConfiguration config,
+      final FrameSize size, final long key, final int revision) {
+    if (!(byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty())
+        || !(config.recordPersister instanceof NodeSerializerImpl) || !reference.hasHash()
+        || !config.verifyChecksumsOnRead)
+      return null;
+    try (ScratchLease lease = readPageImage(reference, -1L, size.prefix)) {
+      final ByteBuffer buffer = lease.buffer();
+      verifyChecksumIfNeeded(buffer, reference, config);
+      final var in = new MemorySegmentBytesIn(MemorySegment.ofBuffer(buffer));
+      if (in.readByte() != PageKind.KEYVALUELEAFPAGE.getID())
+        return null;
+      return PageKind.KEYVALUELEAFPAGE.readHistory(config, in, key, revision);
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
   }
 
   /** Capture the frame size on the first read to avoid a second I/O on subsequent cold misses. */

@@ -166,11 +166,11 @@ public final class RevisionReferencesNode implements DataRecord {
 
   @Override
   public int hashCode() {
+    if (values != null)
+      return Objects.hash(nodeKey, Arrays.hashCode(revisions), Arrays.hashCode(values), deleted);
     int result = Objects.hash(nodeKey);
     result = 31 * result + Arrays.hashCode(revisions);
-    return values == null
-        ? result
-        : 31 * (31 * result + Arrays.hashCode(values)) + Boolean.hashCode(deleted);
+    return result;
   }
 
   @Override
