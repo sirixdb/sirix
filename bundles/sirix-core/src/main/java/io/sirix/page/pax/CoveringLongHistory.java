@@ -34,6 +34,7 @@ public final class CoveringLongHistory {
   private final Long2ObjectOpenHashMap<Owner> owners = new Long2ObjectOpenHashMap<>();
   private long bytes, loads, misses, value, fragmentReads, inlineReads;
   private boolean available;
+  private boolean deleted;
 
   /** The budget covers retained revision and value arrays, excluding map and object overhead. */
   public CoveringLongHistory(final StorageEngineReader pin, final long budget) {
@@ -179,6 +180,7 @@ public final class CoveringLongHistory {
     histories.clear();
     bytes = 0;
     available = false;
+    deleted = false;
   }
 
   /** Direct lookups that avoided materializing a record leaf. */
@@ -193,6 +195,7 @@ public final class CoveringLongHistory {
   /** Return false for a missing or nonintegral value. Read value() only after success. */
   public boolean tryRead(final long key, final int revision) {
     available = false;
+    deleted = false;
     if (pin.isClosed())
       throw new IllegalStateException("Closed read pin");
     if (key < 0 || revision > pin.getRevisionNumber())
@@ -229,8 +232,10 @@ public final class CoveringLongHistory {
         try {
           if (changes[low - 1] != revision)
             session.assertAccess(changes[low - 1]);
-          if (low == changes.length && history.endsWithDeletion())
+          if (low == changes.length && history.endsWithDeletion()) {
+            deleted = true;
             return false;
+          }
           value = history.integerAt(low - 1);
           available = true;
           return true;
@@ -244,6 +249,15 @@ public final class CoveringLongHistory {
     if (available)
       value = exact.value();
     return available;
+  }
+
+  /**
+   * True only if the last lookup proved a terminal deletion from this ID's visible history. A miss
+   * before creation or a document fallback supplies no such proof. Only callers that know the IDs
+   * have successive, non-overlapping lifetimes can stop searching older IDs here.
+   */
+  public boolean deletionConfirmed() {
+    return deleted;
   }
 
   public long value() {
