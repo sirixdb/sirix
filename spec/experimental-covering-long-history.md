@@ -116,3 +116,11 @@ for workload details and the cost of preparation.
 - IH-10. An ordinary revision list is byte-compatible when coverage is
   disabled. A duplicate, wrongly typed or contradictory integer-history
   option must be rejected when the resource is opened.
+
+A prepared route starts in the data region after the two beacon slots.
+Preparation must not read reserved addresses or writer spill files. Each
+older fragment must precede its successor in revision and file position.
+Reject an impossible link before loading another revision root. A bootstrap
+leaf (revision zero) cannot own a committed change and must not be probed
+for slots. Validate the heap bound before borrowing decode memory. Every
+successful or failed single-record decode must return its scratch buffers.

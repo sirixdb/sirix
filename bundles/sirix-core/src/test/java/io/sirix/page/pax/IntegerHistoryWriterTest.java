@@ -8,6 +8,10 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.InsertPosition;
+import io.sirix.service.json.shredder.JacksonJsonShredder;
+import io.sirix.io.StorageType;
+import io.sirix.page.ChunkedBodyConfig;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -71,6 +75,42 @@ final class IntegerHistoryWriterTest {
       assertEquals(enabled
           ? 0
           : 4, reader.fallbacks());
+    }
+  }
+
+  @Test
+  void jacksonNumbersUseTheirOwnSignedValuesAndOneInlineRead(@TempDir Path dir) throws Exception {
+    final Path path = dir.resolve("prices");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (var db = Databases.openJsonDatabase(path)) {
+      db.createResource(ResourceConfiguration.newBuilder("items")
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .storeIntegerHistory(true)
+                                             .build());
+      try (var session = db.beginResourceSession("items");
+          var writer = session.beginNodeTrx();
+          var parser = JacksonJsonShredder.createStringParser("{\"a\":-17,\"b\":4294967296,\"c\":0.5}")) {
+        new JacksonJsonShredder.Builder(writer, parser, InsertPosition.AS_FIRST_CHILD).commitAfterwards()
+                                                                                      .build()
+                                                                                      .call();
+      }
+    }
+    try (var db = Databases.openJsonDatabase(path);
+        var session = db.beginResourceSession("items");
+        var pin = session.beginStorageEngineReader(1)) {
+      final var reader = new CoveringLongHistory(pin, 1024);
+      reader.prepare(0, 2, 3, 4);
+      assertTrue(reader.tryRead(2, 1));
+      assertEquals(-17, reader.value());
+      assertTrue(reader.tryRead(3, 1));
+      assertEquals(4294967296L, reader.value());
+      assertEquals(0, reader.fallbacks());
+      assertEquals(2, reader.fragmentReads());
+      if (!ChunkedBodyConfig.enabled())
+        assertEquals(2, reader.inlineReads());
+      assertFalse(reader.tryRead(4, 1));
+      assertEquals(1, reader.fallbacks());
+      assertFalse(reader.tryRead(0, 1));
     }
   }
 

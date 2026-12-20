@@ -38,7 +38,7 @@ tests = ["io.sirix.crash.TwoCrashRecoveryTest"]
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelReader"
-tests = ["io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.pax.CoveringLongHistoryTest", "io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDiscoveryWorkBudgetTest"]
+tests = ["io.sirix.io.filechannel.FileChannelReaderBatchBoundsTest", "io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.pax.CoveringLongHistoryTest", "io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDiscoveryWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.io.ResourceFormatCompatibility"
@@ -90,7 +90,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEnc
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest"]
+tests = ["io.sirix.page.IntegerHistoryLeafTest", "io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -1066,4 +1066,4 @@ tests = ["io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.Intege
 
 [[association]]
 class = "io.sirix.page.pax.CoveringLongHistory"
-tests = ["io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.pax.IntegerHistoryContractTest", "io.sirix.io.SparseRevisionHistoryTest"]
+tests = ["io.sirix.page.pax.IntegerHistoryAddressTest", "io.sirix.page.pax.IntegerHistoryWriterTest", "io.sirix.page.pax.IntegerHistoryRoutingTest", "io.sirix.page.pax.IntegerHistoryContractTest", "io.sirix.io.SparseRevisionHistoryTest"]

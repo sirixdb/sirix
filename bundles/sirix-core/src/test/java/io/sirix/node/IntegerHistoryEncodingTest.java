@@ -72,6 +72,8 @@ final class IntegerHistoryEncodingTest {
     assertTrue(decode(bytes, ON).endsWithDeletion());
     assertThrows(IllegalStateException.class, () -> decode(bytes, OFF));
     assertThrows(IllegalStateException.class, () -> encode(node, OFF));
+    final var empty = new RevisionReferencesNode(42, new int[0]);
+    assertEquals(empty, decode(encode(empty, OFF), ON));
     final var plain = new RevisionReferencesNode(42, new int[] {1, 2});
     assertArrayEquals(encode(plain, OFF), encode(plain, ON));
     assertEquals(plain, decode(encode(plain, OFF), ON));
