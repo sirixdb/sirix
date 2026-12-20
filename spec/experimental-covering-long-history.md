@@ -94,3 +94,25 @@ is needed to determine an expected price.
 
 See the [price example and measurements](../docs/COVERING_LONG_HISTORY.md)
 for workload details and the cost of preparation.
+
+## Prepared fragment reads
+
+- IH-7. Preparation must group keys by logical page, including the last
+  allocated ID. Two keys with the same slot number on different pages
+  must return their own histories. An unchanged field may be in an older
+  fragment. A non-durable reference or an unverified predecessor cannot
+  supply a direct route. A fragment may be older than the pin.
+- IH-8. A verified inline record leaf may be decoded into scratch and
+  only the selected history materialized. Verify the persisted checksum
+  before decoding. A byte change after preparation must raise corruption.
+  The page kind, index, logical page derived from the key, revision,
+  occupied slot, record framing and kind must match. Reject malformed
+  headers, directories and encoded bodies. Decline unsupported layouts
+  and use the standard read path. No decoded bytes escape scratch.
+- IH-9. Direct routing requires checksums. A resource with verification
+  disabled uses the regular lookup. Both routes preserve ordinary node
+  history for every insertion position, update and removal, including
+  removal of an ancestor. The option never changes string history.
+- IH-10. An ordinary revision list is byte-compatible when coverage is
+  disabled. A duplicate, wrongly typed or contradictory integer-history
+  option must be rejected when the resource is opened.
