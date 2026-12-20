@@ -124,7 +124,7 @@ public class PriceHistory {
           reader.prepare(original, replacement);
           for (int rev = 1; rev <= 5; rev++) {
             boolean found = reader.tryRead(replacement, rev)
-                || reader.tryRead(original, rev);
+                || (!reader.deletionConfirmed() && reader.tryRead(original, rev));
             System.out.println(rev + " -> " + (found ? reader.value() : "absent"));
           }
           if (!reader.tryRead(original, 3) || reader.value() != 1050) {
@@ -154,6 +154,17 @@ Call `value()` only after `tryRead` returns true. A missing node, a deletion
 or a nonintegral value yields false. An invalid key, a revision above the
 pin or a closed pin is an error. Access checks still apply to snapshots
 whose history has been pruned.
+
+There are two reasons to get no price from a newer ID. Before its
+creation, keep looking at older IDs. After a confirmed deletion, stop.
+For example, if ID 9 is deleted at revision 6, fetching ID 5 again would
+waste a disk read. The call to `deletionConfirmed()` uses the result of
+the lookup just made. It does no extra I/O and adds no data to the file.
+It returns false when an exact document read cannot prove a deletion.
+
+This shortcut is safe here because the shop knows there is only one price
+at a time and it knows every ID in newest-first order. Do not apply it to
+unrelated or overlapping IDs. Sirix answers for one ID at a time.
 
 ## What the reader actually fetches
 
@@ -283,7 +294,10 @@ opens the pin. The SQLite client prepares a statement.
 
 For each query the client resolved the day and the commit timestamp.
 Sirix used the interval table and the pinned revision index. When an ID
-had been replaced, the client tried the known IDs newest first.
+had been replaced, the client in this baseline tried the known IDs
+newest first until it found a price. It did not yet stop after a
+confirmed deletion. That explains why the replacement tail matters.
+Of 45 Sirix reads above 640 µs in this workload, 44 returned no price.
 SQLite used a native prepared statement on a `WITHOUT ROWID` table
 keyed by `(vf, ts)`. A SQL NULL represented a deletion.
 
@@ -329,3 +343,6 @@ SELECT price FROM hist WHERE vf = ? AND ts <= ? ORDER BY ts DESC LIMIT 1
 - [IntegerHistoryLeafTest](../bundles/sirix-core/src/test/java/io/sirix/page/IntegerHistoryLeafTest.java)
   checks page identity, codec compatibility, malformed inputs and scratch
   reuse on both successful and failed reads.
+- [IntegerHistoryDeletionTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/IntegerHistoryDeletionTest.java)
+  checks which of three successive IDs ends a lookup at each of seven
+  commits, with and without preparation or a decoded history cache.
