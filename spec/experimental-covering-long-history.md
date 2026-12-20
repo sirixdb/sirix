@@ -40,9 +40,30 @@ not infer the history of a field name or find a valid-time interval.
 
 | Requirement | CoveringLongHistoryTest |
 | --- | --- |
-| Updates, absent keys, deletion, recreation, no-op commits, invalid blocks and reverts | coversCompleteHistoriesOnly |
+| Updates, absent keys, deletion, insertion under a new node key, no-op commits, invalid blocks and reverts | coversCompleteHistoriesOnly |
 | Ordered identities, reopening after restart, stale tip, size and digest checks | reopenOnlyTheExactHistoryAndKeyOrder |
 | Oversized list and independent neighbour | partialHistoryCannotCoverAnOlderValueOrDisplaceItsNeighbour |
 | Unsupported values and resource isolation | exactFallbackForTypeChangeAndForeignSession |
 | File creation and invalid key lists | validateBeforeCreatingFile |
 | One-block cache, page boundaries and interrupted reads | evictionKeepsTheRightKeyAndRevision |
+
+## Packed sealed files
+
+Mutable refresh keeps one independent 4 KiB block for every 30 supplied keys.
+Sealing packs whole groups, in order, into as few consecutive 4 KiB blocks as
+a greedy pass needs. Never split a group. Use the smallest signed 16-, 32-
+or 64-bit width that represents every value in the group exactly. Preserve
+signed revision numbers, deletion markers and each complete list. Leave
+uncovered slots empty. A lookup needs at most one covering block per group
+and no directory I/O after open. Reject an invalid directory, wrong key order,
+incomplete seal or damaged input. A damaged payload must use exact reads.
+Only publish the new layout after a successful seal. A pre-seal reader must
+never interpret packed bytes as a mutable block. Reopening with a budget equal
+to the final file length must work even when the mutable file was larger.
+
+| Requirement | CoveringLongHistoryTest |
+| --- | --- |
+| Packing, exact-size reopen, directory integrity, eviction, stale reader | evictionKeepsTheRightKeyAndRevision |
+| Width limits, deletion, sparse ordered keys, same-block reuse | packedWidthsPreserveSignedValuesAndAbsence |
+| Reject damaged input without publishing a partial seal | corruptSourceCannotBeSealed |
+| Three distinct keys under one field name never inherit values across deletion | sameFieldNameHasThreeSeparateHistories |

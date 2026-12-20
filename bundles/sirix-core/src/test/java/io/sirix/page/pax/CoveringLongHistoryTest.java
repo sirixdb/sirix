@@ -287,6 +287,37 @@ final class CoveringLongHistoryTest {
           assertEquals(3, reader.blocksRead());
           assertEquals(0, reader.fallbacks());
           index.seal(pin);
+          // 34 groups of 30 one-event values plus a partial group fit into three pages.
+          final long size = 3 * 4100L + 35 * 2 + 32;
+          assertEquals(size, Files.size(file));
+          assertThrows(IOException.class, () -> CoveringLongHistory.open(pin, file, size - 1, keys));
+          try (var saved = CoveringLongHistory.open(pin, file, size, keys)) {
+            var packed = saved.reader(pin, 4096);
+            for (int i = 0; i < keys.length; i++) {
+              assertTrue(packed.tryRead(keys[i], 1));
+              assertEquals(i + 20, packed.value());
+            }
+            assertEquals(3, packed.blocksRead());
+            assertTrue(packed.tryRead(1026, 2));
+            assertEquals(77, packed.value());
+            assertEquals(0, packed.fallbacks());
+            assertTrue(packed.tryRead(2, 1));
+            assertEquals(20, packed.value());
+            assertEquals(4, packed.blocksRead());
+          }
+          byte[] bytes = Files.readAllBytes(file);
+          bytes[3 * 4096 + 3] ^= 1;
+          Files.write(file, bytes);
+          assertThrows(IOException.class, () -> CoveringLongHistory.open(pin, file, size, keys));
+          bytes[3 * 4096 + 3] ^= 1;
+          bytes[73] ^= 1;
+          Files.write(file, bytes);
+          try (var saved = CoveringLongHistory.open(pin, file, size, keys)) {
+            var damaged = saved.reader(pin, 4096);
+            assertTrue(damaged.tryRead(2, 1));
+            assertEquals(20, damaged.value());
+            assertEquals(1, damaged.fallbacks());
+          }
           final long[] reordered = keys.clone();
           reordered[0] = 3;
           reordered[1] = 2;
@@ -295,6 +326,132 @@ final class CoveringLongHistoryTest {
           assertTrue(reader.tryRead(1026, 2));
           assertEquals(77, reader.value());
           assertEquals(1, reader.fallbacks());
+        }
+      }
+    }
+  }
+
+  @Test
+  void packedWidthsPreserveSignedValuesAndAbsence(@TempDir Path dir) throws IOException {
+    final Path path = dir.resolve("db"), file = dir.resolve("cover");
+    final long[] values = {Short.MIN_VALUE, Short.MAX_VALUE, 0, Integer.MIN_VALUE, Integer.MAX_VALUE, 32768, -32769,
+        Long.MAX_VALUE, Long.MIN_VALUE + 1, 2147483648L, -2147483649L};
+    final int[] slots = {2, 1, 0, 33, 32, 31, 30, 63, 62, 61, 60};
+    final long[] keys = new long[90];
+    for (int i = 0; i < keys.length; i++) {
+      keys[i] = Long.MAX_VALUE - i;
+    }
+    final StringBuilder json = new StringBuilder("{");
+    for (int i = 0; i < values.length; i++) {
+      keys[slots[i]] = i + 2;
+      if (i > 0)
+        json.append(',');
+      json.append("\"v").append(i).append("\":").append(values[i]);
+    }
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (var db = Databases.openJsonDatabase(path); var index = new CoveringLongHistory(file, 16384, keys)) {
+      db.createResource(ResourceConfiguration.newBuilder("items").storeNodeHistory(true).build());
+      try (var s = db.beginResourceSession("items"); var w = s.beginNodeTrx()) {
+        w.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append('}').toString()),
+            JsonNodeTrx.Commit.NO);
+        w.commit();
+        assertTrue(w.moveTo(2));
+        w.remove();
+        w.commit();
+        try (var pin = s.beginStorageEngineReader(2)) {
+          assertEquals(3, index.refresh(pin));
+          var prior = index.reader(pin, 4096);
+          index.seal(pin);
+          assertTrue(prior.tryRead(2, 1));
+          assertEquals(Short.MIN_VALUE, prior.value());
+          assertEquals(1, prior.fallbacks());
+          assertEquals(4138, Files.size(file));
+          try (var saved = CoveringLongHistory.open(pin, file, 4138, keys)) {
+            for (var reader : new CoveringLongHistory.Reader[] {index.reader(pin, 4096), saved.reader(pin, 4096)}) {
+              for (int i = 0; i < values.length; i++) {
+                assertTrue(reader.tryRead(i + 2, 1));
+                assertEquals(values[i], reader.value());
+              }
+              assertFalse(reader.tryRead(2, 2));
+              assertEquals(1, reader.blocksRead());
+              assertEquals(0, reader.fallbacks());
+              assertFalse(reader.tryRead(12_345, 1));
+              assertEquals(1, reader.fallbacks());
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void corruptSourceCannotBeSealed(@TempDir Path dir) throws IOException {
+    final Path path = dir.resolve("db"), file = dir.resolve("cover");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (var db = Databases.openJsonDatabase(path); var index = new CoveringLongHistory(file, 8192, 2)) {
+      db.createResource(ResourceConfiguration.newBuilder("items").storeNodeHistory(true).build());
+      try (var s = db.beginResourceSession("items"); var w = s.beginNodeTrx()) {
+        w.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"v\":12}"), JsonNodeTrx.Commit.NO);
+        w.commit();
+        try (var pin = s.beginStorageEngineReader(1)) {
+          index.refresh(pin);
+          Files.write(file, new byte[4096]);
+          assertThrows(IOException.class, () -> index.seal(pin));
+          assertThrows(IOException.class, () -> CoveringLongHistory.open(pin, file, 8192, 2));
+          var reader = index.reader(pin, 4096);
+          assertTrue(reader.tryRead(2, 1));
+          assertEquals(12, reader.value());
+          assertEquals(1, reader.fallbacks());
+        }
+      }
+    }
+  }
+
+  @Test
+  void sameFieldNameHasThreeSeparateHistories(@TempDir Path dir) throws IOException {
+    final Path path = dir.resolve("db"), file = dir.resolve("cover");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (var db = Databases.openJsonDatabase(path)) {
+      db.createResource(ResourceConfiguration.newBuilder("items").storeNodeHistory(true).build());
+      try (var session = db.beginResourceSession("items"); var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"price\":0}"), JsonNodeTrx.Commit.NO);
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        final long product = writer.getNodeKey();
+        assertTrue(writer.moveToFirstChild());
+        final long[] keys = {writer.getNodeKey(), 0, 0};
+        writer.commit();
+        for (int i = 1; i < keys.length; i++) {
+          assertTrue(writer.moveTo(keys[i - 1]));
+          writer.remove();
+          writer.commit();
+          assertTrue(writer.moveTo(product));
+          writer.insertObjectRecordAsFirstChild("price", new NumberValue(i * 100));
+          keys[i] = writer.getNodeKey();
+          assertTrue(keys[i] > keys[i - 1]);
+          writer.commit();
+        }
+        try (var pin = session.beginStorageEngineReader(5)) {
+          try (var index = new CoveringLongHistory(file, 8192, keys)) {
+            index.refresh(pin);
+            index.seal(pin);
+          }
+          try (var saved = CoveringLongHistory.open(pin, file, Files.size(file), keys)) {
+            var reader = saved.reader(pin, 4096);
+            for (int i = 0; i < keys.length; i++) {
+              for (int revision = 1; revision <= 5; revision++) {
+                if (revision == 2 * i + 1) {
+                  assertTrue(reader.tryRead(keys[i], revision));
+                  assertEquals(i * 100, reader.value());
+                } else {
+                  assertFalse(reader.tryRead(keys[i], revision));
+                  assertThrows(IllegalStateException.class, reader::value);
+                }
+              }
+            }
+            assertEquals(1, reader.blocksRead());
+            assertEquals(0, reader.fallbacks());
+          }
         }
       }
     }

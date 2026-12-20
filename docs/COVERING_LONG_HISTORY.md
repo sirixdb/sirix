@@ -21,7 +21,7 @@ work to keep it current. Existing applications do nothing extra.
 A **revision** is a numbered snapshot saved by a commit. A **node key** is
 the identifier SirixDB assigns to one item in a document. Editing a number
 can keep its key. Deleting a field and creating another field with the
-same name can give it a different key.
+same name gives the new node a different key.
 
 Here the shop stores prices in cents to avoid rounding. A and B label two
 different keys. The reader learns the actual key numbers from SirixDB.
@@ -88,79 +88,90 @@ needed and can keep it in memory for later requests.
 
 ## How much space does it take?
 
-Count the **distinct keys** you select, including old and replacement
-keys. Divide by 30 and round up to get the block count. The list must
-contain at least one key. The highest key number does not affect the size.
+Count every **distinct node key** you want to cover, including keys for
+nodes that have since been deleted. Divide by 30 and round up to get the
+number of groups. A large key number costs no more than a small one.
 
-| Item | Logical size in bytes |
+The file has two stages.
+
+1. **While updating**, each group has its own 4 KiB block. This lets a
+   change to one price stay in one place. A group can hold up to 335
+   changes shared by its 30 keys.
+2. **When sealed**, the data is read-only. Sirix shrinks the values to
+   the smallest width that fits every signed integer in the group. It
+   places consecutive groups together in a block until the next complete
+   group would overflow. Keeping a group together lets one read fetch
+   all its histories. A short directory of offsets tells the reader
+   where to find each group.
+
+For example, 30 keys with one small value each take 248 bytes after
+packing, including their offsets. Sixteen such groups fit into one
+4 KiB block. A single small group still needs a whole block on its own.
+
+| Stage | Logical file size in bytes |
 | --- | ---: |
-| Completed mutable file | 4,096 × blocks |
-| Extra information added when sealing | 4 × blocks + 32 |
-| Complete sealed file | **4,100 × blocks + 32** |
+| Updating | 4,096 × groups |
+| Sealed | **4,100 × packed blocks + 2 × groups + 32** |
+| Safe budget for both stages | 4,102 × groups + 32 |
 
-For example, 30 keys take 4,132 bytes sealed. Key 31 starts a second
-block, bringing the total to 8,232 bytes. A million selected keys need
-about 130 MiB. A filesystem can reserve more space by rounding up to its
-own allocation unit. These numbers exclude the source database and memory.
+The safe budget assumes that no groups can share a block. A million
+selected keys need about 130 MiB while updating. The sealed size depends
+on how often the numbers changed and on their range. You can reopen a
+sealed file with a budget equal to its actual length.
 
-The following measurements used 1,024 price records and 8,193 revisions.
-The storage policy kept up to 3 or 32 page fragments for reconstruction.
-That number is called the *window* below. It does not limit the number of
-committed revisions.
+### What the price example cost
 
-| Workload | Selected keys | Sirix database alone | Extra sealed file | Added space |
-| --- | ---: | ---: | ---: | ---: |
-| Stable keys, window 3 | 1,024 | 48.69 MiB | 143,532 bytes | 0.28% |
-| Stable keys, window 32 | 1,024 | 40.69 MiB | 143,532 bytes | 0.34% |
-| Delete and recreate twice, window 32 | 3,072 | 56.69 MiB | 422,332 bytes | 0.71% |
+We measured 1,024 price records across 8,193 revisions. The storage
+policy kept up to 3 or 32 page fragments for reconstruction. This
+*window* does not limit the number of committed revisions.
 
-The percentages use logical file lengths and depend on the original
-database size. The third workload had three identities per price.
-It needed more space because it covered more keys. The filesystem
-allocated 144 KiB for each stable file and 416 KiB for the third file.
+| Workload | Distinct keys | Sirix database alone | Previous sealed file | Packed file | Reduction |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Same nodes, window 3 | 1,024 | 48.69 MiB | 143,532 B | 69,802 B | 51% |
+| Same nodes, window 32 | 1,024 | 40.69 MiB | 143,532 B | 69,802 B | 51% |
+| Two replacements per field, window 32 | 3,072 | 56.69 MiB | 422,332 B | 69,938 B | 83% |
 
-### Is that a lot?
+**Why three times as many keys?** In the last workload, the application
+deleted each price field and inserted a new one twice. Each insertion
+created a distinct node. Here is one actual example from the workload.
 
-For short histories, yes. The percentage of the whole database hides the
-cost per value. A group of 30 keys with one change each uses only 360
-bytes of its 4,096-byte block for changes. The first key alone still
-needs a whole block. A large set averages about 137 bytes per selected
-key even if each key changed only once.
+| Node key | Revision created | Revision deleted |
+| ---: | ---: | ---: |
+| 5 | 1 | 3,072 |
+| 5,120 | 4,096 | 6,144 |
+| 6,144 | 7,168 | Still present at 8,193 |
 
-We counted the entries in the files above. Each workload stored exactly
-9,216 changes, including deletions. At 12 bytes each, the entries need
-108 KiB in total.
+At revision 3,500 the field was absent. At revision 4,096 only key
+5,120 held the price. Key 5 remained deleted. The application supplied
+the three keys together, so looking up any of them could reuse the
+same block. Sirix preserves each history independently. It cannot infer
+from a field name that the three nodes represent the same business item.
 
-| Workload | Changes per key | File bytes per change | Share of file occupied by changes |
-| --- | ---: | ---: | ---: |
-| Stable keys | 9 | 15.6 | 77% |
-| Delete and recreate twice | 2, 3 or 4 | 45.8 | 26% |
+Each workload contained 9,216 changes, including deletions. The new
+files held 17 blocks each and used about 7.6 bytes per change. The
+filesystem allocated 72 KiB per file. The extra file added 0.12–0.16%
+to the corresponding Sirix database. The SQLite files holding just
+the benchmark price histories were 340–344 KiB. These figures compare
+an optional index with the size of the underlying databases. Sirix
+still stores the full versioned documents and other indexes separately.
 
-For scale, the SQLite files holding just the benchmark price histories
-were 340 KiB and 344 KiB respectively. The second covering file alone
-exceeded the corresponding SQLite file. The Sirix database also retains
-the versioned documents and other indexes. The percentages above describe
-only the extra cost of enabling this feature on those Sirix databases.
+**The size savings depend on the numbers.** The measured prices fit
+in signed 16-bit integers. If every group needed 64-bit values, the
+same change counts and key order would require 139,502 bytes with
+stable nodes and 139,638 bytes with replacements. These are size
+calculations. We did not time those wider datasets.
 
-The fixed layout makes a key easy to locate and lets a growing history
-reuse space without moving its neighbours. A future **sealed** layout
-could pack as many related histories as fit in each block. Grouping the
-three keys per price together would fit 35 prices per block in this
-example. That would take 30 blocks, about 120 KiB before any additional
-directory needed to find each group. This estimate assumes the current
-8-byte header, 2-byte offsets, 12-byte entries and checksum trailer.
-The current implementation uses fixed groups of 30 keys throughout.
+**Coverage has a limit.** If the next key’s complete history cannot
+fit during the mutable stage, that key uses the ordinary reader. A
+shorter history after it may still fit. Sealing preserves those decisions.
+A heavily edited key can lose acceleration without losing history in Sirix.
 
-**More changes do not grow the file indefinitely.** A block has space
-for 335 change entries shared by up to 30 keys. If the next key’s entire
-history cannot fit, that key uses the ordinary reader. A shorter history
-after it may still fit. A heavily edited key can therefore lose acceleration
-without losing any history in SirixDB.
-
-The memory limit passed to `reader` is separate. It caps cached block
-payloads in 4 KiB steps. A smaller budget disables block reads. The
-ordered and sorted key arrays, key positions, checksums, cache bookkeeping,
-reader scratch space and Java object overhead also consume memory.
+**Memory is separate.** A reader caches payloads in 4 KiB steps.
+A budget below 4 KiB disables block reads. Caching all 17 blocks took
+68 KiB of payload per reader, down from 140 or 412 KiB. The index also
+keeps the keys, an integer lookup table, the directory and checksums in
+memory. The mutable builder keeps a sorted copy of the keys for refresh.
+These amounts exclude Java object overhead and reader scratch space.
 
 ## When to use it
 
@@ -288,9 +299,11 @@ or inaccessible revision is an error.
   available. A missed revision causes a rebuild on the next refresh. Create
   a new reader after refreshing to use the new snapshot.
 - **Seal.** Stop updating the index before calling `seal(pin)`. Sealing
-  makes that file read-only through this API and writes the information
-  needed to reopen it. Leave enough room for the trailer. A mutable file
-  closed without sealing must be rebuilt.
+  checks the mutable blocks and the size budget, rewrites the file in
+  place, then makes it read-only through this API. Create a fresh reader
+  to use the packed layout. An earlier reader can reuse its own cached
+  data and falls back on a miss. If the rewrite is interrupted, rebuild
+  the file. The same applies if a mutable file is closed without sealing.
 - **Reopen.** Supply the same committed history and the same keys in the
   same order. Reopening checks the resource identity, document and history
   roots, ordered keys, checksum table and metadata for every revision.
@@ -332,11 +345,27 @@ alone cannot identify the correct bytes.
    construction remains an error. The covering file is disposable and
    does not replace checking the database itself.
 
-Each block has an 8-byte header and thirty 2-byte end offsets. Each change
-takes 12 bytes, with a 4-byte signed revision and an 8-byte value. A
-negative **revision** encodes a deletion. The value itself can be negative.
-The trailer adds a CRC32C checksum per block and a 32-byte SHA-256 digest
-binding the checksums to the input history and ordered keys.
+### Inside a sealed file
+
+A lookup starts with the node key. A hash table finds its position in
+the caller’s list and checks the full key to resolve collisions. Dividing
+the position by 30 selects the group. The directory gives the physical
+block number and the group’s starting byte in that block. Opening loads
+the directory once. The reader can then fetch the block directly.
+
+Each group has an 8-byte header with its group number and entry size,
+followed by thirty 2-byte end offsets. Each change has a 4-byte signed
+revision and a signed value of 2, 4 or 8 bytes. The mutable form uses
+8 bytes for every value. A negative **revision** encodes a deletion.
+The value itself can be negative. The reader can still use binary search
+because all entries within a group have the same size.
+
+The trailer stores a 2-byte start offset per group. Zero starts a new
+block. The reader expands these offsets to block numbers in memory.
+A CRC32C checksum covers each physical block. A 32-byte SHA-256 digest
+binds the directory and checksums to the input history and ordered keys.
+Files produced by the earlier experimental fixed layout must be rebuilt.
+No Sirix database format changes.
 
 ## What the measurements mean
 
@@ -355,38 +384,56 @@ SELECT price FROM hist WHERE vf = ? AND ts <= ? ORDER BY ts DESC LIMIT 1
 ```
 
 **Cold** means the data files had to be read from storage. The processes,
-metadata and prepared queries were already available. **Warm** means both
+metadata and prepared queries were already available. **Warm** means the
 readers had served many queries. The median is the middle response time.
 The 99th percentile (p99) is the time within which 99 out of 100 queries
 finished. Lower is better in both columns.
 
 | Workload | Engine | Cold median / p99 (µs) | Warm median / p99 (ns) |
 | --- | --- | ---: | ---: |
-| Stable, window 3 | Sirix with sealed index | 225 / 416 | 445 / 703 |
-| | SQLite | 292 / 625 | 815 / 1,181 |
-| Stable, window 32 | Sirix with sealed index | 201 / 407 | 447 / 697 |
-| | SQLite | 233 / 586 | 816 / 1,233 |
-| Delete and recreate, window 32 | Sirix with sealed index | 205 / 418 | 658 / 1,050 |
-| | SQLite | 282 / 612 | 821 / 1,161 |
+| Same nodes, window 3 | Sirix packed | 247 / 420 | 375 / 615 |
+| | Sirix fixed | 253 / 442 | 447 / 722 |
+| | SQLite | 356 / 642 | 814 / 1,206 |
+| Same nodes, window 32 | Sirix packed | 251 / 453 | 459 / 665 |
+| | Sirix fixed | 269 / 488 | 476 / 752 |
+| | SQLite | 365 / 695 | 853 / 1,331 |
+| Two replacements per field, window 32 | Sirix packed | 242 / 448 | 461 / 820 |
+| | Sirix fixed | 251 / 439 | 659 / 1,116 |
+| | SQLite | 327 / 663 | 823 / 1,313 |
 
 A microsecond (µs) is 1,000 nanoseconds (ns). For each workload, three
-fresh processes per engine each ran 600 paired cold requests with balanced
-order. We cleared reader caches, asked Linux to evict the files, checked
-that no file pages were resident and confirmed physical reads. Median
+fresh processes per engine each ran the same 600 cold requests. We used
+all six execution orders equally often. We cleared reader caches, asked
+Linux to evict the files, checked that no file pages were resident and
+confirmed physical reads. Median
 data read was 4 KiB for Sirix and 8 KiB for SQLite. Each engine had a
 32 MiB cache budget for data. Warm results are the medians of batch
 percentiles from the last 8 of 48 batches of 4,096 requests in each run.
 
+**How to read the comparison.** The packed implementation also replaced
+a binary search over all keys with a hash lookup. The table measures
+both changes together. The largest warm improvement over fixed blocks
+was for fields with two replacements. The reader sometimes needs to
+check all three IDs before it finds the price.
+
+Both Sirix layouts typically needed one 4 KiB read on a cold lookup.
+The difference at the slow end was small and varied. In the first
+replacement run the packed p99 was 448 µs versus 439 µs fixed. We ran
+another 7,200 cold requests per engine with fresh random seeds. Median
+and p99 were 246 / 424 µs packed, 257 / 428 µs fixed and 362 / 666 µs
+for SQLite. We cannot conclude that packing consistently improves
+cold p99 over fixed blocks.
+
 **Startup changes the result.** SQLite was faster in the first batch of
-every workload. Opening and preparing took a median of about 3.8 ms for
-SQLite and 1.16 seconds for Sirix in this setup. Building the covering
-file from existing history took about 0.9 to 2.7 seconds in separate
+every workload. Opening and preparing took a median of about 4.3 ms for
+SQLite and 1.14 seconds for Sirix in this setup. Building the covering
+file from existing history took about 0.9 to 3.2 seconds in separate
 runs. Reopening an existing file avoids that build. Reopening still has
-to check the history and took about 21 ms in the comparison runs.
+to check the history and took about 22 ms in the comparison runs.
 
 **Updates also cost work.** Replaying 8,192 individual changes per
 workload wrote one block per refresh. Median explicit refresh times
-ranged from 0.31 to 0.67 ms, excluding the commit and opening the pin.
+ranged from 0.30 to 0.71 ms, excluding the commit and opening the pin.
 After reopening, all 25,168,896 price lookups across the three workloads
 matched the expected answers. None needed the ordinary reader. A workload
 with longer lists or unknown keys can behave very differently.

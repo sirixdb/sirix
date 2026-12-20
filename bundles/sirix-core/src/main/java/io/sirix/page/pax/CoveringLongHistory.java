@@ -15,6 +15,7 @@ import io.sirix.node.DeletedNode;
 import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.settings.Constants;
+import it.unimi.dsi.fastutil.HashCommon;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -45,7 +46,7 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
   private boolean sealed;
   private final long[] keys;
   private final long[] sorted;
-  private final int[] positions;
+  private final int[] ordinals;
   private final int[] checks;
   private final boolean[] dirty;
   private final long[] leaves;
@@ -57,7 +58,7 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
   private volatile @Nullable Snapshot published;
 
   private record Snapshot(int revision, RevisionFileData stamp, long document, long documentHash, long history,
-      long historyHash) {
+      long historyHash, @Nullable Packed packed) {
     boolean matches(final StorageEngineReader pin) {
       if (pin.getRevisionNumber() != revision) {
         return false;
@@ -79,22 +80,32 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
     this.maxBytes = maxBytes;
     this.sealed = sealed;
     final int count = (int) ((nodeKeys.length + SLOTS - 1L) / SLOTS);
-    if (count == 0 || maxBytes < (long) count * SIZE) {
+    if (count == 0 || maxBytes < (sealed
+        ? SIZE
+        : (long) count * SIZE)) {
       throw new IllegalArgumentException("Expected keys and sufficient covering file budget");
     }
     keys = nodeKeys.clone();
-    sorted = keys.clone();
-    Arrays.sort(sorted);
-    positions = new int[keys.length];
+    // Store only ordinal + 1 in the hash table. The caller-ordered keys resolve collisions.
+    ordinals = new int[HashCommon.arraySize(keys.length, 0.75f)];
     for (int i = 0; i < keys.length; i++) {
-      if (sorted[i] < 0 || (i > 0 && sorted[i] == sorted[i - 1])) {
+      final int slot = findSlot(keys[i]);
+      if (keys[i] < 0 || ordinals[slot] != 0) {
         throw new IllegalArgumentException("Expected distinct nonnegative keys");
       }
-      positions[Arrays.binarySearch(sorted, keys[i])] = i;
+      ordinals[slot] = i + 1;
     }
+    sorted = sealed
+        ? new long[0]
+        : keys.clone();
+    Arrays.sort(sorted);
     checks = new int[count];
-    dirty = new boolean[count];
-    int pages = 1;
+    dirty = new boolean[sealed
+        ? 0
+        : count];
+    int pages = sealed
+        ? 0
+        : 1;
     for (int i = 1; i < sorted.length; i++) {
       if ((sorted[i] >>> Constants.NDP_NODE_COUNT_EXPONENT) != (sorted[i - 1] >>> Constants.NDP_NODE_COUNT_EXPONENT)) {
         pages++;
@@ -104,6 +115,15 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
     file = sealed
         ? FileChannel.open(path, StandardOpenOption.READ)
         : createFile(path);
+  }
+
+  private int findSlot(final long key) {
+    final int mask = ordinals.length - 1;
+    int slot = (int) HashCommon.mix(key) & mask;
+    while (ordinals[slot] != 0 && keys[ordinals[slot] - 1] != key) {
+      slot = (slot + 1) & mask;
+    }
+    return slot;
   }
 
   /**
@@ -117,22 +137,118 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
           || pin.getResourceSession() != owner || !current.matches(pin)) {
         throw new IllegalStateException("Expected a complete projection for this pin");
       }
-      final long offset = (long) checks.length * SIZE;
-      if (offset + trailerSize() > maxBytes) {
+      final Packed packed = planPacking();
+      final long offset = (long) packed.checks.length * SIZE;
+      final long length = offset + trailerSize(packed.checks.length);
+      if (length > maxBytes) {
         throw new IllegalArgumentException("Insufficient budget for the history trailer");
       }
-      final ByteBuffer trailer = ByteBuffer.allocate(trailerSize());
-      for (final int check : checks) {
+      // Drain in-flight reads. Old readers can keep their detached blocks, but must never
+      // load a packed page using the mutable offsets. A failed rewrite requires a full refresh.
+      synchronized (this) {
+        published = null;
+      }
+      writePacked(packed);
+      final ByteBuffer trailer = ByteBuffer.allocate(trailerSize(packed.checks.length));
+      for (final short start : packed.offsets) {
+        trailer.putShort(start);
+      }
+      for (final int check : packed.checks) {
         trailer.putInt(check);
       }
-      trailer.put(fingerprint(pin, current)).flip();
-      while (trailer.hasRemaining()) {
-        if (file.write(trailer, offset + trailer.position()) <= 0) {
-          throw new IOException("Incomplete history trailer");
-        }
-      }
+      trailer.put(fingerprint(pin, current, packed)).flip();
+      writeFully(trailer, offset);
+      file.truncate(length);
       file.force(true);
       sealed = true;
+      published = new Snapshot(current.revision, current.stamp, current.document, current.documentHash, current.history,
+          current.historyHash, packed);
+    }
+  }
+
+  // Each group starts at an even byte offset. A zero starts a new physical block.
+  // Expanding the directory once avoids a search or a second disk read on each lookup.
+  private record Packed(short[] offsets, int[] blocks, int[] checks) {
+  }
+
+  private void readSource(final int group) throws IOException {
+    if (!load(group, old, crc, checks) || old.getInt(0) != group) {
+      throw new IOException("Invalid mutable history block");
+    }
+  }
+
+  private static int packedStride(final ByteBuffer source) {
+    final int end = offset(source, SLOTS);
+    int width = Short.BYTES;
+    for (int pos = START; pos < end; pos += STRIDE) {
+      final long value = source.getLong(pos + Integer.BYTES);
+      if (value != (int) value) {
+        return STRIDE;
+      }
+      if (value != (short) value) {
+        width = Integer.BYTES;
+      }
+    }
+    return Integer.BYTES + width;
+  }
+
+  // Preflight every checksum and the exact budget before modifying the mutable file.
+  private Packed planPacking() throws IOException {
+    final short[] offsets = new short[checks.length];
+    final int[] blocks = new int[checks.length];
+    int block = 0, used = 0;
+    for (int group = 0; group < checks.length; group++) {
+      readSource(group);
+      final int length = START + (offset(old, SLOTS) - START) / STRIDE * packedStride(old);
+      if (used + length > SIZE) {
+        block++;
+        used = 0;
+      }
+      offsets[group] = (short) used;
+      blocks[group] = block;
+      used += length;
+    }
+    return new Packed(offsets, blocks, new int[block + 1]);
+  }
+
+  // A group never expands. Flush only after reading all source groups for that output
+  // block, so writing in place cannot overwrite an unread source.
+  private void writePacked(final Packed packed) throws IOException {
+    int group = 0;
+    for (int block = 0; block < packed.checks.length; block++) {
+      Arrays.fill(next.array(), (byte) 0);
+      next.clear();
+      do {
+        readSource(group);
+        final int base = packed.offsets[group];
+        final int stride = packedStride(old);
+        next.position(base).putInt(group).putInt(stride).position(base + START);
+        int pos = START;
+        for (int slot = 0; slot < SLOTS; slot++) {
+          final int end = offset(old, slot + 1);
+          for (; pos < end; pos += STRIDE) {
+            next.putInt(old.getInt(pos));
+            final long value = old.getLong(pos + Integer.BYTES);
+            switch (stride - Integer.BYTES) {
+              case Short.BYTES -> next.putShort((short) value);
+              case Integer.BYTES -> next.putInt((int) value);
+              default -> next.putLong(value);
+            }
+          }
+          next.putShort(base + HEADER + slot * Short.BYTES, (short) (next.position() - base));
+        }
+        group++;
+      } while (group < checks.length && packed.blocks[group] == block);
+      packed.checks[block] = checksum(next, crc);
+      writeFully(next.clear(), (long) block * SIZE);
+    }
+  }
+
+  private void writeFully(final ByteBuffer data, final long offset) throws IOException {
+    while (data.hasRemaining()) {
+      if (file.write(data, offset + data.position()) <= 0) {
+        throw new IOException("Incomplete history write");
+      }
     }
   }
 
@@ -153,17 +269,20 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
     }
   }
 
-  private int trailerSize() {
-    return Math.addExact(DIGEST_BYTES, Math.multiplyExact(Integer.BYTES, checks.length));
+  private int trailerSize(final int blocks) {
+    return Math.addExact(DIGEST_BYTES + checks.length * Short.BYTES, Math.multiplyExact(Integer.BYTES, blocks));
   }
 
   private void restore(final StorageEngineReader pin) throws IOException {
-    final long offset = (long) checks.length * SIZE;
-    if (file.size() != offset + trailerSize() || file.size() > maxBytes || pin.isClosed()
-        || pin instanceof StorageEngineWriter || pin.hasTrxIntentLog()
+    final long length = file.size();
+    final long payload = length - trailerSize(0);
+    final long count = payload / (SIZE + Integer.BYTES);
+    if (count < 1 || count > checks.length || payload % (SIZE + Integer.BYTES) != 0 || length > maxBytes
+        || pin.isClosed() || pin instanceof StorageEngineWriter || pin.hasTrxIntentLog()
         || !(pin.getResourceSession() instanceof JsonResourceSession)) {
       throw new IOException("Invalid snapshot size or pin");
     }
+    final long offset = count * SIZE;
     final var config = pin.getResourceSession().getResourceConfig();
     final var root = pin.getActualRevisionRootPage();
     final var doc = root.getIndirectDocumentIndexPageReference();
@@ -175,21 +294,36 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
     owner = (InternalResourceSession<?, ?>) pin.getResourceSession();
     final int revision = pin.getRevisionNumber();
     owner.assertAccess(revision);
+    final Packed packed = new Packed(new short[checks.length], new int[checks.length], new int[(int) count]);
     final Snapshot current = new Snapshot(revision, pin.getReader().getRevisionFileData(revision), doc.getKey(),
-        doc.getHashAsLong(), history.getKey(), history.getHashAsLong());
-    final ByteBuffer trailer = ByteBuffer.allocate(trailerSize());
+        doc.getHashAsLong(), history.getKey(), history.getHashAsLong(), packed);
+    final ByteBuffer trailer = ByteBuffer.allocate(trailerSize((int) count));
     while (trailer.hasRemaining()) {
       if (file.read(trailer, offset + trailer.position()) <= 0) {
         throw new IOException("Truncated history trailer");
       }
     }
     trailer.flip();
-    for (int i = 0; i < checks.length; i++) {
-      checks[i] = trailer.getInt();
+    int block = -1;
+    for (int group = 0; group < checks.length; group++) {
+      final short start = trailer.getShort();
+      if (start == 0) {
+        block++;
+      } else if (group == 0 || start < packed.offsets[group - 1] + START || start > SIZE - START || (start & 1) != 0) {
+        throw new IOException("Invalid packed history offset");
+      }
+      packed.offsets[group] = start;
+      packed.blocks[group] = block;
+    }
+    if (block + 1 != count) {
+      throw new IOException("Invalid packed history block count");
+    }
+    for (int i = 0; i < count; i++) {
+      packed.checks[i] = trailer.getInt();
     }
     final byte[] expected = new byte[DIGEST_BYTES];
     trailer.get(expected);
-    if (!MessageDigest.isEqual(expected, fingerprint(pin, current))) {
+    if (!MessageDigest.isEqual(expected, fingerprint(pin, current, packed))) {
       throw new IOException("Snapshot does not match the ordered keys and revision history");
     }
     published = current;
@@ -197,7 +331,8 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
 
   // A tip can share the same latest values with a different past. Include every persisted
   // revision stamp in bounded batches. No document or history blocks are read at open.
-  private byte[] fingerprint(final StorageEngineReader pin, final Snapshot snapshot) throws IOException {
+  private byte[] fingerprint(final StorageEngineReader pin, final Snapshot snapshot, final Packed packed)
+      throws IOException {
     final MessageDigest digest;
     try {
       digest = MessageDigest.getInstance("SHA-256");
@@ -205,7 +340,7 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
       throw new IllegalStateException(impossible);
     }
     final ByteBuffer bytes = ByteBuffer.allocate(8192);
-    bytes.putInt(0x53434801).putInt(keys.length).putInt(SLOTS).putInt(SIZE);
+    bytes.putInt(0x53434802).putInt(keys.length).putInt(SLOTS).putInt(SIZE);
     bytes.putLong(pin.getResourceSession().getResourceConfig().getIncarnationId());
     bytes.putInt(snapshot.revision)
          .putLong(snapshot.document)
@@ -219,7 +354,14 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
       }
       bytes.putLong(key);
     }
-    for (final int check : checks) {
+    for (final short start : packed.offsets) {
+      if (bytes.remaining() < Short.BYTES) {
+        digest.update(bytes.flip());
+        bytes.clear();
+      }
+      bytes.putShort(start);
+    }
+    for (final int check : packed.checks) {
       if (bytes.remaining() < Integer.BYTES) {
         digest.update(bytes.flip());
         bytes.clear();
@@ -311,22 +453,17 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
         if (!dirty[block]) {
           continue;
         }
-        final boolean reuse = adjacent && load(block, old, crc);
+        final boolean reuse = adjacent && load(block, old, crc, checks) && old.getInt(0) == block;
         encode(pin, block, last, reuse);
         if (reuse && Arrays.equals(old.array(), next.array())) {
           continue;
         }
         checks[block] = checksum(next, crc);
-        next.clear();
-        while (next.hasRemaining()) {
-          if (file.write(next, (long) block * SIZE + next.position()) <= 0) {
-            throw new IOException("Incomplete history block");
-          }
-        }
+        writeFully(next.clear(), (long) block * SIZE);
         written++;
       }
       published = new Snapshot(revision, pin.getReader().getRevisionFileData(revision), doc.getKey(),
-          doc.getHashAsLong(), index.getKey(), index.getHashAsLong());
+          doc.getHashAsLong(), index.getKey(), index.getHashAsLong(), null);
       return written;
     }
   }
@@ -355,7 +492,7 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
             : 0;
       }
       if (changed) {
-        dirty[positions[i] / SLOTS] = true;
+        dirty[(ordinals[findSlot(key)] - 1) / SLOTS] = true;
       }
     }
   }
@@ -464,14 +601,15 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
     return (int) crc.getValue();
   }
 
-  private boolean load(final int block, final ByteBuffer data, final CRC32C crc) throws IOException {
+  private boolean load(final int block, final ByteBuffer data, final CRC32C crc, final int[] expected)
+      throws IOException {
     data.clear();
     while (data.hasRemaining()) {
       if (file.read(data, (long) block * SIZE + data.position()) <= 0) {
         return false;
       }
     }
-    return data.getInt(0) == block && checksum(data, crc) == checks[block];
+    return checksum(data, crc) == expected[block];
   }
 
   /** Create a thread-confined reader. The budget covers lazily allocated 4 KiB block payloads. */
@@ -483,6 +621,8 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
     private final StorageEngineReader pin;
     private final InternalResourceSession<?, ?> session;
     private final @Nullable Snapshot snapshot;
+    private final @Nullable Packed packed;
+    private final int[] expected;
     private final PreparedLongReader exact;
     private final ByteBuffer[] pages;
     private final int[] tags;
@@ -501,7 +641,13 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
       snapshot = current != null && owner == session && current.matches(pin)
           ? current
           : null;
-      pages = new ByteBuffer[(int) Math.min(budget / SIZE, checks.length)];
+      packed = snapshot == null
+          ? null
+          : snapshot.packed;
+      expected = packed == null
+          ? checks
+          : packed.checks;
+      pages = new ByteBuffer[(int) Math.min(budget / SIZE, expected.length)];
       tags = new int[pages.length];
     }
 
@@ -521,7 +667,7 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
           return null;
         }
         try {
-          if (!load(block, data, verifier)) {
+          if (!load(block, data, verifier, expected)) {
             return null;
           }
         } catch (IOException _) {
@@ -543,18 +689,31 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
       }
       session.assertAccess(revision);
       if (snapshot != null && pages.length > 0) {
-        final int index = Arrays.binarySearch(sorted, key);
-        if (index >= 0) {
-          final int ordinal = positions[index];
-          final var data = page(ordinal / SLOTS);
-          if (data != null) {
+        final int ordinal = ordinals[findSlot(key)] - 1;
+        if (ordinal >= 0) {
+          final int group = ordinal / SLOTS;
+          final int block = packed == null
+              ? group
+              : packed.blocks[group];
+          final int base = packed == null
+              ? 0
+              : packed.offsets[group];
+          final var data = page(block);
+          if (data != null && data.getInt(base) == group) {
+            final int stride = packed == null
+                ? STRIDE
+                : data.getInt(base + Integer.BYTES);
             final int slot = ordinal % SLOTS;
-            final int start = offset(data, slot), end = offset(data, slot + 1);
-            if (start >= START && end > start && end <= SIZE && (end - start) % STRIDE == 0) {
-              int low = 0, high = (end - start) / STRIDE;
+            final int start = base + (slot == 0
+                ? START
+                : data.getShort(base + HEADER + (slot - 1) * Short.BYTES));
+            final int end = base + data.getShort(base + HEADER + slot * Short.BYTES);
+            if (start >= base + START && end > start && end <= SIZE && (stride == 6 || stride == 8 || stride == STRIDE)
+                && (end - start) % stride == 0) {
+              int low = 0, high = (end - start) / stride;
               while (low < high) {
                 final int middle = (low + high) >>> 1;
-                if (Math.abs(data.getInt(start + middle * STRIDE)) <= revision) {
+                if (Math.abs(data.getInt(start + middle * stride)) <= revision) {
                   low = middle + 1;
                 } else {
                   high = middle;
@@ -563,7 +722,7 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
               if (low == 0) {
                 return false;
               }
-              final int pos = start + (low - 1) * STRIDE;
+              final int pos = start + (low - 1) * stride;
               final int event = data.getInt(pos);
               try {
                 if (Math.abs(event) != revision) {
@@ -572,7 +731,11 @@ public final class CoveringLongHistory implements PostCommitHook, AutoCloseable 
                 if (event < 0) {
                   return false;
                 }
-                value = data.getLong(pos + 4);
+                value = switch (stride - Integer.BYTES) {
+                  case Short.BYTES -> data.getShort(pos + Integer.BYTES);
+                  case Integer.BYTES -> data.getInt(pos + Integer.BYTES);
+                  default -> data.getLong(pos + Integer.BYTES);
+                };
                 available = true;
                 return true;
               } catch (SirixRevisionPrunedException _) {
