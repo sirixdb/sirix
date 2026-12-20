@@ -179,12 +179,23 @@ Ordinary index lookup handles missing routes, disabled checksum
 verification, shared pages and other versioning policies. Corruption
 errors still propagate.
 
+For a supported file-channel page the reader now verifies the whole frame,
+then decodes just one history. Think of opening a parcel, checking the
+packing list and taking out one item. The reader still has to read the
+parcel. If the page body is compressed, it expands the body in reusable
+scratch memory. It checks the slot directory and reads the requested
+record without building a complete in-memory leaf. The scratch memory
+is released for reuse even if decoding fails. Other layouts and custom
+serializers use the ordinary page reader.
+
 The constructor budget counts retained revision and value arrays, at
 12 bytes per event. Map entries, objects, the optional directory and
 the database's page cache are separate. A zero budget disables retention
 of those arrays. `clearValues()` releases them and preserves routing
 metadata. The public counters report retained payload bytes, histories
 loaded, direct fragment reads and fallbacks to document reads.
+`inlineReads()` counts the subset of direct reads that skipped building
+a complete leaf.
 
 ## Limits and storage cost
 
@@ -256,15 +267,16 @@ Each cell gives the median and 99th percentile. Lower is faster.
 
 | Workload | Sirix warm, ns | SQLite warm, ns | Sirix cold, µs | SQLite cold, µs |
 | --- | ---: | ---: | ---: | ---: |
-| Stable, window 3 | 336 / 598 | 813 / 1,218 | 338 / 679 | 296 / 608 |
-| Stable, window 32 | 344 / 654 | 814 / 1,240 | 332 / 663 | 275 / 624 |
-| Replacements, window 32 | 436 / 891 | 823 / 1,247 | 351 / 885 | 301 / 638 |
+| Stable, window 3 | 338 / 589 | 815 / 1,206 | 275 / 578 | 311 / 622 |
+| Stable, window 32 | 335 / 623 | 817 / 1,251 | 264 / 517 | 313 / 638 |
+| Replacements, window 32 | 443 / 897 | 823 / 1,310 | 295 / 730 | 336 / 645 |
 
-**Sirix was faster warm. SQLite was faster cold and at startup.**
-Preparing known IDs and decoding the first value for each one have real
-costs. Across workloads, median Sirix opening took 709–712 ms and client
-preparation took 422–588 ms, including 21–150 ms to prepare fragment
-locations. SQLite took about 0.6–0.7 ms to open and 2.8–3.2 ms to prepare.
+**Sirix had lower warm and cold medians in all three workloads.** The
+slowest one percent of cold reads were still more expensive for Sirix
+when fields had been replaced. SQLite also started faster. Across
+workloads, median Sirix opening took 721–768 ms and client preparation
+took 417–622 ms, including 22–144 ms to prepare fragment locations.
+SQLite took about 0.8–1.0 ms to open and 2.8–4.1 ms to prepare.
 The clients have different startup work. The Sirix client reads the
 current document, builds a sorted interval table, binds known IDs and
 opens the pin. The SQLite client prepares a statement.
@@ -279,6 +291,9 @@ keyed by `(vf, ts)`. A SQL NULL represented a deletion.
 SELECT price FROM hist WHERE vf = ? AND ts <= ? ORDER BY ts DESC LIMIT 1
 ```
 
+- The Linux run used GraalVM JDK 25 in JVM mode with three active
+  processors and a 768 MiB maximum heap. Sirix used the file-channel
+  backend with the revision-root window and compact revision index enabled.
 - Both clients stayed open. Sirix allowed 32 MiB for decoded history
   arrays. SQLite used a 32 MiB page cache with memory mapping disabled.
 - Three runs used 48 batches of 4,096 random reads each. Warm numbers
@@ -306,3 +321,11 @@ SELECT price FROM hist WHERE vf = ? AND ts <= ? ORDER BY ts DESC LIMIT 1
 - [IntegerHistoryEncodingTest](../bundles/sirix-core/src/test/java/io/sirix/node/IntegerHistoryEncodingTest.java)
   checks exact bytes, signed boundaries, invalid records, ordinary lists
   and the transition at 257 events.
+- [IntegerHistoryContractTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/IntegerHistoryContractTest.java)
+  derives expected snapshots from the edits alone, including replacing
+  a container and crossing the 256-event limit.
+- [IntegerHistoryAddressTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/IntegerHistoryAddressTest.java)
+  checks that invalid fragment links stop preparation before another read.
+- [IntegerHistoryLeafTest](../bundles/sirix-core/src/test/java/io/sirix/page/IntegerHistoryLeafTest.java)
+  checks page identity, codec compatibility, malformed inputs and scratch
+  reuse on both successful and failed reads.
