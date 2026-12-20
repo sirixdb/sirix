@@ -60,6 +60,23 @@ fragment in one request. These are pin-local metadata. A frame hint only
 sizes the initial read. Validate the actual length, checksum and identity
 on every load. Never use a later node's birth to infer an older node's death.
 
+## Observable contract for independent testing
+
+These cases can be evaluated from the sequence of edits alone. A test
+can keep a complete map from node IDs to prices after each commit.
+A rollback discards the working map and a no-op commit repeats the last
+map. No Sirix read, page location, history list or serialization routine
+is needed to determine an expected price.
+
+| ID | Required observation |
+| --- | --- |
+| IH-1 | For every committed revision at or before the read pin, a known ID returns the exact signed integer in the corresponding map. A missing ID returns false and invalidates the previous result. |
+| IH-2 | Only the final state of a transaction is visible. Repeated edits, a no-op commit, rollback, removal of a containing object and adding a field again must all follow the committed maps. A new field has a distinct ID. |
+| IH-3 | An older pin keeps its answers during later commits and refuses a request past its revision. Reopening the database recovers the same answers. |
+| IH-4 | Key order, repetition, optional preparation, clearing the cache, query order and cache size cannot change an answer. |
+| IH-5 | A pruned revision cannot be read. An accessible later revision still returns its own value even if the last edit was pruned. |
+| IH-6 | A disabled option, an unsupported value or exhausting the per-ID event limit must preserve the observable result of reading the requested document. |
+
 ## Verification
 
 | Invariant | Regression test |
