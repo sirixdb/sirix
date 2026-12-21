@@ -40,8 +40,10 @@ interface NativePageChecksum {
   static @Nullable NativePageChecksum verified(final NativePageChecksum candidate) {
     try (var arena = Arena.ofConfined()) {
       final byte[] bytes = new byte[1025];
+      // Position-dependent data, so a candidate that reorders or ignores bytes disagrees. The
+      // complement keeps the first byte nonzero, which the shortest probe needs to say anything.
       for (int i = 0; i < bytes.length; i++)
-        bytes[i] = (byte) (1 + (i * 37 + 11) % 255);
+        bytes[i] = (byte) ~i;
       final var input = arena.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
       for (int size : new int[] {1, 4, 7, 9, 16, 17, 33, 65, 97, 128, 129, 161, 240, 241, bytes.length}) {
         if (candidate.hash(input.asSlice(0, size)) != HashAlgorithm.XXH3.computeHashLong(bytes, 0, size))
