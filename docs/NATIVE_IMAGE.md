@@ -374,8 +374,9 @@ checked. Never take this setting from a client or a database.
 Build an optimized image with `-Pnative.preinitializeDowncalls=true`
 on a supported toolchain as described above. That build setting alone
 does not load a library. The property is read once on first use.
-Sirix compares short and long samples with the Java result before
-using the system implementation. If the setting is absent, linking is
+Before using the system implementation, Sirix compares it with the
+Java result in every XXH3 length class, from a single byte through
+the multi-stripe range. If the setting is absent, linking is
 unavailable or the comparison fails, Sirix uses Java. The JVM can
 also use the setting with native access enabled, though measurements
 below give little reason to enable it there.
