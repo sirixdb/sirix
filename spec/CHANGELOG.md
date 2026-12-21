@@ -5,6 +5,11 @@
 - Clarify [JAPI-108](JAPI-java-api.md#japi-108--resource-local-transaction-scope).
   Internal sequential commit throws with its failed participant, compensation outcome and cause;
   manager shutdown attempts each pending transaction once and aggregates failures.
+- Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
+  A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
+  unseeded XXH3 function on 64-bit Linux, from a trusted absolute library path the operator
+  supplies and only after that library matches Java in every length class. Java stays the
+  default and the fallback; framing, stored checksums and the writer path are unchanged.
 
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
