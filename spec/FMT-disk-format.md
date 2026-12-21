@@ -144,11 +144,31 @@ Persisted page images MUST use the registered page-kind byte followed by binary 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readPageImage`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`write`; [PageHasher.java](../bundles/sirix-core/src/main/java/io/sirix/io/PageHasher.java); [HashAlgorithm.java](../bundles/sirix-core/src/main/java/io/sirix/io/HashAlgorithm.java)
-- **Verified by:** [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures.
+- **Verified by:** [NativePageChecksumTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumTest.java); [NativePageChecksumCompatibilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumCompatibilityTest.java); [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
 Each ordinary data-page frame MUST begin with a four-byte length prefix followed by the stored page image. Readers MUST reject invalid lengths, truncated frames and enabled checksum mismatches before exposing decoded content. Page checksums MUST protect the stored representation used by the writer, independently of optional node/Merkle hashing. XXH3 checksums and page salts MUST NOT be presented as cryptographic authentication.
+
+Readers MAY verify nonempty, direct, non-mapped FileChannel buffers
+with the system's unseeded XXH3_64bits function on 64-bit Linux. The
+operator must supply a trusted absolute library path through the process
+property `sirix.io.xxhashLibrary`. The library MUST NOT be chosen by
+resource contents or searched for in the working directory. An absent,
+invalid or relative path, unavailable symbol or linker, or failed
+compatibility check MUST leave the Java checksum path usable. Before
+use, verify short and long inputs with nonzero data against Java.
+
+The result MUST match Java for every byte in position through limit
+exclusive, including unaligned and read-only views. Preserve the mark,
+position, limit, order and content. Pass the live segment to the
+synchronous call without retaining an address. Closed and wrong-thread
+access must still fail. Never retry a checksum mismatch to accept a page.
+Heap, empty and mapped buffers, public segment hashing and writes keep
+their existing behavior. No stored bytes, cache or preparation pass may
+be added. An optimized native build may preinitialize the call signature
+alone under the existing downcall opt-in. The library, symbol, setting
+and data belong to the running process.
 
 ### FMT-203 — Optional page extensions
 
