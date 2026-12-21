@@ -1062,3 +1062,11 @@ tests = ["io.sirix.io.CompactRevisionIndexTest"]
 [[association]]
 class = "io.sirix.io.RevisionIndex"
 tests = ["io.sirix.io.CompactRevisionIndexTest"]
+
+[[association]]
+class = "io.sirix.io.PageHasher"
+tests = ["io.sirix.io.NativePageChecksumCompatibilityTest", "io.sirix.io.NativePageChecksumTest", "io.sirix.io.HashAlgorithmBufferAccessTest", "io.sirix.io.RevisionRootPageHashValidationTest"]
+
+[[association]]
+class = "io.sirix.io.NativePageChecksum"
+tests = ["io.sirix.io.NativePageChecksumTest", "io.sirix.io.NativePageChecksumCompatibilityTest"]

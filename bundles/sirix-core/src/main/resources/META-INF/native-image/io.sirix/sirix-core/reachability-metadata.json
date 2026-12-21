@@ -2,6 +2,13 @@
   "foreign": {
     "downcalls": [
       {
+        "returnType": "jlong",
+        "parameterTypes": [
+          "void*",
+          "jlong"
+        ]
+      },
+      {
         "returnType": "jint",
         "parameterTypes": [
           "void*",

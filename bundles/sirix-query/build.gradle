@@ -196,7 +196,7 @@ jar {
     }
 }
 
-// The two FFM downcall adapters an optimized main image may initialize at build time
+// The FFM downcall adapters an optimized main image may initialize at build time
 // (docs/NATIVE_IMAGE.md, "Optional constant FFM adapters for optimized builds"). Defined ONCE: the
 // main image below adds what this returns, and the test task hands Gradle's own evaluation of it to
 // NativeImageDowncallConfigTest, so that guard checks what this build computes rather than the text
@@ -204,7 +204,7 @@ jar {
 // an interpolation and the argument would name a class that does not exist.
 ext.nativeDowncallPreinitializeArgs = { boolean optedIn ->
     optedIn
-        ? ['--initialize-at-build-time=io.sirix.page.SirixLZ77NativeDecoder$DecodeCall,io.sirix.io.filechannel.PosixFadvise$AdviceCall']
+        ? ['--initialize-at-build-time=io.sirix.page.SirixLZ77NativeDecoder$DecodeCall,io.sirix.io.filechannel.PosixFadvise$AdviceCall,io.sirix.io.NativePageChecksum$ChecksumCall']
         : []
 }
 // Off unless asked for: the portable configuration initializes the adapters at run time, because the

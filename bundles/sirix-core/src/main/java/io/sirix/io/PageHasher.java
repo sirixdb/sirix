@@ -2,6 +2,7 @@ package io.sirix.io;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
+import org.jspecify.annotations.Nullable;
 
 /**
  * High-performance page checksum computation and verification.
@@ -91,8 +92,24 @@ public final class PageHasher {
     return hashAlgorithm.computeHashLong(segment);
   }
 
+  private static final class DirectChecksum {
+    static final @Nullable NativePageChecksum ADAPTER =
+        NativePageChecksum.load(System.getProperty("sirix.io.xxhashLibrary"));
+  }
+
   /** Compute a hash over a FileChannel buffer's remaining bytes without changing its position. */
   public static long computeLong(final ByteBuffer buffer, final HashAlgorithm hashAlgorithm) {
+    return computeLong(buffer, hashAlgorithm, DirectChecksum.ADAPTER);
+  }
+
+  static long computeLong(final ByteBuffer buffer, final HashAlgorithm hashAlgorithm,
+      final @Nullable NativePageChecksum adapter) {
+    if (adapter != null && hashAlgorithm == HashAlgorithm.XXH3 && buffer.isDirect() && buffer.hasRemaining()) {
+      final var view = MemorySegment.ofBuffer(buffer);
+      // Keep arbitrary file mappings on the VM's checked access path.
+      if (!view.isMapped())
+        return adapter.hash(view);
+    }
     return hashAlgorithm.computeHashLong(buffer);
   }
 
