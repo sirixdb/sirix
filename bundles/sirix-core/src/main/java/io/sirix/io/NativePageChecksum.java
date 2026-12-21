@@ -34,14 +34,14 @@ interface NativePageChecksum {
     }
   }
 
-  /** Exercise short, medium and multi-stripe inputs before trusting an installed implementation. */
+  /** Exercise every XXH3 length branch with nonzero data before trusting an installed implementation. */
   static @Nullable NativePageChecksum verified(final NativePageChecksum candidate) {
     try (var arena = Arena.ofConfined()) {
       final byte[] bytes = new byte[1025];
       for (int i = 0; i < bytes.length; i++)
-        bytes[i] = (byte) i;
+        bytes[i] = (byte) (1 + (i * 37 + 11) % 255);
       final var input = arena.allocateFrom(ValueLayout.JAVA_BYTE, bytes);
-      for (int size : new int[] {7, 129, 241, bytes.length}) {
+      for (int size : new int[] {1, 4, 7, 9, 16, 17, 33, 65, 97, 128, 129, 161, 240, 241, bytes.length}) {
         if (candidate.hash(input.asSlice(0, size)) != HashAlgorithm.XXH3.computeHashLong(bytes, 0, size))
           return null;
       }

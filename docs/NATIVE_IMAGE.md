@@ -330,8 +330,8 @@ build. It is not enabled automatically by version string or by benchmark detecti
 Follow the [builder-JDK setup](#toolchain) when enabling this option.
 
 `NativeImageDowncallConfigTest` (`sirix-query`, part of the ordinary test task) keeps the build script
-and the two holder classes in step. The build script defines the argument once and hands the test what
-Gradle evaluated, so it checks that the opt-in produces exactly one argument naming the two holders
+and the holder classes in step. The build script defines the argument once and hands the test what
+Gradle evaluated, so it checks that the opt-in produces exactly one argument naming the holders
 and the default produces none, that the main image initializes the holders early only when the
 build asked for it, that the smoke-test image never does, that the property the build consults is
 still the `-P` switch named above, that the argument names classes that exist and still hold nothing
