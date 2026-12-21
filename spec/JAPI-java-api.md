@@ -104,17 +104,55 @@ commit, rollback, revertTo and truncateTo MUST have the distinct semantics in TX
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginTransaction`; [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java):`beginTransaction`
-- **Verified by:** [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads.
+- **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginTransaction`; [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java):`beginTransaction`; [TransactionImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/TransactionImpl.java); [TransactionManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/TransactionManagerImpl.java); [TransactionCommitException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/TransactionCommitException.java)
+- **Verified by:** [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** LocalDatabase currently throws UnsupportedOperationException. The manifest classifies beginTransaction and Transaction/TransactionManager as internal; public presence does not add a stable multi-resource guarantee.
 
 The 1.0 embedded baseline MUST NOT advertise implemented multi-resource atomic transactions through Database.beginTransaction. The current unsupported entry point MUST fail explicitly; resource-local beginNodeTrx retains the TXN guarantees. The internal Transaction/TransactionManager declarations MUST NOT imply a stable or implemented cross-resource coordinator.
 
-For the internal sequential coordinator with synchronous, reusable writers, a participant
-commit failure (including the last participant) MUST roll back the failed and unattempted
-writers and compensate each successful participant to its own pre-commit head, provided
-rollback and truncation succeed. This is local cleanup, with no distributed crash guarantee.
+For the internal sequential coordinator with independent, synchronous, reusable writers,
+`Transaction.commit()` MUST return the same transaction only when every participant commits.
+On a participant commit failure it MUST throw an unchecked `TransactionCommitException`
+(a `SirixException`) with the zero-based failed participant index in enlistment order, the
+outcome, and the original commit exception as its cause. The exception requires a non-negative
+index, a non-null outcome and a non-null cause. A fatal `Error` MUST propagate
+unwrapped, carrying that `TransactionCommitException` as a suppressed exception so the index and
+the outcome reach the caller; no throwable may be suppressed onto itself.
+
+For a proven pre-publication failure, the coordinator MUST roll back the failed and
+unattempted writers in enlistment order, then truncate successful participants in reverse
+order to their respective pre-commit heads. It MUST continue independent safe cleanup after
+individual cleanup failures, retaining secondary failures as suppressed exceptions with
+participant index and operation details. The outcome MUST distinguish:
+
+- `COMPENSATED`: the failure preceded publication and every required cleanup succeeded.
+- `INCOMPLETE`: the failure preceded publication and cleanup failed, without proof of a split.
+- `MIXED`: there is positive evidence that at least one participant's commit survives and
+  at least one did not commit or was compensated.
+- `UNKNOWN`: the failed participant's commit might have become durable. This takes precedence
+  over the other outcomes, even if independent cleanup succeeds or fails. The coordinator MUST
+  use explicit knowledge of the publication phase, never exception-message matching or a
+  successful rollback as evidence of non-publication. It MUST leave the uncertain participant
+  to resource recovery, avoiding cleanup that could retry the write or discard recovery evidence.
+  The other independent participants still receive safe cleanup.
+
+A normal participant return includes known durable success with cleanup trouble under TXN-307.
+Ordinary truncation errors do not establish that the earlier revision survived, as truncation
+can throw after it changes the durable head. Compensation cannot retract earlier observations
+or notifications. This is local cleanup, with no distributed crash guarantee. The resource
+recovery API remains governed by JAPI-106 and TXN-705.
+
+Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
+refusal before the first participant commit is attempted, including reading the pre-commit heads:
+no participant is committed, no writer's state changes, and the facade keeps both its participants
+and its manager registration. Once a commit attempt starts, the
+facade MUST clear its participants and deregister in terminal cleanup, including after
+compensation failure or a fatal error. Subsequent close or manager shutdown MUST
+NOT replay the attempt. `TransactionManager.close()` MUST preserve commit-on-close, snapshot
+its pending transactions, attempt each once, and throw the first failure with later failures
+suppressed. A failed manager close does not undo successful independent transactions, and a
+retry MUST NOT replay completed attempts.
 
 ### JAPI-109 — Stable, expert and internal tiers
 
@@ -264,7 +302,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-105 | [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged. | partial |
 | JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** JavaCommitOutcomeConformance: verify ordinary failure with rollback/retry, normal revision-N receipt after each cleanup fault, CommitOutcomeUnknownException for uncertain I/O, preserved causes, closed/fenced writer state and explicit recovered result; ensure legacy durable-failure classification is absent. | designed |
 | JAPI-107 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** JavaTransactionStateConformance: compare writer/session/read-only revision numbers before/after all control operations. | partial |
-| JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
+| JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
 | JAPI-109 | No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled. | designed |
 | JAPI-110 | No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown. | designed |
 | JAPI-111 | No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected in both hash modes with identical verdicts, concurrent reorder and same-depth move, all insertion modes and context-boundary cases including XML membership changes, XML attribute/namespace membership and retained-record edits rejecting stale subtree replacements, mismatched incarnation id, exception fields, unchanged head, reusable transaction, closed-writer rejection, a mutation followed by successful rollback on the same writer then a successful current-token check and guarded commit, argument-versus-precondition separation and the guarded commit. | proposed |

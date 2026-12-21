@@ -541,7 +541,26 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
 
     // Public commit() is always a final (non-intermediate) commit.
-    return commitInternal(commitMessage, commitTimestamp, false);
+    return commitInternal(commitMessage, commitTimestamp, false, false);
+  }
+
+  /** Internal sequential coordinator entry point, with explicit pre-publication failure evidence. */
+  public final void commitForCoordinator() {
+    commitInternal(null, null, false, true);
+  }
+
+  /** A failure from the coordinator entry point before storage commit was entered. */
+  public static final class PrePublicationCommitFailure extends SirixException {
+    private static final long serialVersionUID = 1L;
+
+    private PrePublicationCommitFailure(final Throwable cause) {
+      super(cause);
+    }
+  }
+
+  /** A known durable commit whose terminal writer refuses truncation before changing history. */
+  public final boolean hasTerminalDurableCommit() {
+    return postDurableFailureTerminal;
   }
 
   // ==================== ASYNC COMMIT PIPELINE (KEEP_OPEN_ASYNC_COMMIT) ====================
@@ -803,20 +822,29 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * @param commitMessage optional commit message
    * @param commitTimestamp optional commit timestamp
    * @param isIntermediateCommit if true, this is an intermediate auto-commit during bulk insert
+   * @param coordinator whether to report proven pre-publication failures to the internal facade
    * @return this transaction for chaining
    */
   // Keep staged ownership and first-failure handling explicit; cleanup must also run after Error.
   @SuppressWarnings("java:S1181")
   private W commitInternal(@Nullable final String commitMessage, @Nullable final Instant commitTimestamp,
-      final boolean isIntermediateCommit) {
+      final boolean isIntermediateCommit, final boolean coordinator) {
     resourceSession.assertNotInCommitCallback();
     runCommit(() -> {
-      nodeReadOnlyTrx.assertNotClosed();
-      assertNotRollbackOnly();
-      if (publicationScopeDepth != 0) {
-        throw new SirixUsageException("Commit is not allowed during an atomic operation.");
+      final int preCommitRevision;
+      try {
+        // Reading the cached revision also checks that the transaction is open.
+        preCommitRevision = nodeReadOnlyTrx.getRevisionNumber();
+        assertNotRollbackOnly();
+        if (publicationScopeDepth != 0) {
+          throw new SirixUsageException("Commit is not allowed during an atomic operation.");
+        }
+      } catch (final RuntimeException | Error failure) {
+        if (coordinator) {
+          throw new PrePublicationCommitFailure(failure);
+        }
+        throw failure;
       }
-      final var preCommitRevision = getRevisionNumber();
 
       // Drain the async-commit pipeline first: the synchronous commit below must build on a
       // hardened predecessor (and a poisoned pipeline must fail loudly, not commit on top of a
@@ -827,6 +855,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       state = State.COMMITTING;
 
       final UberPage uberPage;
+      boolean storageCommitStarted = false;
       try {
         // Flush deferred PathSummary statistics into real PathNodes before
         // commit. Each recordValue() call during the transaction buffered its
@@ -851,6 +880,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // Await any pending async background flush before sync commit
         storageEngineWriter.awaitPendingAsyncFlush();
 
+        storageCommitStarted = true;
         uberPage = storageEngineWriter.commit(commitMessage, commitTimestamp, isAutoCommitting, isIntermediateCommit);
       } catch (final RuntimeException | Error e) {
         // Hardening did not acknowledge durability; a beacon-write error can still have persisted
@@ -858,6 +888,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // silently discard work (#1061). RUNNING alone does not establish safe reuse after a late
         // storage failure; see the TXN-305 implementation gap.
         state = State.RUNNING;
+        if (coordinator && !storageCommitStarted) {
+          throw new PrePublicationCommitFailure(e);
+        }
         throw e;
       }
 
@@ -1199,7 +1232,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       } else {
         LOGGER.debug(
             "AUTO-COMMIT triggered: modificationCount=" + modificationCount + ", maxNodeCount=" + maxNodeCount);
-        commitInternal("autoCommit", null, true);
+        commitInternal("autoCommit", null, true, false);
         LOGGER.debug("AUTO-COMMIT completed");
       }
     } else {

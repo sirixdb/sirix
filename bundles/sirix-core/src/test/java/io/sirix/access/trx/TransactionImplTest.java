@@ -3,7 +3,10 @@ package io.sirix.access.trx;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Transaction;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.exception.TransactionCommitException;
+import io.sirix.exception.TransactionCommitException.Outcome;
 import io.sirix.io.StorageType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +19,8 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** JAPI-108 internal compensation with synchronous KEEP_OPEN writers. */
 final class TransactionImplTest {
@@ -41,7 +46,8 @@ final class TransactionImplTest {
         a.insertNumberValueAsFirstChild(1);
         b.insertArrayAsFirstChild();
         c.insertArrayAsFirstChild();
-        manager.beginTransaction().add(a).add(b).add(c).commit();
+        final Transaction transaction = manager.beginTransaction().add(a).add(b).add(c);
+        assertSame(transaction, transaction.commit());
       }
     }
     Databases.clearGlobalCaches();
@@ -82,10 +88,16 @@ final class TransactionImplTest {
         b.insertArrayAsFirstChild();
         c.insertArrayAsFirstChild();
         final List<JsonNodeTrx> writers = List.of(a, b, c);
+        final var cause = new IllegalStateException("veto");
         writers.get(veto - 1).addPreCommitHook(view -> {
-          throw new IllegalStateException("veto");
+          throw cause;
         });
-        manager.beginTransaction().add(a).add(b).add(c).commit();
+        final Transaction transaction = manager.beginTransaction().add(a).add(b).add(c);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertSame(cause, failure.getCause());
+        assertEquals(veto - 1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.COMPENSATED, failure.getOutcome());
+        assertEquals(0, failure.getSuppressed().length);
         assertEquals(1, first.getMostRecentRevisionNumber());
         assertEquals(0, second.getMostRecentRevisionNumber());
         assertEquals(0, third.getMostRecentRevisionNumber());
