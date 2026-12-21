@@ -34,7 +34,9 @@ interface NativePageChecksum {
     }
   }
 
-  /** Exercise every XXH3 length branch with nonzero data before trusting an installed implementation. */
+  /**
+   * Exercise every XXH3 length branch with nonzero data before trusting an installed implementation.
+   */
   static @Nullable NativePageChecksum verified(final NativePageChecksum candidate) {
     try (var arena = Arena.ofConfined()) {
       final byte[] bytes = new byte[1025];

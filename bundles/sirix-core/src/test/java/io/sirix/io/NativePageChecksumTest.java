@@ -72,6 +72,29 @@ final class NativePageChecksumTest {
   }
 
   @Test
+  void acceptsCandidateMatchingJavaXxh3() {
+    assertNotNull(
+        NativePageChecksum.verified(input -> LongHashFunction.xx3().hashBytes(input.toArray(ValueLayout.JAVA_BYTE))));
+  }
+
+  @Test
+  void rejectsMismatchOnlyFor17To128Bytes() {
+    assertRejectedForNonzeroInput(17, 128);
+  }
+
+  @Test
+  void rejectsMismatchOnlyFor1To16Bytes() {
+    assertRejectedForNonzeroInput(1, 16);
+  }
+
+  @Test
+  void rejectsMismatchInEachShortInputBranch() {
+    assertRejectedForNonzeroInput(1, 3);
+    assertRejectedForNonzeroInput(4, 8);
+    assertRejectedForNonzeroInput(9, 16);
+  }
+
+  @Test
   void installedLibraryHashesUnalignedReadOnlyRangesAcrossLengthBoundaries() {
     final NativePageChecksum checksum = installedChecksum();
     final byte[] data = new byte[65536 + 13];
@@ -99,6 +122,23 @@ final class NativePageChecksumTest {
       worker.submit(() -> assertThrows(WrongThreadException.class, () -> checksum.hash(range))).get();
     }
     assertThrows(IllegalStateException.class, () -> checksum.hash(range));
+  }
+
+  private static void assertRejectedForNonzeroInput(int minLength, int maxLength) {
+    NativePageChecksum candidate = input -> {
+      byte[] bytes = input.toArray(ValueLayout.JAVA_BYTE);
+      long hash = LongHashFunction.xx3().hashBytes(bytes);
+      if (bytes.length >= minLength && bytes.length <= maxLength) {
+        for (byte value : bytes) {
+          if (value != 0) {
+            return hash ^ 1L;
+          }
+        }
+      }
+      return hash;
+    };
+    assertNull(NativePageChecksum.verified(candidate),
+        "Accepted a checksum mismatch for nonzero inputs of " + minLength + " to " + maxLength + " bytes");
   }
 
   private static long javaHash(final MemorySegment segment) {
