@@ -10,13 +10,18 @@
 - Root cause: the selector took every main source in `git diff --name-only` as changed code. The
   changed-line restriction (CONV-205) later removed the mutants of such a source, but only after
   its classes and tests had joined the analysis, and coverage runs every selected test.
-- Fix: a Java source with the same tokens at the merge base and in the working tree selects neither
-  classes nor tests. It stays in the changed-line map, the summary and `results.json`.
+- Fix: in the pull-request lane, a Java source with the same tokens at the merge base and in the
+  working tree selects neither classes nor tests. It stays in the changed-line map, the summary
+  and `results.json`, its dispositions entries are judged as before, and an entry of a class the
+  lane no longer mutates is not told to remap or delete a mutant nothing measured. The scheduled
+  full-scope report (CONV-206) still mutates such a source, so its pre-existing debt stays visible.
 - Why tests missed it: selection tests used edits that changed code, or treated a comment edit as an
   ordinary change; no requirement said what a comment edit selects.
-- Regression test: `test_pr_mutation_comment_only.py`, derived from CONV-205. Before the fix all 27 of its
-  comment and white-space cases, the generated re-commenting property and the lane-level scope tests
-  fail; after it all pass. The edits that must stay selected pass before and after.
+- Regression test: `test_pr_mutation_comment_only.py`, derived from CONV-205 and CONV-202.
+  17 of its 28 tests fail against the selector as it was: all 27 comment and white-space cases,
+  the generated re-commenting property, every lane-level scope test but the scheduled report's,
+  and the entry an unmutated class must not be told to remap. After the fix all pass. The edits
+  that must stay selected and the scheduled full-scope report pass before and after.
 - Independent check: javac's own scanner and the selector's tokens agree on every Java file of the
   repository and on both versions of 6,784 past edits, 1,391 of them comment-only.
 - Lesson: decide what to analyse from a comparison of the program, not from the list of files. See

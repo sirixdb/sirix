@@ -546,21 +546,44 @@ class LaneScopeTest(unittest.TestCase):
         self.assertIn(f'- and {103 - mutation.SUMMARY_MUTANT_LIMIT} more; see `results.json`.',
                       summary)
 
-    def test_the_scheduled_report_names_a_comment_only_source_and_leaves_it_out(self):
+    def test_the_scheduled_report_still_mutates_a_comment_only_source(self):
+        """CONV-206: the scheduled debt report mutates every source its window changed.
+
+        Leaving comment-only sources out is the pull-request lane's rule alone (CONV-205), so the
+        pre-existing debt of such a source stays visible in the one report that measures it.
+        """
+        commands = {}
         with history() as repository:
             base = self.tree(repository)
             repository.commit({f'{self.QUERY}src/main/java/{name}': text
                                for name, text in self.COMMENT_EDIT.items()})
             output = repository.root.parent / 'full'
             output.mkdir()
+
+            def execute(command, root, log, timeout):
+                module = command[1].strip(':').removesuffix(':pitest')
+                targets = (output / module / 'targets.txt').read_text().split()
+                commands[module] = {'targets': targets, 'tests': next(
+                    value.split('=', 1)[1].split(',') for value in command
+                    if value.startswith('-PprMutationTests='))}
+                report = output / module / 'report/mutations.xml'
+                report.parent.mkdir(parents=True, exist_ok=True)
+                report.write_text('<mutations>' + mutant(
+                    'SURVIVED', 2, klass=targets[0],
+                    source=targets[0].rpartition('.')[2] + '.java') + '</mutations>')
+                return 0
             with patch.object(mutation, 'window_base', return_value=base), \
-                 patch.object(mutation, 'execute') as execute:
+                 patch.object(mutation, 'execute', side_effect=execute):
                 self.assertEqual(mutation.full_scope(repository.root, output, 30, 7), 0)
-            execute.assert_not_called()
+            selection = json.loads((output / 'selection.json').read_text())
             results = json.loads((output / 'results.json').read_text())
-            self.assertEqual(results['comment_only'],
-                             {'sirix-query': {'src/main/java/' + self.BENCH: 2}})
-            self.assertIn(self.BENCH, (output / 'summary.md').read_text().replace('\\', ''))
+            summary = (output / 'summary.md').read_text()
+        self.assertEqual(selection['modules'], {'sirix-query': ['src/main/java/' + self.BENCH]})
+        self.assertEqual(commands['sirix-query']['targets'], ['io.sirix.query.bench.ScaleBenchMain'])
+        self.assertEqual(len(commands['sirix-query']['tests']), 23)
+        self.assertEqual(results['modules'][0]['sources'], ['src/main/java/' + self.BENCH])
+        self.assertNotIn('comment_only', results)
+        self.assertNotIn('omment-only', summary)
 
 
 class DispositionTest(unittest.TestCase):
@@ -575,13 +598,43 @@ class DispositionTest(unittest.TestCase):
                 'modules': {}, 'changed_lines': {'sirix-core': {self.SOURCE: lines}},
                 'dispositions_base': base}))
             code = mutation.run(work.root, work.output, 10, blocking=True)
-            return code, states(json.loads((work.output / 'results.json').read_text()))
+            results = json.loads((work.output / 'results.json').read_text())
+            return code, states(results), [record['action']
+                                           for record in results['dispositions']['entries']]
 
     def test_an_entry_of_a_method_on_a_changed_line_still_needs_re_confirmation(self):
-        self.assertEqual(self.verdict([11], entry(), entry()), (1, ['needs re-confirmation']))
-        self.assertEqual(self.verdict([5], entry(), entry()), (0, ['out of scope']))
-        self.assertEqual(self.verdict([11], entry(checked_at='d' * 40), entry()),
-                         (0, ['not judged']))
+        code, found, _ = self.verdict([11], entry(), entry())
+        self.assertEqual((code, found), (1, ['needs re-confirmation']))
+        code, found, _ = self.verdict([5], entry(), entry())
+        self.assertEqual((code, found), (0, ['out of scope']))
+        code, found, _ = self.verdict([11], entry(checked_at='d' * 40), entry())
+        self.assertEqual((code, found), (0, ['not judged']))
+
+    def test_a_class_this_run_did_not_mutate_is_never_told_its_mutant_is_gone(self):
+        """CONV-202 rule 5: only a mutated class's complete generated set shows a mutant absent.
+
+        A comment-only source leaves its classes out of `targetClasses`, so this run measured
+        nothing about them; telling the author to remap or delete a reviewed entry would be wrong.
+        """
+        cases = (('equivalent', [11], entry(), entry(), 'needs re-confirmation'),
+                 ('killed-out-of-lane', [11], entry('killed-out-of-lane'),
+                  entry('killed-out-of-lane'), 'needs re-confirmation'),
+                 ('unchanged method', [5], entry(), entry(), 'out of scope'),
+                 ('re-confirmed', [11], entry(checked_at='d' * 40), entry(), 'not judged'))
+        for name, lines, head, base, state in cases:
+            with self.subTest(case=name):
+                _, found, actions = self.verdict(lines, head, base)
+                self.assertEqual(found, [state])
+                self.assertNotIn(mutation.REMAP_HINT, actions[0])
+                self.assertNotIn('delete it', actions[0])
+
+    def test_a_class_this_run_mutated_still_points_to_the_moved_mutant(self):
+        # The same entry, same changed method, but its class was a target: absence is measured.
+        with lane() as work:
+            code, results, _ = work.run([mutant('SURVIVED', 10, indexes=(12,))], head=entry(),
+                                        base=entry(), changed=(11,))
+        self.assertEqual((code, states(results)), (1, ['needs re-confirmation']))
+        self.assertIn(mutation.REMAP_HINT, results['dispositions']['entries'][0]['action'])
 
 
 if __name__ == '__main__':

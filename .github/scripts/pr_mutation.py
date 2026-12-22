@@ -267,11 +267,13 @@ def comment_only_sources(root, base, paths):
     return found
 
 
-def changed_sources(root, base, head):
+def changed_sources(root, base, head, exclude_comment_only=False):
     """The sources to mutate and the changed lines, both per module.
 
-    A comment-only source is not mutated and maps no test, but it keeps its changed lines, so it
-    stays listed and dispositions are judged as before (CONV-205).
+    `exclude_comment_only` is the pull-request lane's rule (CONV-205): a comment-only source is
+    not mutated and maps no test, but it keeps its changed lines, so it stays listed and
+    dispositions are judged as before. The scheduled debt report mutates every changed source
+    (CONV-206), so it leaves the rule off.
     """
     base_sha, head_sha = commit_id(base), commit_id(head)
     raw = subprocess.check_output(['git', '-C', str(root), 'diff', '--name-only', '-z',
@@ -292,13 +294,14 @@ def changed_sources(root, base, head):
         for path, numbers in changed_line_map(root, base_sha, sources).items():
             module, source = sources[path]
             lines[module][source] = numbers
-        for path in comment_only_sources(root, base_sha, sources):
-            module, source = sources[path]
-            selected[module].remove(source)
+        if exclude_comment_only:
+            for path in comment_only_sources(root, base_sha, sources):
+                module, source = sources[path]
+                selected[module].remove(source)
     return {module: files for module, files in selected.items() if files}, lines
 
 
-def comment_only_counts(selected, changed, partition=None):
+def comment_only_counts(selected, changed, partition):
     """Changed-line counts of the sources the selection left out as comment-only, per module."""
     counts = {}
     for module, lines in changed.items():
@@ -1148,7 +1151,7 @@ def judge_entry_scope(entry, context, mutant, added):
             f"this PR changes method {entry['method']}; re-review the argument"
             + (' and re-run the counterfactual' if entry['kind'] == 'killed-out-of-lane' else '')
             + ', then update the entry, at least `checked_at`'
-            + ('' if mutant or censused
+            + ('' if mutant or censused or context['evidence'].get(entry['class']) is None
                else '; no reported mutant matches it any more, so ' + REMAP_HINT))
     if mutant:
         return judge_matched_mutant(mutant, added)
@@ -1487,7 +1490,7 @@ def format_comment_only(counts):
     return lines + ['']
 
 
-def format_full_scope(window, results, stale, associations, comment_only):
+def format_full_scope(window, results, stale, associations):
     """The scheduled debt report: what no test detects, per class, and nothing blocking."""
     lines = ['# Full-scope mutation report (scheduled)', '',
              f"Every mutant of the sources this branch changed in the last {window['days']} day(s)"
@@ -1496,7 +1499,6 @@ def format_full_scope(window, results, stale, associations, comment_only):
              f"{escape(window['produced_at'])}. This report never decides an outcome (CONV-206); "
              'the pull-request lane judges the changed lines (CONV-202).', '',
              'A class nothing changed in the window is absent from this report.', '']
-    lines.extend(format_comment_only(comment_only))
     for result in results:
         lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
         if 'error' in result:
@@ -2137,14 +2139,13 @@ def full_scope(root, output, seconds, days):
     results = analyze_modules(root, output, selected, changed, seconds, associations,
                               restrict=False)
     stale = stale_entries(root, results)
-    comment_only = comment_only_counts(selected, changed)
     modules = [{key: value for key, value in result.items() if not key.startswith('_')}
                for result in results]
     (output / 'results.json').write_text(json.dumps(
         {'window': window, 'modules': modules, 'stale_entries': stale,
-         'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n')
+         'associations': association_verdict}, indent=2) + '\n')
     (output / 'summary.md').write_text(
-        format_full_scope(window, results, stale, association_verdict, comment_only))
+        format_full_scope(window, results, stale, association_verdict))
     # A mutation result never decides an outcome here (CONV-206); broken tooling still raises.
     return 0
 
@@ -2608,7 +2609,7 @@ def main():
     if args.command == 'select':
         if not args.base or not args.head:
             parser.error('select requires --base and --head')
-        selected, lines = changed_sources(root, args.base, args.head)
+        selected, lines = changed_sources(root, args.base, args.head, exclude_comment_only=True)
         manifest = {'modules': selected, 'changed_lines': lines,
                     'dispositions_base': merge_base_file(root, args.base, DISPOSITIONS_FILE)}
         (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n')

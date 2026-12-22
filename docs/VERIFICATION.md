@@ -306,17 +306,21 @@ before Git runs. Diff paths must be canonical relative paths and selected source
 the head commit. Literal pathspecs follow `--`; source symlinks cannot escape the module. Every
 subprocess uses an argument list with `shell=False`.
 
-A Java source in that diff whose edits are **only comments and white space** is left out: it is
-not mutated and selects no test, so a documentation edit cannot widen an analysis
+A Java source in that diff whose edits are **only comments and white space** is left out of the
+**pull-request lane's** selection: it is not mutated and selects no test, so a documentation edit
+cannot widen an analysis
 ([CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)). The selector
 compares the tokens of the file at the merge base with those of the working tree. White space
 inside a string, character literal or text block is part of its token, Unicode escapes are
 translated first, and an added, renamed, unreadable or lexically incomplete source counts as
 changed code, as every Kotlin source does. One changed token keeps the whole source selected with all
 its tests. A comment edited at the end of a code line therefore no longer brings that line's
-existing mutants into the verdict, unless the file also changes code. The job summary lists each
+existing mutants into the verdict, unless the file also changes code. Its dispositions entries are
+judged exactly as before, except that an entry of a class the lane did not mutate is no longer
+told to remap or delete it - nothing measured its mutants. The job summary lists each
 comment-only source with its number of changed lines, and a module with no other changed source
-is not analysed.
+is not analysed. The [scheduled full-scope report](#scheduled-full-scope-mutation-report) keeps
+mutating such a source, so its pre-existing debt stays measured.
 
 Changed **lines** come from a second diff, `git diff -U0 --merge-base <base> -- bundles/`, whose
 base side is the merge base of `<base>` and the checked-out revision and whose new side is the
@@ -510,8 +514,8 @@ rules.
 It reuses the lane's selection and reporting with the changed-line restriction disabled and no
 per-class limit: its base is the last first-parent commit on the default branch before the window
 (`--window-days`, 7 by default), its head is `HEAD`, so its scope is the sources the branch changed
-in that window, resolved by exactly the rules above; it lists comment-only sources without
-mutating them. Its budget is its own and the PR lane's limits
+in that window, resolved by exactly the rules above, except that a comment-only source stays in
+scope here and is mutated with its tests. Its budget is its own and the PR lane's limits
 are untouched. The job summary and the `full-scope-mutation` artifact carry, per class, the mutants
 no test detected, and - advisory only - the dispositions entries this complete report proves stale,
 which the PR lane's restricted scope cannot judge. A run that did not finish says so; an incomplete

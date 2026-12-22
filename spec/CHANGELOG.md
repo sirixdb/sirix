@@ -2,11 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
-- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) and
-  [CONV-206](CONV-conventions.md#conv-206--scheduled-full-scope-mutation-report).
-  A Java source whose changes are only comments and white space selects no target class and no
-  test. It is defined by equal token sequences, stays listed in the summary, and any doubt counts
-  as changed code.
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
+  In the pull-request lane, a Java source whose changes are only comments and white space selects
+  no target class and no test. It is defined by equal token sequences, stays listed in the lane's
+  summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
+  are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
+  report (CONV-206) is unchanged and still mutates every source its window changed.
 
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's

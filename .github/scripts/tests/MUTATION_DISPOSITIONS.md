@@ -448,16 +448,20 @@ The call builds a report from an empty mutant list, and the changed-line index i
 Run: mutmut 3.8.1 with `test_pr_mutation_comment_only.py`, `test_pr_mutation.py` and
 `test_pr_mutation_edges.py`, limited by mutant name to the functions this change wrote or edited:
 897 mutants, 709 killed, 147 survived and 41 ended by signal 9 without a verdict. 40 of the last
-two groups were checked further: those whose original line is in this change's diff, by text. Each
+two groups were checked further: those whose original line was in this change's diff, by text. Each
 was injected into a copy of the script and run against those three files and
 `test_pr_mutation_dispositions.py`; the unmutated copy passes all four. 15 were killed.
 This round added behaviour tests for requirements the first tests had missed: an escaped
 backslash removed from a string, a malformed escape followed by a backslash pair, a former symbolic
 link listed before a comment-only source, each split job's own list, the list of a run killed
-between modules, and a list exactly at the summary's limit. Of the other 25, 21 are listed here;
-4 are `shell=` variants on unchanged lines that match by text and are covered by the sections above.
+between modules, and a list exactly at the summary's limit. Of the other 25, 3 fell out with
+`full_scope`, 18 are listed here; 4 are `shell=` variants on unchanged lines that match by text
+and are covered by the sections above.
 The other 148 undecided or surviving mutants sit on lines this change did not write and were not
-examined.
+examined. Review afterwards restored `full_scope` to its state on `main`: the 3 mutants of its
+`results.json` line left the examined set with it, and the lines the review itself changed -
+`changed_sources`, its `select` call and the remap clause of `judge_entry_scope` - have not been
+mutation-tested.
 
 mutmut does not mutate the two lexer patterns. 54 hand-made variants of them were each killed by
 `test_pr_mutation_comment_only.py`.
@@ -488,16 +492,6 @@ CONV-205 fixes that the summary lists each comment-only source per module with i
 | `x_comment_only_sources__mutmut_51` | 264 | details.split()[2]], shell=False) | details.split()[2]], ) |
 | `x_merge_base_commit__mutmut_3` | 1929 | 'HEAD'], shell=False).decode().strip()) | 'HEAD'], shell=None).decode().strip()) |
 | `x_merge_base_commit__mutmut_5` | 1929 | 'HEAD'], shell=False).decode().strip()) | 'HEAD'], ).decode().strip()) |
-
-### equivalent (unspecified layout): 3
-
-CONV-206 specifies the content of the scheduled `results.json`, not its indentation; every JSON reader parses the same document.
-
-| Mutant | Line | Original | Mutated |
-|---|---|---|---|
-| `x_full_scope__mutmut_90` | 2145 | 'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n') | 'associations': association_verdict, 'comment_only': comment_only}, indent=None) + '\n') |
-| `x_full_scope__mutmut_92` | 2145 | 'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n') | 'associations': association_verdict, 'comment_only': comment_only}, ) + '\n') |
-| `x_full_scope__mutmut_103` | 2145 | 'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n') | 'associations': association_verdict, 'comment_only': comment_only}, indent=3) + '\n') |
 
 ### equivalent (fixed path): 2
 
