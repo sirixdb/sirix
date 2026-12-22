@@ -853,10 +853,13 @@ paths:
         - name: If-Match
           in: header
           description: |
-            The target node's hash, exactly as a previous `ETag` response header
-            carried it: a signed decimal 64-bit integer, bare or in double quotes.
-            The hexadecimal `metadata.hash` of a JSON read is not accepted (400).
-            Required for non-root node updates when the resource stores hashes.
+            Required for non-root node updates when the resource stores hashes,
+            and read only on those requests: the target node's hash, exactly as a
+            previous `ETag` response header carried it, a signed decimal 64-bit
+            integer, bare or in double quotes. On them the hexadecimal
+            `metadata.hash` of a JSON read is not accepted (400). For a
+            document-root target, or a resource with `hashType=NONE`, the header
+            is not read at all and any value is accepted.
           schema: { type: string }
       requestBody:
         required: true
@@ -912,10 +915,13 @@ paths:
         - name: If-Match
           in: header
           description: |
-            The target node's hash, exactly as a previous `ETag` response header
-            carried it: a signed decimal 64-bit integer, bare or in double quotes.
-            The hexadecimal `metadata.hash` of a JSON read is not accepted (400).
-            Required for non-root node deletes when the resource stores hashes.
+            Required for non-root node deletes when the resource stores hashes,
+            and read only on those requests: the target node's hash, exactly as a
+            previous `ETag` response header carried it, a signed decimal 64-bit
+            integer, bare or in double quotes. On them the hexadecimal
+            `metadata.hash` of a JSON read is not accepted (400). For a
+            document-root target, or a resource with `hashType=NONE`, the header
+            is not read at all and any value is accepted.
           schema: { type: string }
       responses:
         '204':
@@ -1165,8 +1171,9 @@ components:
         The value is a signed decimal 64-bit integer, sent without the quotes of
         RFC 9110; `If-Match` accepts it bare or in double quotes. The
         `metadata.hash` of a JSON read is the same 64-bit value in another
-        encoding, 16 lowercase hexadecimal digits, and is not accepted on
-        `If-Match`.
+        encoding, 16 lowercase hexadecimal digits, and is not accepted where the
+        precondition is read: an update or delete of a non-root node on such a
+        resource. Elsewhere `If-Match` is not read at all.
       schema: { type: string, pattern: '^-?[0-9]+$' }
 
   parameters:
@@ -1608,7 +1615,11 @@ components:
             The node's stable hash as 16 lowercase hexadecimal digits, a string
             because it does not fit in a double. The `ETag` response header
             carries the same 64-bit value as a signed decimal integer, and only
-            that form is accepted on `If-Match`. On a container node (an object, an array, a fused
+            that form is accepted where `If-Match` is read as a precondition: an
+            update or delete of a non-root node on a resource that stores hashes.
+            On a document-root target, or a resource with `hashType=NONE`, no
+            `If-Match` value is read, so neither form is a precondition there.
+            On a container node (an object, an array, a fused
             named object or array, or the document root) this is the stored
             subtree hash, and is present only when the resource stores hashes
             (`hashType` ≠ `NONE`). On a leaf value node it is computed from the

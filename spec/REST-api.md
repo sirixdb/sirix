@@ -371,12 +371,12 @@ the current token when the request identifies one surviving resource head.
 
 Until REST-204's token replaces it, an update or delete of a non-root node on a resource that stores node hashes (`hashType` other than `NONE`) MUST carry the node hash in `If-Match` or the legacy request `ETag` header. A request that carries neither header or supplies a stale node hash MUST return 400 with the REST-209 error object. The message MUST name `If-Match` and distinguish a missing header from a hash mismatch. Neither refusal may commit a revision or change the resource. The failure MUST be raised by a type that identifies this one condition, so that no other internal failure is answered with a 4xx status. A resource without stored hashes, and a document-root target, keep accepting the request without the header.
 
-**Accepted form.** One 64-bit node hash is written in two encodings, and only the first is a precondition:
+**Accepted form.** Where the precondition is read — an update or delete of a non-root node on a resource that stores node hashes — one 64-bit node hash is written in two encodings, and only the first is a precondition:
 
 - The `ETag` response header, like `sdb:hash`, carries it as a signed decimal integer. `If-Match` and the legacy request `ETag` header MUST accept exactly that value, bare or in double quotes.
 - `metadata.hash` of a JSON read carries it as 16 lowercase hexadecimal digits. The server MUST NOT read a precondition in that base: hexadecimal digits without a letter also form a decimal integer, so accepting both bases would make one header value name two hashes.
 
-A header value that is not a signed decimal 64-bit integer MUST return 400 without committing a revision. Every 400 of this requirement, whether the header is missing, malformed or stale, MUST state the accepted form and name the `ETag` response header as its source, because a letter-free `metadata.hash` is indistinguishable from a stale hash. `openapi.yaml` MUST declare both encodings.
+On such a request a header value that is not a signed decimal 64-bit integer MUST return 400 without committing a revision. Every 400 of this requirement, whether the header is missing, malformed or stale, MUST state the accepted form and name the `ETag` response header as its source, because a letter-free `metadata.hash` is indistinguishable from a stale hash. On every other request no header value is read at all: a document-root target, and a resource with `hashType` `NONE`, accept the request carrying the header exactly as they accept it without one, so a hexadecimal, malformed or stale value is neither read nor refused there. `openapi.yaml` MUST declare both encodings.
 
 ### REST-219 — No result window on a mutating query
 
