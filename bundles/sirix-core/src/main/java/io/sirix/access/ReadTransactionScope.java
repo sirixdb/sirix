@@ -6,8 +6,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
@@ -33,11 +32,11 @@ public final class ReadTransactionScope {
     void closeReadOnlyTrxs(ReadTransactionScope scope, Throwable failure);
   }
 
-  private final ReentrantLock lock = new ReentrantLock();
-  /** Signalled by every task of this scope that finishes. */
-  private final Condition taskFinished = lock.newCondition();
+  /** One permit for every task of this scope that has finished. */
+  private final Semaphore finishedTasks = new Semaphore(0);
   private final Set<Participant> participants = Collections.newSetFromMap(new IdentityHashMap<>(2));
-  private int runningTasks;
+  /** Tasks begun in this scope whose permit {@link #release} has not taken over yet. */
+  private int startedTasks;
   private boolean released;
 
   /** The scope bound to the calling thread, or {@code null}. */
@@ -86,37 +85,22 @@ public final class ReadTransactionScope {
   }
 
   private <T> T runTask(final Supplier<T> task) {
-    lock.lock();
-    try {
+    synchronized (this) {
       if (released) {
         throw new IllegalStateException("The query this task belongs to has failed");
       }
-      runningTasks++;
-    } finally {
-      lock.unlock();
+      startedTasks++;
     }
     try {
       return ScopedValue.where(CURRENT, this).call(task::get);
     } finally {
-      lock.lock();
-      try {
-        runningTasks--;
-        taskFinished.signalAll();
-      } finally {
-        lock.unlock();
-      }
+      finishedTasks.release();
     }
   }
 
   /** Records that {@code participant} holds a transaction begun in this scope. */
-  public void enlist(final Participant participant) {
-    Objects.requireNonNull(participant);
-    lock.lock();
-    try {
-      participants.add(participant);
-    } finally {
-      lock.unlock();
-    }
+  public synchronized void enlist(final Participant participant) {
+    participants.add(Objects.requireNonNull(participant));
   }
 
   /**
@@ -127,18 +111,18 @@ public final class ReadTransactionScope {
    */
   public void release(final Throwable failure) {
     Objects.requireNonNull(failure);
-    final List<Participant> holders;
-    lock.lock();
-    try {
+    final int running;
+    synchronized (this) {
       released = true;
-      while (runningTasks > 0) {
-        // Uninterruptible: a transaction a running task still reads through must not be closed under
-        // it. An interrupt that arrives meanwhile is handed back to the caller once the wait ends.
-        taskFinished.awaitUninterruptibly();
-      }
+      running = startedTasks;
+      startedTasks = 0;
+    }
+    // Uninterruptible: a transaction a running task still reads through must not be closed under it.
+    // An interrupt that arrives meanwhile is handed back to the caller once the wait ends.
+    finishedTasks.acquireUninterruptibly(running);
+    final List<Participant> holders;
+    synchronized (this) {
       holders = new ArrayList<>(participants);
-    } finally {
-      lock.unlock();
     }
     for (final Participant holder : holders) {
       holder.closeReadOnlyTrxs(this, failure);
