@@ -329,6 +329,23 @@ class ReferenceTest(RepositoryTestCase):
             java_test('', annotations='@Verifies("FIX-101")').replace(
                 'SampleTest {', 'SampleTest extends Base {')))
 
+    def test_a_nested_type_covers_the_supertypes_of_its_own_type_only(self):
+        self.write('bundles/demo/src/test/java/demo/Base.java',
+                   'package demo;\nabstract class Base { @Test void inherited() {} }\n')
+        outer = ('package demo;\nfinal class SampleTest extends Base {\n'
+                 '  @Verifies("FIX-101")\n  @Nested class Inner%s {%s}\n}\n')
+        path = self.jvm_source(outer % ('', '\n    @Test @Disabled void own() {}\n  '))
+        coverage, tests = self.coverage()
+        self.assertEqual(('partial', [('demo.SampleTest$Inner', 'not-run')]),
+                         (coverage, [(name, lane) for name, lane, _ in tests]))
+        self.jvm_source(outer % ('', ''))
+        self.assertEqual(('unmapped', []), self.coverage())
+        self.assertEqual([('malformed-reference', path, 3)], self.defects())
+        self.jvm_source(outer % (' extends Base', ''))
+        coverage, tests = self.coverage()
+        self.assertEqual(('default-lane', [('demo.SampleTest$Inner', 'default-lane')]),
+                         (coverage, [(name, lane) for name, lane, _ in tests]))
+
     def test_a_kotlin_top_level_function_carries_no_test(self):
         path = self.write('bundles/demo/src/test/kotlin/demo/LooseTest.kt',
                           'package demo\n\n@Test\n@Verifies("FIX-101")\nfun holds() {}\n')
@@ -396,6 +413,15 @@ class DemoTest(unittest.TestCase):
                                  [(defect['rule'], defect['file'], defect['line'])
                                   for defect in report['defects']])
                 self.assertEqual('unmapped', report['requirements'][0]['coverage'])
+
+    def test_a_python_helper_beside_a_test_carries_no_reference(self):
+        self.write('tests/test_demo.py', '# @Verifies("FIX-101")\nclass Helper:\n'
+                   '    def build(self): pass\n\n\nclass Demo:\n    def test_it(self): pass\n')
+        report = self.analyze()
+        self.assertEqual([('malformed-reference', 'tests/test_demo.py', 1)],
+                         [(defect['rule'], defect['file'], defect['line'])
+                          for defect in report['defects']])
+        self.assertEqual('unmapped', report['requirements'][0]['coverage'])
 
     def test_a_python_class_that_nests_a_test_carries_a_reference(self):
         self.write('tests/test_demo.py', '# @Verifies("FIX-101")\nclass DemoTest:\n'

@@ -1486,10 +1486,9 @@ class JvmSources:
                     return self.source(path), element
         return None, None
 
-    def lineage(self, source, element):
-        """The types around `element`, itself included if one, and all their supertypes."""
-        pending = [(source, part) for part in element.chain() if part.kind == 'type']
-        seen = []
+    def ancestry(self, seeds):
+        """`seeds` and the supertypes above them, each type once."""
+        pending, seen = list(seeds), []
         while pending:
             owner, part = pending.pop(0)
             if any(part is known for _, known in seen):
@@ -1498,6 +1497,10 @@ class JvmSources:
             pending.extend((found, parent) for found, parent in (
                 self.find_type(name, owner) for name in part.supertypes) if parent is not None)
         return seen
+
+    def lineage(self, source, element):
+        """The types around `element`, itself included if one, and all their supertypes."""
+        return self.ancestry((source, part) for part in element.chain() if part.kind == 'type')
 
     def annotations(self, source, element):
         """`(annotation, annotation of the repository it came through)`, compositions resolved."""
@@ -1555,8 +1558,8 @@ class JvmSources:
         found = [(source, method) for method in source.methods
                  if any(part is element for part in method.chain())
                  and self.marked(source, method, TEST_ANNOTATIONS)]
-        for owner, parent in self.lineage(source, element):
-            if parent is not element and not any(parent is part for part in element.chain()):
+        for owner, parent in self.ancestry([(source, element)]):
+            if parent is not element:
                 found += [(owner, method) for method in owner.methods
                           if method.owner is parent
                           and self.marked(owner, method, TEST_ANNOTATIONS)]

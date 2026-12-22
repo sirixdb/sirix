@@ -37,14 +37,25 @@ and no entry below sits in `document_findings` or `JvmSources.__init__`. A fourt
 method outside a type carry no test, which left the `runner[1] is not None` fallback of
 `Classifier.traits` unreachable and removed it, and kept `requirement_tests` from deriving a name
 the mutation lane's top-level-class contract refuses; `ReferenceTest` and `SelectionTest` have its
-cases. Seven entries below sit in the changed functions and are not measured again until the next
-run: `xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts,
-`xǁJvmSourcesǁtags_and_conditions__mutmut_28`, `xǁClassifierǁtraits__mutmut_34` and
-`x_requirement_tests__mutmut_58` among the absent values, `x_requirement_tests__mutmut_54` among
-the redundant narrowings, and `x_scan_references__mutmut_48` with
-`xǁClassifierǁtraits__mutmut_28` among the survivors that do not compile or do not occur. The two
-`Classifier.traits` entries disposition the fallback that is gone, so no later run can report
-them. The rest of the record stands.
+cases.
+
+Those four rounds were then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`1ce7129a5b6b7402b87c45ead8310864676a16d8`), restricted by mutant name to the functions they
+changed, made **507 mutants, 501 killed, 1 timeout, 5 survived**. Four survivors are entries
+already listed below, renumbered for that blob: `x_scan_references__mutmut_45` (listed as 48),
+`xǁJvmSourcesǁtags_and_conditions__mutmut_28`, and `x_requirement_tests__mutmut_55` and
+`__mutmut_59` (listed as 54 and 58). The fifth, `xǁPythonSourceǁis_test__mutmut_19`, asks
+`part is not element`, which lets a Python class that merely stands beside a test carry a
+reference; CONV-401 refuses that, and
+`ReferenceTest.test_a_python_helper_beside_a_test_carries_no_reference` now asserts it. The
+suite without that test leaves the mutant alive and detects it with the test, both measured on
+this blob. The run's one timeout is not identified here. The two `Classifier.traits` entries
+listed below disposition a fallback this change removed, so no later run can report them.
+
+`JvmSources.tests_of` changed once more after that run: it walks the supertypes of the annotated
+type only, through the new `JvmSources.ancestry`, which `lineage` still seeds from the whole
+chain for `tags_and_conditions`, so a `@Verifies` on a nested type no longer counts the tests
+an enclosing type inherits; `ReferenceTest` has its cases. The rest of the record stands.
 
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
