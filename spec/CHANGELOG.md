@@ -72,8 +72,9 @@
   [REST-205](REST-api.md#rest-205--conditional-write-token-output) and
   [REST-211](REST-api.md#rest-211--conditional-write-failure-response) move to partial with mapped tests.
   [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
-  updates without a node target and, for queries, at the engine's write boundary; one ordering of a
-  query that commits through a function before a refused step is recorded as open.
+  updates without a node target and, for queries, at the engine's write boundary; it stays partial for
+  one recorded residual: what a function committed earlier in the same query stays when a later step
+  is refused.
   Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
 
 - Correct the promotion condition of the [MEM](MEM-memory-pool.md) chapter preamble and of the

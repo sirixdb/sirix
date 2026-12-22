@@ -41,7 +41,8 @@ import java.util.stream.Stream
  * a precondition may not write to a resource that persists `requirePreconditions` (428), through
  * either query route and whichever way the query reaches it: an updating expression, a mutating
  * function, a replacement or a drop. A refused request leaves every head and every document as it
- * was and leaves no writer behind.
+ * was and leaves no writer behind, with one recorded residual: a revision that a mutating function
+ * committed earlier in the same query stays, and everything not yet committed is rolled back.
  *
  * The fixture is one database with the JSON resources `a` and `b`, both `[1,2]` at revision 1; the
  * XML case uses a second database with two resources holding `<r><i/></r>`.
@@ -88,6 +89,18 @@ class QueryPreconditionScopeTest {
         @JvmStatic
         fun conditionalMutationsOfAnotherResource(): Stream<Arguments> = mutationsOfAnotherResource().flatMap { mutation ->
             Stream.of(false, true).map { strict -> Arguments.of(mutation.get()[0], mutation.get()[1], strict) }
+        }
+
+        /** What a query still holds pending after an explicit commit, ending in a write to the other resource. */
+        @JvmStatic
+        fun pendingUpdatesAfterACommit(): Stream<Arguments> {
+            val own = "append json 3 into jn:doc('$DB','$A')"
+            val other = "append json 9 into jn:doc('$DB','$B')"
+            return Stream.of(
+                Arguments.of("the other resource only", other),
+                Arguments.of("the addressed resource, then the other", "($own, $other)"),
+                Arguments.of("the other resource, then the addressed", "($other, $own)")
+            )
         }
 
         @JvmStatic
@@ -196,6 +209,28 @@ class QueryPreconditionScopeTest {
         }
     }
 
+    /** A collection call reaches every resource of the database: an indirect way to the same boundary. */
+    @Test
+    fun aQueryThatWritesThroughACollectionCallFollowsTheSameScope() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, A, "")
+            create(client, port, B, "")
+            val all = "for \$document in jn:collection('$DB') return append json 9 into \$document"
+
+            val conditional = query(client, port, "post", A, all, "If-Match", tokenOf(A, 1))
+            assertConflict(conditional, "resource '$B'", "a collection call")
+            assertUntouched(client, port)
+
+            requirePreconditions(B)
+            val unconditional = query(client, port, "post", A, all, null, null)
+            assertEquals(428, unconditional.statusCode(), unconditional.bodyAsString())
+            assertTrue(
+                unconditional.bodyAsJsonObject()!!.getString("message").contains("'$B'"), unconditional.bodyAsString()
+            )
+            assertUntouched(client, port)
+        }
+    }
+
     @Test
     fun aConditionalQueryMayNotCreateOrRemoveResourcesOrDatabases() = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
@@ -205,6 +240,14 @@ class QueryPreconditionScopeTest {
 
             val created = query(client, port, "post", A, "jn:store('$DB','c','[0]')", "If-Match", token)
             assertConflict(created, "resource 'c'", "a new resource")
+            assertFalse(Files.exists(resourcePath("c")), "the refused resource was not created")
+
+            // A resource the same request would create and then write to: refused at the creation.
+            val createdAndWritten = query(
+                client, port, "post", A,
+                "let \$stored := jn:store('$DB','c','[0]') return append json 1 into ${doc("c")}", "If-Match", token
+            )
+            assertConflict(createdAndWritten, "resource 'c'", "a resource created in the same request")
             assertFalse(Files.exists(resourcePath("c")), "the refused resource was not created")
 
             val elsewhere = query(client, port, "post", A, "jn:store('elsewhere','c','[0]')", "If-Match", token)
@@ -255,6 +298,78 @@ class QueryPreconditionScopeTest {
             assertEquals(200, accepted.statusCode(), accepted.bodyAsString())
             assertEquals("[1,2,3]", content(A))
             assertTrue(head(A) >= 3, "the commit and the update each published a revision: ${head(A)}")
+        }
+    }
+
+    /**
+     * REST-212, recorded residual: a mutating function takes effect when it is called, so the revision
+     * an explicit commit published earlier in the same query stays when a later step is refused.
+     * Everything the query had not committed is rolled back: its pending updates, in either order,
+     * and every writer it opened.
+     */
+    @ParameterizedTest(name = "pending updates: {0}")
+    @MethodSource("pendingUpdatesAfterACommit")
+    fun aRefusedStepKeepsOnlyWhatAFunctionAlreadyCommitted(name: String, pending: String) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, A, "")
+            create(client, port, B, "")
+            create(client, port, "c", "")
+            // What the explicit commit alone publishes, measured on a third resource of the same shape.
+            val alone = query(client, port, "post", "c", "sdb:commit(${doc("c")})", null, null)
+            assertEquals(200, alone.statusCode(), alone.bodyAsString())
+            val committed = head("c")
+            assertTrue(committed > 1, "the explicit commit publishes a revision: $committed")
+
+            val query = "let \$revision := sdb:commit(${doc(A)}) return $pending"
+            val refused = query(client, port, "post", A, query, "If-Match", tokenOf(A, 1))
+            assertConflict(refused, "resource '$B'", name)
+
+            assertEquals(committed, head(A), "the function's own commit stays, and nothing else was published")
+            assertEquals(DOCUMENT, content(A), "the pending update of the addressed resource was rolled back")
+            assertEquals(1, head(B), "the other resource was never written")
+            assertEquals(DOCUMENT, content(B))
+            assertNoWriterIsLeft(A, committed + 1)
+            assertNoWriterIsLeft(B, 2)
+        }
+    }
+
+    @Test
+    fun anUnconditionalRefusedStepKeepsOnlyWhatAFunctionAlreadyCommitted() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, A, "")
+            create(client, port, B, "")
+            requirePreconditions(B)
+
+            val query = "let \$revision := sdb:commit(${doc(A)}) " +
+                "return (append json 3 into ${doc(A)}, append json 9 into ${doc(B)})"
+            val refused = query(client, port, "post", A, query, null, null)
+            assertEquals(428, refused.statusCode(), refused.bodyAsString())
+            assertTrue(refused.bodyAsJsonObject()!!.getString("message").contains("'$B'"), refused.bodyAsString())
+
+            val committed = head(A)
+            assertTrue(committed > 1, "the function's own commit stays: $committed")
+            assertEquals(DOCUMENT, content(A), "the pending update of this resource was rolled back")
+            assertEquals(1, head(B), "the strict resource was never written")
+            assertEquals(DOCUMENT, content(B))
+            assertNoWriterIsLeft(A, committed + 1)
+            assertNoWriterIsLeft(B, 2)
+        }
+    }
+
+    /** The token is evaluated before the function's commit, so a stale one leaves no residual at all. */
+    @Test
+    fun aStaleTokenRefusesAnExplicitCommitBeforeItPublishesAnything() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, A, "")
+            create(client, port, B, "")
+            foreignCommit(A)
+
+            val query = "let \$revision := sdb:commit(${doc(A)}) return append json 3 into ${doc(A)}"
+            val stale = query(client, port, "post", A, query, "If-Match", tokenOf(A, 1))
+            assertPreconditionFailed(stale, tokenOf(A, 2))
+            assertEquals(2, head(A), "neither the explicit commit nor the update published a revision")
+            assertEquals("[0,1,2]", content(A))
+            assertNoWriterIsLeft(A, 3)
         }
     }
 
@@ -435,6 +550,15 @@ class QueryPreconditionScopeTest {
             }
         }
         assertEquals(setOf(A, B), resources(), "no resource was created or removed")
+    }
+
+    /** The next writer of [resource] is admitted at once and would publish [nextRevision]. */
+    private fun assertNoWriterIsLeft(resource: String, nextRevision: Int) {
+        Databases.openJsonDatabase(databasePath()).use { db ->
+            db.beginResourceSession(resource).use { session ->
+                session.beginNodeTrx().use { wtx -> assertEquals(nextRevision, wtx.revisionNumber, "resource $resource") }
+            }
+        }
     }
 
     private suspend fun create(client: WebClient, port: Int, resource: String, parameters: String) {
