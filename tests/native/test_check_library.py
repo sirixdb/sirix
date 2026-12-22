@@ -1101,7 +1101,6 @@ class CommandLineTest(DependencyFixtures):
         base.mkdir()
         dependencies = self.dependencies()
         (base / 'dependencies.json').write_text(json.dumps(dependencies))
-        (base / 'classpath.txt').write_text('\n'.join(entry['path'] for entry in dependencies) + '\n')
         (base / 'build-output.json').write_text(json.dumps(BUILD_OUTPUT))
         (base / 'needed.txt').write_text('libc.so.6\n')
         (base / 'metadata.txt').write_text('# none\n')
@@ -1114,8 +1113,8 @@ class CommandLineTest(DependencyFixtures):
                              str(base / 'dependencies.json'), '--output', str(manifest)])
         self.assertEqual(0, code)
         arguments = ['verify', '--library', str(build.library), '--manifest', str(manifest),
-                     '--classpath', str(base / 'classpath.txt'), '--dependencies',
-                     str(base / 'dependencies.json'), '--host-path', str(self.root),
+                     '--dependencies', str(base / 'dependencies.json'),
+                     '--host-path', str(self.root),
                      '--host-path', str(ROOT), '--output-dir', str(base / 'verify'),
                      '--probe-directory', str(build.probe), '--link-log', str(build.log),
                      '--needed', str(base / 'needed.txt'), '--metadata-inventory',
@@ -1179,6 +1178,20 @@ class CommandLineTest(DependencyFixtures):
         self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
         self.assertFalse((base / 'summary.md').exists())
 
+    def test_a_forbidden_dependency_record_fails_the_build_input_check(self):
+        """NATIVE-502: no record of the image classpath names a REST, CLI or example module."""
+        base, arguments = self.arrange(self.good)
+        planted = base / 'with-rest-api.json'
+        planted.write_text(json.dumps([*self.dependencies(), {
+            'path': str(self.jar('sirix-rest-api-1.0.0.jar')),
+            'coordinates': 'io.sirix:sirix-rest-api:1.0.0'}]))
+        status, stdout, _ = self.run_checker(
+            self.with_option(arguments, '--dependencies', str(planted)))
+        self.assertEqual(1, status, stdout)
+        self.assertIn('FAIL NATIVE-502 build inputs: classpath contains the sirix-rest-api '
+                      'module: sirix-rest-api-1.0.0.jar', stdout)
+        self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
+
     def test_graalvms_own_link_is_rejected_as_the_published_binary(self):
         base, arguments = self.arrange(self.good)
         arguments[arguments.index('--library') + 1] = str(self.good.probe / 'libsirix_smoke.so')
@@ -1198,7 +1211,7 @@ class CommandLineTest(DependencyFixtures):
             'unreadable symbol inventory': [*arguments, '--symbols', missing],
             'unreadable needed list': [*arguments, '--needed', missing],
             'unreadable metadata inventory': [*arguments, '--metadata-inventory', missing],
-            'unreadable classpath': self.with_option(arguments, '--classpath', missing),
+            'unreadable dependencies': self.with_option(arguments, '--dependencies', missing),
             'unreadable properties': [*arguments, '--properties', missing],
             'unreadable link log': self.with_option(arguments, '--link-log', missing),
         }
@@ -1274,7 +1287,7 @@ class CommandLineTest(DependencyFixtures):
         unreadable = base / 'not-utf8.txt'
         unreadable.write_bytes(b'\xac\xed\x00\x05')
         for option in ('--symbols', '--needed', '--metadata-inventory', '--properties',
-                       '--classpath', '--link-log', '--dependencies', '--manifest'):
+                       '--link-log', '--dependencies', '--manifest'):
             with self.subTest(option):
                 status, stdout, stderr = self.run_checker(
                     self.with_option(arguments, option, str(unreadable)))

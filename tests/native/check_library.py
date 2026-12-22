@@ -861,17 +861,17 @@ def command_verify(options):
     manifest = load_json(options.manifest)
     well_shaped = not list(shape_problems(manifest))
     inventory = read_list(options.symbols)
-    classpath = [line for line in read_text(options.classpath).splitlines() if line]
+    dependencies = load_dependencies(options.dependencies)
     facts = artifact_facts(library)
     findings.check('NATIVE-502', 'build inputs',
-                   check_inputs(classpath, read_list(options.metadata_inventory)))
+                   check_inputs([entry['path'] for entry in dependencies],
+                                read_list(options.metadata_inventory)))
     if well_shaped:
         findings.check('NATIVE-503', 'toolchain',
                        check_toolchain(manifest['toolchain'], toolchain_pin(options.workflows),
                                        options.properties))
         findings.check('NATIVE-503', 'dependency records',
-                       check_dependencies(manifest['dependencies'],
-                                          load_dependencies(options.dependencies)))
+                       check_dependencies(manifest['dependencies'], dependencies))
     findings.check('NATIVE-504', 'exported symbols', check_exports(library, inventory))
     findings.check('NATIVE-504', 'preview identity', check_identity(facts))
     findings.check('NATIVE-505', 'host paths',
@@ -927,7 +927,6 @@ def parser():
     verify = commands.add_parser('verify', help='check a built binary')
     verify.add_argument('--library', required=True)
     verify.add_argument('--manifest', required=True)
-    verify.add_argument('--classpath', required=True)
     verify.add_argument('--dependencies', required=True)
     verify.add_argument('--host-path', action='append', required=True)
     verify.add_argument('--output-dir', required=True)

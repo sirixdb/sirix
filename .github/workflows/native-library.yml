@@ -70,7 +70,6 @@ jobs:
             bundles/sirix-native/build/libsirix/dist/libsirix-manifest.json
             bundles/sirix-native/build/libsirix/image/build-output.json
             bundles/sirix-native/build/libsirix/link-commands.txt
-            bundles/sirix-native/build/libsirix/classpath.txt
             bundles/sirix-native/build/libsirix/dependencies.json
             bundles/sirix-native/build/libsirix/verify/*.log
             bundles/sirix-native/build/libsirix/verify/*.trace

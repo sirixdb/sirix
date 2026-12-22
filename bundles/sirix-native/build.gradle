@@ -49,7 +49,6 @@ def probeClasses = work.map { it.dir('probe-classes') }
 def imageDirectory = work.map { it.dir('image') }
 def probeDirectory = work.map { it.dir('probe') }
 def distDirectory = work.map { it.dir('dist') }
-def classpathFile = work.map { it.file('classpath.txt') }
 def dependenciesFile = work.map { it.file('dependencies.json') }
 def linkLog = work.map { it.file('link-commands.txt') }
 // GraalVM's scratch directory, below the build directory so that NATIVE-505 can search for it.
@@ -169,7 +168,7 @@ def nativeLibraryDependencies = tasks.register('nativeLibraryDependencies') {
     description = 'NATIVE-503: records the image classpath and the coordinates of its artifacts.'
     dependsOn compileNativeEngineProbe
     inputs.files(sourceSets.main.runtimeClasspath)
-    outputs.files(classpathFile, dependenciesFile)
+    outputs.file(dependenciesFile)
     doLast {
         def coordinates = [:]
         configurations.runtimeClasspath.incoming.artifacts.artifacts.each { artifact ->
@@ -182,7 +181,6 @@ def nativeLibraryDependencies = tasks.register('nativeLibraryDependencies') {
             }
         }
         def entries = imageClasspath().files.findAll { it.exists() }
-        classpathFile.get().asFile.text = entries.collect { it.absolutePath }.join('\n') + '\n'
         dependenciesFile.get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(
             entries.collect { [path: it.absolutePath, coordinates: coordinates[it]] })) + '\n'
     }
@@ -277,7 +275,6 @@ tasks.register('verifyNativeLibrary', Exec) {
         def arguments = ['python3', checker.absolutePath, 'verify',
             '--library', new File(dist, soname).absolutePath,
             '--manifest', new File(dist, 'libsirix-manifest.json').absolutePath,
-            '--classpath', classpathFile.get().asFile.absolutePath,
             '--dependencies', dependenciesFile.get().asFile.absolutePath,
             '--probe-directory', probeDirectory.get().asFile.absolutePath,
             '--link-log', linkLog.get().asFile.absolutePath,
