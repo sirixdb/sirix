@@ -19,3 +19,11 @@
 - Whole-report results are 157 mutants: 39 killed, four timed out, 12 survived and 102 uncovered. The four timeouts and all undetected mutants are on unchanged lines and remain advisory under the existing documented criterion; they are not claimed as killed or repaired. This bounded sampled run is not exhaustive mutation coverage of every changed statement.
 - Evidence: `build/ci-evidence/restored/summary.md`, `results.json`, `sirix-query/pitest.log` and `sirix-query/report/mutations.xml`; the original hosted failure is retained under `build/ci-evidence/hosted/`. `git diff --check` passes. Local Gradle daemon heap/workers were bounded through command-line/environment options only; no project or global tool configuration changed.
 - Final path audit: all six restored Java files match the functional parent, so their ordinary calls, inputs, branches and error paths are unchanged. No production alias/helper/parameter became unreachable. Public Markdown corrections, prior functional fixes, mutation selection policy, budget assertions and reporting behavior remain intact. Publication and other pipeline phases remain with the outer executor.
+
+## Follow-up: the lane no longer selects a comment-only Java source
+
+The lesson above held while every source in the diff joined the analysis. The pull-request lane
+now leaves a Java source whose edits are only comments and white space out of its selection
+([CONV-205](../../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)); a Kotlin
+source still counts as changed code. Root cause and evidence of that repair:
+[comment-only selection](pr-mutation-comment-only-selection.md).
