@@ -12,7 +12,8 @@ This chapter is the oracle for implementation, not a claim that libsirix exists.
 
 Requirements follow RFC 2119/8174 uppercase keywords, stable non-reusable IDs,
 and explicit Level, Status, Since, Code, Verified by, Evidence class and Gap fields.
-There are 25 requirements; NATIVE-508 is the only one that binds an executable rather than the library. Sections 3 and 4 refine the requirements named in their
+There are 25 requirements; NATIVE-508 is the only one that binds an executable
+rather than the library. Sections 3 and 4 refine the requirements named in their
 headings; they do not create unnumbered obligations. The header is the normative
 numeric/signature manifest; this chapter owns semantics. Disagreement is a defect
 requiring review, not permission for a binding to choose its own behavior.
@@ -40,7 +41,8 @@ matrix passes. No listed functional capability may be deferred to 1.x.
 
 Scope excludes static linking, WASM/mobile, hot unloading, runtime Java plugins,
 multiple isolates, cross-resource atomic transactions and replacement of REST SDKs.
-No existing native CLI/server build is changed by the library; NATIVE-508 constrains what a shipped one contains. The private AOT runtime includes
+No existing native CLI/server build is changed by the library; NATIVE-508
+constrains what a shipped one contains. The private AOT runtime includes
 its own managed heap and GC; JVM-free deployment does not mean GC-free execution.
 
 ## 2. Requirements
@@ -834,7 +836,8 @@ the complete exported function type surface. It never links or pretends to test
 an implementation. `--mutations` checks deliberate contract violations in scratch
 copies. See [tests/native/README.md](../tests/native/README.md) for prerequisites
 and the CI command. This is NativeHeaderContract only; no runtime suite is green
-because a header compiles. No existing native executable or Gradle target changes.
+because a header compiles. The header check itself changes no existing native
+executable or Gradle target; NATIVE-508 is what binds a shipped one.
 
 I2 adds a separate [core/query C shared-image smoke](../tests/native/SMOKE.md),
 with core-owned reachability metadata and an explicit snapshot-worker shutdown
