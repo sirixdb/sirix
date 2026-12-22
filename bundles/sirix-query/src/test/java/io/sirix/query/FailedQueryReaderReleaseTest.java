@@ -31,7 +31,13 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.jspecify.annotations.Nullable;
 import org.mockito.MockedStatic;
+import org.slf4j.LoggerFactory;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -208,7 +214,11 @@ final class FailedQueryReaderReleaseTest {
    * on its own thread through its own read transaction. A query that abandons the step on one of its
    * first items leaves those producers blocked on a full queue, and the release must not close a
    * reader one of them is still reading through. The failing pipeline closes its iterators as it
-   * unwinds, so no producer is left when the prompt returns.
+   * unwinds, so a producer is either still running at the prompt, and counted there, or it ended
+   * before it. A producer that ended was cancelled: whatever it logged on its way out has an
+   * interruption as its root cause. A reader closed under a running producer would end it with the
+   * {@link IllegalStateException} or {@link NullPointerException} of a torn-down transaction
+   * instead, whether or not its queue had filled by then.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("concurrentDescendantFailures")
@@ -222,7 +232,17 @@ final class FailedQueryReaderReleaseTest {
     queries.add(failing);
     queries.add(COUNT_OF_NAMES);
 
-    final List<Prompt> prompts = session(queries);
+    final Logger producerLogger = (Logger) LoggerFactory.getLogger(ConcurrentAxisHelper.class);
+    final ListAppender<ILoggingEvent> producerEvents = new ListAppender<>();
+    producerEvents.start();
+    producerLogger.addAppender(producerEvents);
+    final List<Prompt> prompts;
+    try {
+      prompts = session(queries);
+    } finally {
+      producerLogger.detachAppender(producerEvents);
+      producerEvents.stop();
+    }
 
     assertResult(String.valueOf(2 * NAMES_PER_LEVEL), prompts.get(before));
     for (int failed = before + 1; failed <= before + 2; failed++) {
@@ -235,6 +255,22 @@ final class FailedQueryReaderReleaseTest {
           "The prompt took " + prompt.sincePreviousQuery());
     }
     assertResult(String.valueOf(2 * NAMES_PER_LEVEL), prompts.get(before + 3));
+    for (final ILoggingEvent event : producerEvents.list) {
+      assertEquals(InterruptedException.class.getName(), rootCauseOf(event),
+          "Producer of " + name + " ended by " + event.getFormattedMessage());
+    }
+  }
+
+  /** The class of the deepest cause the event carries, or {@code null} when it carries none. */
+  private static @Nullable String rootCauseOf(final ILoggingEvent event) {
+    IThrowableProxy throwable = event.getThrowableProxy();
+    if (throwable == null) {
+      return null;
+    }
+    while (throwable.getCause() != null) {
+      throwable = throwable.getCause();
+    }
+    return throwable.getClassName();
   }
 
   /**
