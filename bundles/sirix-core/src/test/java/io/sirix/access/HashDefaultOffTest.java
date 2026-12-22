@@ -35,7 +35,7 @@ final class HashDefaultOffTest {
     assertSame(HashType.NONE, ResourceConfiguration.DEFAULT_HASH_TYPE,
         "the 1.0 default is no node hashing; see ResourceConfiguration.DEFAULT_HASH_TYPE");
     assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").build().hashType,
-        "a resource built without hashKind(...) must not maintain hashes");
+        "a resource built without hashType(...) must not maintain hashes");
   }
 
   @Test

@@ -253,7 +253,7 @@ final class JsonDiffHashEquivalenceTest {
       // engine today, independently of this change: ObjectNamedObjectNode.setNameKey dereferences a
       // null ownerPage once the new name key's signed-varint width differs from the old one
       // (NPE at ObjectNamedObjectNode.java:567 via JsonNodeTrxImpl.setObjectKeyName). Reproduced by
-      // this test's seeds 1 and 20260915, and equally with hashKind(ROLLING) — a newly created
+      // this test's seeds 1 and 20260915, and equally with hashType(ROLLING) — a newly created
       // record is bound with both bind(...) and setOwnerPage(...) by JsonNodeFactoryImpl, so the
       // crashing record comes from a bind site that sets the page without an owner. Renaming a
       // fused PRIMITIVE record works and stays covered above.
