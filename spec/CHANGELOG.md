@@ -33,6 +33,9 @@
 - Clarify [JAPI-108](JAPI-java-api.md#japi-108--resource-local-transaction-scope).
   Internal sequential commit throws with its failed participant, compensation outcome and cause;
   manager shutdown attempts each pending transaction once and aggregates failures.
+  Internal rollback attempts every participant, reports each failure with its index, and always
+  deregisters, so shutdown cannot commit an aborted transaction. A closed participant is no
+  callback refusal on either exit; on commit it is reported where its pre-commit head is read.
 
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
