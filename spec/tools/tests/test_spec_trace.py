@@ -329,6 +329,18 @@ class ReferenceTest(RepositoryTestCase):
             java_test('', annotations='@Verifies("FIX-101")').replace(
                 'SampleTest {', 'SampleTest extends Base {')))
 
+    def test_a_type_of_the_tools_fixtures_is_no_supertype_and_no_annotation(self):
+        fixtures = 'spec/tools/tests/fixtures/repository/bundles/demo/src/test/java/demo'
+        self.write(f'{fixtures}/Base.java',
+                   'package demo;\nabstract class Base { @Test void a() {} }\n')
+        self.write(f'{fixtures}/SirixTest.java',
+                   'package demo;\n@Test\n@interface SirixTest {}\n')
+        self.assertEqual(({}, ['malformed-reference']), self.references(
+            java_test('', annotations='@Verifies("FIX-101")').replace(
+                'SampleTest {', 'SampleTest extends Base {')))
+        self.assertEqual(({}, ['malformed-reference']), self.references(
+            java_test('  @SirixTest void holds() {}', annotations='@Verifies("FIX-101")')))
+
     def test_python_marker(self):
         self.write('.github/workflows/python.yml', """
 on: {pull_request: }
@@ -654,6 +666,12 @@ class FindingTest(RepositoryTestCase):
     def test_only_the_specifications_own_links_are_checked(self):
         self.write('docs/GUIDE.md', '[it](gone.md)\n')
         self.assertEqual([], self.defects())
+
+    def test_a_document_of_the_tool_is_checked_outside_its_fixtures(self):
+        self.write('spec/tools/tests/fixtures/a/GUIDE.md', '# Guide\n\n[it](gone.md)\n')
+        self.assertEqual([], self.defects())
+        path = self.write('spec/tools/tests/NOTES.md', '# Notes\n\n[it](gone.md)\n')
+        self.assertEqual([('dangling-link', path, 3)], self.defects())
 
     def test_a_link_in_a_code_block_is_an_example(self):
         self.chapter(requirement('FIX-101'), '```\n[x](gone.md)\n```\n\nUse `[x](gone.md)`.\n')

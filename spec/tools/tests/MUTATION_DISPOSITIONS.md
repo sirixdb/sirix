@@ -29,7 +29,11 @@ rule, and `GateTest` lost the two that asserted a lane class for a mark carrying
 round replaced `has_annotation` and `is_test_method` with `JvmSources.marked`, which the set-up
 selection of `JvmSources.tags_and_conditions` and all three branches of `JvmSources.tests_of` now
 ask, so that an annotation of the repository carrying `@Test` or `@BeforeEach` counts; `GateTest`
-and `ReferenceTest` have its cases, and `WorkflowTest` one more assertion. Three entries below sit
+and `ReferenceTest` have its cases, and `WorkflowTest` one more assertion. A third round gave
+`document_findings`, `scan_references` and `JvmSources.__init__` one shared `FIXTURES` prefix, so
+that a document of `spec/tools/` outside the fixtures is link-checked and a fixture type is no
+supertype and no annotation of the repository; `FindingTest` and `ReferenceTest` have its cases,
+and no entry below sits in `document_findings` or `JvmSources.__init__`. Three entries below sit
 in the changed functions and are not measured again until the next run:
 `xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts,
 `xǁJvmSourcesǁtags_and_conditions__mutmut_28` among the absent values, and

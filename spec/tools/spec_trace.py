@@ -35,7 +35,7 @@ import yaml
 WAIVERS_FILE = 'spec/waivers.yml'
 RETIRED_FILE = 'spec/RETIRED.md'
 WORKFLOWS = '.github/workflows/'
-TOOL_DIRECTORY = 'spec/tools/'
+FIXTURES = 'spec/tools/tests/fixtures/'
 PR_MUTATION = Path(__file__).resolve().parents[2] / '.github/scripts/pr_mutation.py'
 
 FIELDS = ('Level', 'Status', 'Since', 'Code', 'Verified by', 'Evidence class', 'Gap/note')
@@ -331,7 +331,7 @@ def document_findings(repository, specification):
     exempt = {name for title in specification.malformed for name in REQUIREMENT_ID.findall(title)}
     targets = {}
     for path in repository.with_suffix('.md'):
-        if path.startswith(TOOL_DIRECTORY):
+        if path.startswith(FIXTURES):
             continue  # the tool's own fixtures cite what must not exist
         for number, line in prose_lines(repository.read(path)):
             yield from (Defect(path, number, 'dangling-citation', f'{name} is defined by no chapter')
@@ -830,7 +830,7 @@ def scan_references(repository, sources):
     """Every `@Verifies` and every `spec:` tag of the repository (CONV-401)."""
     references = References()
     for path in repository.with_suffix('.java', '.kt', '.py'):
-        if path.startswith(TOOL_DIRECTORY + 'tests/fixtures/'):
+        if path.startswith(FIXTURES):
             continue
         text = repository.read(path)
         verifies, tagged = 'Verifies' in text, 'spec:' in text
@@ -1466,7 +1466,7 @@ class JvmSources:
         self.parsed = {}
         self.by_stem = defaultdict(list)
         for path in repository.with_suffix('.java', '.kt'):
-            if is_jvm_test(path):
+            if is_jvm_test(path) and not path.startswith(FIXTURES):
                 self.by_stem[posixpath.splitext(posixpath.basename(path))[0]].append(path)
 
     def source(self, path):
