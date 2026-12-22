@@ -98,11 +98,13 @@ A release MUST pass the [durability gate](TXN-transactions-durability.md#txn-302
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [release.yml](../.github/workflows/release.yml) input `rehearse`, `rehearsal`; [break-artifact.sh](../tests/release/break-artifact.sh)
-- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `RehearsalTest`; [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `BreakTest`.
+- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `RehearsalTest`, and `CoverageTest.test_only_a_rehearsal_adds_a_repository_for_a_snapshot` for the snapshot repository below, which runs the jars leg of a rehearsal and of a release and compares the repositories each hands to the smoke test; [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `BreakTest`.
 - **Evidence class:** code+test (local execution); the first rehearsal on GitHub is recorded in the release checklist
 - **Gap/note:** A rehearsal stages inside the workflow run, so it does not exercise the services' own staging.
 
 The release workflow MUST offer a manual rehearsal that runs the same build, smoke and promotion jobs, publishes nothing, and uses no publishing credential. It MUST be possible to break one chosen artifact on purpose after it is built, and the rehearsal MUST then report whether the promotion job was skipped; a rehearsal in which it ran is itself a failure.
+
+A rehearsal, and only a rehearsal, MAY resolve the dependencies of a rehearsed jar from the Central snapshots repository, and only while a staged pom names a snapshot version; it MUST then warn that a release would be blocked. A release MUST NOT add that repository, so the resolution step of [OPS-104](#ops-104--every-published-artifact-is-smoke-tested) still blocks a release whose jar depends on a snapshot. This is a decision, not an oversight: the published jars depend on a `brackit` snapshot until that release is on Maven Central, and without the extra repository no rehearsal could pass at all, which would leave a deliberately broken artifact indistinguishable from an unresolvable one.
 
 ## Traceability
 
@@ -113,4 +115,4 @@ The release workflow MUST offer a manual rehearsal that runs the same build, smo
 | OPS-103 | `TrainTest`, `ProfileTest`. | partial |
 | OPS-104 | `test_release_smoke.py`; `CoverageTest`; `release_build_contract.py`; the smoke run in each release. | partial |
 | OPS-105 | `BlockingTest`; `release_build_contract.py`; `test_maven_central.py`; the rehearsal. | partial |
-| OPS-106 | `RehearsalTest`, `BreakTest`; the recorded rehearsal. | partial |
+| OPS-106 | `RehearsalTest`, `BreakTest`, `CoverageTest`; the recorded rehearsal. | partial |
