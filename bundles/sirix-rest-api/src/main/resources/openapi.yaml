@@ -1748,16 +1748,22 @@ components:
         value:
           description: |
             Scalar value, or array of child `MetadataWrappedNode`s. An array
-            without members is `[]` and an object without members is `{}`,
-            except that a read without `maxLevel` and `maxChildren` writes the
-            empty object of an object member as `[{}]`. In a read with one of
-            the two, `[]` and `{}` also stand for members that were cut off.
+            without members is `[]` and an object without members is `{}`. In a
+            read with `maxLevel` or `maxChildren`, `[]` and `{}` also stand for
+            members that were cut off.
+
+            A read without either of the two writes the empty object of an
+            object member as `[{}]` rather than `{}`. The alternative below
+            accepts that form because the server emits it today; it is a known
+            serializer quirk, not a designed shape, and a client MUST NOT rely
+            on it ([REST-101](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-101--one-rest-schema-baseline)
+            records it beside the `numberOfNodes` defect).
           oneOf:
             - type: array
               items:
                 oneOf:
                   - $ref: '#/components/schemas/MetadataWrappedNode'
-                  - title: The empty object of an object member
+                  - title: 'The empty object of an object member (serializer quirk, not a contract)'
                     type: object
                     maxProperties: 0
             - title: The empty or cut-off object
