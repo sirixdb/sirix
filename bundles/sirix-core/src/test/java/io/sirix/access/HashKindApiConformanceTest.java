@@ -88,6 +88,17 @@ final class HashKindApiConformanceTest {
   }
 
   @ParameterizedTest
+  @EnumSource(HashType.class)
+  @DisplayName("JAPI-113: the builder and the configuration render the choice under hashType")
+  void diagnosticsNameTheChoiceUnderHashType(final HashType kind) {
+    final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(CountModel.RESOURCE).hashType(kind);
+    for (final String rendering : List.of(builder.toString(), builder.build().toString())) {
+      assertTrue(rendering.contains("hashType=" + kind.name()), "names the chosen type under hashType: " + rendering);
+      assertFalse(rendering.contains("HashKind"), "offers no second name for the choice: " + rendering);
+    }
+  }
+
+  @ParameterizedTest
   @ValueSource(strings = {"NONE", "ROLLING", "none", "rolling"})
   @CountPlanned(step = CountSteps.HASH_KINDS, value = "JAPI-113")
   @DisplayName("JAPI-113: HashType.fromString returns each supported kind")

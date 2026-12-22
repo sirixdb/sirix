@@ -807,7 +807,7 @@ public final class ResourceConfiguration {
                          .add("Resource", resourcePath)
                          .add("Type", storageType)
                          .add("Revision", versioningType)
-                         .add("HashKind", hashType)
+                         .add("hashType", hashType)
                          .toString();
   }
 
@@ -1949,7 +1949,7 @@ public final class ResourceConfiguration {
                            .add("binaryEncodingVersion", binaryEncodingVersion)
                            .add("Type", type)
                            .add("RevisionKind", revisionKind)
-                           .add("HashKind", hashType)
+                           .add("hashType", hashType)
                            .add("HashFunction", hashFunction)
                            .add("PathSummary", pathSummary)
                            .add("TextCompression", useTextCompression)
