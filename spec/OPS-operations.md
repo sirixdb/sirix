@@ -33,6 +33,8 @@ Each published artifact MUST be listed here with the platforms it is supported o
 
 The packaging step MUST refuse a native binary that needs a newer glibc than the table says.
 
+The table is the whole set. [Dockerfile.native](../Dockerfile.native), which packs a locally built native REST server into an image tagged `sirixdb/sirix:native`, is a developer convenience that no workflow builds, tests or publishes, so that image is not a published artifact and is in neither column.
+
 ### OPS-102 — Native archives of a release
 
 - **Level:** MUST
