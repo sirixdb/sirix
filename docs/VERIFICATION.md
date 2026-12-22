@@ -232,16 +232,17 @@ import location, and requires it alongside the engine reports before analysis.
 
 The independent `Python mutation tooling` job discovers all `test_*.py` suites under
 `.github/scripts/tests/` and `spec/tools/tests/`, covering mutation tooling, changelog/lesson
-fragments and specification traceability, with branch
-coverage (85% minimum) and uploads `coverage-python`. Sonar requires this lane, downloads
-its XML to `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
+fragments and specification traceability, with branch coverage (85% minimum) and uploads
+`coverage-python`. Sonar requires this lane, downloads its XML to
+`build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
 through `sonar.python.coverage.reportPaths`. The root Python test directories
 `.github/scripts/tests`, `tests/release` and `spec/tools/tests` are explicitly classified with
-`sonar.tests` and test-inclusion patterns that also preserve module Java/Kotlin tests. Python
-production source remains in analysis; tests are analyzed as tests and do not count toward
-production coverage. This small Python lane does not change the existing test lanes'
-dependencies or run a local JVM: a suite
-that needs a JVM belongs in a Gradle-capable job instead, as
+`sonar.tests` and test-inclusion patterns that also preserve module Java/Kotlin tests, and the
+traceability tests' fixture repository is excluded from analysis, being parser input rather than
+code of this repository. Python production source remains in analysis; tests are analyzed as tests
+and do not count toward production coverage. This small Python lane does not change the existing
+test lanes' dependencies or run a local JVM: a suite that needs a JVM belongs in a Gradle-capable
+job instead, as
 [`tests/release/test_release_dependencies.py`](../tests/release/test_release_dependencies.py) does.
 That suite runs one step of the `Compile and package` job, which already pins JDK 25 and caches
 Gradle; it builds a throwaway two-module fixture against
@@ -388,9 +389,8 @@ analysis, `spec_trace.py select` writes `requirement-tests.json` from the chapte
 the `spec: <ID>` tags of the source and the `@Verifies` annotations of the module's tests. A
 regression test that cites its requirement therefore needs no association. Derived tests count
 toward the same selection cap, so a union above it leaves the source unresolved. The step is
-advisory:
-an input the tool refuses leaves the lane without the file, and the lane then derives nothing
-rather than stopping.
+advisory: an input the tool refuses leaves the lane without the file, and the lane then derives
+nothing rather than stopping.
 
 To select an existing behaviour test that the name-based rules miss, add an association in
 [`.github/mutation-test-associations.toml`](../.github/mutation-test-associations.toml).

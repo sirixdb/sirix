@@ -26,8 +26,8 @@ final class VerifiesTest {
   @Test
   @Verifies("CONV-401")
   void theEvidenceKindIsTestUnlessNamed() throws NoSuchMethodException {
-    final List<String> kinds = Stream.of(VerifiesTest.class.getAnnotationsByType(Verifies.class))
-        .map(Verifies::kind).toList();
+    final List<String> kinds =
+        Stream.of(VerifiesTest.class.getAnnotationsByType(Verifies.class)).map(Verifies::kind).toList();
     assertEquals(List.of("test", "contract"), kinds);
     assertEquals("test", method().getAnnotation(Verifies.class).kind());
     assertEquals("test", Verifies.class.getDeclaredMethod("kind").getDefaultValue());
