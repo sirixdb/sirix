@@ -161,12 +161,14 @@ nor `TransactionManager.close()`, including a retried one, may commit any of its
 fail because of them, and no revision is published for them, not even the empty revision that an
 idle writer would publish under JAPI-107. Only a callback lifecycle refusal, which precedes the
 first participant rollback, leaves the facade pending. A closed participant takes part in no
-callback, so its closed state MUST NOT be reported as such a refusal.
+callback, so neither `rollback()` nor `commit()` may report its closed state as such a refusal;
+the operation that follows the callback check reports it instead.
 
 Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
 refusal before the first participant commit is attempted, including reading the pre-commit heads:
 no participant is committed, no writer's state changes, and the facade keeps both its participants
-and its manager registration. Once a commit attempt starts, the
+and its manager registration. A closed participant is reported where its pre-commit head is read,
+which is such a refusal. Once a commit attempt starts, the
 facade MUST clear its participants and deregister in terminal cleanup, including after
 compensation failure or a fatal error. Subsequent close or manager shutdown MUST
 NOT replay the attempt. `TransactionManager.close()` MUST preserve commit-on-close, snapshot

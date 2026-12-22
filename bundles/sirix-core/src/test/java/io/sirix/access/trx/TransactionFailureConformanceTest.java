@@ -363,6 +363,37 @@ final class TransactionFailureConformanceTest {
     assertReopenedHeads(path, 0, 0, 0);
   }
 
+  /**
+   * Reading the pre-commit heads precedes the first participant commit, so a closed participant is
+   * reported there and never as a callback refusal: no sibling commits and the facade stays pending,
+   * which keeps manager shutdown refusing it.
+   */
+  @ParameterizedTest(name = "commit refuses closed participant {0}")
+  @ValueSource(ints = {0, 1, 2})
+  void commitRefusesAClosedParticipantAndLeavesTheFacadePending(final int closed, @TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final Transaction transaction = manager.beginTransaction();
+      writers.forEach(transaction::add);
+      closeClean(writers.get(closed));
+      final var refusal = assertThrows(IllegalStateException.class, transaction::commit);
+      assertTrue(refusal.getMessage().contains("closed"), refusal.getMessage());
+      assertFalse(refusal.getMessage().contains("callback"), refusal.getMessage());
+      // Still registered, so shutdown attempts the pending transaction again and refuses again.
+      assertThrows(IllegalStateException.class, manager::close);
+      for (int i = 0; i < 3; i++) {
+        if (i != closed) {
+          assertTrue(hasPendingChange(writers.get(i)), resource(i));
+        }
+      }
+      // The abort outside any callback still reaches every sibling and ends the facade.
+      assertThrows(SirixException.class, transaction::rollback);
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
   @Test
   void rollbackRetainsEveryLaterFailure(@TempDir final Path root) {
     final Path path = root.resolve("db");
