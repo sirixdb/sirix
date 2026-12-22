@@ -809,7 +809,7 @@ processing instructions, constructed nodes and typed XQuery atomics.
 | NATIVE-406 | NativeRuntimeLifecycle | Repeated cycles, live-child BUSY, worker drain failure retains storage, terminal poison prevents recreate, no unload; reverse drain/free or omit poison |
 | NATIVE-407 | NativeMemoryEnvelope; NativeHeaderContract (default constants only) | Effective limits, no persisted override, quota/admission exhaustion, accounting baseline, overflow/options; remove charge/refund or use global arena |
 | NATIVE-501 | NativePackageMatrix | Native execution on each claimed platform, all four languages, frozen format round-trip with JVM oracle, reproducible pins/SBOM/metadata/examples; remove package component |
-| NATIVE-508 | NativeExecutableArtifact | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; initialize logback at build time, drop the silent set-up, plant a path |
+| NATIVE-508 | NativeExecutableArtifact (delivered for `sirix-cli`) | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; initialize logback at build time, drop the silent set-up, plant a path |
 
 Use fixed logged seeds for release regressions and explore generated JSON/XML,
 UTF-8 chunk partitions, handle operation sequences and revision histories. Do not
