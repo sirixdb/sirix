@@ -7,6 +7,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.TransactionManagerImpl;
+import io.sirix.exception.SirixException;
 import io.sirix.exception.TransactionCommitException;
 import io.sirix.exception.TransactionCommitException.Outcome;
 import ch.qos.logback.classic.Level;
@@ -791,6 +792,45 @@ final class PostDurableCleanupFailureTest {
         final JsonResourceSession earlierSession = database.beginResourceSession("earlier")) {
       assertEquals(1, session.getMostRecentRevisionNumber());
       assertEquals(0, earlierSession.getMostRecentRevisionNumber());
+    }
+  }
+
+  /**
+   * JAPI-108: a terminal participant refuses its rollback, keeps its revision and strands no sibling.
+   */
+  @Test
+  void rollbackContinuesPastATerminalParticipant() {
+    final Path databasePath = createDatabase();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final JsonNodeTrx terminal = session.beginNodeTrx();
+      terminal.insertArrayAsFirstChild();
+      final FaultInjectingWriter injector = FaultInjectingStorage.lastWriter();
+      injector.injectAt(Point.BEFORE_DISCARD_SPILLED_WRITES, 1);
+      assertSame(terminal, terminal.commit());
+      database.createResource(ResourceConfiguration.newBuilder("later").storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession laterSession = database.beginResourceSession("later");
+          final JsonNodeTrx later = laterSession.beginNodeTrx()) {
+        later.insertArrayAsFirstChild();
+        final var transaction = manager.beginTransaction().add(terminal).add(later);
+        final var failure = assertThrows(SirixException.class, transaction::rollback);
+        assertTrue(failure.getMessage().contains("0"));
+        assertTrue(failure.getMessage().contains("rollback"));
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(0, failure.getSuppressed().length);
+        later.moveToDocumentRoot();
+        assertFalse(later.moveToFirstChild());
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonResourceSession laterSession = database.beginResourceSession("later")) {
+      assertEquals(1, session.getMostRecentRevisionNumber());
+      assertEquals(0, laterSession.getMostRecentRevisionNumber());
     }
   }
 

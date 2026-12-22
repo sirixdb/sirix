@@ -52,7 +52,7 @@ final class AsyncFlushHftPhaseTelemetryTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.FILE_CHANNEL)
@@ -139,7 +139,7 @@ final class AsyncFlushHftPhaseTelemetryTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.FILE_CHANNEL)

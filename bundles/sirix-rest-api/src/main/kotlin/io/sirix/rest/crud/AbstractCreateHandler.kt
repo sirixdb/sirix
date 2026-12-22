@@ -239,7 +239,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     val resPathName = resourceNames[index]
                     val resConfigOf: (String) -> ResourceConfiguration = { name ->
                         ResourceConfiguration.Builder(name)
-                            .hashKind(hashKind)
+                            .hashType(hashKind)
                             .descendantCounts(descendantCounts)
                             .useDeweyIDs(useDeweyIDs)
                             .build()

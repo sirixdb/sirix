@@ -122,7 +122,7 @@ public final class SegmentOrderedLimitQueryTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(dbFile().toPath())) {
       db.createResource(ResourceConfiguration.newBuilder(RES)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .versioningApproach(VersioningType.FULL)

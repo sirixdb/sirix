@@ -55,8 +55,7 @@ public final class TransactionImpl implements Transaction {
       }
       return this;
     } finally {
-      resourceTrxs.clear();
-      trxMgr.closeTransaction(this);
+      deregister();
     }
   }
 
@@ -67,15 +66,9 @@ public final class TransactionImpl implements Transaction {
       final boolean prePublication) {
     final List<CleanupFailure> cleanupFailures = new ArrayList<>();
     // Leave an uncertain write to resource recovery, and clean up its independent siblings.
-    for (int i = prePublication
+    rollbackRange(prePublication
         ? failed
-        : failed + 1; i < heads.length; i++) {
-      try {
-        resourceTrxs.get(i).rollback();
-      } catch (final RuntimeException | Error failure) {
-        cleanupFailures.add(new CleanupFailure(i, "rollback", failure));
-      }
-    }
+        : failed + 1, heads.length, cleanupFailures);
     boolean split = false;
     for (int i = failed - 1; i >= 0; i--) {
       final NodeTrx trx = resourceTrxs.get(i);
@@ -101,23 +94,41 @@ public final class TransactionImpl implements Transaction {
     } else {
       outcome = Outcome.INCOMPLETE;
     }
-    final TransactionCommitException primary = new TransactionCommitException(failed, outcome, cause);
+    return report(new TransactionCommitException(failed, outcome, cause), cleanupFailures);
+  }
+
+  /** Rolls back every participant in {@code [start, end)} and records the ones that fail. */
+  @SuppressWarnings("java:S1181")
+  private void rollbackRange(final int start, final int end, final List<CleanupFailure> failures) {
+    for (int i = start; i < end; i++) {
+      try {
+        resourceTrxs.get(i).rollback();
+      } catch (final RuntimeException | Error failure) {
+        failures.add(new CleanupFailure(i, "rollback", failure));
+      }
+    }
+  }
+
+  /**
+   * Attaches the later failures to the primary one. Throws the first {@link Error} among the causes,
+   * unwrapped and carrying the primary failure, instead of returning it.
+   */
+  private static RuntimeException report(final RuntimeException primary, final List<CleanupFailure> laterFailures) {
     Error fatal = null;
-    if (cause instanceof Error error) {
-      // Propagate the fatal error itself, with the participant index and outcome riding along.
+    if (primary.getCause() instanceof Error error) {
+      // Propagate the fatal error itself, with the primary failure's details riding along.
       fatal = error;
       fatal.addSuppressed(primary);
     }
-    for (final CleanupFailure cleanup : cleanupFailures) {
-      final String detail = "Participant " + cleanup.participant() + " " + cleanup.operation() + " failed";
-      if (fatal == null && cleanup.cause() instanceof Error error) {
+    for (final CleanupFailure later : laterFailures) {
+      if (fatal == null && later.cause() instanceof Error error) {
         // Propagate the fatal error itself while retaining the participant failure and its
         // diagnostics. The propagated error is never suppressed onto itself.
         fatal = error;
         fatal.addSuppressed(primary);
-        fatal.addSuppressed(new SirixException(detail));
+        fatal.addSuppressed(new SirixException(later.detail()));
       } else {
-        primary.addSuppressed(new SirixException(detail, cleanup.cause()));
+        primary.addSuppressed(later.toException());
       }
     }
     if (fatal != null) {
@@ -127,20 +138,42 @@ public final class TransactionImpl implements Transaction {
   }
 
   private record CleanupFailure(int participant, String operation, Throwable cause) {
+    private String detail() {
+      return "Participant " + participant + " " + operation + " failed";
+    }
+
+    private SirixException toException() {
+      return new SirixException(detail(), cause);
+    }
   }
 
   @Override
   public Transaction rollback() {
     assertNotInCallback();
-    resourceTrxs.forEach(NodeTrx::rollback);
+    try {
+      final List<CleanupFailure> failures = new ArrayList<>();
+      rollbackRange(0, resourceTrxs.size(), failures);
+      if (!failures.isEmpty()) {
+        throw report(failures.getFirst().toException(), failures.subList(1, failures.size()));
+      }
+      return this;
+    } finally {
+      deregister();
+    }
+  }
+
+  /** Ends the facade: nothing that closes it or its manager later can commit its participants. */
+  private void deregister() {
     resourceTrxs.clear();
     trxMgr.closeTransaction(this);
-    return this;
   }
 
   private void assertNotInCallback() {
     for (final NodeTrx transaction : resourceTrxs) {
-      if (transaction.getResourceSession() instanceof InternalResourceSession<?, ?> session) {
+      // A closed writer refuses to name its session. It is in no callback, and the operation that
+      // follows this check reports it.
+      if (!transaction.isClosed()
+          && transaction.getResourceSession() instanceof InternalResourceSession<?, ?> session) {
         session.assertNotInCommitCallback();
       }
     }

@@ -65,7 +65,7 @@ public enum CountModel {
   /** A FILE_CHANNEL configuration for the pair, without Dewey IDs, through the seam's builder. */
   public ResourceConfiguration configuration(final Settings settings) {
     return CountSeam.builder(RESOURCE, settings.counts)
-                    .hashKind(settings.hashKind)
+                    .hashType(settings.hashKind)
                     .storageType(StorageType.FILE_CHANNEL)
                     .useDeweyIDs(false)
                     .build();

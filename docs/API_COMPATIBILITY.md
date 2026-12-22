@@ -60,6 +60,11 @@ The schema covers:
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
   [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
   owns the interim node-hash requirement and its error contract.
+* Node hashes are off by default: a resource created without `hashType` gets
+  `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is
+  part of the persisted resource settings and is not changed by a later request.
+  A resource without node hashes has no hash `ETag` and no hash-based `If-Match`
+  ([REST-216](../spec/REST-api.md#rest-216--supported-hash-kind-creation-parameter)).
 * Content negotiation: a GET of a resource answers in the format it stores
   unless `Accept` names only the other one; a query without a resource answers
   in `application/json` by default and in `application/xml` via `Accept`.
@@ -133,6 +138,10 @@ JSON and XML readers follow
 [VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping);
 path-summary readers explicitly reject the operation with
 `UnsupportedOperationException`, as they do for the previous-revision accessor.
+
+`ResourceConfiguration.Builder.hashKind(HashType)` is renamed to `hashType(HashType)`, the name
+every other surface uses, without an alias. Code that calls `hashKind` must call `hashType`; the
+default (`HashType.NONE`) and the persisted settings are unchanged.
 
 ## On-disk format: reader and writer guarantees
 
@@ -218,7 +227,7 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
   On the default settings — no node hashes, counts on — every container now
   carries it where a response carried none before, because the field used to
   follow a nonzero node hash and a resource without hashes has none. With
-  `hashKind` ROLLING the field is gone from leaves: the wrapper metadata of a
+  `hashType` ROLLING the field is gone from leaves: the wrapper metadata of a
   paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
   `"descendantCount":0` for a leaf node, which the unbounded and
   `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no

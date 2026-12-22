@@ -113,7 +113,7 @@ public final class BasicJsonDiffTest {
     for (final String[] document : documents) {
       for (final HashType hash : new HashType[] {HashType.NONE, HashType.ROLLING}) {
         final String resource = "move" + resources++;
-        database.createResource(ResourceConfiguration.newBuilder(resource).hashKind(hash).build());
+        database.createResource(ResourceConfiguration.newBuilder(resource).hashType(hash).build());
         try (final var session = database.beginResourceSession(resource); final var writer = session.beginNodeTrx()) {
           writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document[0]), JsonNodeTrx.Commit.NO);
           writer.commit();

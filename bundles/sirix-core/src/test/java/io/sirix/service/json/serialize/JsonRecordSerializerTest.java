@@ -24,14 +24,13 @@ public final class JsonRecordSerializerTest {
   private static final Path JSON = Paths.get("src", "test", "resources", "json", "jsonRecordSerializer");
 
   /**
-   * Reflects the {@code sirix.json.fuseNamedPrimitives} system property at class-load
-   * time. When fusion is on, the shredder collapses each object primitive field into a
-   * single {@code OBJECT_NAMED_*} record, so persisted descendantCount and nodeKey
-   * values shift. We pair every metadata-sensitive fixture with a {@code *-fused.json}
-   * sibling and pick between them via {@link #expectedFor(String)}.
+   * Reflects the {@code sirix.json.fuseNamedPrimitives} system property at class-load time. When
+   * fusion is on, the shredder collapses each object primitive field into a single
+   * {@code OBJECT_NAMED_*} record, so persisted descendantCount and nodeKey values shift. We pair
+   * every metadata-sensitive fixture with a {@code *-fused.json} sibling and pick between them via
+   * {@link #expectedFor(String)}.
    */
-  private static final boolean FUSE_NAMED_PRIMITIVES =
-      true;
+  private static final boolean FUSE_NAMED_PRIMITIVES = true;
 
   @BeforeEach
   public void setUp() {
@@ -44,9 +43,9 @@ public final class JsonRecordSerializerTest {
   }
 
   /**
-   * Resolves the expected-JSON fixture for the current fusion mode: returns the
-   * {@code *-fused.json} sibling of {@code baseFileName} when fusion is enabled and the
-   * fused sibling exists on disk, otherwise the legacy file.
+   * Resolves the expected-JSON fixture for the current fusion mode: returns the {@code *-fused.json}
+   * sibling of {@code baseFileName} when fusion is enabled and the fused sibling exists on disk,
+   * otherwise the legacy file.
    */
   private static Path expectedFor(final String baseFileName) {
     if (FUSE_NAMED_PRIMITIVES) {
@@ -195,16 +194,16 @@ public final class JsonRecordSerializerTest {
             + "\"users\":[{\"name\":\"a\",\"roles\":[\"x\",\"y\"],\"meta\":{\"active\":true}}]}";
     Databases.createJsonDatabase(new DatabaseConfiguration(JsonTestHelper.PATHS.PATH1.getFile()));
     try (final var database = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
-      database.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-          .hashKind(HashType.ROLLING).build());
+      database.createResource(
+          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashType(HashType.ROLLING).build());
       try (final var resmgr = database.beginResourceSession(JsonTestHelper.RESOURCE);
           final var wtx = resmgr.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
         wtx.commit();
       }
       try (final var resmgr = database.beginResourceSession(JsonTestHelper.RESOURCE)) {
-        for (final int mode : new int[] {0 /*nodeKey*/, 1 /*nodeKeyAndChildCount*/, 2 /*full*/}) {
-          for (final Integer level : new Integer[] {1, 2, null /*unbounded -> plain JsonSerializer*/}) {
+        for (final int mode : new int[] {0 /* nodeKey */, 1 /* nodeKeyAndChildCount */, 2 /* full */}) {
+          for (final Integer level : new Integer[] {1, 2, null /* unbounded -> plain JsonSerializer */}) {
             final var w = new StringWriter();
             final var b = new JsonRecordSerializer.Builder(resmgr, 10, w);
             switch (mode) {
@@ -220,9 +219,9 @@ public final class JsonRecordSerializerTest {
             try {
               new org.json.JSONObject(actual);
             } catch (final Exception e) {
-              throw new AssertionError("INVALID JSON  mode=" + mode
-                  + "  maxLevel=" + (level == null ? "none" : level) + "\n  out: " + actual + "\n  err: "
-                  + e.getMessage());
+              throw new AssertionError("INVALID JSON  mode=" + mode + "  maxLevel=" + (level == null
+                  ? "none"
+                  : level) + "\n  out: " + actual + "\n  err: " + e.getMessage());
             }
           }
         }
@@ -235,7 +234,7 @@ public final class JsonRecordSerializerTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(JsonTestHelper.PATHS.PATH1.getFile()));
     try (final var database = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
       database.createResource(
-          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashKind(HashType.ROLLING).build());
+          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var resmgr = database.beginResourceSession(JsonTestHelper.RESOURCE);
           final var wtx = resmgr.beginNodeTrx()) {
@@ -261,7 +260,7 @@ public final class JsonRecordSerializerTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(JsonTestHelper.PATHS.PATH1.getFile()));
     try (final var database = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
       database.createResource(
-          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashKind(HashType.ROLLING).build());
+          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var resmgr = database.beginResourceSession(JsonTestHelper.RESOURCE);
           final var wtx = resmgr.beginNodeTrx()) {
@@ -287,7 +286,7 @@ public final class JsonRecordSerializerTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(JsonTestHelper.PATHS.PATH1.getFile()));
     try (final var database = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
       database.createResource(
-          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashKind(HashType.ROLLING).build());
+          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var resmgr = database.beginResourceSession(JsonTestHelper.RESOURCE);
           final var wtx = resmgr.beginNodeTrx()) {
@@ -313,7 +312,7 @@ public final class JsonRecordSerializerTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(JsonTestHelper.PATHS.PATH1.getFile()));
     try (final var database = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
       database.createResource(
-          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashKind(HashType.ROLLING).build());
+          ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var resmgr = database.beginResourceSession(JsonTestHelper.RESOURCE);
           final var wtx = resmgr.beginNodeTrx()) {
@@ -347,12 +346,11 @@ public final class JsonRecordSerializerTest {
       // iter#32 fusion: "tada" OBJECT_KEY (last child of root) moved from key 15 -> key 10
       // because the four primitive-valued fields (foo[], bar{}, baz, plus the array's
       // elements) collapse the OBJECT_KEY level above each.
-      final var jsonRecordSerializer = new JsonRecordSerializer.Builder(resmgr, 3, stringWriter)
-                                                                                                .startNodeKey(10)
-                                                                                                .maxLevel(2)
-                                                                                                .withNodeKeyAndChildCountMetaData(
-                                                                                                    true)
-                                                                                                .build();
+      final var jsonRecordSerializer =
+          new JsonRecordSerializer.Builder(resmgr, 3, stringWriter).startNodeKey(10)
+                                                                   .maxLevel(2)
+                                                                   .withNodeKeyAndChildCountMetaData(true)
+                                                                   .build();
       jsonRecordSerializer.call();
 
       // Pagination mode with no siblings returns parent metadata wrapper with empty array

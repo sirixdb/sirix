@@ -480,7 +480,7 @@ final class ProjectionIdentityImportWorkBudgetTest {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                             .storageType(StorageType.FILE_CHANNEL)
                                                             .versioningApproach(version)
-                                                            .hashKind(HashType.ROLLING)
+                                                            .hashType(HashType.ROLLING)
                                                             .useDeweyIDs(dewey)
                                                             .buildPathStatistics(true)
                                                             .build()));

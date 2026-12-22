@@ -548,7 +548,7 @@ final class StorageEpochFsstInlineDecisionTest {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                               .storageType(storage)
                                                               .stringCompressionType(StringCompressionType.FSST)
-                                                              .hashKind(hash)
+                                                              .hashType(hash)
                                                               .saltRecordPages(saltRecordPages)
                                                               .byteHandlerPipeline(new ByteHandlerPipeline())
                                                               .customCommitTimestamps(true)

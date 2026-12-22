@@ -298,7 +298,7 @@ final class BulkAssemblyEquivalenceOracleTest {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH)) {
       database.createResource(ResourceConfiguration.newBuilder(resourceName)
                                                    .useDeweyIDs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeNodeHistory(false)
                                                    .build());
       try (JsonResourceSession session = database.beginResourceSession(resourceName)) {
@@ -320,7 +320,7 @@ final class BulkAssemblyEquivalenceOracleTest {
       // (and the shape the assembler's up-front refusal admits).
       database.createResource(ResourceConfiguration.newBuilder(resourceName)
                                                    .useDeweyIDs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeNodeHistory(false)
                                                    .build());
       try (JsonResourceSession session = database.beginResourceSession(resourceName)) {

@@ -11,8 +11,9 @@ class CreateResourceSubCommand : AbstractUserCommand("create-resource", "Creatio
         DESCENDANT_COUNTS_OPTION,
         description = DESCENDANT_COUNTS_DESCRIPTION
     )
+    private val hashType by option(CliArgType.NodeHashType, HASH_TYPE_OPTION, description = HASH_TYPE_DESCRIPTION)
 
     override fun createCliCommand(options: io.sirix.cli.CliOptions): CliCommand {
-        return CreateResource(options, resourceNames, user, descendantCounts ?: true)
+        return CreateResource(options, resourceNames, user, descendantCounts ?: true, hashType)
     }
 }

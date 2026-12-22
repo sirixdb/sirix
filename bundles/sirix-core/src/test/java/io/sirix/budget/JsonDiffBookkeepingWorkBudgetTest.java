@@ -40,7 +40,7 @@ final class JsonDiffBookkeepingWorkBudgetTest {
     try (final var database = Databases.openJsonDatabase(directory)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useDeweyIDs(dewey)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {

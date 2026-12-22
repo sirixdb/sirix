@@ -57,7 +57,7 @@ final class LeafRevisionRepresentationTest {
     assertEquals(1, detached.getLastModifiedRevisionNumber());
     assertArrayEquals(dewey, detached.getDeweyIDAsBytes());
     final var config =
-        ResourceConfiguration.newBuilder("res").hashKind(HashType.ROLLING).useDeweyIDs(useDeweyIds).build();
+        ResourceConfiguration.newBuilder("res").hashType(HashType.ROLLING).useDeweyIDs(useDeweyIds).build();
     try (final var arena = Arena.ofConfined();
         final var page = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, 1, arena.allocate(SIXTYFOUR_KB), null)) {
       record.setWriteSingleton(true);

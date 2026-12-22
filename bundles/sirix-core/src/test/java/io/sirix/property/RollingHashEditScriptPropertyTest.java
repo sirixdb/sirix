@@ -810,7 +810,7 @@ class RollingHashEditScriptPropertyTest {
   private static ResourceConfiguration configuration() {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storageType(StorageType.FILE_CHANNEL)
-                                .hashKind(HashType.ROLLING)
+                                .hashType(HashType.ROLLING)
                                 // Hashes do not depend on the path summary, and its own bookkeeping is not
                                 // what these properties are about.
                                 .buildPathSummary(false)

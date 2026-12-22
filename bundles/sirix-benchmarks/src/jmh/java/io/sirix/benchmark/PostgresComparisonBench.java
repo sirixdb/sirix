@@ -33,10 +33,12 @@ import java.util.stream.Stream;
  * not survive the machine it was written on, which is why §0's re-run had to re-implement the spec
  * from prose rather than re-run the same code.
  *
- * <p>Run with {@code ./gradlew :sirix-benchmarks:postgresComparison}. Optional arguments:
+ * <p>
+ * Run with {@code ./gradlew :sirix-benchmarks:postgresComparison}. Optional arguments:
  * {@code <commits> <pitReads> <config>} where {@code config} is {@code full} or {@code lean}.
  *
- * <p>The two configurations exist because several SirixDB features have per-commit cost that
+ * <p>
+ * The two configurations exist because several SirixDB features have per-commit cost that
  * PostgreSQL's pattern has no equivalent for: {@code full} is the defaults (path summary, child
  * counts, rolling hashes, per-node history, stored diffs), {@code lean} disables all of them.
  * Reporting only one would either overstate SirixDB (lean vs a full-featured PostgreSQL) or hide
@@ -46,23 +48,30 @@ public final class PostgresComparisonBench {
 
   private static final String RESOURCE = "versioned-doc";
 
-  private PostgresComparisonBench() {
-  }
+  private PostgresComparisonBench() {}
 
   public static void main(final String[] args) throws Exception {
-    final int commits = args.length > 0 ? Integer.parseInt(args[0]) : 5_000;
-    final int pitReads = args.length > 1 ? Integer.parseInt(args[1]) : 1_000;
+    final int commits = args.length > 0
+        ? Integer.parseInt(args[0])
+        : 5_000;
+    final int pitReads = args.length > 1
+        ? Integer.parseInt(args[1])
+        : 1_000;
     final boolean lean = args.length <= 2 || !"full".equalsIgnoreCase(args[2]);
     // 4th arg: versioning strategy. SLIDING_SNAPSHOT (the default) stores each revision as
     // fragments and rebuilds a revision by combining up to maxNumberOfRevisionsToRestore of them;
     // FULL stores every revision complete, trading storage for no reconstruction on read. W2 reads
     // random revisions, so it pays that reconstruction on nearly every read.
-    final VersioningType versioning =
-        args.length > 3 ? VersioningType.valueOf(args[3].toUpperCase()) : VersioningType.SLIDING_SNAPSHOT;
+    final VersioningType versioning = args.length > 3
+        ? VersioningType.valueOf(args[3].toUpperCase())
+        : VersioningType.SLIDING_SNAPSHOT;
 
     final String document = buildDocument();
-    System.out.printf("# SirixDB versioned-document benchmark (%s config)%n", lean ? "lean" : "full");
-    System.out.printf("# document bytes=%d commits=%d pitReads=%d versioning=%s%n", document.length(), commits, pitReads, versioning);
+    System.out.printf("# SirixDB versioned-document benchmark (%s config)%n", lean
+        ? "lean"
+        : "full");
+    System.out.printf("# document bytes=%d commits=%d pitReads=%d versioning=%s%n", document.length(), commits,
+        pitReads, versioning);
 
     final Path databasePath = Files.createTempDirectory("sirix-pgcmp");
     try {
@@ -85,11 +94,11 @@ public final class PostgresComparisonBench {
 
   private static ResourceConfiguration resourceConfig(final boolean lean, final VersioningType versioning) {
     final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(RESOURCE)
-                                                                      .storageType(StorageType.FILE_CHANNEL)
-                                                                      .versioningApproach(versioning)
-                                                                      .maxNumberOfRevisionsToRestore(3);
+                                                                       .storageType(StorageType.FILE_CHANNEL)
+                                                                       .versioningApproach(versioning)
+                                                                       .maxNumberOfRevisionsToRestore(3);
     if (lean) {
-      builder.hashKind(HashType.NONE)
+      builder.hashType(HashType.NONE)
              .storeDiffs(false)
              .storeNodeHistory(false)
              .buildPathSummary(false)
@@ -102,7 +111,10 @@ public final class PostgresComparisonBench {
    * Deterministic ~2.4 KB document: 50 top-level fields ({@code counter} first, then strings, ints
    * and bools) plus a nested array of 20 item objects. The exact same bytes are fed to PostgreSQL.
    */
-  /** The benchmark document, shared with {@link VersionedDocWorkloadBenchmark} so both use identical bytes. */
+  /**
+   * The benchmark document, shared with {@link VersionedDocWorkloadBenchmark} so both use identical
+   * bytes.
+   */
   static String document() {
     return DOCUMENT_TEXT;
   }
@@ -123,10 +135,16 @@ public final class PostgresComparisonBench {
     }
     json.append(",\"items\":[");
     for (int i = 0; i < 20; i++) {
-      json.append(i == 0 ? "" : ",")
-          .append("{\"id\":").append(i)
-          .append(",\"name\":\"item-").append(i).append("\"")
-          .append(",\"qty\":").append(i * 3)
+      json.append(i == 0
+          ? ""
+          : ",")
+          .append("{\"id\":")
+          .append(i)
+          .append(",\"name\":\"item-")
+          .append(i)
+          .append("\"")
+          .append(",\"qty\":")
+          .append(i * 3)
           .append("}");
     }
     json.append("]}");
@@ -136,8 +154,9 @@ public final class PostgresComparisonBench {
   /**
    * Changes applied per commit ({@code -Dpgcmp.w1.changesPerCommit}, default 1).
    *
-   * <p>The default of 1 — one field changed, then a durable commit — is the shape §1 specifies, and
-   * it is the WORST case for any copy-on-write store: a full CoW path, a new revision root, an
+   * <p>
+   * The default of 1 — one field changed, then a durable commit — is the shape §1 specifies, and it
+   * is the WORST case for any copy-on-write store: a full CoW path, a new revision root, an
    * indirect-page rewrite and the dual-beacon protocol, all amortized over a single changed node.
    * Real workloads commit per business transaction, which usually touches many nodes. Raising this
    * shows how much of the per-commit cost is fixed overhead rather than work, which one commit per
@@ -145,7 +164,9 @@ public final class PostgresComparisonBench {
    */
   private static final int CHANGES_PER_COMMIT = Integer.getInteger("pgcmp.w1.changesPerCommit", 1);
 
-  /** W1: insert the document, then {@code commits} durable commits of CHANGES_PER_COMMIT changes each. */
+  /**
+   * W1: insert the document, then {@code commits} durable commits of CHANGES_PER_COMMIT changes each.
+   */
   private static long runW1(final JsonResourceSession session, final String document, final int commits) {
     final long insertStart = System.nanoTime();
     try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
@@ -172,16 +193,15 @@ public final class PostgresComparisonBench {
         wtx.commit();
         if (i % 1_000 == 0) {
           final long now = System.nanoTime();
-          System.out.printf("W1 window %d-%d: %.0f commits/s%n", i - 999, i,
-                            1_000 / ((now - windowStart) / 1e9));
+          System.out.printf("W1 window %d-%d: %.0f commits/s%n", i - 999, i, 1_000 / ((now - windowStart) / 1e9));
           windowStart = now;
         }
       }
     }
     final long nanos = System.nanoTime() - start;
     System.out.printf("W1 initial insert: %.1f ms%n", insertNanos / 1e6);
-    System.out.printf("W1 %d durable commits: %.2f s = %.0f commits/s (%.2f ms/commit)%n",
-                      commits, nanos / 1e9, commits / (nanos / 1e9), nanos / 1e6 / commits);
+    System.out.printf("W1 %d durable commits: %.2f s = %.0f commits/s (%.2f ms/commit)%n", commits, nanos / 1e9,
+        commits / (nanos / 1e9), nanos / 1e6 / commits);
     return counterNodeKey;
   }
 
@@ -196,7 +216,7 @@ public final class PostgresComparisonBench {
     // docs/COMPARISON_POSTGRES.md about porting these workloads.
     final int warmups = Integer.getInteger("pgcmp.w2.warmups", 8);
     for (int pass = 0; pass < warmups + 3; pass++) {
-      final Random random = new Random(42);                 // same revision sequence every pass
+      final Random random = new Random(42); // same revision sequence every pass
       final long start = System.nanoTime();
       long bytes = 0;
       for (int i = 0; i < reads; i++) {
@@ -216,8 +236,8 @@ public final class PostgresComparisonBench {
       }
     }
     final long median = median(timings);
-    System.out.printf("W2 %d random PIT full-doc reads: %.1f ms (%.1f us/read, median of 3)%n",
-                      reads, median / 1e6, median / 1e3 / reads);
+    System.out.printf("W2 %d random PIT full-doc reads: %.1f ms (%.1f us/read, median of 3)%n", reads, median / 1e6,
+        median / 1e3 / reads);
     // Per-pass timings, so "is one warm-up pass enough?" is answerable from the output instead of
     // assumed. Passes that keep falling mean the JIT is still compiling and the median is an
     // artifact of where warm-up happened to stop.
@@ -246,24 +266,25 @@ public final class PostgresComparisonBench {
       }
     }
     final long fixedMedian = median(fixedTimings);
-    System.out.printf("W2 FIXED revision %d, %d reads: %.1f us/read (median of 3)%n",
-                      fixedRevision, reads, fixedMedian / 1e3 / reads);
+    System.out.printf("W2 FIXED revision %d, %d reads: %.1f us/read (median of 3)%n", fixedRevision, reads,
+        fixedMedian / 1e3 / reads);
     breakDownW2(session, reads, maxRevision);
   }
 
   /**
    * Split W2's per-read cost into transaction setup, trie traversal, and serialization.
    *
-   * <p>Worth measuring rather than assuming: the trie is lock-free and a point read on an open
-   * cursor costs tens of NANOseconds, so if a full-document read costs ~100 µs then navigation is
-   * not the constraint and tuning it would buy nothing. This prints the three parts so the next
-   * optimization targets whichever actually dominates.
+   * <p>
+   * Worth measuring rather than assuming: the trie is lock-free and a point read on an open cursor
+   * costs tens of NANOseconds, so if a full-document read costs ~100 µs then navigation is not the
+   * constraint and tuning it would buy nothing. This prints the three parts so the next optimization
+   * targets whichever actually dominates.
    */
   private static void breakDownW2(final JsonResourceSession session, final int reads, final int maxRevision) {
     long openClose = 0;
     long traverse = 0;
     long serialize = 0;
-    for (int pass = 0; pass < 2; pass++) {                 // 1 warm-up + 1 measured
+    for (int pass = 0; pass < 2; pass++) { // 1 warm-up + 1 measured
       Random random = new Random(42);
       long start = System.nanoTime();
       for (int i = 0; i < reads; i++) {
@@ -305,8 +326,10 @@ public final class PostgresComparisonBench {
           final var axis = new io.sirix.axis.DescendantAxis(rtx);
           while (axis.hasNext()) {
             axis.nextLong();
-            final String value = rtx.getValue();   // ONE call — calling it twice doubled this figure
-            chars += value == null ? 0 : value.length();
+            final String value = rtx.getValue(); // ONE call — calling it twice doubled this figure
+            chars += value == null
+                ? 0
+                : value.length();
           }
         }
       }
@@ -344,20 +367,19 @@ public final class PostgresComparisonBench {
       final long serializeBytes = System.nanoTime() - start;
 
       if (pass == 1) {
-        System.out.printf("W2 breakdown per read: open+close %.1f us | +full traversal %.1f us "
-                          + "(%d nodes/doc) | +serialization %.1f us%n",
-                          openClose / 1e3 / reads, traverse / 1e3 / reads, nodes / reads,
-                          serialize / 1e3 / reads);
+        System.out.printf(
+            "W2 breakdown per read: open+close %.1f us | +full traversal %.1f us "
+                + "(%d nodes/doc) | +serialization %.1f us%n",
+            openClose / 1e3 / reads, traverse / 1e3 / reads, nodes / reads, serialize / 1e3 / reads);
         System.out.printf("W2 serializer construction only (no call): %.1f us%n",
-                          (construct - openClose) / 1e3 / reads);
-        System.out.printf("W2 value materialization (traverse + getValue, no emit): %.1f us "
-                          + "(%d chars/doc)%n", (materialize - openClose) / 1e3 / reads, chars / reads);
+            (construct - openClose) / 1e3 / reads);
+        System.out.printf("W2 value materialization (traverse + getValue, no emit): %.1f us " + "(%d chars/doc)%n",
+            (materialize - openClose) / 1e3 / reads, chars / reads);
         System.out.printf("W2 serialization sinks: char/Appendable %.1f us | byte/OutputStream %.1f us%n",
-                          (serialize - openClose) / 1e3 / reads, (serializeBytes - openClose) / 1e3 / reads);
+            (serialize - openClose) / 1e3 / reads, (serializeBytes - openClose) / 1e3 / reads);
         System.out.printf("W2 breakdown shares: setup %.0f%% | traversal %.0f%% | serialization %.0f%%%n",
-                          100.0 * openClose / serialize,
-                          100.0 * (traverse - openClose) / serialize,
-                          100.0 * (serialize - traverse) / serialize);
+            100.0 * openClose / serialize, 100.0 * (traverse - openClose) / serialize,
+            100.0 * (serialize - traverse) / serialize);
       }
     }
   }
@@ -389,8 +411,7 @@ public final class PostgresComparisonBench {
         System.out.printf("W3 WARNING: expected %d versions, got %d%n", commits + 1, count);
       }
     }
-    System.out.printf("W3 history listing (%d versions): %.2f ms (median of 3)%n",
-                      commits + 1, median(timings) / 1e6);
+    System.out.printf("W3 history listing (%d versions): %.2f ms (median of 3)%n", commits + 1, median(timings) / 1e6);
   }
 
   /** W4: one field's value across every version — native temporal axis, and a manual loop. */
@@ -442,11 +463,12 @@ public final class PostgresComparisonBench {
     // The cross-check the comparison doc pins: the counter runs 0..commits across the history, so
     // the sum is commits*(commits+1)/2 and BOTH strategies must produce it.
     final long expectedSum = (long) commits * (commits + 1) / 2;
-    System.out.printf("W4 field history: axis %.1f ms, loop %.1f ms (median of 3)%n",
-                      median(axisTimings) / 1e6, median(loopTimings) / 1e6);
-    System.out.printf("W4 cross-check: expected sum=%d axisSum=%d loopSum=%d loopVisited=%d%s%n",
-                      expectedSum, axisSum, loopSum, loopVisited,
-                      axisSum == expectedSum && loopSum == expectedSum ? "" : "   <-- MISMATCH");
+    System.out.printf("W4 field history: axis %.1f ms, loop %.1f ms (median of 3)%n", median(axisTimings) / 1e6,
+        median(loopTimings) / 1e6);
+    System.out.printf("W4 cross-check: expected sum=%d axisSum=%d loopSum=%d loopVisited=%d%s%n", expectedSum, axisSum,
+        loopSum, loopVisited, axisSum == expectedSum && loopSum == expectedSum
+            ? ""
+            : "   <-- MISMATCH");
   }
 
   /** W5: bytes on disk for the full history (apparent size = sum of file sizes). */
@@ -482,7 +504,7 @@ public final class PostgresComparisonBench {
       })).limit(4).forEach(path -> {
         try {
           System.out.printf("W5   %8.2f MiB  %s%n", Files.size(path) / (1024.0 * 1024.0),
-                            databasePath.relativize(path));
+              databasePath.relativize(path));
         } catch (final IOException ignored) {
           // per-file diagnostic only
         }
@@ -505,8 +527,8 @@ public final class PostgresComparisonBench {
         timings.add(nanos);
       }
     }
-    System.out.printf("W6 diff of versions %d/%d: %.2f ms (median of 3), %d-char patch%n",
-                      left, right, median(timings) / 1e6, diff.length());
+    System.out.printf("W6 diff of versions %d/%d: %.2f ms (median of 3), %d-char patch%n", left, right,
+        median(timings) / 1e6, diff.length());
   }
 
   /** Value node keys of the document's {@code i0..i7} integer members, for multi-change commits. */
@@ -534,12 +556,12 @@ public final class PostgresComparisonBench {
   /** Node key of the {@code counter} member's value — the field every commit updates. */
   private static long locateCounterValueKey(final JsonResourceSession session) {
     try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-      rtx.moveToFirstChild();      // the document's root object
-      rtx.moveToFirstChild();      // its first member — "counter" by construction
+      rtx.moveToFirstChild(); // the document's root object
+      rtx.moveToFirstChild(); // its first member — "counter" by construction
       if (!"counter".equals(rtx.getName().getLocalName())) {
         throw new IllegalStateException("expected 'counter' as the document's first member");
       }
-      rtx.moveToFirstChild();      // the member's value
+      rtx.moveToFirstChild(); // the member's value
       return rtx.getNodeKey();
     }
   }

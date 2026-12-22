@@ -28,12 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 final class DescendantCountSupportTest {
 
-  @ParameterizedTest(name = "hashKind={0} descendantCounts={1}")
+  @ParameterizedTest(name = "hashType={0} descendantCounts={1}")
   @CsvSource({"NONE,true", "NONE,false", "ROLLING,true"})
-  @DisplayName("CONF-110: the three legal pairs of hash kind and descendantCounts are accepted")
-  void legalPairsAreAccepted(final HashType hashKind, final boolean descendantCounts) {
-    assertNull(DescendantCountSupport.refusedCombination(hashKind, descendantCounts));
-    assertDoesNotThrow(() -> DescendantCountSupport.requireCountsWithHashes(hashKind, descendantCounts));
+  @DisplayName("CONF-110: the three legal pairs of hash type and descendantCounts are accepted")
+  void legalPairsAreAccepted(final HashType hashType, final boolean descendantCounts) {
+    assertNull(DescendantCountSupport.refusedCombination(hashType, descendantCounts));
+    assertDoesNotThrow(() -> DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts));
   }
 
   @Test
@@ -45,7 +45,7 @@ final class DescendantCountSupportTest {
 
     assertEquals(message, refusal.getMessage());
     assertTrue(message.contains("descendantCounts"), message);
-    assertTrue(message.contains("hashKind"), message);
+    assertTrue(message.contains("hashType"), message);
     assertTrue(message.contains("ROLLING"), message);
   }
 

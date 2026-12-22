@@ -63,7 +63,7 @@ final class JsonLeafHashPersistenceTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useTextCompression(false)
                                                    .useDeweyIDs(false)
                                                    .build());
@@ -115,7 +115,7 @@ final class JsonLeafHashPersistenceTest {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
-                                                   .hashKind(hash)
+                                                   .hashType(hash)
                                                    .maxNumberOfRevisionsToRestore(3)
                                                    .useDeweyIDs(true)
                                                    .storeDiffs(true)

@@ -12,7 +12,8 @@ This chapter is the oracle for implementation, not a claim that libsirix exists.
 
 Requirements follow RFC 2119/8174 uppercase keywords, stable non-reusable IDs,
 and explicit Level, Status, Since, Code, Verified by, Evidence class and Gap fields.
-There are 24 requirements. Sections 3 and 4 refine the requirements named in their
+There are 25 requirements; NATIVE-508 is the only one that binds an executable
+rather than the library. Sections 3 and 4 refine the requirements named in their
 headings; they do not create unnumbered obligations. The header is the normative
 numeric/signature manifest; this chapter owns semantics. Disagreement is a defect
 requiring review, not permission for a binding to choose its own behavior.
@@ -40,7 +41,8 @@ matrix passes. No listed functional capability may be deferred to 1.x.
 
 Scope excludes static linking, WASM/mobile, hot unloading, runtime Java plugins,
 multiple isolates, cross-resource atomic transactions and replacement of REST SDKs.
-No existing native CLI/server build is changed. The private AOT runtime includes
+No existing native CLI/server build is changed by the library; NATIVE-508
+constrains what a shipped one contains. The private AOT runtime includes
 its own managed heap and GC; JVM-free deployment does not mean GC-free execution.
 
 ## 2. Requirements
@@ -490,6 +492,27 @@ header, pkg-config/CMake metadata, checksums, licenses/SBOM, provenance and exam
 compiler/toolchain/dependency hashes, including the resolved Brackit snapshot; do not build a
 release against an unrecorded moving SNAPSHOT.
 
+#### NATIVE-508 — shipped executables contain no build-host path
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [`native-image.properties`](../bundles/sirix-kotlin-cli/src/main/resources/META-INF/native-image/io.sirix/kotlin-cli/native-image.properties) of `sirix-cli`; [`NativeLogging.kt`](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/NativeLogging.kt)
+- **Verified by:** `NativeExecutableArtifact`: [`check_executable.py`](../tests/native/check_executable.py) `check_host_paths`, `check_logging`; [`test_check_executable.py`](../tests/native/test_check_executable.py); [`NativeLoggingTest`](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/NativeLoggingTest.kt)
+- **Evidence class:** code+test (local execution; the CI step arrives with the same change and has not reported for this baseline)
+- **Gap/note:** Only `sirix-cli` meets this and is checked. `sirix-rest-api` and the `sirix-query` image — `sirix-bench` by default, and the shipped `sirix-shell` CLI when built as [README.md](../README.md) describes — still initialize logback at build time and are not checked. Paths that a bundled third-party library or the Java runtime carries from its own build are not paths of this build's host.
+
+A native executable that a release publishes, and every shared library the image build writes
+beside it, MUST NOT contain a path of the host that built it: neither the repository root, the
+user's home, the Gradle user home nor the GraalVM or Java home may occur in their bytes, as UTF-8 or
+UTF-16 text or inside an embedded gzip member. State that depends on where the builder's files
+are, such as a configured logging context, MUST therefore be created when the executable runs.
+
+Creating it then MUST NOT change what the user sees. Without a logging configuration of the
+user's own, the executable logs to standard error, in the format and at the levels of the embedded
+`logback.xml`, and the logging backend MUST NOT write notes about its own set-up to either stream:
+standard output carries command results only.
+
 
 ## 3. ABI contract details
 
@@ -786,6 +809,7 @@ processing instructions, constructed nodes and typed XQuery atomics.
 | NATIVE-406 | NativeRuntimeLifecycle | Repeated cycles, live-child BUSY, worker drain failure retains storage, terminal poison prevents recreate, no unload; reverse drain/free or omit poison |
 | NATIVE-407 | NativeMemoryEnvelope; NativeHeaderContract (default constants only) | Effective limits, no persisted override, quota/admission exhaustion, accounting baseline, overflow/options; remove charge/refund or use global arena |
 | NATIVE-501 | NativePackageMatrix | Native execution on each claimed platform, all four languages, frozen format round-trip with JVM oracle, reproducible pins/SBOM/metadata/examples; remove package component |
+| NATIVE-508 | NativeExecutableArtifact (delivered for `sirix-cli`) | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; initialize logback at build time, drop the silent set-up, plant a path |
 
 Use fixed logged seeds for release regressions and explore generated JSON/XML,
 UTF-8 chunk partitions, handle operation sequences and revision histories. Do not
@@ -812,7 +836,8 @@ the complete exported function type surface. It never links or pretends to test
 an implementation. `--mutations` checks deliberate contract violations in scratch
 copies. See [tests/native/README.md](../tests/native/README.md) for prerequisites
 and the CI command. This is NativeHeaderContract only; no runtime suite is green
-because a header compiles. No existing native executable or Gradle target changes.
+because a header compiles. The header check itself changes no existing native
+executable or Gradle target; NATIVE-508 is what binds a shipped one.
 
 I2 adds a separate [core/query C shared-image smoke](../tests/native/SMOKE.md),
 with core-owned reachability metadata and an explicit snapshot-worker shutdown

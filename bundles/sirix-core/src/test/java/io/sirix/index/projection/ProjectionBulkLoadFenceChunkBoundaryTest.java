@@ -72,7 +72,7 @@ final class ProjectionBulkLoadFenceChunkBoundaryTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
       // The parallel importer supports hashType NONE only.
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());

@@ -93,7 +93,7 @@ internal abstract class RestPathSummaryFixture {
 
     private fun configuration(resource: String, indexed: Boolean): ResourceConfiguration =
         ResourceConfiguration.newBuilder(resource).storageType(StorageType.FILE_CHANNEL)
-            .hashKind(HashType.NONE).buildPathSummary(indexed).storeDiffs(false).build()
+            .hashType(HashType.NONE).buildPathSummary(indexed).storeDiffs(false).build()
 
     fun <T> withResource(db: String, resource: String, block: (ResourceSession<*, *>) -> T): T {
         val opened = if (db == "xml") Databases.openXmlDatabase(database(db)) else Databases.openJsonDatabase(database(db))

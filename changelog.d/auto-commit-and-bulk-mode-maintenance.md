@@ -28,7 +28,7 @@ section: Fixed
 - **A large processing instruction reads back correctly on a hashed resource.** The reader of a
   processing instruction's record image consumed an 8-byte node hash that the writer of that image
   never wrote, before the descendant count the writer did write, which left it 8 bytes ahead. On a
-  resource with `hashKind` ROLLING, a processing instruction stored generically in a page — from a
+  resource with `hashType` ROLLING, a processing instruction stored generically in a page — from a
   content of 960 bytes on, which the node factory cannot write within the per-record size cap, and
   up to the length at which the record moves to an overflow page and is read through the record
   persister — therefore read its compressed flag, its content length and its content from the wrong

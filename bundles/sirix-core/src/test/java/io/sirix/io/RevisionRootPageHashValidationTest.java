@@ -106,7 +106,7 @@ final class RevisionRootPageHashValidationTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(storageType)

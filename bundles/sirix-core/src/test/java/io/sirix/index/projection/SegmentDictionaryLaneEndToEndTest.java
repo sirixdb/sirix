@@ -239,7 +239,7 @@ final class SegmentDictionaryLaneEndToEndTest {
   private static ResourceConfiguration resourceConfig() {
     return ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                 .useDeweyIDs(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .storeNodeHistory(false)
                                 .buildPathSummary(true)
                                 // A page whose values are dictionary ids can only be expanded where a

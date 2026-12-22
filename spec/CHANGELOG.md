@@ -8,6 +8,12 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
+  [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
+  hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
+  alias, and the CLI create commands take `--hash-type`. `ResourceConfiguration` and its builder
+  also render the choice as `hashType`. The persisted member stays `hashKind` and the default stays
+  NONE.
 - Add [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers),
   [FMT-225](FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)
   and [FMT-226](FMT-disk-format.md#fmt-226--reserved-header-fields). Every reservation of the format
@@ -30,6 +36,14 @@
   value-dictionary header trailer without its rank-table key, a path-statistics record that ends
   before its page-key bitmap length, and number-region encodings 0 and 1.
 
+- Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
+  A shipped native executable contains no path of the host that built it, and creating its logging
+  context at run time changes neither its log output nor its standard output.
+
+- Clarify [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the L1 exclusion's
+  stated reason. Requirements such as TXN-904 and NATIVE-508 do specify log output; each is verified
+  by its own check rather than by the mutation lane. The shape, the filter and the census are unchanged.
+
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
   unseeded XXH3 function on 64-bit Linux, from a trusted absolute library path the operator
@@ -39,6 +53,9 @@
 - Clarify [JAPI-108](JAPI-java-api.md#japi-108--resource-local-transaction-scope).
   Internal sequential commit throws with its failed participant, compensation outcome and cause;
   manager shutdown attempts each pending transaction once and aggregates failures.
+  Internal rollback attempts every participant, reports each failure with its index, and always
+  deregisters, so shutdown cannot commit an aborted transaction. A closed participant is no
+  callback refusal on either exit; on commit it is reported where its pre-commit head is read.
 
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every

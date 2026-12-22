@@ -71,7 +71,7 @@ public final class ParallelScaleBenchMain {
 
     final Function<String, ResourceConfiguration> configFactory = name -> ResourceConfiguration.newBuilder(name)
         .buildPathSummary(pathSummary)
-        .hashKind(hash)
+        .hashType(hash)
         .build();
 
     Double singleRecPerSec = null;

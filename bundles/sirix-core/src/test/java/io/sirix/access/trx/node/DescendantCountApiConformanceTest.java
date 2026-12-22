@@ -102,7 +102,7 @@ final class DescendantCountApiConformanceTest {
     assertTrue(CountSeam.hasDescendantCounts(ResourceConfiguration.newBuilder("d").build()), "default true");
     assertTrue(CountSeam.hasDescendantCounts(CountSeam.builder("t", true).build()));
     assertFalse(CountSeam.hasDescendantCounts(CountSeam.builder("f", false).build()));
-    assertTrue(CountSeam.hasDescendantCounts(CountSeam.builder("r", true).hashKind(HashType.ROLLING).build()),
+    assertTrue(CountSeam.hasDescendantCounts(CountSeam.builder("r", true).hashType(HashType.ROLLING).build()),
         "ROLLING with counts is legal");
   }
 
@@ -111,7 +111,7 @@ final class DescendantCountApiConformanceTest {
   @DisplayName("JAPI-112: build() refuses ROLLING without counts with IllegalArgumentException")
   void buildRefusesHashesWithoutCounts() {
     final IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
-        () -> CountSeam.builder("r", false).hashKind(HashType.ROLLING).build());
+        () -> CountSeam.builder("r", false).hashType(HashType.ROLLING).build());
     assertTrue(refusal.getMessage().contains(CountSeam.SETTING), refusal.getMessage());
   }
 

@@ -148,7 +148,7 @@ class MissingNodePreconditionTest {
         val config = DatabaseConfiguration(location.resolve("db"))
         if (format == Format.XML) Databases.createXmlDatabase(config) else Databases.createJsonDatabase(config)
         return openDatabase(format).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hashType).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hashType).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { trx ->
                     val cursor = trx as NodeCursor

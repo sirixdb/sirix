@@ -33,16 +33,25 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Commit-latency benchmark answering: is a commit bound by serialisation or by the durability barrier?
- * Sweeps the number of changed slots per durable commit. A SMALL commit serialises few pages, so its
- * latency should sit near the fsync floor (barrier-bound); a LARGE commit serialises many pages, so its
- * latency should rise (serialisation-bound). JMH supplies the rigour the hand-rolled harness lacked:
- * warmup iterations + forks remove the cold-JIT bias, and error bars come for free.
+ * Commit-latency benchmark answering: is a commit bound by serialisation or by the durability
+ * barrier? Sweeps the number of changed slots per durable commit. A SMALL commit serialises few
+ * pages, so its latency should sit near the fsync floor (barrier-bound); a LARGE commit serialises
+ * many pages, so its latency should rise (serialisation-bound). JMH supplies the rigour the
+ * hand-rolled harness lacked: warmup iterations + forks remove the cold-JIT bias, and error bars
+ * come for free.
  *
- * <p>Latency (single resource):
- * <pre>./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*CommitLatencyBenchmark.commitDurable.*'</pre>
+ * <p>
+ * Latency (single resource):
+ * 
+ * <pre>
+ * ./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*CommitLatencyBenchmark.commitDurable.*'
+ * </pre>
+ * 
  * Across-resource throughput scaling (each thread owns a distinct resource, Scope.Thread):
- * <pre>./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*CommitLatencyBenchmark.commitThroughput.*' -Pjmh.threads=8</pre>
+ * 
+ * <pre>
+ * ./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*CommitLatencyBenchmark.commitThroughput.*' -Pjmh.threads=8
+ * </pre>
  */
 @State(Scope.Thread)
 @Warmup(iterations = 3, time = 2)
@@ -77,8 +86,12 @@ public class CommitLatencyBenchmark {
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     database = Databases.openJsonDatabase(dbPath);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-        .versioningApproach(VersioningType.SLIDING_SNAPSHOT).storageType(StorageType.FILE_CHANNEL)
-        .hashKind(HashType.NONE).buildPathSummary(false).useDeweyIDs(false).build());
+                                                 .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                                                 .storageType(StorageType.FILE_CHANNEL)
+                                                 .hashType(HashType.NONE)
+                                                 .buildPathSummary(false)
+                                                 .useDeweyIDs(false)
+                                                 .build());
     session = database.beginResourceSession(RESOURCE);
     final String doc = buildDoc(docBytes);
     long maxKey;
@@ -132,7 +145,10 @@ public class CommitLatencyBenchmark {
     oneCommit();
   }
 
-  /** Aggregate commit throughput; run with -Pjmh.threads=N so each thread (= a distinct resource) writes. */
+  /**
+   * Aggregate commit throughput; run with -Pjmh.threads=N so each thread (= a distinct resource)
+   * writes.
+   */
   @Benchmark
   @BenchmarkMode(Mode.Throughput)
   @OutputTimeUnit(TimeUnit.SECONDS)
@@ -150,8 +166,7 @@ public class CommitLatencyBenchmark {
       }
       k++;
       sb.append(String.format(Locale.ROOT,
-          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}",
-          k, k, k * 3, k, k % 2 == 0));
+          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}", k, k, k * 3, k, k % 2 == 0));
     }
     sb.append("]}");
     return sb.toString();

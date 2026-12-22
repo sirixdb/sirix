@@ -322,7 +322,7 @@ public class DescendantCountWriteBenchmark {
     final Method option = descendantCountsOption();
     final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(resource)
                                                                        .storageType(StorageType.FILE_CHANNEL)
-                                                                       .hashKind(ROLLING.equals(variant)
+                                                                       .hashType(ROLLING.equals(variant)
                                                                            ? HashType.ROLLING
                                                                            : HashType.NONE);
     if (BASELINE.equals(arm)) {

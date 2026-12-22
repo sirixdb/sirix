@@ -43,7 +43,7 @@ final class ValidTimeContainerMoveTest {
     try (var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("rows")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeDiffs(false)
                                                    .validTimePaths("vf", "vt")
                                                    .build());

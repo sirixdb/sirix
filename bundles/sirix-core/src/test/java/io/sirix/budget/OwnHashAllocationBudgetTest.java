@@ -46,7 +46,7 @@ final class OwnHashAllocationBudgetTest {
   private static final long KEY = 13;
 
   private static final LongHashFunction FUNCTION =
-      ResourceConfiguration.newBuilder("hashes").hashKind(HashType.ROLLING).build().nodeHashFunction;
+      ResourceConfiguration.newBuilder("hashes").hashType(HashType.ROLLING).build().nodeHashFunction;
 
   @ParameterizedTest
   @EnumSource(value = NodeKind.class, names = {"ELEMENT", "TEXT", "COMMENT", "PROCESSING_INSTRUCTION"})

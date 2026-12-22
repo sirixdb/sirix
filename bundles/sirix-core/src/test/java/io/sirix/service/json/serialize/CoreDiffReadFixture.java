@@ -84,7 +84,7 @@ abstract class CoreDiffReadFixture {
     }
     try (var database = Databases.openJsonDatabase(databasePath())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                   .hashKind(hash)
+                                                   .hashType(hash)
                                                    .descendantCounts(descendantCounts)
                                                    .storeDiffs(true)
                                                    .storageType(StorageType.FILE_CHANNEL)

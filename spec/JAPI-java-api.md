@@ -143,10 +143,32 @@ can throw after it changes the durable head. Compensation cannot retract earlier
 or notifications. This is local cleanup, with no distributed crash guarantee. The resource
 recovery API remains governed by JAPI-106 and TXN-705.
 
+`Transaction.rollback()` MUST attempt the rollback of every participant once, in enlistment
+order, and continue after a participant whose rollback fails. It MUST return the same transaction
+only when every participant rolled back. Otherwise it MUST throw an unchecked `SirixException`
+whose message names the zero-based index of the first failed participant and the operation, and
+whose cause is that participant's original exception; every later failure MUST be retained as a
+suppressed exception with its participant index and operation details. A fatal `Error` MUST
+propagate unwrapped, carrying the report of the first failed participant as a suppressed
+exception; no throwable may be suppressed onto itself. A participant that is already closed, or
+terminal under TXN-307, fails its own rollback and MUST NOT keep its siblings from being rolled
+back. The pending changes of a participant whose rollback failed remain with its resource owner.
+`Transaction.close()` MUST behave as `rollback()`.
+
+Once a rollback attempt starts, the facade MUST clear its participants and deregister, whether or
+not a participant fails. An aborted facade MUST NOT commit afterwards: neither a repeated `close()`
+nor `TransactionManager.close()`, including a retried one, may commit any of its participants or
+fail because of them, and no revision is published for them, not even the empty revision that an
+idle writer would publish under JAPI-107. Only a callback lifecycle refusal, which precedes the
+first participant rollback, leaves the facade pending. A closed participant takes part in no
+callback, so neither `rollback()` nor `commit()` may report its closed state as such a refusal;
+the operation that follows the callback check reports it instead.
+
 Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
 refusal before the first participant commit is attempted, including reading the pre-commit heads:
 no participant is committed, no writer's state changes, and the facade keeps both its participants
-and its manager registration. Once a commit attempt starts, the
+and its manager registration. A closed participant is reported where its pre-commit head is read,
+which is such a refusal. Once a commit attempt starts, the
 facade MUST clear its participants and deregister in terminal cleanup, including after
 compensation failure or a fatal error. Subsequent close or manager shutdown MUST
 NOT replay the attempt. `TransactionManager.close()` MUST preserve commit-on-close, snapshot
@@ -226,16 +248,18 @@ stable signature; its documented contract changes from "0 when unavailable" to t
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java):`fromString`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder.hashKind`
-- **Verified by:** [HashKindApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashKindApiConformanceTest.java):`enumValuesAreExactlyNoneAndRolling`, `clientsCreateAndReopenWithEachKind`, `fromStringReturnsSupportedKinds`, `fromStringRefusesUnsupportedNames`, `refusalChangesNothingAndASupportedRetrySucceeds`, `manifestExposesOnlySupportedConstants`, enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The public enum values are exactly NONE and ROLLING. A client selects each through `Builder.hashKind`, creates JSON and XML resources and reads the persisted choice after cold reopen. `HashType.fromString` returns each supported kind and throws `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals leave an existing resource unchanged and allow a subsequent supported creation. The stable manifest exposes only the two supported constants.
+- **Code:** [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java):`fromString`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder.hashType`
+- **Verified by:** [HashKindApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashKindApiConformanceTest.java):`enumValuesAreExactlyNoneAndRolling`, `clientsCreateAndReopenWithEachKind`, `builderNamesTheChoiceOnce`, `diagnosticsNameTheChoiceUnderHashType`, `fromStringReturnsSupportedKinds`, `fromStringRefusesUnsupportedNames`, `refusalChangesNothingAndASupportedRetrySucceeds`, `manifestExposesOnlySupportedConstants`, enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The public enum values are exactly NONE and ROLLING. A client selects each through `Builder.hashType`, creates JSON and XML resources and reads the persisted choice after cold reopen. The configuration and the builder render the chosen type under `hashType` and no longer under `HashKind`. `HashType.fromString` returns each supported kind and throws `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals leave an existing resource unchanged and allow a subsequent supported creation. The stable manifest exposes only the two supported constants.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** CONF-111 records the maintainer's decision of 2026-11-28. POSTORDER is removed from the enum, its parser and the candidate manifest. The manifest itself is still a draft inventory (JAPI-101), so the frozen-artifact check of this requirement waits for that freeze.
 
-`HashType` MUST expose exactly NONE and ROLLING. `ResourceConfiguration.Builder.hashKind` MUST
-accept only these kinds and MUST NOT offer POSTORDER. `HashType.fromString("POSTORDER")` and
+`HashType` MUST expose exactly NONE and ROLLING. `ResourceConfiguration.Builder.hashType` MUST
+accept only these kinds, MUST NOT offer POSTORDER and MUST be the builder's only name for the choice. `HashType.fromString("POSTORDER")` and
 parsing any other unsupported name MUST throw IllegalArgumentException with a clear message
 naming the rejected input and the supported kinds, NONE and ROLLING. No resource MAY be created
-or changed by that refusal. When the implementation lands, the stable manifest MUST drop the
+or changed by that refusal. `ResourceConfiguration` and its builder MUST name the choice
+`hashType` in their diagnostic rendering as well, so that only the persisted settings member keeps
+the name `hashKind` (CONF-102). When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
 ### JAPI-201 — Hook API guarantees

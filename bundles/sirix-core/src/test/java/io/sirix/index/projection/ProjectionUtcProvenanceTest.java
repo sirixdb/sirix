@@ -67,7 +67,7 @@ final class ProjectionUtcProvenanceTest {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(dbPath)));
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       assertTrue(db.createResource(ResourceConfiguration.newBuilder("rows")
-                                                        .hashKind(HashType.NONE)
+                                                        .hashType(HashType.NONE)
                                                         .useDeweyIDs(false)
                                                         .storageType(StorageType.FILE_CHANNEL)
                                                         .build()));

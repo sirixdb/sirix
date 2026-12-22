@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 /** TXN-909 clause 3: a leaf's hash is derived from its present fields in every representation. */
 final class LeafHashTest {
   private static final ResourceConfiguration CONFIG =
-      ResourceConfiguration.newBuilder("leaves").hashKind(HashType.ROLLING).build();
+      ResourceConfiguration.newBuilder("leaves").hashType(HashType.ROLLING).build();
 
   @ParameterizedTest
   @EnumSource(value = NodeKind.class, names = {"TEXT", "COMMENT", "PROCESSING_INSTRUCTION", "ATTRIBUTE", "STRING_VALUE",

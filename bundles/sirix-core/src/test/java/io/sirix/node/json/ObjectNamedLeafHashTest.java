@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 /** Pins the existing leaf hash inputs independently of the record's storage representation. */
 final class ObjectNamedLeafHashTest {
   private static final ResourceConfiguration CONFIG =
-      ResourceConfiguration.newBuilder("leaf-hash").hashKind(HashType.ROLLING).build();
+      ResourceConfiguration.newBuilder("leaf-hash").hashType(HashType.ROLLING).build();
   private static final LongHashFunction HASH_FUNCTION = CONFIG.nodeHashFunction;
 
   static Stream<Arguments> leaves() {
@@ -86,7 +86,7 @@ final class ObjectNamedLeafHashTest {
       kind.serialize(encoded, node, CONFIG);
       final byte[] wire = encoded.toByteArray();
       final ResourceConfiguration noHashes =
-          ResourceConfiguration.newBuilder("no-hashes").hashKind(HashType.NONE).build();
+          ResourceConfiguration.newBuilder("no-hashes").hashType(HashType.NONE).build();
       encoded.clear();
       kind.serialize(encoded, node, noHashes);
       assertArrayEquals(wire, encoded.toByteArray(), "leaf wire must not contain a configured hash field");

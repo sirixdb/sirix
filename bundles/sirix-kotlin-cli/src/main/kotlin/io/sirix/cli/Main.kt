@@ -9,6 +9,7 @@ import io.sirix.cli.parser.*
 
 
 fun main(args: Array<String>) {
+    silenceEmbeddedLoggingSetup()
     val cliCommand: CliCommand? = parseArgs(args)
 
     if (cliCommand != null) {

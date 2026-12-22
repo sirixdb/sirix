@@ -32,7 +32,7 @@ section: Added
   setting instead of the node's hash. On the default settings — no node hashes, counts on — every
   container in a `withMetaData=true` response carries `descendantCount` where the response carried
   none before: the field used to be emitted only beside a nonzero node hash, and a resource without
-  hashes has none. With `hashKind` ROLLING the field is gone from leaves: the wrapper metadata of a
+  hashes has none. With `hashType` ROLLING the field is gone from leaves: the wrapper metadata of a
   paginated read (`nextTopLevelNodes`, `startNodeKey`) carried `"descendantCount":0` for a leaf and
   now carries it on containers only, as the unbounded and the `maxLevel`/`maxChildren` reads already
   did. With `descendantCounts` false no read carries the field, at either hash kind

@@ -66,7 +66,7 @@ public final class BulkPathStatsSummaryServedTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeNodeHistory(false)
                                                    .buildPathSummary(true)
                                                    .buildPathStatistics(true)

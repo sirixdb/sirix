@@ -225,7 +225,7 @@ final class ScalarRecordFieldUpdateTest {
   private void newPage() {
     arena = Arena.ofConfined();
     final ResourceConfiguration configuration =
-        new ResourceConfiguration.Builder("fields").hashKind(HashType.ROLLING).build();
+        new ResourceConfiguration.Builder("fields").hashType(HashType.ROLLING).build();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null);
   }
 

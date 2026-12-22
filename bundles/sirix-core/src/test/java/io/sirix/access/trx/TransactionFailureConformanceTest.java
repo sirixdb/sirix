@@ -14,6 +14,8 @@ import io.sirix.exception.TransactionCommitException.Outcome;
 import io.sirix.io.StorageType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -282,6 +284,228 @@ final class TransactionFailureConformanceTest {
     assertReopenedHeads(path, 0);
   }
 
+  /**
+   * An abort never turns into a commit, so an idle participant publishes no empty revision
+   * (JAPI-107).
+   */
+  @Test
+  void managerCloseCommitsNoParticipantOfAnAbortedFacade(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 2);
+      final var idle = db.beginResourceSession(resource(2)).beginNodeTrx();
+      final var failing = failingRollback(writers.get(0), new IllegalStateException("rollback failed"));
+      final Transaction aborted = manager.beginTransaction().add(failing).add(idle);
+      manager.beginTransaction().add(writers.get(1));
+      assertThrows(RuntimeException.class, aborted::rollback);
+      assertDoesNotThrow(manager::close);
+      assertDoesNotThrow(manager::close);
+      assertDoesNotThrow(aborted::close);
+      verify(failing).rollback();
+      verify(failing, never()).commit();
+      writers.get(0).rollback();
+    }
+    // The independent pending facade keeps commit-on-close; the aborted one publishes nothing.
+    assertReopenedHeads(path, 0, 1, 0);
+  }
+
+  @ParameterizedTest(name = "rollback fails at participant {0}")
+  @ValueSource(ints = {0, 1, 2})
+  void rollbackContinuesPastAFailingParticipant(final int failed, @TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final var cause = new IllegalStateException("rollback failed");
+      final var failing = failingRollback(writers.get(failed), cause);
+      final Transaction transaction = manager.beginTransaction();
+      for (int i = 0; i < 3; i++) {
+        transaction.add(i == failed
+            ? failing
+            : writers.get(i));
+      }
+      final var failure = assertThrows(SirixException.class, transaction::rollback);
+      assertCleanup(failure, failed, "rollback", cause);
+      assertEquals(0, failure.getSuppressed().length);
+      for (int i = 0; i < 3; i++) {
+        assertEquals(i == failed, hasPendingChange(writers.get(i)), resource(i));
+      }
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+      verify(failing).rollback();
+      verify(failing, never()).commit();
+      writers.get(failed).rollback();
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
+  @ParameterizedTest(name = "participant {0} is closed")
+  @ValueSource(ints = {0, 1, 2})
+  void closeRollsBackTheSiblingsOfAClosedParticipant(final int closed, @TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final Transaction transaction = manager.beginTransaction();
+      writers.forEach(transaction::add);
+      closeClean(writers.get(closed));
+      final var failure = assertThrows(SirixException.class, transaction::close);
+      assertCleanup(failure, closed, "rollback", failure.getCause());
+      assertInstanceOf(IllegalStateException.class, failure.getCause());
+      assertEquals(0, failure.getSuppressed().length);
+      for (int i = 0; i < 3; i++) {
+        if (i != closed) {
+          assertFalse(hasPendingChange(writers.get(i)), resource(i));
+        }
+      }
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
+  /**
+   * Reading the pre-commit heads precedes the first participant commit, so a closed participant is
+   * reported there and never as a callback refusal: no sibling commits and the facade stays pending,
+   * which keeps manager shutdown refusing it.
+   */
+  @ParameterizedTest(name = "commit refuses closed participant {0}")
+  @ValueSource(ints = {0, 1, 2})
+  void commitRefusesAClosedParticipantAndLeavesTheFacadePending(final int closed, @TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final Transaction transaction = manager.beginTransaction();
+      writers.forEach(transaction::add);
+      closeClean(writers.get(closed));
+      final var refusal = assertThrows(IllegalStateException.class, transaction::commit);
+      assertTrue(refusal.getMessage().contains("closed"), refusal.getMessage());
+      assertFalse(refusal.getMessage().contains("callback"), refusal.getMessage());
+      // Still registered, so shutdown attempts the pending transaction again and refuses again.
+      assertThrows(IllegalStateException.class, manager::close);
+      for (int i = 0; i < 3; i++) {
+        if (i != closed) {
+          assertTrue(hasPendingChange(writers.get(i)), resource(i));
+        }
+      }
+      // The abort outside any callback still reaches every sibling and ends the facade.
+      assertThrows(SirixException.class, transaction::rollback);
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
+  @Test
+  void rollbackRetainsEveryLaterFailure(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 4); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 4);
+      // The same instance may fail two participants; each report still names its own.
+      final var shared = new IllegalStateException("shared failure");
+      final var other = new IllegalStateException("other failure");
+      final Transaction transaction = manager.beginTransaction()
+                                             .add(failingRollback(writers.get(0), shared))
+                                             .add(failingRollback(writers.get(1), other))
+                                             .add(writers.get(2))
+                                             .add(failingRollback(writers.get(3), shared));
+      final var failure = assertThrows(SirixException.class, transaction::rollback);
+      assertCleanup(failure, 0, "rollback", shared);
+      assertEquals(2, failure.getSuppressed().length);
+      assertCleanup(failure.getSuppressed()[0], 1, "rollback", other);
+      assertCleanup(failure.getSuppressed()[1], 3, "rollback", shared);
+      assertFalse(hasPendingChange(writers.get(2)));
+      assertDoesNotThrow(manager::close);
+      writers.forEach(JsonNodeTrx::rollback);
+    }
+    assertReopenedHeads(path, 0, 0, 0, 0);
+  }
+
+  @Test
+  void fatalFirstRollbackFailureIsUnwrapped(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final var fatal = new AssertionError("fatal rollback");
+      final var later = new IllegalStateException("rollback failed");
+      final Transaction transaction = manager.beginTransaction()
+                                             .add(failingRollback(writers.get(0), fatal))
+                                             .add(failingRollback(writers.get(1), later))
+                                             .add(writers.get(2));
+      assertSame(fatal, assertThrows(AssertionError.class, transaction::rollback));
+      assertEquals(1, fatal.getSuppressed().length);
+      final var report = fatal.getSuppressed()[0];
+      assertCleanup(report, 0, "rollback", fatal);
+      assertEquals(1, report.getSuppressed().length);
+      assertCleanup(report.getSuppressed()[0], 1, "rollback", later);
+      assertFalse(hasPendingChange(writers.get(2)));
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+      writers.forEach(JsonNodeTrx::rollback);
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
+  @Test
+  void fatalLaterRollbackFailureIsUnwrappedAndRetainsTheFirst(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final var first = new IllegalStateException("rollback failed");
+      final var fatal = new AssertionError("fatal rollback");
+      final Transaction transaction = manager.beginTransaction()
+                                             .add(failingRollback(writers.get(0), first))
+                                             .add(failingRollback(writers.get(1), fatal))
+                                             .add(writers.get(2));
+      assertSame(fatal, assertThrows(AssertionError.class, transaction::rollback));
+      assertCleanup(fatal.getSuppressed()[0], 0, "rollback", first);
+      assertTrue(fatal.getSuppressed()[1].getMessage().contains("1"));
+      assertTrue(fatal.getSuppressed()[1].getMessage().contains("rollback"));
+      assertFalse(hasPendingChange(writers.get(2)));
+      assertDoesNotThrow(manager::close);
+      writers.forEach(JsonNodeTrx::rollback);
+    }
+    assertReopenedHeads(path, 0, 0, 0);
+  }
+
+  /** A closed participant neither hides a sibling's callback refusal nor counts as one. */
+  @Test
+  void callbackRefusalBehindAClosedParticipantLeavesTheFacadePending(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 3); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 3);
+      final Transaction transaction = manager.beginTransaction();
+      writers.forEach(transaction::add);
+      closeClean(writers.get(0));
+      final List<IllegalStateException> refusals = new ArrayList<>();
+      writers.get(1)
+             .addPreCommitHook(view -> refusals.add(assertThrows(IllegalStateException.class, transaction::rollback)));
+      writers.get(1).commit();
+      assertEquals(1, refusals.size());
+      assertTrue(refusals.getFirst().getMessage().contains("callback"));
+      assertTrue(hasPendingChange(writers.get(2)));
+      // Still pending: the abort outside the callback reaches the last participant.
+      final var failure = assertThrows(SirixException.class, transaction::rollback);
+      assertCleanup(failure, 0, "rollback", failure.getCause());
+      assertInstanceOf(IllegalStateException.class, failure.getCause());
+      assertFalse(hasPendingChange(writers.get(2)));
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 1, 0);
+  }
+
+  @Test
+  void rollbackOfEveryParticipantReturnsTheSameTransaction(@TempDir final Path root) {
+    final Path path = root.resolve("db");
+    try (final var db = createDatabase(path, 2); final var manager = new TransactionManagerImpl()) {
+      final var writers = pendingWriters(db, 2);
+      final Transaction transaction = manager.beginTransaction();
+      writers.forEach(transaction::add);
+      assertSame(transaction, transaction.rollback());
+      writers.forEach(writer -> assertFalse(hasPendingChange(writer)));
+      assertDoesNotThrow(manager::close);
+    }
+    assertReopenedHeads(path, 0, 0);
+  }
+
   @Test
   void exceptionRequiresAnIndexOutcomeAndCause() {
     final var cause = new IllegalStateException("veto");
@@ -305,6 +529,22 @@ final class TransactionFailureConformanceTest {
     assertTrue(failure.getMessage().contains(Integer.toString(participant)));
     assertTrue(failure.getMessage().contains(operation));
     assertSame(cause, failure.getCause());
+  }
+
+  private static JsonNodeTrx failingRollback(final JsonNodeTrx writer, final Throwable failure) {
+    final var failing = mock(JsonNodeTrx.class, delegatesTo(writer));
+    doThrow(failure).when(failing).rollback();
+    return failing;
+  }
+
+  private static void closeClean(final JsonNodeTrx writer) {
+    writer.rollback();
+    writer.close();
+  }
+
+  private static boolean hasPendingChange(final JsonNodeTrx writer) {
+    writer.moveToDocumentRoot();
+    return writer.moveToFirstChild();
   }
 
   private static void veto(final JsonNodeTrx writer, final RuntimeException cause) {

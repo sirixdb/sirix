@@ -131,7 +131,7 @@ public class RollingHashMoveBenchmark {
     Path directory;
 
     ResourceConfiguration resourceConfiguration() {
-      return ResourceConfiguration.newBuilder(RESOURCE).hashKind(hashKind).build();
+      return ResourceConfiguration.newBuilder(RESOURCE).hashType(hashKind).build();
     }
 
     void deleteDirectory() throws IOException {

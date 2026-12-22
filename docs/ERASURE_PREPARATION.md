@@ -17,7 +17,7 @@ resource cannot be re-created in place, so make these choices when you create it
 
 | Choice at creation | Keep it at | Why |
 |---|---|---|
-| Node hashes (`hashKind`) | `NONE`, the default | A stored container hash lets a guessed value be confirmed after it is gone; see [the decision](#the-decision). |
+| Node hashes (`hashType`) | `NONE`, the default | A stored container hash lets a guessed value be confirmed after it is gone; see [the decision](#the-decision). |
 | Record-page salt (`saltRecordPages`) | `true`, the default | A page checksum in the parent is the same kind of oracle for anyone who can rebuild the page; the salt makes the page unreproducible, and an eraser destroys it with the data. Switch it off only for byte-reproducible test fixtures. |
 | String compression (`stringCompressionType`) | `NONE`, the default | FSST symbol tables hold substrings sampled from the stored strings, and the pages cannot be decoded without them. |
 | Path statistics (`buildPathStatistics`) | off, the builder's default; the query store turns them on unless `-DbuildPathStatistics=false` is given | They keep the raw smallest and largest value of a path, and a delete does not remove them. |
@@ -46,7 +46,7 @@ The rest of this page explains the first row of the table and states what is not
 ## The decision
 
 **Node hashes are off by default since 1.0.** A resource created without an explicit
-`hashKind(...)` uses `HashType.NONE`:
+`hashType(...)` uses `HashType.NONE`:
 
 | Entry point | Default |
 |---|---|
@@ -55,8 +55,9 @@ The rest of this page explains the first row of the table and states what is not
 | Kotlin CLI (`create-resource`, `create`) | `NONE` |
 | REST (`?hashType=`) | `NONE` (unchanged — the REST server never defaulted to hashes) |
 
-Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)`,
-the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+Hashing stays available as an explicit, per-resource choice: `hashType(HashType.ROLLING)`,
+the `hashType` store option, `?hashType=ROLLING` on REST resource creation,
+`--hash-type ROLLING` on the CLI create commands, or
 `-Dsirix.hashType=ROLLING` to restore the old Java default for a whole JVM. The query stores
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.

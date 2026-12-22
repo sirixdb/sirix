@@ -68,7 +68,7 @@ public class ArrayNodeTest {
     );
     check(node);
 
-    final var config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).storeChildCount(false).build();
+    final var config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).storeChildCount(false).build();
 
     // Serialize and deserialize node.
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();

@@ -787,6 +787,13 @@ jobs:
         run: ./gradlew --stop
       - name: Native image smoke test
         run: ./gradlew :${{ matrix.module }}:nativeSmokeTest --no-daemon --info
+      # Same configuration as the shipped executable, at the quick optimization level.
+      - name: Shipped executable names no build-host path (NATIVE-508)
+        if: ${{ matrix.module == 'sirix-kotlin-cli' }}
+        run: |
+          python3 -m unittest discover -s tests/native -p test_check_executable.py
+          ./gradlew :sirix-kotlin-cli:nativeCompile --quick-build-native --no-daemon
+          python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli
 
   Deploy:
     name: Deploy to OSSRH and Docker Hub

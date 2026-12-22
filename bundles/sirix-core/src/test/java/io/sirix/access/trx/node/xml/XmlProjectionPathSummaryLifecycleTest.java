@@ -65,7 +65,7 @@ final class XmlProjectionPathSummaryLifecycleTest {
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(databasePath)) {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                               .storageType(StorageType.FILE_CHANNEL)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .storeDiffs(false)
                                                               .buildPathSummary(false)
                                                               .versioningApproach(versioningType)
@@ -140,7 +140,7 @@ final class XmlProjectionPathSummaryLifecycleTest {
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(databasePath)) {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                               .storageType(StorageType.FILE_CHANNEL)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .storeDiffs(false)
                                                               .buildPathSummary(true)
                                                               .build()));

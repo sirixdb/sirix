@@ -42,7 +42,7 @@ final class UnstoredChildCountSerializationTest {
         database.createResource(ResourceConfiguration.newBuilder(resource)
                                                      .storageType(StorageType.FILE_CHANNEL)
                                                      .versioningApproach(versioning)
-                                                     .hashKind(HashType.NONE)
+                                                     .hashType(HashType.NONE)
                                                      .storeChildCount(stored)
                                                      .build());
         try (var session = database.beginResourceSession(resource); var writer = session.beginNodeTrx()) {

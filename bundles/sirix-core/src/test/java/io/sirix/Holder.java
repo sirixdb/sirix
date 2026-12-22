@@ -68,7 +68,7 @@ public final class Holder {
     }
     final var database = Databases.openXmlDatabase(XmlTestHelper.PATHS.PATH1.getFile());
     database.createResource(
-        new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).useDeweyIDs(true).hashKind(HashType.ROLLING).build());
+        new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).useDeweyIDs(true).hashType(HashType.ROLLING).build());
     final XmlResourceSession resourceSession = database.beginResourceSession(XmlTestHelper.RESOURCE);
     final Holder holder = new Holder();
     holder.setDatabase(database);

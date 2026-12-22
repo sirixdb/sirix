@@ -514,7 +514,7 @@ final class HashedDiffEditSequenceTest {
     final var database = Databases.openXmlDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .storageType(StorageType.FILE_CHANNEL)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .buildPathSummary(true)
                                                  .build());
     return database;
@@ -526,7 +526,7 @@ final class HashedDiffEditSequenceTest {
     final var database = Databases.openJsonDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .storageType(StorageType.FILE_CHANNEL)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .build());
     return database;
   }

@@ -22,8 +22,8 @@ import java.nio.file.Path
  * create; any other value is refused when the arguments are read, before anything is created.
  *
  * [DescendantCountCliConformanceTest] states the same contract through the CLI's `main` in a fresh
- * JVM, where it can also observe the exit status and the refusal of node hashes without counts
- * (the hash kind is a process-wide choice). This class reads the arguments with the CLI's own
+ * JVM, where it can also observe the exit status and the refusal of node hashes without counts when
+ * the process default selects the hashes. This class reads the arguments with the CLI's own
  * parser and executes the command it returns, then opens the created resource and asks its
  * configuration, so what is asserted is what a later session of the resource sees.
  */

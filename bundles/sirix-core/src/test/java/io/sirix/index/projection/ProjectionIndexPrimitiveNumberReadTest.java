@@ -86,7 +86,7 @@ final class ProjectionIndexPrimitiveNumberReadTest {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeDiffs(false)
                                                    .buildPathSummary(true)
                                                    .buildPathStatistics(false)

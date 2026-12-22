@@ -64,7 +64,7 @@ record XmlResourceOptions(StorageType storageType, boolean buildPathSummary, boo
                                 .buildPathStatistics(buildPathStatistics)
                                 .storageType(storageType)
                                 .customCommitTimestamps(commitTimestamp != null)
-                                .hashKind(hashType)
+                                .hashType(hashType)
                                 .descendantCounts(descendantCounts)
                                 .versioningApproach(versioningType)
                                 .storeNodeHistory(storeNodeHistory)

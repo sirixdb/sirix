@@ -121,7 +121,7 @@ public class JsonWritePathBenchmark {
       return ResourceConfiguration.newBuilder(resource)
                                   .storageType(storageType)
                                   .versioningApproach(versioningType)
-                                  .hashKind(hashKind)
+                                  .hashType(hashKind)
                                   .maxNumberOfRevisionsToRestore(maxRevisionsToRestore)
                                   .storeDiffs(storeDiffs)
                                   .storeNodeHistory(storeNodeHistory)

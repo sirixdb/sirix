@@ -89,7 +89,7 @@ public class VersioningTest {
   public void testIncremental() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.INCREMENTAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test();
@@ -99,7 +99,7 @@ public class VersioningTest {
   public void testIncremental1() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.INCREMENTAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test1();
@@ -109,7 +109,7 @@ public class VersioningTest {
   public void testIncremental2() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.INCREMENTAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test2();
@@ -119,7 +119,7 @@ public class VersioningTest {
   public void testIncremental3() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.INCREMENTAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     testModifySamePageMultipleTimes();
@@ -129,7 +129,7 @@ public class VersioningTest {
   public void testDifferential() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.DIFFERENTIAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test();
@@ -139,7 +139,7 @@ public class VersioningTest {
   public void testDifferential1() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.DIFFERENTIAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test1();
@@ -149,7 +149,7 @@ public class VersioningTest {
   public void testDifferential3() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.DIFFERENTIAL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     testModifySamePageMultipleTimes();
@@ -159,7 +159,7 @@ public class VersioningTest {
   public void testFull() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.FULL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test();
@@ -169,7 +169,7 @@ public class VersioningTest {
   public void testFull1() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.FULL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test1();
@@ -179,7 +179,7 @@ public class VersioningTest {
   public void testFull2() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.FULL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test2();
@@ -189,7 +189,7 @@ public class VersioningTest {
   public void testFull3() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.FULL)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     testModifySamePageMultipleTimes();
@@ -200,7 +200,7 @@ public class VersioningTest {
   public void testSlidingSnapshot() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test();
@@ -210,7 +210,7 @@ public class VersioningTest {
   public void testSlidingSnapshot1() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test1();
@@ -220,7 +220,7 @@ public class VersioningTest {
   public void testSlidingSnapshot2() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     test2();
@@ -230,7 +230,7 @@ public class VersioningTest {
   public void testSlidingSnapshot3() {
     database.createResource(
         new ResourceConfiguration.Builder(XmlTestHelper.RESOURCE).versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-                                                                 .hashKind(HashType.NONE)
+                                                                 .hashType(HashType.NONE)
                                                                  .maxNumberOfRevisionsToRestore(3)
                                                                  .build());
     testModifySamePageMultipleTimes();

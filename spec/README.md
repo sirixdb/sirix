@@ -17,7 +17,7 @@ or frozen release artifact is claimed by this documentation change.
 | [REST](REST-api.md) | OpenAPI baseline, revisions, preconditions, authorization, errors; the diff-annotated resource read: change entries, aggregated tree, counts and sizes, budget and scope, change sources, work budgets, concurrency; revision-pinned query result paging: result window, snapshot token, pinned revisions; typed path summaries: selection, segments, refusals, read work | P0 draft |
 | [MEM](MEM-memory-pool.md) | one evictable memory pool: frames return budget across size classes, one cache frame budget with proportional eviction, compact-image pool reservation | P0 draft (decisions of 2026-11-26 folded in); steps 1, 2 and 3 implemented (`partial`) |
 | [QRY](QRY-query-execution.md) | column-served predicated count/sum with nested array membership: claimed shapes, interpreter equality, scope and seam proofs, threads, revisions, work/allocation budgets; readers of stored descendant counts; one resolver for every revision a query does not name | P0 draft (maintainer decisions of 2026-11-28 folded in) |
-| [NATIVE](NATIVE-embedded-c-api.md) | JVM-free C/C++/Rust/Python embedding, stable ABI 1, JSON/XML parity | Design adopted for 1.0; runtime implementation pending |
+| [NATIVE](NATIVE-embedded-c-api.md) | JVM-free C/C++/Rust/Python embedding, stable ABI 1, JSON/XML parity; no build-host path in a shipped native executable | Design adopted for 1.0; runtime implementation pending; NATIVE-508 implemented for `sirix-cli` (`partial`) |
 
 Requirement IDs are stable and never reused. Every numbered requirement has a test
 mapping or an explicitly planned conformance case. Source-backed mappings are not test

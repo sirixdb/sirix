@@ -2256,7 +2256,7 @@ final class DatabaseNotificationLifecycleTest {
       firstDatabase.createResource(ResourceConfiguration.newBuilder("resource")
                                                         .storageType(StorageType.FILE_CHANNEL)
                                                         .storeDiffs(false)
-                                                        .hashKind(HashType.NONE)
+                                                        .hashType(HashType.NONE)
                                                         .buildPathSummary(false)
                                                         .build());
       first = (AbstractResourceSession<?, ?>) firstDatabase.beginResourceSession("resource");

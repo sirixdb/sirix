@@ -138,7 +138,7 @@ final class DescendantCountSettingConformanceTest {
     final Path database = model.create(temporary,
         ResourceConfiguration.newBuilder("other").storageType(StorageType.FILE_CHANNEL).build());
     final IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
-        () -> CountSeam.builder(CountModel.RESOURCE, false).hashKind(HashType.ROLLING).build());
+        () -> CountSeam.builder(CountModel.RESOURCE, false).hashType(HashType.ROLLING).build());
     assertTrue(refusal.getMessage().contains(MEMBER), "the refusal names descendantCounts: " + refusal.getMessage());
     assertTrue(refusal.getMessage().contains("hashKind") || refusal.getMessage().contains("hashType"),
         "the refusal names the hash setting: " + refusal.getMessage());
@@ -156,7 +156,7 @@ final class DescendantCountSettingConformanceTest {
   void rollingWithoutTheOptionPersistsTrue(final CountModel model) {
     final Path database = model.create(temporary,
         ResourceConfiguration.newBuilder(CountModel.RESOURCE)
-                             .hashKind(HashType.ROLLING)
+                             .hashType(HashType.ROLLING)
                              .storageType(StorageType.FILE_CHANNEL)
                              .build());
     assertTrue(settings(database).get(MEMBER).getAsBoolean(), "hashes require counts; the default is true");

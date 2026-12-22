@@ -155,7 +155,7 @@ public final class StorageCostBenchMain {
                                                    .buildPathSummary(buildPathSummary)
                                                    .storeChildCount(storeChildCount)
                                                    .storeNodeHistory(storeNodeHistory)
-                                                   .hashKind(hashKind)
+                                                   .hashType(hashKind)
                                                    .storeDiffs(storeDiffs)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .build());

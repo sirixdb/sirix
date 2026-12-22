@@ -62,9 +62,9 @@ The CI job currently runs Linux x64 header consumers. It does not certify macOS
 arm64 or Windows x64 packages. NATIVE-501 still requires native execution, symbol
 exports and old-client/new-library loading on every platform before it is claimed.
 No public ABI library exists to run those release tests against. The chapter's
-traceability table owns the 24-requirement runtime suite plan and
-adversarial/differential cases. Those full conformance suites remain pending;
-the I2 smoke below supplies partial engine evidence.
+traceability table owns the runtime suite plan and adversarial/differential
+cases. Those full conformance suites remain pending; the I2 smoke below
+supplies partial engine evidence.
 
 ## CoreNativeMetadataSmoke / NativeNoJvmSmoke (I2)
 
@@ -117,3 +117,17 @@ that omits the snapshot-pool shutdown hook against the same library. The
 [CI evidence contract](SMOKE.md#ci-evidence-contract) owns its required results,
 diagnostics and accepted termination signals. Run the checker regressions with
 `python3 -m unittest discover -s tests/native -p test_teardown.py`.
+
+## NativeExecutableArtifact
+
+[NATIVE-508](../../spec/NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path)
+for a built `sirix-cli`. Run it on the host, and with the environment, that built the executable:
+
+```sh
+python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli
+```
+
+It fails when the executable or a library beside it names the repository, `$HOME`, the Gradle user
+home, `$GRAALVM_HOME` or `$JAVA_HOME`, when the executable's log output for a corrupt store
+differs from the shipped format, or when a check cannot finish. `test_check_executable.py` tests the
+checker itself and needs no executable.

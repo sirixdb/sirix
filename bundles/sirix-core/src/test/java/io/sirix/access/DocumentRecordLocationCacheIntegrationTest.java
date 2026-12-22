@@ -102,7 +102,7 @@ final class DocumentRecordLocationCacheIntegrationTest {
   private static ResourceConfiguration resourceConfiguration() {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storeDiffs(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .useDeweyIDs(false)
                                 .versioningApproach(VersioningType.FULL)

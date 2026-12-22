@@ -143,7 +143,7 @@ class ReadNodeKindMatrixTest {
     fun deletingOnlyTopLevelNodeLeavesReadableNullDocument(hash: HashType) = runBlocking {
         Databases.createJsonDatabase(DatabaseConfiguration(location.resolve("db")))
         val topKey = Databases.openJsonDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""{"a":1}"""), JsonNodeTrx.Commit.NO)
@@ -235,7 +235,7 @@ class ReadNodeKindMatrixTest {
         Databases.createJsonDatabase(DatabaseConfiguration(location.resolve("db")))
         val targets = mutableListOf<Target>()
         Databases.openJsonDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), JsonNodeTrx.Commit.NO)
@@ -311,7 +311,7 @@ class ReadNodeKindMatrixTest {
         Databases.createXmlDatabase(DatabaseConfiguration(location.resolve("db")))
         val targets = mutableListOf<Target>()
         Databases.openXmlDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No)

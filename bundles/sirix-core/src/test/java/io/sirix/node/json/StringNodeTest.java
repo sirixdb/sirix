@@ -60,7 +60,7 @@ public class StringNodeTest {
     );
     check(node);
 
-    final var config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final var config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
 
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.STRING_VALUE.serialize(data, node, config);

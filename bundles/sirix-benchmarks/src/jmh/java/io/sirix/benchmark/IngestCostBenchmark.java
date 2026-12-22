@@ -30,13 +30,16 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Per-feature ingest cost under JMH: the write-time price of node hashing, the path summary and DeweyIDs.
- * Each invocation shreds a fresh document into a fresh resource configured by {@code config}; the resource
- * is created before and removed after the timed ingest (Level.Invocation), so the database does not
- * accumulate. JMH's per-configuration forks remove the cross-config JIT-ordering bias that a single-JVM
- * sequential loop suffers (and that the hand-rolled version had to defeat by hand with interleaving).
+ * Per-feature ingest cost under JMH: the write-time price of node hashing, the path summary and
+ * DeweyIDs. Each invocation shreds a fresh document into a fresh resource configured by
+ * {@code config}; the resource is created before and removed after the timed ingest
+ * (Level.Invocation), so the database does not accumulate. JMH's per-configuration forks remove the
+ * cross-config JIT-ordering bias that a single-JVM sequential loop suffers (and that the
+ * hand-rolled version had to defeat by hand with interleaving).
  *
- * <pre>./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*IngestCostBenchmark.*'</pre>
+ * <pre>
+ * ./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*IngestCostBenchmark.*'
+ * </pre>
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
@@ -83,13 +86,14 @@ public class IngestCostBenchmark {
   public void setupInvocation() {
     resource = "r" + (counter++);
     final ResourceConfiguration.Builder b = ResourceConfiguration.newBuilder(resource)
-        .versioningApproach(VersioningType.SLIDING_SNAPSHOT).storageType(StorageType.FILE_CHANNEL);
+                                                                 .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                                                                 .storageType(StorageType.FILE_CHANNEL);
     switch (config) {
-      case "baseline" -> b.hashKind(HashType.NONE).useDeweyIDs(false).buildPathSummary(false).storeDiffs(false);
-      case "path-summary" -> b.hashKind(HashType.NONE).useDeweyIDs(false).buildPathSummary(true).storeDiffs(false);
-      case "rolling-hash" -> b.hashKind(HashType.ROLLING).useDeweyIDs(false).buildPathSummary(false).storeDiffs(false);
-      case "dewey" -> b.hashKind(HashType.NONE).useDeweyIDs(true).buildPathSummary(false).storeDiffs(false);
-      case "full" -> b.hashKind(HashType.ROLLING).useDeweyIDs(true).buildPathSummary(true).storeDiffs(true);
+      case "baseline" -> b.hashType(HashType.NONE).useDeweyIDs(false).buildPathSummary(false).storeDiffs(false);
+      case "path-summary" -> b.hashType(HashType.NONE).useDeweyIDs(false).buildPathSummary(true).storeDiffs(false);
+      case "rolling-hash" -> b.hashType(HashType.ROLLING).useDeweyIDs(false).buildPathSummary(false).storeDiffs(false);
+      case "dewey" -> b.hashType(HashType.NONE).useDeweyIDs(true).buildPathSummary(false).storeDiffs(false);
+      case "full" -> b.hashType(HashType.ROLLING).useDeweyIDs(true).buildPathSummary(true).storeDiffs(true);
       default -> throw new IllegalArgumentException("unknown config " + config);
     }
     database.createResource(b.build());
@@ -103,7 +107,7 @@ public class IngestCostBenchmark {
   @Benchmark
   public void ingest() {
     try (JsonResourceSession session = database.beginResourceSession(resource);
-         JsonNodeTrx wtx = session.beginNodeTrx()) {
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
       wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(doc));
       wtx.commit();
     }
@@ -119,8 +123,7 @@ public class IngestCostBenchmark {
       }
       k++;
       sb.append(String.format(Locale.ROOT,
-          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}",
-          k, k, k * 3, k, k % 2 == 0));
+          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}", k, k, k * 3, k, k % 2 == 0));
     }
     sb.append("]}");
     return sb.toString();

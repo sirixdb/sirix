@@ -21,26 +21,26 @@ public final class DescendantCountSupport {
    * CONF-110's one forbidden combination: node hashes are computed over subtrees whose size the count
    * field holds, so a hashed resource always has counts.
    *
-   * @param hashKind the chosen hash kind
+   * @param hashType the chosen hash type
    * @param descendantCounts the chosen {@code descendantCounts} value
    * @return the refusal's message, naming both settings, or {@code null} when the pair is legal
    */
-  public static @Nullable String refusedCombination(final HashType hashKind, final boolean descendantCounts) {
-    return hashKind == HashType.ROLLING && !descendantCounts
-        ? "descendantCounts must be true when hashKind is ROLLING: node hashes require descendant counts"
+  public static @Nullable String refusedCombination(final HashType hashType, final boolean descendantCounts) {
+    return hashType == HashType.ROLLING && !descendantCounts
+        ? "descendantCounts must be true when hashType is ROLLING: node hashes require descendant counts"
         : null;
   }
 
   /**
    * Refuses CONF-110's forbidden combination for a creation surface that chooses both settings.
    *
-   * @param hashKind the chosen hash kind
+   * @param hashType the chosen hash type
    * @param descendantCounts the chosen {@code descendantCounts} value
    * @throws IllegalArgumentException if node hashes are asked for without descendant counts; the
    *         message names both settings
    */
-  public static void requireCountsWithHashes(final HashType hashKind, final boolean descendantCounts) {
-    final String refused = refusedCombination(hashKind, descendantCounts);
+  public static void requireCountsWithHashes(final HashType hashType, final boolean descendantCounts) {
+    final String refused = refusedCombination(hashType, descendantCounts);
     if (refused != null) {
       throw new IllegalArgumentException(refused);
     }

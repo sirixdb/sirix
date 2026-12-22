@@ -557,7 +557,7 @@ final class JsonIdentityImportTest {
     final var config = ResourceConfiguration.newBuilder("resource")
                                             .storageType(StorageType.FILE_CHANNEL)
                                             .versioningApproach(versioning)
-                                            .hashKind(hash)
+                                            .hashType(hash)
                                             .useDeweyIDs(dewey)
                                             .buildPathStatistics(true);
     if (rawStrings) {

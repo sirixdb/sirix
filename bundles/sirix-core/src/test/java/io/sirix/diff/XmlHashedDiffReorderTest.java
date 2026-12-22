@@ -480,7 +480,7 @@ final class XmlHashedDiffReorderTest {
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     final var database = Databases.openXmlDatabase(path);
     database.createResource(
-        ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).hashKind(hashType).build());
+        ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).hashType(hashType).build());
     return database;
   }
 }

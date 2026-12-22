@@ -46,7 +46,7 @@ final class XmlRollingHashFoldTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .descendantCounts(true)
                                                    .build());
       try (final var session = database.beginResourceSession(RESOURCE)) {
@@ -89,7 +89,7 @@ final class XmlRollingHashFoldTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession(RESOURCE)) {
         final long removedKey;

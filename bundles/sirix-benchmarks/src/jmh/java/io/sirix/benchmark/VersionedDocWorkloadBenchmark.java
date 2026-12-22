@@ -110,7 +110,7 @@ public class VersionedDocWorkloadBenchmark {
                                .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                .maxNumberOfRevisionsToRestore(3);
       if ("lean".equals(config)) {
-        builder.hashKind(HashType.NONE)
+        builder.hashType(HashType.NONE)
                .storeDiffs(false)
                .storeNodeHistory(false)
                .buildPathSummary(false)
