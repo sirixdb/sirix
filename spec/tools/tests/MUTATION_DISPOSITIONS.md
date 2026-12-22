@@ -33,12 +33,18 @@ and `ReferenceTest` have its cases, and `WorkflowTest` one more assertion. A thi
 `document_findings`, `scan_references` and `JvmSources.__init__` one shared `FIXTURES` prefix, so
 that a document of `spec/tools/` outside the fixtures is link-checked and a fixture type is no
 supertype and no annotation of the repository; `FindingTest` and `ReferenceTest` have its cases,
-and no entry below sits in `document_findings` or `JvmSources.__init__`. Three entries below sit
-in the changed functions and are not measured again until the next run:
-`xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts,
-`xǁJvmSourcesǁtags_and_conditions__mutmut_28` among the absent values, and
-`x_scan_references__mutmut_48` among the survivors that do not compile or do not occur. The rest of
-the record stands.
+and no entry below sits in `document_findings` or `JvmSources.__init__`. A fourth round made a
+method outside a type carry no test, which left the `runner[1] is not None` fallback of
+`Classifier.traits` unreachable and removed it, and kept `requirement_tests` from deriving a name
+the mutation lane's top-level-class contract refuses; `ReferenceTest` and `SelectionTest` have its
+cases. Seven entries below sit in the changed functions and are not measured again until the next
+run: `xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts,
+`xǁJvmSourcesǁtags_and_conditions__mutmut_28`, `xǁClassifierǁtraits__mutmut_34` and
+`x_requirement_tests__mutmut_58` among the absent values, `x_requirement_tests__mutmut_54` among
+the redundant narrowings, and `x_scan_references__mutmut_48` with
+`xǁClassifierǁtraits__mutmut_28` among the survivors that do not compile or do not occur. The two
+`Classifier.traits` entries disposition the fallback that is gone, so no later run can report
+them. The rest of the record stands.
 
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 

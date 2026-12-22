@@ -329,6 +329,14 @@ class ReferenceTest(RepositoryTestCase):
             java_test('', annotations='@Verifies("FIX-101")').replace(
                 'SampleTest {', 'SampleTest extends Base {')))
 
+    def test_a_kotlin_top_level_function_carries_no_test(self):
+        path = self.write('bundles/demo/src/test/kotlin/demo/LooseTest.kt',
+                          'package demo\n\n@Test\n@Verifies("FIX-101")\nfun holds() {}\n')
+        self.assertEqual([{'file': path, 'line': 4, 'rule': 'malformed-reference',
+                           'message': '@Verifies belongs to no test type or test method'}],
+                         self.analyze()['defects'])
+        self.assertEqual(('unmapped', []), self.coverage())
+
     def test_a_type_of_the_tools_fixtures_is_no_supertype_and_no_annotation(self):
         fixtures = 'spec/tools/tests/fixtures/repository/bundles/demo/src/test/java/demo'
         self.write(f'{fixtures}/Base.java',
@@ -2070,6 +2078,17 @@ class SelectionTest(RepositoryTestCase):
         self.assertEqual({}, self.select())
         self.jvm_source('package demo;\n// spec: FIX-101\nclass Helper {}\n', name='Helper')
         self.assertEqual({}, self.select())
+
+    def test_a_name_the_lane_refuses_is_left_out_of_the_derivation(self):
+        self.jvm_source('package demo\n\n@Test\n@Verifies("FIX-101")\nfun holds() {}\n',
+                        name='LooseTest', language='kotlin')
+        self.jvm_source('package demo\n\n@Verifies("FIX-101")\nclass `a weird name` {\n'
+                        '  @Test fun holds() {}\n}\n', name='OddTest', language='kotlin')
+        self.edit()
+        self.assertEqual({'demo.Beside': ['demo.SampleTest'], 'demo.Demo': ['demo.SampleTest']},
+                         self.select())
+        self.assertEqual({'demo.Beside': ('demo.SampleTest',), 'demo.Demo': ('demo.SampleTest',)},
+                         spec_trace.load_pr_mutation().add_requirement_tests({}, self.output))
 
     def test_a_changed_resource_derives_nothing(self):
         path = self.write('bundles/demo/src/main/resources/demo.json', '{}\n')

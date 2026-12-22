@@ -386,7 +386,9 @@ Tests that verify the changed source's requirements join these candidates
 ([CONV-406](../spec/CONV-conventions.md#conv-406--requirement-derived-test-selection)): before the
 analysis, `spec_trace.py select` writes `requirement-tests.json` from the chapters' *Code* links,
 the `spec: <ID>` tags of the source and the `@Verifies` annotations of the module's tests. A
-regression test that cites its requirement therefore needs no association. The step is advisory:
+regression test that cites its requirement therefore needs no association. Derived tests count
+toward the same selection cap, so a union above it leaves the source unresolved. The step is
+advisory:
 an input the tool refuses leaves the lane without the file, and the lane then derives nothing
 rather than stopping.
 

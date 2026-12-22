@@ -1549,7 +1549,9 @@ class JvmSources:
     def tests_of(self, source, element):
         """`(source, method)` of the tests an annotated element covers, inherited ones included."""
         if element.kind == 'method':
-            return [(source, element)] if self.marked(source, element, TEST_ANNOTATIONS) else []
+            runs = (any(part.kind == 'type' for part in element.chain())
+                    and self.marked(source, element, TEST_ANNOTATIONS))
+            return [(source, element)] if runs else []
         found = [(source, method) for method in source.methods
                  if any(part is element for part in method.chain())
                  and self.marked(source, method, TEST_ANNOTATIONS)]
@@ -1592,7 +1594,7 @@ class Classifier:
                 part is element for part in method.chain()):
             inherited = self.sources.tags_and_conditions(source, element)
             tags, conditions, runner = tags | inherited[0], conditions + inherited[1], (source, element)
-        name = runner[0].binary_name(runner[1]) if runner[1] is not None else ''
+        name = runner[0].binary_name(runner[1])
         return tags, conditions, Candidate(name, method.name)
 
     def classify_test(self, source, element, declared_in, method):
@@ -1953,7 +1955,8 @@ def requirement_tests(root, base):
     references = scan_references(repository, sources)
     classifier = Classifier(repository, sources)
     owners = requirement_sources(specification, references)
-    declared = load_pr_mutation().source_classes
+    consumer = load_pr_mutation()
+    exact = consumer.TOP_LEVEL_NAME.fullmatch
     selected = {}
     for path in repository.changed(commit):
         module = classifier.module_of(path)
@@ -1961,14 +1964,17 @@ def requirement_tests(root, base):
                 or not path.startswith(f'{module.directory}/src/main/')):
             continue
         names = requirements_of(path, owners)
-        tests = sorted({Candidate(mapping.source.binary_name(mapping.element), '').top_level
-                        for mapping in references.mappings
-                        if mapping.requirement in names
-                        and not isinstance(mapping.source, PythonSource)
-                        and classifier.module_of(mapping.source.path) is module
-                        and classifier.runs_in_standard_task(mapping)})
+        tests = sorted({name for name in (
+                            Candidate(mapping.source.binary_name(mapping.element), '').top_level
+                            for mapping in references.mappings
+                            if mapping.requirement in names
+                            and not isinstance(mapping.source, PythonSource)
+                            and classifier.module_of(mapping.source.path) is module
+                            and classifier.runs_in_standard_task(mapping))
+                        if exact(name)})
         if tests:
-            selected.update(dict.fromkeys(declared(repository.root / path, file_facade=True), tests))
+            classes = consumer.source_classes(repository.root / path, file_facade=True)
+            selected.update(dict.fromkeys([name for name in classes if exact(name)], tests))
     return dict(sorted(selected.items()))
 
 

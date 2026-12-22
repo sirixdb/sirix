@@ -1262,7 +1262,7 @@ decision (the crash harnesses run weekly and before a release). It stays in the 
 - **Code:** [spec_trace.py](tools/spec_trace.py) `requirement_tests`; [pr_mutation.py](../.github/scripts/pr_mutation.py) `add_requirement_tests`; the mutation jobs of [gradle.yml](../.github/workflows/gradle.yml)
 - **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py)
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
-- **Gap/note:** Added on 2026-12-22 (issue 1359). It adds tests to the lane and changes nothing about which mutants the lane makes (CONV-205). A requirement's test in another module is not selected, because the lane analyses one module at a time (CONV-204).
+- **Gap/note:** Added on 2026-12-22 (issue 1359). It changes which tests the lane runs and nothing about which mutants the lane makes (CONV-205). A requirement's test in another module is not selected, because the lane analyses one module at a time (CONV-204).
 
 For every main source a pull request changes, the PR mutation lane MUST also run the tests that
 verify the source's requirements: those whose *Code* field links the source, and those the source
@@ -1271,7 +1271,8 @@ runs it without a further condition (CONV-403), because the lane reproduces that
 would be skipped there proves nothing about a mutant.
 
 Derived tests join the source's candidates exactly as CONV-204's associations do: they count toward
-the source's candidate limit, resolve a source no name-based rule matched, and remove no test. The
+the source's candidate limit, resolve a source no name-based rule matched, and never replace a
+name-based match; a union above the limit leaves the source unresolved and marked over-limit. The
 selection MUST be written before the analysis as `requirement-tests.json` in the lane's output
 directory, an object from top-level main class to its sorted test classes, so the artifact shows
 what was derived. A lane without the file derives nothing: the step that writes it MUST NOT fail or
