@@ -21,7 +21,7 @@ mutation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mutation)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_pr_mutation import class_bytes  # noqa: E402
-from test_pr_mutation_dispositions import entry, lane, mutant, states  # noqa: E402
+from test_pr_mutation_dispositions import census_record, entry, lane, mutant, states  # noqa: E402
 
 MAIN = 'src/main/java/'
 CORE = 'bundles/sirix-core/'
@@ -627,6 +627,8 @@ class DispositionTest(unittest.TestCase):
                 self.assertEqual(found, [state])
                 self.assertNotIn(mutation.REMAP_HINT, actions[0])
                 self.assertNotIn('delete it', actions[0])
+                if state == 'needs re-confirmation':
+                    self.assertTrue(actions[0].endswith('at least `checked_at`'), actions[0])
 
     def test_a_class_this_run_mutated_still_points_to_the_moved_mutant(self):
         # The same entry, same changed method, but its class was a target: absence is measured.
@@ -635,6 +637,22 @@ class DispositionTest(unittest.TestCase):
                                         base=entry(), changed=(11,))
         self.assertEqual((code, states(results)), (1, ['needs re-confirmation']))
         self.assertIn(mutation.REMAP_HINT, results['dispositions']['entries'][0]['action'])
+
+    def test_a_censused_mutant_of_a_changed_method_is_not_reported_as_gone(self):
+        """CONV-202: a census identity proves the mutant exists, so the entry only needs review.
+
+        Its class was mutated and no reported mutant matches, because the restriction removed
+        this very mutant off the diff. Saying it matches nothing any more would contradict the
+        census, the evidence CONV-202 keeps precisely so a restricted run can still re-identify.
+        """
+        with lane() as work:
+            code, results, _ = work.run([mutant('KILLED', 11, indexes=(2,))], head=entry(),
+                                        base=entry(), changed=(11,), census=[census_record(21)])
+        self.assertEqual((code, states(results)), (1, ['needs re-confirmation']))
+        action = results['dispositions']['entries'][0]['action']
+        self.assertNotIn(mutation.REMAP_HINT, action)
+        self.assertNotIn('no reported mutant matches', action)
+        self.assertTrue(action.endswith('at least `checked_at`'), action)
 
 
 if __name__ == '__main__':

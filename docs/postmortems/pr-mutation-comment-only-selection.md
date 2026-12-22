@@ -18,10 +18,11 @@
 - Why tests missed it: selection tests used edits that changed code, or treated a comment edit as an
   ordinary change; no requirement said what a comment edit selects.
 - Regression test: `test_pr_mutation_comment_only.py`, derived from CONV-205 and CONV-202.
-  17 of its 28 tests fail against the selector as it was: all 27 comment and white-space cases,
+  17 of its 29 tests fail against the selector as it was: all 27 comment and white-space cases,
   the generated re-commenting property, every lane-level scope test but the scheduled report's,
   and the entry an unmutated class must not be told to remap. After the fix all pass. The edits
-  that must stay selected and the scheduled full-scope report pass before and after.
+  that must stay selected, the scheduled full-scope report and the censused entry of a changed
+  method pass before and after.
 - Independent check: javac's own scanner and the selector's tokens agree on every Java file of the
   repository and on both versions of 6,784 past edits, 1,391 of them comment-only.
 - Lesson: decide what to analyse from a comparison of the program, not from the list of files. See

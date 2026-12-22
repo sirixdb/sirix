@@ -458,13 +458,29 @@ between modules, and a list exactly at the summary's limit. Of the other 25, 3 f
 `full_scope`, 18 are listed here; 4 are `shell=` variants on unchanged lines that match by text
 and are covered by the sections above.
 The other 148 undecided or surviving mutants sit on lines this change did not write and were not
-examined. Review afterwards restored `full_scope` to its state on `main`: the 3 mutants of its
-`results.json` line left the examined set with it, and the lines the review itself changed -
-`changed_sources`, its `select` call and the remap clause of `judge_entry_scope` - have not been
-mutation-tested.
+examined. Review afterwards restored `full_scope` to its state on `main`, so the 3 mutants of its
+`results.json` line left the examined set with it.
 
 mutmut does not mutate the two lexer patterns. 54 hand-made variants of them were each killed by
 `test_pr_mutation_comment_only.py`.
+
+Second round, over the four lines review itself changed: `changed_sources`'s
+`exclude_comment_only` parameter and the branch it guards, the `select` command's call, and the
+remap condition of `judge_entry_scope`. Those are a keyword default and the operands of one
+conditional, so the 18 mutants they admit were written by hand, injected one at a time into a copy
+of the script and run against all four `test_pr_mutation*.py` files; the unmutated copy passes.
+17 were killed, 1 is equivalent and listed below. One mutant first survived - dropping
+`or censused` from the condition, which would tell an author to remap a mutant the restriction
+had only moved off the diff - and
+`test_a_censused_mutant_of_a_changed_method_is_not_reported_as_gone` was added to kill it.
+
+### equivalent (falsy default): 1
+
+`exclude_comment_only` is only ever tested for truth, and the two callers that take its default - `full_scope` and `check_dispositions` - behave the same for `False` and `None`.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `changed_sources default` | 270 | def changed_sources(root, base, head, exclude_comment_only=False): | def changed_sources(root, base, head, exclude_comment_only=None): |
 
 ### equivalent (wording): 7
 
