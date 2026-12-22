@@ -22,7 +22,7 @@ final class NumberNodePrimitiveReadTest {
   private static final long KEY = 71;
   private static final LongHashFunction HASH = LongHashFunction.xx3();
   private static final ResourceConfiguration CONFIG =
-      ResourceConfiguration.newBuilder("numbers").hashKind(HashType.NONE).build();
+      ResourceConfiguration.newBuilder("numbers").hashType(HashType.NONE).build();
 
   @Test
   void integersAndLongsRetainTheirTypeAndValueInEveryRepresentation() {

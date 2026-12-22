@@ -61,7 +61,7 @@ final class JsonStructuralHashingWorkBudgetTest {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useDeweyIDs(false)
                                                    .buildPathSummary(false)
                                                    .build());

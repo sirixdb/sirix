@@ -253,7 +253,7 @@ final class BulkPathStatsDifferentialTest {
   private static Map<String, Snapshot> buildArmAndSnapshot(final String json, final ArmLoader loader) {
     JsonTestHelper.deleteEverything();
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .storeNodeHistory(false)
                                                               .buildPathSummary(true)
                                                               .buildPathStatistics(true)

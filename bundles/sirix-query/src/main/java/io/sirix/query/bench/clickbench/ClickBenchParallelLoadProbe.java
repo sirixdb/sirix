@@ -263,7 +263,7 @@ public final class ClickBenchParallelLoadProbe {
     return new ResourceConfiguration.Builder(name).storageType(storageType)
                                                   .versioningApproach(versioningType)
                                                   .buildPathSummary(pathSummary)
-                                                  .hashKind(HashType.NONE)
+                                                  .hashType(HashType.NONE)
                                                   .storeNodeHistory(false)
                                                   .useDeweyIDs(false)
                                                   .build();

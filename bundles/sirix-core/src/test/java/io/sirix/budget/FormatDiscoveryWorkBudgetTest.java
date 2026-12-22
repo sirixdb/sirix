@@ -128,7 +128,7 @@ final class FormatDiscoveryWorkBudgetTest {
       assertTrue(opened.createResource(ResourceConfiguration.newBuilder("fixture")
                                                             .storageType(backend)
                                                             .byteHandlerPipeline(new ByteHandlerPipeline())
-                                                            .hashKind(HashType.NONE)
+                                                            .hashType(HashType.NONE)
                                                             .buildPathSummary(false)
                                                             .build()));
       try (final var session = opened.beginResourceSession("fixture"); final var writer = session.beginNodeTrx()) {

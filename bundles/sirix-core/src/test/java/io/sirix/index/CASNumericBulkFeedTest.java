@@ -36,7 +36,7 @@ final class CASNumericBulkFeedTest {
     try (var database = Databases.openJsonDatabase(databasePath)) {
       database.createResource(ResourceConfiguration.newBuilder("rows")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeDiffs(false)
                                                    .build());
       try (var session = database.beginResourceSession("rows"); var writer = session.beginNodeTrx()) {

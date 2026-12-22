@@ -87,7 +87,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -161,7 +161,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -321,7 +321,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -444,7 +444,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -500,7 +500,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -556,7 +556,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -634,7 +634,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -713,7 +713,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -779,7 +779,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -844,7 +844,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -888,7 +888,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());
@@ -939,7 +939,7 @@ final class ProjectionWindowedPayloadServeTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH)) {
       db.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());

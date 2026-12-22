@@ -105,7 +105,7 @@ class JsonCreate(
                 val resConfigOf: (String) -> ResourceConfiguration = { name ->
                     val resConfigBuilder = ResourceConfiguration.Builder(name)
                         .useDeweyIDs(useDeweyIDs)
-                        .hashKind(hashKind)
+                        .hashType(hashKind)
                         .descendantCounts(descendantCounts)
                         .customCommitTimestamps(commitTimestampAsString != null)
 

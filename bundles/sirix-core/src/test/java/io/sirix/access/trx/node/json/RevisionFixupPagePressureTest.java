@@ -59,7 +59,7 @@ final class RevisionFixupPagePressureTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(directory));
     try (final var database = Databases.openJsonDatabase(directory)) {
       database.createResource(ResourceConfiguration.newBuilder("res")
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeChildCount(true)
                                                    .descendantCounts(true)
                                                    .build());
@@ -125,7 +125,7 @@ final class RevisionFixupPagePressureTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(directory));
     try (final var database = Databases.openJsonDatabase(directory)) {
       database.createResource(
-          ResourceConfiguration.newBuilder("res").hashKind(HashType.NONE).storeChildCount(true).build());
+          ResourceConfiguration.newBuilder("res").hashType(HashType.NONE).storeChildCount(true).build());
       try (final var session = database.beginResourceSession("res"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,1]"));
         for (int revision = 1; revision <= 64; revision++) {

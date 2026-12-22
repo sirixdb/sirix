@@ -196,7 +196,7 @@ final class BulkImportDescendantCountTest {
         : "none");
     return CountModel.JSON.create(directory,
         ResourceConfiguration.newBuilder(CountModel.RESOURCE)
-                             .hashKind(HashType.NONE)
+                             .hashType(HashType.NONE)
                              .descendantCounts(counts)
                              .storageType(StorageType.FILE_CHANNEL)
                              .useDeweyIDs(false)

@@ -99,7 +99,7 @@ final class ContainerRecordLazyReadTest {
     final HashType hashKind = settings.equals("counts+ROLLING")
         ? HashType.ROLLING
         : HashType.NONE;
-    final ResourceConfiguration config = new ResourceConfiguration.Builder("lazy").hashKind(hashKind)
+    final ResourceConfiguration config = new ResourceConfiguration.Builder("lazy").hashType(hashKind)
                                                                                   .descendantCounts(counts)
                                                                                   .storeChildCount(storeChildCount)
                                                                                   .build();

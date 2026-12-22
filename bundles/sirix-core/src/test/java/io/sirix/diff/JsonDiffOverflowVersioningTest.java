@@ -61,7 +61,7 @@ final class JsonDiffOverflowVersioningTest {
                                                               .storeDiffs(storeDiffs)
                                                               .useDeweyIDs(true)
                                                               .storeNodeHistory(false)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .stringCompressionType(StringCompressionType.NONE)
                                                               .storageType(StorageType.FILE_CHANNEL)
                                                               .versioningApproach(versioning)

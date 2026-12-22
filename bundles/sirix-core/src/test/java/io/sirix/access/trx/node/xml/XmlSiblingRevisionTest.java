@@ -38,7 +38,7 @@ final class XmlSiblingRevisionTest {
         ? 3
         : 4;
     try (final var database = Databases.openXmlDatabase(directory)) {
-      database.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).storeChildCount(counts).build());
+      database.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).storeChildCount(counts).build());
       try (final var session = database.beginResourceSession("res")) {
         try (final var writer = session.beginNodeTrx()) {
           writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(removal

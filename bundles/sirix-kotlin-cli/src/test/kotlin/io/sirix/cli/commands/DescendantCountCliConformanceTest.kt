@@ -35,13 +35,17 @@ import java.util.concurrent.TimeUnit
  * (CONV-103). CONF-110 cases are planned until descendant-count step 2 lands, CONF-111 cases until
  * step 1 ([CountSteps]). The commands run in a fresh JVM through the CLI's own `main`, because a
  * refusal may end the process (the create commands call `exitProcess`), and the test then inspects
- * the exit status, the output and the file system. Hash kind is selected through the existing `sirix.hashType` JVM property.
+ * the exit status, the output and the file system. The hash kind is selected through
+ * `--hash-type` or, where a case is about the process default, the `sirix.hashType` JVM property.
  */
 internal class DescendantCountCliConformanceTest {
 
     companion object {
         /** CONF-110's CLI option. */
         const val COUNTS_OPTION = "--descendant-counts"
+
+        /** CONF-111's CLI option. */
+        const val HASH_TYPE_OPTION = "--hash-type"
 
         const val RESOURCE = "res"
 
@@ -186,6 +190,48 @@ internal class DescendantCountCliConformanceTest {
                 assertEquals(0, retry.exit, retry.output)
                 assertEquals(HashType.NONE.name, persistedHashKind(existing, RESOURCE))
             }
+        }
+    }
+
+    @Test
+    @DisplayName("CONF-111: --hash-type takes precedence over sirix.hashType on both commands")
+    fun hashTypeOptionTakesPrecedenceOverTheProcessProperty() {
+        for (type in listOf("json", "xml")) {
+            for ((property, option) in listOf("ROLLING" to "NONE", "NONE" to "ROLLING")) {
+                val database = directory.resolve("option-create-$type-$option")
+                val created = cli(listOf("-l", database.toString(), "create", type, "-r", RESOURCE, "-d", data(type),
+                    HASH_TYPE_OPTION, option), property)
+                assertEquals(0, created.exit, created.output)
+                assertEquals(option, persistedHashKind(database, RESOURCE))
+
+                val existing = existingDatabase(type, "option-resource-$type-$option")
+                val resource = cli(listOf("-l", existing.toString(), "create-resource", HASH_TYPE_OPTION, option, RESOURCE),
+                    property)
+                assertEquals(0, resource.exit, resource.output)
+                assertEquals(option, persistedHashKind(existing, RESOURCE))
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("CONF-110: --hash-type NONE allows --descendant-counts false in a process whose default is ROLLING")
+    fun hashTypeOptionDecidesWhetherCountsAreRequired() {
+        val database = directory.resolve("option-uncounted")
+        val created = cli(listOf("-l", database.toString(), "create", "json", "-r", RESOURCE, "-d", data("json"),
+            HASH_TYPE_OPTION, "NONE", COUNTS_OPTION, "false"), "ROLLING")
+        assertEquals(0, created.exit, created.output)
+        assertEquals("NONE", persistedHashKind(database, RESOURCE))
+        assertEquals(false, persisted(database, RESOURCE))
+    }
+
+    @Test
+    @DisplayName("CONF-111: the usage text of both commands states the option, its domain and its default")
+    fun usageStatesTheDomainAndTheDefault() {
+        for (command in listOf("create", "create-resource")) {
+            val usage = cli(listOf(command, "--help")).output
+            val option = usage.lines().single { it.trimStart().startsWith(HASH_TYPE_OPTION) }
+            assertTrue(option.contains("NONE") && option.contains("ROLLING"), option)
+            assertTrue(option.contains("default is NONE") && option.contains("sirix.hashType"), option)
         }
     }
 

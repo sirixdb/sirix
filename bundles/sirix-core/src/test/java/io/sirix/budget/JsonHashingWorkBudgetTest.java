@@ -38,7 +38,7 @@ final class JsonHashingWorkBudgetTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useDeweyIDs(false)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
@@ -86,7 +86,7 @@ final class JsonHashingWorkBudgetTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(input), JsonNodeTrx.Commit.NO);

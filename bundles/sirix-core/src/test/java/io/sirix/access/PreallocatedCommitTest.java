@@ -107,7 +107,7 @@ final class PreallocatedCommitTest {
   private static ResourceConfiguration.Builder fileChannelResource(final String name) {
     return ResourceConfiguration.newBuilder(name)
                                 .storeDiffs(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .versioningApproach(VersioningType.FULL)
                                 .storageType(StorageType.FILE_CHANNEL);

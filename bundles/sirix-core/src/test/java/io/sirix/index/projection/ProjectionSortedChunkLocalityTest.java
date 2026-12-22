@@ -213,7 +213,7 @@ final class ProjectionSortedChunkLocalityTest {
                                                               .maxNumberOfRevisionsToRestore(3)
                                                               .storeDiffs(false)
                                                               .buildPathSummary(false)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .build()));
     }
   }

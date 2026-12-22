@@ -32,12 +32,15 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Lock-free read scaling under JMH. One shared, fully-cached resource; each benchmark thread holds its
- * own read-only transaction (lock-free: a reader takes no write permit, only an epoch slot) and does
- * random point reads. Run with -Pjmh.threads=N to read aggregate throughput at N concurrent readers; if
- * reads are genuinely lock-free the throughput should scale with cores until memory bandwidth caps it.
+ * Lock-free read scaling under JMH. One shared, fully-cached resource; each benchmark thread holds
+ * its own read-only transaction (lock-free: a reader takes no write permit, only an epoch slot) and
+ * does random point reads. Run with -Pjmh.threads=N to read aggregate throughput at N concurrent
+ * readers; if reads are genuinely lock-free the throughput should scale with cores until memory
+ * bandwidth caps it.
  *
- * <pre>./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*ReadScaleBenchmark.*' -Pjmh.threads=8</pre>
+ * <pre>
+ * ./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*ReadScaleBenchmark.*' -Pjmh.threads=8
+ * </pre>
  */
 @BenchmarkMode(Mode.Throughput)
 @OutputTimeUnit(TimeUnit.SECONDS)
@@ -71,8 +74,12 @@ public class ReadScaleBenchmark {
         Databases.createJsonDatabase(new DatabaseConfiguration(path));
         final Database<JsonResourceSession> db = Databases.openJsonDatabase(path);
         db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-            .versioningApproach(VersioningType.SLIDING_SNAPSHOT).storageType(StorageType.FILE_CHANNEL)
-            .hashKind(HashType.NONE).buildPathSummary(false).useDeweyIDs(false).build());
+                                               .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                                               .storageType(StorageType.FILE_CHANNEL)
+                                               .hashType(HashType.NONE)
+                                               .buildPathSummary(false)
+                                               .useDeweyIDs(false)
+                                               .build());
         final JsonResourceSession session = db.beginResourceSession(RESOURCE);
         try (JsonNodeTrx w = session.beginNodeTrx()) {
           w.insertSubtreeAsFirstChild(JsonShredder.createStringReader(buildDoc(docBytes)));
@@ -118,8 +125,7 @@ public class ReadScaleBenchmark {
       }
       k++;
       sb.append(String.format(Locale.ROOT,
-          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}",
-          k, k, k * 3, k, k % 2 == 0));
+          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}", k, k, k * 3, k, k % 2 == 0));
     }
     sb.append("]}");
     return sb.toString();

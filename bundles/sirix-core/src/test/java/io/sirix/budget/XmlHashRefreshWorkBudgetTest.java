@@ -54,7 +54,7 @@ final class XmlHashRefreshWorkBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><p><a/><b/></p></root>"),
@@ -101,7 +101,7 @@ final class XmlHashRefreshWorkBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         // The containers lie above the common ancestor of the two parents: the move must not read them.
@@ -185,7 +185,7 @@ final class XmlHashRefreshWorkBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(
@@ -282,7 +282,7 @@ final class XmlHashRefreshWorkBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(
@@ -366,7 +366,7 @@ final class XmlHashRefreshWorkBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useTextCompression(false)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
@@ -427,7 +427,7 @@ final class XmlHashRefreshWorkBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(

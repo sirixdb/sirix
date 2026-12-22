@@ -172,7 +172,7 @@ final class CoordinatorFeedBudgetAbandonTest {
       try (final Database<JsonResourceSession> creator =
           Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile())) {
         creator.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-                                                    .hashKind(HashType.NONE)
+                                                    .hashType(HashType.NONE)
                                                     .useDeweyIDs(false)
                                                     .storeNodeHistory(false)
                                                     .buildPathSummary(true)

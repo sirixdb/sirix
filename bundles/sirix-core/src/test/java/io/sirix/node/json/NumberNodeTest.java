@@ -56,7 +56,7 @@ public class NumberNodeTest {
     );
     check(node);
 
-    final var config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final var config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
 
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.NUMBER_VALUE.serialize(data, node, config);

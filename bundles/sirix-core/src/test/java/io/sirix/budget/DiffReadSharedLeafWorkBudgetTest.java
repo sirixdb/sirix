@@ -170,7 +170,7 @@ final class DiffReadSharedLeafWorkBudgetTest {
   private static ResourceConfiguration configuration(final String resource, final HashType hash,
       final StorageType storage) {
     return ResourceConfiguration.newBuilder(resource)
-                                .hashKind(hash)
+                                .hashType(hash)
                                 .storageType(storage)
                                 .storeDiffs(true)
                                 .storeChildCount(true)

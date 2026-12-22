@@ -203,7 +203,7 @@ public final class JsonTestHelper {
       }
       final var database = Databases.openJsonDatabase(file);
       if (!database.existsResource(RESOURCE)) {
-        database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashKind(HashType.ROLLING).build());
+        database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.ROLLING).build());
       }
       INSTANCES.put(file, database);
       return database;

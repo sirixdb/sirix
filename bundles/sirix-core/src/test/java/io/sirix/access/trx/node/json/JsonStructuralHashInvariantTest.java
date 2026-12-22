@@ -76,7 +76,7 @@ public final class JsonStructuralHashInvariantTest {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
-                                                   .hashKind(hash)
+                                                   .hashType(hash)
                                                    .useDeweyIDs(dewey)
                                                    .buildPathSummary(paths)
                                                    .build());
@@ -321,7 +321,7 @@ public final class JsonStructuralHashInvariantTest {
     database.createResource(ResourceConfiguration.newBuilder("resource")
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(versioning)
-                                                 .hashKind(hash)
+                                                 .hashType(hash)
                                                  .useDeweyIDs(dewey)
                                                  .storeDiffs(diffs)
                                                  .repairBulkInsertHashes(repair)

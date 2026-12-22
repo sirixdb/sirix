@@ -82,7 +82,7 @@ final class CommitHashWorkBudgetTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(hashType)
+                                                   .hashType(hashType)
                                                    .useDeweyIDs(false)
                                                    .build());
       try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {

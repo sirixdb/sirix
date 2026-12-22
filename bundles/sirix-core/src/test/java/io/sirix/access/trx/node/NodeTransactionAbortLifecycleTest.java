@@ -1569,7 +1569,7 @@ final class NodeTransactionAbortLifecycleTest {
       firstDatabase.createResource(ResourceConfiguration.newBuilder("resource")
                                                         .storageType(storageType)
                                                         .storeDiffs(false)
-                                                        .hashKind(HashType.NONE)
+                                                        .hashType(HashType.NONE)
                                                         .buildPathSummary(false)
                                                         .build());
       first = firstDatabase.beginResourceSession("resource");

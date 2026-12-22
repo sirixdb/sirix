@@ -299,7 +299,7 @@ final class DescendantCountFunctionConformanceTest {
   void leafSelectorsDescendFromTheDocumentRoot() {
     for (final CountModel model : CountModel.values()) {
       final Path database = model.create(directory,
-          ResourceConfiguration.newBuilder(CountModel.RESOURCE).hashKind(HashType.ROLLING).useDeweyIDs(false).build());
+          ResourceConfiguration.newBuilder(CountModel.RESOURCE).hashType(HashType.ROLLING).useDeweyIDs(false).build());
       try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
         try (final NodeTrx writer = session.beginNodeTrx()) {
           model.importAsFirstChild(writer, model == CountModel.JSON

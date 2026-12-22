@@ -257,7 +257,7 @@ final class ParallelBulkProjectionEquivalenceTest {
   private static ResourceConfiguration resourceConfig() {
     return ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                 .useDeweyIDs(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .storeNodeHistory(false)
                                 .buildPathSummary(true)
                                 .build();

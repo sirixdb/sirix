@@ -218,7 +218,7 @@ class CoroutineDescendantAxisTest {
                 .storeDiffs(true)
                 .storeNodeHistory(false)
                 .storeChildCount(true)
-                .hashKind(HashType.ROLLING)
+                .hashType(HashType.ROLLING)
                 .useTextCompression(false)
                 .storageType(StorageType.FILE_CHANNEL) //.byteHandlerPipeline(new ByteHandlerPipeline())
                 .useDeweyIDs(false) //   .byteHandlerPipeline(new ByteHandlePipeline(new LZ4Compressor()))

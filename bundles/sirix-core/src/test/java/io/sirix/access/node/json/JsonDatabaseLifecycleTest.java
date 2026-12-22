@@ -29,8 +29,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests for database and resource lifecycle operations including creation,
- * opening, closing, persistence, and resource configuration.
+ * Tests for database and resource lifecycle operations including creation, opening, closing,
+ * persistence, and resource configuration.
  */
 public final class JsonDatabaseLifecycleTest {
 
@@ -98,7 +98,7 @@ public final class JsonDatabaseLifecycleTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       database.createResource(ResourceConfiguration.newBuilder(resourceName).build());
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         JsonDocumentCreator.create(wtx);
         wtx.commit();
       }
@@ -108,7 +108,7 @@ public final class JsonDatabaseLifecycleTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       assertTrue(database.existsResource(resourceName));
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         assertTrue(rtx.moveToDocumentRoot());
         assertTrue(rtx.moveToFirstChild());
         assertTrue(rtx.isObject());
@@ -136,9 +136,7 @@ public final class JsonDatabaseLifecycleTest {
 
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       final ResourceConfiguration config =
-          ResourceConfiguration.newBuilder("rollingHash")
-                               .hashKind(HashType.ROLLING)
-                               .build();
+          ResourceConfiguration.newBuilder("rollingHash").hashType(HashType.ROLLING).build();
       database.createResource(config);
       assertTrue(database.existsResource("rollingHash"));
     }
@@ -151,9 +149,7 @@ public final class JsonDatabaseLifecycleTest {
 
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       final ResourceConfiguration config =
-          ResourceConfiguration.newBuilder("fullVersioning")
-                               .versioningApproach(VersioningType.FULL)
-                               .build();
+          ResourceConfiguration.newBuilder("fullVersioning").versioningApproach(VersioningType.FULL).build();
       database.createResource(config);
       assertTrue(database.existsResource("fullVersioning"));
     }
@@ -166,9 +162,7 @@ public final class JsonDatabaseLifecycleTest {
 
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       final ResourceConfiguration config =
-          ResourceConfiguration.newBuilder("memMapped")
-                               .storageType(StorageType.MEMORY_MAPPED)
-                               .build();
+          ResourceConfiguration.newBuilder("memMapped").storageType(StorageType.MEMORY_MAPPED).build();
       database.createResource(config);
       assertTrue(database.existsResource("memMapped"));
     }
@@ -183,7 +177,7 @@ public final class JsonDatabaseLifecycleTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath2));
 
     try (final Database<JsonResourceSession> db1 = Databases.openJsonDatabase(dbPath1);
-         final Database<JsonResourceSession> db2 = Databases.openJsonDatabase(dbPath2)) {
+        final Database<JsonResourceSession> db2 = Databases.openJsonDatabase(dbPath2)) {
       assertNotNull(db1);
       assertNotNull(db2);
       assertTrue(db1.isOpen());
@@ -210,14 +204,14 @@ public final class JsonDatabaseLifecycleTest {
 
       // First session: insert data and close.
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         JsonDocumentCreator.create(wtx);
         wtx.commit();
       }
 
       // Second session: verify data is still accessible.
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         assertTrue(rtx.moveToDocumentRoot());
         assertTrue(rtx.moveToFirstChild());
         assertTrue(rtx.isObject());
@@ -244,20 +238,17 @@ public final class JsonDatabaseLifecycleTest {
 
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
-      final ResourceConfiguration config =
-          ResourceConfiguration.newBuilder(resourceName)
-                               .useDeweyIDs(true)
-                               .build();
+      final ResourceConfiguration config = ResourceConfiguration.newBuilder(resourceName).useDeweyIDs(true).build();
       database.createResource(config);
 
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         JsonDocumentCreator.create(wtx);
         wtx.commit();
       }
 
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         assertTrue(rtx.moveToDocumentRoot());
         assertTrue(rtx.moveToFirstChild());
         final SirixDeweyID deweyID = rtx.getDeweyID();
@@ -274,19 +265,17 @@ public final class JsonDatabaseLifecycleTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
       final ResourceConfiguration config =
-          ResourceConfiguration.newBuilder(resourceName)
-                               .hashKind(HashType.ROLLING)
-                               .build();
+          ResourceConfiguration.newBuilder(resourceName).hashType(HashType.ROLLING).build();
       database.createResource(config);
 
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         JsonDocumentCreator.create(wtx);
         wtx.commit();
       }
 
       try (final JsonResourceSession session = database.beginResourceSession(resourceName);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         assertTrue(rtx.moveToDocumentRoot());
         assertTrue(rtx.moveToFirstChild());
         final long hash = rtx.getHash();

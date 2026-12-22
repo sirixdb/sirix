@@ -78,7 +78,7 @@ final class DetachedCountFieldOverflowTest {
   void setUp() {
     arena = Arena.ofConfined();
     final ResourceConfiguration configuration =
-        new ResourceConfiguration.Builder("overflow").hashKind(HashType.NONE).descendantCounts(true).build();
+        new ResourceConfiguration.Builder("overflow").hashType(HashType.NONE).descendantCounts(true).build();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null);
   }
 

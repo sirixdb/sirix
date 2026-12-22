@@ -118,7 +118,7 @@ final class ContainerRecordFieldUpdateTest {
   void everyFieldUpdatesAlone(final String kind, final boolean counts, final HashType hashes) {
     arena = Arena.ofConfined();
     final ResourceConfiguration configuration =
-        new ResourceConfiguration.Builder("fields").hashKind(hashes).descendantCounts(counts).build();
+        new ResourceConfiguration.Builder("fields").hashType(hashes).descendantCounts(counts).build();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null);
     final List<Field> fields = fields(kind);
 
@@ -178,7 +178,7 @@ final class ContainerRecordFieldUpdateTest {
   void aSnapshotHoldsEveryField(final String kind, final boolean counts) {
     arena = Arena.ofConfined();
     final ResourceConfiguration configuration =
-        new ResourceConfiguration.Builder("snapshot").hashKind(HashType.NONE).descendantCounts(counts).build();
+        new ResourceConfiguration.Builder("snapshot").hashType(HashType.NONE).descendantCounts(counts).build();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null);
     final List<Field> fields = fields(kind);
     final long key = 10L;
@@ -231,7 +231,7 @@ final class ContainerRecordFieldUpdateTest {
   void theCountOfAnElementOrADocumentRootUpdatesAlone(final NodeKind kind, final boolean counts) {
     arena = Arena.ofConfined();
     final ResourceConfiguration configuration =
-        new ResourceConfiguration.Builder("count").hashKind(HashType.NONE).descendantCounts(counts).build();
+        new ResourceConfiguration.Builder("count").hashType(HashType.NONE).descendantCounts(counts).build();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null);
     // A document root is record 0; the element sits beside two leaves that must stay as they are.
     final long key = kind == NodeKind.ELEMENT

@@ -521,11 +521,12 @@ Node hashes are **off by default**; opt in per resource at creation time:
 
 ```java
 var resourceConfig = ResourceConfiguration.newBuilder("employees")
-    .hashKind(HashType.ROLLING)   // default: HashType.NONE
+    .hashType(HashType.ROLLING)   // default: HashType.NONE
     .build();
 ```
 
-or with the `hashType` store option, or `?hashType=ROLLING` on REST resource creation. They buy
+or with the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+`--hash-type ROLLING` on the CLI `create` and `create-resource` commands. They buy
 `sdb:hash` change detection and the hash-optimized diff route. The current REST `ETag`/`If-Match`
 mechanism also requires hashes; its planned replacement is the hash-independent
 [conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions),

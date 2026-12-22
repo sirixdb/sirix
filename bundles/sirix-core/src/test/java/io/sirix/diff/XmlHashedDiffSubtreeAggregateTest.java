@@ -350,7 +350,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useDeweyIDs(true)
                                                    .buildPathSummary(false)
                                                    .build());
@@ -611,7 +611,7 @@ final class XmlHashedDiffSubtreeAggregateTest {
     final var database = Databases.openXmlDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .storageType(StorageType.FILE_CHANNEL)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .build());
     return database;
   }

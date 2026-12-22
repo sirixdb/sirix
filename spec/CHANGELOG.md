@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
+  [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
+  hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
+  alias, and the CLI create commands take `--hash-type`. `ResourceConfiguration` and its builder
+  also render the choice as `hashType`. The persisted member stays `hashKind` and the default stays
+  NONE.
 - Add [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers),
   [FMT-225](FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)
   and [FMT-226](FMT-disk-format.md#fmt-226--reserved-header-fields). Every reservation of the format

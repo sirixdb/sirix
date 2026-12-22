@@ -5556,7 +5556,7 @@ surface: \code{insertObjectRecordAsFirstChild(key, value)} and its fused-primiti
 scalar inserts (\code{insertStringValueAs\ldots}, \code{insertNumberValueAs\ldots}) in all four
 positions, bulk \code{insertSubtreeAsFirstChild(\ldots)}, \code{setStringValue}/\allowbreak\code{setObjectKeyName},
 \code{remove()}, and genuine \code{moveSubtreeTo\ldots}/\allowbreak\code{copySubtreeAs\ldots}. A resource's
-behaviour is fixed at creation by the \code{ResourceConfiguration} builder: \code{hashKind}
+behaviour is fixed at creation by the \code{ResourceConfiguration} builder: \code{hashType}
 (\code{ROLLING}/\allowbreak\code{NONE}), \code{useDeweyIDs}, \code{versioningApproach} (default
 \code{SLIDING\_SNAPSHOT}), \code{maxNumberOfRevisionsToRestore}, \code{storageType},
 \code{byteHandlerPipeline}, \code{buildPathSummary}, \code{storeDiffs}, and \code{storeNodeHistory} (the
@@ -5932,7 +5932,7 @@ the embedded Java API and over REST/JSONiq.
 Databases.createJsonDatabase(new DatabaseConfiguration(path));         // lay out the on-disk folders
 try (var db = Databases.openJsonDatabase(path)) {
   db.createResource(ResourceConfiguration.newBuilder("res")
-                       .useDeweyIDs(true).hashKind(HashType.ROLLING).build());
+                       .useDeweyIDs(true).hashType(HashType.ROLLING).build());
   try (var session = db.beginResourceSession("res")) {
 
     try (var wtx = session.beginNodeTrx()) {                           // acquires the one write permit
@@ -7766,7 +7766,7 @@ that matter for this report:
 storageType                   FILE_CHANNEL (default) · MEMORY_MAPPED · FILE · IN_MEMORY · IO_URING · S3
 versioningApproach            SLIDING_SNAPSHOT (default) · INCREMENTAL · DIFFERENTIAL · FULL
 maxNumberOfRevisionsToRestore the reconstruction window R for the snapshot strategies
-hashKind                      NONE (default) · ROLLING
+hashType                      NONE (default) · ROLLING
 useDeweyIDs                   store DeweyID labels                            (default off)
 buildPathSummary              maintain the path summary                       (default on)
 storeDiffs                    enable JSON revision-diff sidecars              (default on)

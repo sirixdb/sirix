@@ -59,7 +59,7 @@ public final class BatchedHashTest {
     }
 
     try (final var database = Databases.openJsonDatabase(dbPath)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var session = database.beginResourceSession(RESOURCE); final var wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
@@ -96,7 +96,7 @@ public final class BatchedHashTest {
     }
 
     try (final var database = Databases.openJsonDatabase(dbPath)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.ROLLING).build());
 
       long hashAfterFirstChild;
       try (final var session = database.beginResourceSession(RESOURCE); final var wtx = session.beginNodeTrx()) {
@@ -149,7 +149,7 @@ public final class BatchedHashTest {
     }
 
     try (final var database = Databases.openJsonDatabase(dbPath)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var session = database.beginResourceSession(RESOURCE); final var wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
@@ -204,7 +204,7 @@ public final class BatchedHashTest {
     }
 
     try (final var database = Databases.openJsonDatabase(dbPath)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.ROLLING).build());
 
       try (final var session = database.beginResourceSession(RESOURCE); final var wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
@@ -243,7 +243,7 @@ public final class BatchedHashTest {
     }
 
     try (final var database = Databases.openJsonDatabase(dbPath)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).hashType(HashType.ROLLING).build());
 
       // Insert initial structure and get hash
       long initialArrayHash;

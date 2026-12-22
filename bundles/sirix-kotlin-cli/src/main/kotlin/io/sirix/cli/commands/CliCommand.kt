@@ -22,8 +22,9 @@ abstract class CliCommand(protected val options: io.sirix.cli.CliOptions) {
 
     /**
      * Refuses an unsupported `sirix.hashType` process choice before a command creates anything
-     * (CONF-111). The commands that create resources take their hash kind from that property; left
-     * unchecked, the refusal would only surface once the database directory exists.
+     * (CONF-111). The commands that create resources take their hash type from that property unless
+     * `--hash-type` names one, and the engine refuses to start with an unsupported value either way;
+     * left unchecked, the refusal would only surface once the database directory exists.
      *
      * @throws IllegalArgumentException naming the rejected choice and the supported kinds
      */
@@ -37,14 +38,19 @@ abstract class CliCommand(protected val options: io.sirix.cli.CliOptions) {
     }
 
     /**
+     * The hash type of a resource to create: the one named by `--hash-type`, else the process default.
+     * [requireSupportedHashKind] must run first.
+     */
+    protected fun chosenHashType(requested: HashType?): HashType =
+        requested ?: ResourceConfiguration.DEFAULT_HASH_TYPE
+
+    /**
      * Refuses node hashes without descendant counts before a command creates anything (CONF-110).
-     * The hash kind is the process choice checked by [requireSupportedHashKind], which must run
-     * first.
      *
      * @throws IllegalArgumentException naming both settings
      */
-    protected fun requireCountsWithHashes(descendantCounts: Boolean) {
-        DescendantCountSupport.requireCountsWithHashes(ResourceConfiguration.DEFAULT_HASH_TYPE, descendantCounts)
+    protected fun requireCountsWithHashes(hashType: HashType, descendantCounts: Boolean) {
+        DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts)
     }
 
     protected fun path(): Path {

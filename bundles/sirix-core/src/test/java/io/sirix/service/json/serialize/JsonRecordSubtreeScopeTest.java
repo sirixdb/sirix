@@ -107,7 +107,7 @@ final class JsonRecordSubtreeScopeTest {
     final Path databasePath = directory.resolve("named-records");
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
     try (final var database = Databases.openJsonDatabase(databasePath)) {
-      database.createResource(ResourceConfiguration.newBuilder("res").hashKind(HashType.NONE).build());
+      database.createResource(ResourceConfiguration.newBuilder("res").hashType(HashType.NONE).build());
       try (final var session = database.beginResourceSession("res")) {
         try (final var writer = session.beginNodeTrx()) {
           writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(fixture), JsonNodeTrx.Commit.NO);

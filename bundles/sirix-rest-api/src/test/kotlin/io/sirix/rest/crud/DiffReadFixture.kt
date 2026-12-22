@@ -54,7 +54,7 @@ internal abstract class DiffReadFixture {
     ) {
         if (!Files.exists(databasePath)) Databases.createJsonDatabase(DatabaseConfiguration(databasePath))
         Databases.openJsonDatabase(databasePath).use { database ->
-            val builder = ResourceConfiguration.newBuilder(resource).hashKind(hash).storeDiffs(stored).storageType(storage)
+            val builder = ResourceConfiguration.newBuilder(resource).hashType(hash).storeDiffs(stored).storageType(storage)
                 .storeChildCount(storeChildCount)
             if (CountSeam.builderOptionExists()) CountSeam.descendantCounts(builder, withCounts)
             else check(withCounts == (hash != HashType.NONE)) { "Independent counts require CONF-110" }

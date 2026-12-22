@@ -35,14 +35,14 @@ final class HashDefaultOffTest {
     assertSame(HashType.NONE, ResourceConfiguration.DEFAULT_HASH_TYPE,
         "the 1.0 default is no node hashing; see ResourceConfiguration.DEFAULT_HASH_TYPE");
     assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").build().hashType,
-        "a resource built without hashKind(...) must not maintain hashes");
+        "a resource built without hashType(...) must not maintain hashes");
   }
 
   @Test
   void explicitHashKindStillWins() {
     assertSame(HashType.ROLLING,
-        ResourceConfiguration.newBuilder("resource").hashKind(HashType.ROLLING).build().hashType);
-    assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").hashKind(HashType.NONE).build().hashType);
+        ResourceConfiguration.newBuilder("resource").hashType(HashType.ROLLING).build().hashType);
+    assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").hashType(HashType.NONE).build().hashType);
   }
 
   /**
@@ -110,7 +110,7 @@ final class HashDefaultOffTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(DOCUMENT), JsonNodeTrx.Commit.NO);

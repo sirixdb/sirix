@@ -172,7 +172,7 @@ final class AdoptedOverflowCarrierStagingTest {
                                              .versioningApproach(versioning)
                                              .storageType(StorageType.FILE_CHANNEL)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());

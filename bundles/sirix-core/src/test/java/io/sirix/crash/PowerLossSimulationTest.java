@@ -319,7 +319,7 @@ public final class PowerLossSimulationTest {
         database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                      .storageType(StorageType.FILE_CHANNEL)
                                                      .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-                                                     .hashKind(HashType.ROLLING)
+                                                     .hashType(HashType.ROLLING)
                                                      .buildPathSummary(true)
                                                      .storeChildCount(true)
                                                      .storeDiffs(false)
