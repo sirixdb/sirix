@@ -8,6 +8,10 @@
   alias, and the CLI create commands take `--hash-type`. `ResourceConfiguration` and its builder
   also render the choice as `hashType`. The persisted member stays `hashKind` and the default stays
   NONE.
+- Clarify [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries).
+  A store or load adds to a database that a concurrent request creates in the meantime; it never
+  replaces that database, whatever roles the caller holds.
+
 - Add [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers),
   [FMT-225](FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)
   and [FMT-226](FMT-disk-format.md#fmt-226--reserved-header-fields). Every reservation of the format
@@ -29,9 +33,6 @@
   exactly the forms a 1.0 writer emits. Three forms that no writer emits stop being read: the
   value-dictionary header trailer without its rank-table key, a path-statistics record that ends
   before its page-key bitmap length, and number-region encodings 0 and 1.
-- Clarify [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries).
-  A store or load adds to a database that a concurrent request creates in the meantime; it never
-  replaces that database, whatever roles the caller holds.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging
