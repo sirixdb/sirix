@@ -677,7 +677,10 @@ paths:
                 description: |
                   Which alternative a body follows depends on the request, not on
                   the body: stored JSON has any shape, so it can look like one of
-                  the others. An empty document reads as `null` in every mode.
+                  the others. A plain or metadata read of an empty document
+                  reads as `null`; inside the multi-revision envelope the
+                  `revision` member is `null`, and an empty query result is
+                  `{"rest":[]}`.
                 anyOf:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
@@ -827,8 +830,10 @@ paths:
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
-          context item. Note `application/json` cannot be used for this — it
-          would match the update route.
+          context item. An empty `query` counts as absent: the stored resource
+          is serialized, exactly as a `GET` without `query`. Note
+          `application/json` cannot be used for this — it would match the
+          update route.
 
         Updates commit a new revision. Optimistic concurrency: when the
         resource stores hashes (`hashType` ≠ `NONE`) the request **must** carry
@@ -885,7 +890,8 @@ paths:
           description: |
             Update committed (small resources are echoed back serialized,
             larger ones return an empty body with the new root hash in
-            `ETag`), or query result.
+            `ETag`), query result, or — when `query` is empty — the serialized
+            resource, exactly as a `GET` without `query`.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
