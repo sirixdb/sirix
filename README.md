@@ -240,9 +240,10 @@ by timestamp; each page read combines at most N fragments. The full strategy wal
 
 The fastest start is the Docker walkthrough in [Time travel in 60 seconds](#time-travel-in-60-seconds).
 
-> **Platform support:** Linux (x86-64 and arm64), macOS, and Windows are CI-tested on every pull request.
-> Linux x86-64 additionally gets published Docker images and, in releases after 1.0.0-beta7, native
-> binaries; what is supported where is specified in
+> **Platform support:** Linux x86-64 runs the whole test suite on every pull request; Linux arm64,
+> macOS, and Windows run the `sirix-core`, `sirix-query`, `sirix-kotlin-api` and `sirix-kotlin-cli`
+> tests. Linux x86-64 additionally gets published Docker images and, in releases after 1.0.0-beta7,
+> native binaries; what is supported where is specified in
 > [OPS-101](spec/OPS-operations.md#ops-101--supported-platforms), and known limitations are
 > listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 

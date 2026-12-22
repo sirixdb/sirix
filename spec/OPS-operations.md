@@ -23,13 +23,13 @@ What a release publishes, on which platforms, and what must be true of a publish
 - **Evidence class:** code+test
 - **Gap/note:** Linux x64 is the first native platform; macOS arm64 and Windows x64 binaries are later work. Nothing measures a build on the "built, not supported" row.
 
-Each published artifact MUST be listed here with the platforms it is supported on. *Supported* means that a release does not appear unless the artifact passed OPS-104 there, or, for the jars, that the module tests also gate every pull request there. *Built, not supported* means that the source builds and starts there today, nothing published is checked there, and it can break in any release. A platform in neither column is not claimed.
+Each published artifact MUST be listed here with the platforms it is supported on. *Supported* means that a release does not appear unless the artifact passed OPS-104 there; a jar is also supported on a platform the release does not run on, but only for as long as that module's own tests gate every pull request there. *Built, not supported* means that the source builds and starts there today, nothing published is checked there, and it can break in any release. A platform in neither column is not claimed.
 
 | Artifact | Supported | Built, not supported |
 |---|---|---|
 | `sirix-cli` and `sirix-rest-api` native archives | Linux x64: glibc 2.34 or later, a processor with the x86-64-v3 instructions (AVX2; Intel Haswell, AMD Excavator or later) | Linux arm64, macOS arm64 and Windows x64, built from source with the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain); no binary is published |
 | Container image `sirixdb/sirix:<version>` | Linux x64 | Linux arm64, built from the [Dockerfile](../Dockerfile) |
-| Jars on Maven Central | JDK 25 on Linux x64 and arm64, macOS arm64 and Windows x64 (the REST server jars: Linux x64) | the REST server jars on the other platforms |
+| Jars on Maven Central | JDK 25 on Linux x64: every published module, each one smoke-tested by the release (OPS-104). JDK 25 on Linux arm64, macOS arm64 and Windows x64: `sirix-core`, `sirix-query`, `sirix-kotlin-api` and `sirix-kotlin-cli`, the modules whose tests the `TestPlatforms` lanes of [gradle.yml](../.github/workflows/gradle.yml) run there on every pull request | `sirix-rest-api`, `sirix-mcp`, `sirix-benchmarks` and `sirix-example` on Linux arm64, macOS arm64 and Windows x64 |
 
 The packaging step MUST refuse a native binary that needs a newer glibc than the table says.
 
