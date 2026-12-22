@@ -6,6 +6,8 @@ a stand-in image object, and scripted mutations of the facade, the export list a
 GraalVM is needed; the workflow runs the same checker against the real image.
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -1121,14 +1123,17 @@ class CommandLineTest(DependencyFixtures):
                      '--summary', str(base / 'summary.md')]
         return base, arguments
 
-    def verify(self, arguments, path=None):
+    def run_checker(self, arguments, path=None):
         environment = dict(os.environ, PATH=path) if path else None
         result = subprocess.run([sys.executable, str(HERE / 'check_library.py'), *arguments],
                                 capture_output=True, text=True, env=environment)
         return result.returncode, result.stdout, result.stderr
 
     @staticmethod
-    def replacing(arguments, option, value):
+    def with_option(arguments, option, value):
+        """The command line with the option set to the value, replaced or appended."""
+        if option not in arguments:
+            return [*arguments, option, value]
         replaced = list(arguments)
         replaced[replaced.index(option) + 1] = value
         return replaced
@@ -1151,7 +1156,7 @@ class CommandLineTest(DependencyFixtures):
 
     def test_a_conforming_build_passes_every_check_and_writes_the_summary(self):
         base, arguments = self.arrange(self.good)
-        status, stdout, stderr = self.verify(arguments)
+        status, stdout, stderr = self.run_checker(arguments)
         self.assertEqual((0, ''), (status, stderr), stdout)
         self.assertEqual(
             ['PASS NATIVE-502 build inputs', 'PASS NATIVE-503 toolchain',
@@ -1165,7 +1170,7 @@ class CommandLineTest(DependencyFixtures):
     def test_a_violation_exits_one_names_its_requirement_and_writes_no_summary(self):
         build = self.build(exports=[*INVENTORY, 'smoke_core'], engine_defines=[('CORE', '41')])
         base, arguments = self.arrange(build)
-        status, stdout, _ = self.verify(arguments)
+        status, stdout, _ = self.run_checker(arguments)
         self.assertEqual(1, status)
         self.assertIn('FAIL NATIVE-504 exported symbols: unexpected export: smoke_core', stdout)
         self.assertIn('FAIL NATIVE-507 engine probe: engine probe did not report core_answer=42',
@@ -1177,7 +1182,7 @@ class CommandLineTest(DependencyFixtures):
     def test_graalvms_own_link_is_rejected_as_the_published_binary(self):
         base, arguments = self.arrange(self.good)
         arguments[arguments.index('--library') + 1] = str(self.good.probe / 'libsirix_smoke.so')
-        status, stdout, _ = self.verify(arguments)
+        status, stdout, _ = self.run_checker(arguments)
         self.assertEqual(1, status)
         self.assertIn('FAIL NATIVE-504 exported symbols: unexpected export: graal_create_isolate',
                       stdout)
@@ -1193,13 +1198,13 @@ class CommandLineTest(DependencyFixtures):
             'unreadable symbol inventory': [*arguments, '--symbols', missing],
             'unreadable needed list': [*arguments, '--needed', missing],
             'unreadable metadata inventory': [*arguments, '--metadata-inventory', missing],
-            'unreadable classpath': self.replacing(arguments, '--classpath', missing),
+            'unreadable classpath': self.with_option(arguments, '--classpath', missing),
             'unreadable properties': [*arguments, '--properties', missing],
-            'unreadable link log': self.replacing(arguments, '--link-log', missing),
+            'unreadable link log': self.with_option(arguments, '--link-log', missing),
         }
         for name, mutated in cases.items():
             with self.subTest(name):
-                status, stdout, stderr = self.verify(mutated)
+                status, stdout, stderr = self.run_checker(mutated)
                 self.assertEqual(2, status, stdout + stderr)
                 self.assertIn('check_library:', stderr)
 
@@ -1207,7 +1212,7 @@ class CommandLineTest(DependencyFixtures):
         base, arguments = self.arrange(self.good)
         for tool in ('strace', 'timeout'):
             with self.subTest(tool=tool):
-                status, stdout, stderr = self.verify(arguments, self.path_without(tool))
+                status, stdout, stderr = self.run_checker(arguments, self.path_without(tool))
                 self.assertEqual(2, status, stdout + stderr)
                 self.assertIn(f'check_library: missing tool: {tool}', stderr)
                 self.assertEqual([], [line for line in stdout.splitlines()
@@ -1219,7 +1224,7 @@ class CommandLineTest(DependencyFixtures):
         for option in ('--probe-directory', '--link-log'):
             with self.subTest(option):
                 position = arguments.index(option)
-                status, stdout, stderr = self.verify(
+                status, stdout, stderr = self.run_checker(
                     [*arguments[:position], *arguments[position + 2:]])
                 self.assertEqual(2, status, stdout + stderr)
                 self.assertIn(f'the following arguments are required: {option}', stderr)
@@ -1233,7 +1238,7 @@ class CommandLineTest(DependencyFixtures):
         for section, value in (('toolchain', []), ('dependencies', None)):
             with self.subTest(section=section, value=value):
                 path.write_text(json.dumps({**written, section: value}))
-                status, stdout, stderr = self.verify(arguments)
+                status, stdout, stderr = self.run_checker(arguments)
                 self.assertEqual((1, ''), (status, stderr), stdout)
                 self.assertTrue([line for line in stdout.splitlines()
                                  if line.startswith('FAIL NATIVE-506 manifest:')], stdout)
@@ -1241,16 +1246,72 @@ class CommandLineTest(DependencyFixtures):
                 self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
                 self.assertFalse((base / 'summary.md').exists())
 
-    def test_an_unexpected_internal_error_exits_two_with_its_type(self):
+    MALFORMED_DEPENDENCIES = {
+        'not a list': {},
+        'empty': [],
+        'entry is not an object': ['not-a-record'],
+        'entry without a path': [{'coordinates': 'io.sirix:sirix-core:1.0.0'}],
+        'entry whose path is null': [{'path': None}],
+        'entry whose path is empty': [{'path': ''}],
+        'entry whose path is a number': [{'path': 7}],
+        'entry whose coordinates are a number': [{'path': '/x', 'coordinates': 5}],
+        'entry whose coordinates are a list': [{'path': '/x', 'coordinates': ['a']}],
+    }
+
+    def assertCouldNotRun(self, status, stdout, stderr, named=None):
+        """The could-not-run ending: exit 2, one named reason, no verdict of any kind."""
+        self.assertEqual(2, status, stdout + stderr)
+        self.assertNotIn('Traceback', stderr)
+        self.assertEqual(1, len(stderr.strip().splitlines()), stderr)
+        self.assertTrue(stderr.startswith('check_library: '), stderr)
+        if named is not None:
+            self.assertIn(named, stderr)
+        self.assertEqual([], [line for line in stdout.splitlines()
+                              if line.startswith(('PASS', 'FAIL'))], stdout)
+
+    def test_an_input_that_is_not_utf8_names_the_file_it_could_not_read(self):
+        base, arguments = self.arrange(self.good)
+        unreadable = base / 'not-utf8.txt'
+        unreadable.write_bytes(b'\xac\xed\x00\x05')
+        for option in ('--symbols', '--needed', '--metadata-inventory', '--properties',
+                       '--classpath', '--link-log', '--dependencies', '--manifest'):
+            with self.subTest(option):
+                status, stdout, stderr = self.run_checker(
+                    self.with_option(arguments, option, str(unreadable)))
+                self.assertCouldNotRun(status, stdout, stderr, str(unreadable))
+
+    def test_a_malformed_dependencies_file_cannot_be_verified(self):
         base, arguments = self.arrange(self.good)
         broken = base / 'broken-dependencies.json'
-        broken.write_text(json.dumps(['not-a-record']))
-        status, stdout, stderr = self.verify(
-            self.replacing(arguments, '--dependencies', str(broken)))
-        self.assertEqual(2, status, stdout + stderr)
-        self.assertIn('check_library: AttributeError:', stderr)
-        self.assertNotIn('Traceback', stderr)
-        self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
+        for name, content in self.MALFORMED_DEPENDENCIES.items():
+            with self.subTest(name):
+                broken.write_text(json.dumps(content))
+                status, stdout, stderr = self.run_checker(
+                    self.with_option(arguments, '--dependencies', str(broken)))
+                self.assertCouldNotRun(status, stdout, stderr, str(broken))
+
+    def test_a_malformed_dependencies_file_writes_no_manifest(self):
+        base, _ = self.arrange(self.good)
+        broken = base / 'broken-dependencies.json'
+        written = base / 'from-broken.json'
+        for name, content in self.MALFORMED_DEPENDENCIES.items():
+            with self.subTest(name):
+                broken.write_text(json.dumps(content))
+                status, stdout, stderr = self.run_checker(
+                    ['manifest', '--library', str(self.good.library),
+                     '--build-output', str(base / 'build-output.json'),
+                     '--dependencies', str(broken), '--output', str(written)])
+                self.assertCouldNotRun(status, stdout, stderr, str(broken))
+                self.assertFalse(written.exists())
+
+    def test_an_unexpected_internal_error_is_reported_as_could_not_run(self):
+        base, arguments = self.arrange(self.good)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(checker, 'artifact_facts', side_effect=RuntimeError('boom')), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = checker.main(arguments)
+        self.assertCouldNotRun(status, out.getvalue(), err.getvalue())
+        self.assertFalse((base / 'summary.md').exists())
 
     def test_the_pin_command_prints_the_repository_pin(self):
         result = subprocess.run([sys.executable, str(HERE / 'check_library.py'), 'pin'],

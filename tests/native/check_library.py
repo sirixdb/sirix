@@ -47,6 +47,14 @@ MANIFEST_KEYS = {
 DEPENDENCY_KEYS = {'name', 'coordinates', 'sha256', 'snapshot'}
 PROBE_LINES = ('core_answer=42', 'query_answer=42', 'libjvm_loaded=0', 'snapshot_shutdown=0',
                'teardown_result=0')
+ROOT = Path(__file__).resolve().parents[2]
+CLIENT_SOURCE = ROOT / 'tests/native/library_client.c'
+SMOKE_SOURCE = ROOT / 'tests/native/smoke.c'
+HEADER_DIRECTORY = ROOT / 'include'
+# NATIVE-504/507: names the published binary must not resolve, of the builder and of the probe.
+ABSENT_SYMBOLS = ('graal_create_isolate', 'graal_attach_thread', 'graal_tear_down_isolate',
+                  'JNI_CreateJavaVM', 'smoke_core', 'smoke_query', 'smoke_shutdown',
+                  'smoke_threads', 'sbom')
 
 
 class CheckError(Exception):
@@ -100,10 +108,18 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
+def read_text(path):
+    """The text of an input file; unreadable or not UTF-8 is a tooling error naming the file."""
+    try:
+        return Path(path).read_text()
+    except (OSError, ValueError) as failure:
+        raise CheckError(f'cannot read {path}: {failure}') from failure
+
+
 def read_list(path):
     """A reviewed inventory: one entry per line; blank lines and # comments are ignored."""
     entries = []
-    for line in Path(path).read_text().splitlines():
+    for line in read_text(path).splitlines():
         line = line.split('#', 1)[0].strip()
         if line:
             entries.append(line)
@@ -250,7 +266,7 @@ def toolchain_pin(workflows):
     """The one GraalVM version every setup-graalvm step names, or CheckError."""
     literals = {}
     for workflow in sorted(Path(workflows).glob('*.y*ml')):
-        lines = workflow.read_text().splitlines()
+        lines = read_text(workflow).splitlines()
         for number, line in enumerate(lines):
             if not re.search(r'\buses:\s*graalvm/setup-graalvm@', line):
                 continue
@@ -283,7 +299,7 @@ def check_toolchain(toolchain, pin, properties):
 
 def native_image_arguments(properties):
     """The Args value of a native-image.properties file, continuation lines joined."""
-    text = re.sub(r'\\\n', ' ', Path(properties).read_text())
+    text = re.sub(r'\\\n', ' ', read_text(properties))
     arguments = [line.split('=', 1)[1] for line in text.splitlines()
                  if re.match(r'\s*Args\s*=', line)]
     return ' '.join(arguments)
@@ -762,7 +778,7 @@ def run_probe(library, probe_directory, smoke, link_log, output):
     output.mkdir(parents=True, exist_ok=True)
     probe_library = probe_directory / 'libsirix_smoke.so'
     defined, _ = dynamic_symbols(probe_library)
-    yield from probe_link_problems(Path(link_log).read_text(),
+    yield from probe_link_problems(read_text(link_log),
                                    [record['name'] for record in defined])
     yield from image_problems(library, probe_library)
     program = output / 'probe-smoke'
@@ -782,14 +798,30 @@ def run_probe(library, probe_directory, smoke, link_log, output):
 
 def load_json(path):
     try:
-        return json.loads(Path(path).read_text())
-    except (OSError, ValueError) as failure:
+        return json.loads(read_text(path))
+    except ValueError as failure:
         raise CheckError(f'cannot read {path}: {failure}') from failure
+
+
+def load_dependencies(path):
+    """The classpath entries of the dependencies file, every field this module reads checked."""
+    entries = load_json(path)
+    if not isinstance(entries, list) or not entries:
+        raise CheckError(f'{path} does not hold a nonempty list of classpath entries')
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise CheckError(f'{path} holds a classpath entry that is not an object: {entry!r}')
+        if not isinstance(entry.get('path'), str) or not entry['path']:
+            raise CheckError(f'{path} holds a classpath entry without a path: {entry!r}')
+        if entry.get('coordinates') is not None and not isinstance(entry['coordinates'], str):
+            raise CheckError(f'{path} holds a classpath entry whose coordinates are not a '
+                             f'string: {entry!r}')
+    return entries
 
 
 def command_manifest(options):
     manifest = write_manifest(options.library, load_json(options.build_output),
-                              load_json(options.dependencies), options.output)
+                              load_dependencies(options.dependencies), options.output)
     artifact = manifest['artifact']
     print(f'{artifact["file"]}: {artifact["bytes"]} bytes, sha256 {artifact["sha256"]}')
     return 0
@@ -828,7 +860,7 @@ def command_verify(options):
     manifest = load_json(options.manifest)
     well_shaped = not list(shape_problems(manifest))
     inventory = read_list(options.symbols)
-    classpath = [line for line in Path(options.classpath).read_text().splitlines() if line]
+    classpath = [line for line in read_text(options.classpath).splitlines() if line]
     facts = artifact_facts(library)
     findings.check('NATIVE-502', 'build inputs',
                    check_inputs(classpath, read_list(options.metadata_inventory)))
@@ -838,7 +870,7 @@ def command_verify(options):
                                        options.properties))
         findings.check('NATIVE-503', 'dependency records',
                        check_dependencies(manifest['dependencies'],
-                                          load_json(options.dependencies)))
+                                          load_dependencies(options.dependencies)))
     findings.check('NATIVE-504', 'exported symbols', check_exports(library, inventory))
     findings.check('NATIVE-504', 'preview identity', check_identity(facts))
     findings.check('NATIVE-505', 'host paths',
@@ -848,10 +880,10 @@ def command_verify(options):
                    check_dynamic(library, read_list(options.needed)))
     findings.check('NATIVE-506', 'manifest', check_manifest(manifest, library))
     findings.check('NATIVE-504/507', 'loader clients',
-                   run_client(library, options.client, options.header_directory, inventory,
-                              options.absent, options.output_dir))
+                   run_client(library, CLIENT_SOURCE, HEADER_DIRECTORY, inventory,
+                              ABSENT_SYMBOLS, options.output_dir))
     findings.check('NATIVE-507', 'engine probe',
-                   run_probe(library, options.probe_directory, options.smoke,
+                   run_probe(library, options.probe_directory, SMOKE_SOURCE,
                              options.link_log, options.output_dir))
     for requirement, name in findings.passed:
         print(f'PASS {requirement} {name}')
@@ -867,11 +899,10 @@ def command_verify(options):
 
 
 def parser():
-    root = Path(__file__).resolve().parents[2]
     top = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = top.add_subparsers(dest='command', required=True)
     pin = commands.add_parser('pin', help='print the GraalVM pin of the workflows')
-    pin.add_argument('--workflows', default=root / '.github/workflows')
+    pin.add_argument('--workflows', default=ROOT / '.github/workflows')
     manifest = commands.add_parser('manifest', help='write the manifest of a built binary')
     manifest.add_argument('--library', required=True)
     manifest.add_argument('--build-output', required=True)
@@ -887,21 +918,14 @@ def parser():
     verify.add_argument('--probe-directory', required=True)
     verify.add_argument('--link-log', required=True)
     verify.add_argument('--summary')
-    verify.add_argument('--absent', action='append',
-                        default=['graal_create_isolate', 'graal_attach_thread',
-                                 'graal_tear_down_isolate', 'JNI_CreateJavaVM', 'smoke_core',
-                                 'smoke_query', 'smoke_shutdown', 'smoke_threads', 'sbom'])
-    verify.add_argument('--symbols', default=root / 'tests/native/symbols.txt')
-    verify.add_argument('--needed', default=root / 'bundles/sirix-native/needed-libraries.txt')
+    verify.add_argument('--symbols', default=ROOT / 'tests/native/symbols.txt')
+    verify.add_argument('--needed', default=ROOT / 'bundles/sirix-native/needed-libraries.txt')
     verify.add_argument('--metadata-inventory',
-                        default=root / 'bundles/sirix-native/native-image-metadata.txt')
-    verify.add_argument('--properties', default=root / (
+                        default=ROOT / 'bundles/sirix-native/native-image-metadata.txt')
+    verify.add_argument('--properties', default=ROOT / (
         'bundles/sirix-native/src/main/resources/META-INF/native-image/io.sirix/sirix-native/'
         'native-image.properties'))
-    verify.add_argument('--workflows', default=root / '.github/workflows')
-    verify.add_argument('--client', default=root / 'tests/native/library_client.c')
-    verify.add_argument('--smoke', default=root / 'tests/native/smoke.c')
-    verify.add_argument('--header-directory', default=root / 'include')
+    verify.add_argument('--workflows', default=ROOT / '.github/workflows')
     return top
 
 

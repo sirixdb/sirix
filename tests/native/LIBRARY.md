@@ -50,14 +50,17 @@ without it the JVM running Gradle, then `JAVA_HOME`, is used if it has `native-i
 | NATIVE-507 | The C client runs twice with an empty environment and `PATH=/nonexistent`, under `strace -f -e trace=execve,execveat,open,openat`: once resolving all symbols with `dlopen(RTLD_NOW)`/`dlsym` (and requiring that Graal, JNI and probe names do not resolve), once linked against the binary. One thread, no `libjvm` mapping or open, exactly one `execve`. `smoke.c` then runs against the probe link the same way: `core_answer=42`, `query_answer=42`, the 16 cache shapes, `libjvm_loaded=0`, `snapshot_shutdown=0`, `teardown_result=0`, exit 0. The two recorded link commands must differ only in export list and output, plus the appended link roots, facade object and SONAME; the roots must equal the probe link's exported symbols, and no code, read-only data, data or image-heap section of the published binary may be smaller than the probe link's (`readelf -S`). |
 
 Exit status of `check_library.py verify`: 0 all checks passed, 1 a requirement is violated (each
-violation is printed as `FAIL NATIVE-…`), 2 the check could not run (a missing tool, an unreadable
-input, a bad command line, a host location with fewer than two path components, which is too short
-to search for, or an unexpected internal error, reported with its type). A check that cannot run is
-never reported as a pass or as a violation, and no input ends the run in a traceback. The closing
+violation is printed as `FAIL NATIVE-…`), 2 the check could not run (a missing tool, an input that
+cannot be read or is malformed, a bad command line, a host location with fewer than two path
+components, which is too short to search for, or an unexpected internal error). Every could-not-run
+reason is one line and names the input it is about. A check that cannot run is never reported as a
+pass or as a violation, and no input ends the run in a traceback. The closing
 `PASS: NativeLibraryArtifact` is printed only when every requirement's check ran: `--probe-directory`
 and `--link-log` are required, so the NATIVE-507 comparisons and engine flows cannot be skipped.
 A manifest whose sections are missing, unknown or of the wrong JSON type is a NATIVE-506 violation,
-not a could-not-run; the NATIVE-503 checks that read those sections are then skipped.
+not a could-not-run; the NATIVE-503 checks that read those sections are then skipped. Every other
+input is judged before it is used: the dependencies file must be a nonempty list of entries with a
+nonempty string path and, when present, string coordinates, or neither subcommand runs.
 
 ## Scripted mutations
 
