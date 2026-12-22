@@ -125,6 +125,24 @@ ADVISORY_CLASS_LIMIT = 10
 HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
 
 
+# CONV-205: the lexical grammar of Java (JLS chapter 3), as far as telling trivia from tokens needs
+# it. Longest match first; a number takes in an exponent's sign and every following word character,
+# and `>>` stays one token, so a doubtful spelling reads as a different token, never as an equal one.
+JAVA_ESCAPE = re.compile(r'\\\\|\\u+([0-9a-fA-F]{4})|\\u')
+JAVA_TOKEN = re.compile(r'''
+    (?P<trivia>[ \t\f\n]+ | //[^\n]* | /\*.*?\*/)
+    | """(?:\\.|[^\\])*?"""
+    | (?!""")"(?:\\.|[^"\\\n])*"
+    | '(?:\\.|[^'\\\n])*'
+    | (?P<unterminated>/\*|["'])
+    | \.?[0-9](?:[eEpP][+-]|[A-Za-z0-9_$.]|[^\x00-\x7f])*
+    | (?:[A-Za-z0-9_$]|[^\x00-\x7f])+
+    | >>>= | <<= | >>= | >>> | \.\.\. | -> | :: | \+\+ | -- | && | \|\| | << | >>
+    | [-+*/&|^%=!<>]=
+    | .
+''', re.X | re.S)
+
+
 class Unmapped(Exception):
     """No test maps to any changed source, so PIT has no coverage baseline to collect."""
 
@@ -191,7 +209,70 @@ def changed_line_map(root, base, sources):
     return {path: sorted(numbers) for path, numbers in lines.items()}
 
 
+def java_tokens(text):
+    """The tokens of a Java source without comments and white space, or None when in doubt.
+
+    Unicode escapes are translated before anything is recognised, because an escaped line
+    terminator ends a comment (JLS 3.3), and line terminators are one character (JLS 3.4).
+    """
+    malformed = False
+
+    def translate(match):
+        nonlocal malformed
+        if match[1] is None:
+            malformed |= match[0] != '\\\\'
+            return match[0]
+        return chr(int(match[1], 16))
+    text = JAVA_ESCAPE.sub(translate, text)
+    tokens = []
+    for token in JAVA_TOKEN.finditer(text.replace('\r\n', '\n').replace('\r', '\n')):
+        if token['unterminated']:
+            return None
+        if not token['trivia']:
+            tokens.append(token[0])
+    return None if malformed else tokens
+
+
+def is_comment_only(before, after):
+    """Whether two versions of a Java source, as bytes, have the same tokens (CONV-205)."""
+    try:
+        tokens = java_tokens(before.decode())
+        return tokens is not None and tokens == java_tokens(after.decode())
+    except UnicodeDecodeError:
+        return False
+
+
+def comment_only_sources(root, base, paths):
+    """The Java `paths` whose working-tree text only re-comments or re-spaces the merge base's.
+
+    Both sides are those of `changed_line_map`. A path with no regular file on either side - an
+    added, renamed or linked source - has nothing to compare and stays changed code.
+    """
+    candidates = [path for path in paths if path.endswith('.java')
+                  and (root / path).is_file() and not (root / path).is_symlink()]
+    if not candidates:
+        return set()
+    listed = subprocess.check_output(['git', '--literal-pathspecs', '-C', str(root), 'ls-tree',
+                                      '-r', '-z', merge_base_commit(root, base), '--', *candidates],
+                                     shell=False)
+    found = set()
+    for record in listed.split(b'\0'):
+        details, _, path = os.fsdecode(record).partition('\t')
+        if not details.startswith('100'):
+            continue  # the empty tail, a symbolic link or a submodule
+        before = subprocess.check_output(['git', '-C', str(root), 'cat-file', 'blob',
+                                          details.split()[2]], shell=False)
+        if is_comment_only(before, (root / path).read_bytes()):
+            found.add(path)
+    return found
+
+
 def changed_sources(root, base, head):
+    """The sources to mutate and the changed lines, both per module.
+
+    A comment-only source is not mutated and maps no test, but it keeps its changed lines, so it
+    stays listed and dispositions are judged as before (CONV-205).
+    """
     base_sha, head_sha = commit_id(base), commit_id(head)
     raw = subprocess.check_output(['git', '-C', str(root), 'diff', '--name-only', '-z',
                                    '--diff-filter=ACMRT', f'{base_sha}...{head_sha}', '--', 'bundles/'],
@@ -211,7 +292,23 @@ def changed_sources(root, base, head):
         for path, numbers in changed_line_map(root, base_sha, sources).items():
             module, source = sources[path]
             lines[module][source] = numbers
-    return selected, lines
+        for path in comment_only_sources(root, base_sha, sources):
+            module, source = sources[path]
+            selected[module].remove(source)
+    return {module: files for module, files in selected.items() if files}, lines
+
+
+def comment_only_counts(selected, changed, partition=None):
+    """Changed-line counts of the sources the selection left out as comment-only, per module."""
+    counts = {}
+    for module, lines in changed.items():
+        if partition is not None and module not in partition['modules']:
+            continue
+        left_out = {source: len(lines[source])
+                    for source in sorted(set(lines) - set(selected.get(module, ())))}
+        if left_out:
+            counts[module] = left_out
+    return counts
 
 
 class ClassReader:
@@ -1375,7 +1472,22 @@ def format_dispositions(dispositions, associations):
     return lines
 
 
-def format_full_scope(window, results, stale, associations):
+def format_comment_only(counts):
+    """The changed sources the lane left out because no token changed: never a score (CONV-205)."""
+    listed = [f"- {escape(module)}: {escape(source)} ({count} changed "
+              f"line{'' if count == 1 else 's'})"
+              for module, sources in counts.items() for source, count in sources.items()]
+    if not listed:
+        return []
+    lines = [f'Comment-only sources: {len(listed)}. Their changes are comments and white space, so '
+             'they were not mutated and selected no test (CONV-205).', '']
+    lines.extend(listed[:SUMMARY_MUTANT_LIMIT])
+    if len(listed) > SUMMARY_MUTANT_LIMIT:
+        lines.append(f'- and {len(listed) - SUMMARY_MUTANT_LIMIT} more; see `results.json`.')
+    return lines + ['']
+
+
+def format_full_scope(window, results, stale, associations, comment_only):
     """The scheduled debt report: what no test detects, per class, and nothing blocking."""
     lines = ['# Full-scope mutation report (scheduled)', '',
              f"Every mutant of the sources this branch changed in the last {window['days']} day(s)"
@@ -1384,6 +1496,7 @@ def format_full_scope(window, results, stale, associations):
              f"{escape(window['produced_at'])}. This report never decides an outcome (CONV-206); "
              'the pull-request lane judges the changed lines (CONV-202).', '',
              'A class nothing changed in the window is absent from this report.', '']
+    lines.extend(format_comment_only(comment_only))
     for result in results:
         lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
         if 'error' in result:
@@ -1413,7 +1526,7 @@ def format_full_scope(window, results, stale, associations):
 
 
 def format_summary(results, dispositions=None, associations=None, partition=None,
-                   artifact='pr-mutation'):
+                   artifact='pr-mutation', comment_only=None):
     lines = ['# Changed-source mutation testing', '',
              'Blocking criterion: undetected mutants on the lines this pull request changed, '
              'unless a reviewed disposition accepts them (CONV-202). '
@@ -1429,8 +1542,9 @@ def format_summary(results, dispositions=None, associations=None, partition=None
                       + '. The other modules are analysed, and their entries judged, by the lane\'s '
                       'other mutation job; the pull request needs both verdicts (CONV-204).', ''])
     lines.extend(format_dispositions(dispositions, associations))
+    lines.extend(format_comment_only(comment_only or {}))
     if not results:
-        return '\n'.join(lines + ['No changed main Java/Kotlin sources; PIT skipped.', ''])
+        return '\n'.join(lines + ['No changed main Java/Kotlin code; PIT skipped.', ''])
     for result in results:
         lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
         if 'error' in result:
@@ -1797,23 +1911,29 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     return result
 
 
-def write_results(output, results, dispositions=None, associations=None, partition=None):
+def write_results(output, results, dispositions=None, associations=None, partition=None,
+                  comment_only=None):
     modules = [{key: value for key, value in result.items() if not key.startswith('_')}
                for result in results]
     document = {'modules': modules, 'dispositions': dispositions, 'associations': associations,
-                'partition': partition}
+                'partition': partition, 'comment_only': comment_only or {}}
     (output / 'results.json').write_text(json.dumps(document, indent=2) + '\n')
     # CI uploads the output directory as the job's artifact under the directory's own name.
     (output / 'summary.md').write_text(format_summary(results, dispositions, associations,
-                                                      partition, output.name))
+                                                      partition, output.name, comment_only))
+
+
+def merge_base_commit(root, base):
+    """The merge base of `base` and the checked-out revision."""
+    return commit_id(subprocess.check_output(['git', '-C', str(root), 'merge-base', commit_id(base),
+                                              'HEAD'], shell=False).decode().strip())
 
 
 def merge_base_file(root, base, path):
     """`path` at the merge base of `base` and the checked-out revision, or None when absent."""
-    merge_base = subprocess.check_output(['git', '-C', str(root), 'merge-base', commit_id(base),
-                                          'HEAD'], shell=False).decode().strip()
+    merge_base = merge_base_commit(root, base)
     listed = subprocess.check_output(['git', '--literal-pathspecs', '-C', str(root), 'ls-tree',
-                                      '--name-only', commit_id(merge_base), '--', path],
+                                      '--name-only', merge_base, '--', path],
                                      shell=False)
     if not listed.strip():
         return None
@@ -1917,7 +2037,10 @@ def analyze_modules(root, output, selected, changed, seconds, associations, rest
         remaining = max(0.0, deadline - time.monotonic())
         reserve = min(MIN_MODULE_SECONDS, remaining / pending)
         share = remaining - reserve * (pending - 1)
-        results.append(analyze_module(root, output, module, sources, changed[module],
+        # Only the analysed sources' lines: a comment-only source is counted apart (CONV-205).
+        lines = {source: numbers for source, numbers in changed[module].items()
+                 if source in sources}
+        results.append(analyze_module(root, output, module, sources, lines,
                                       time.monotonic() + share, round(share), associations,
                                       restrict))
         pending -= 1
@@ -1947,6 +2070,7 @@ def partition_of(only, skip):
 def run(root, output, seconds, blocking, only=(), skip=()):
     partition = partition_of(only, skip)
     selected, changed, base_text = read_selection(output)
+    comment_only = comment_only_counts(selected, changed, partition)
     if partition is not None:
         selected = {module: sources for module, sources in selected.items()
                     if module in partition['modules']}
@@ -1956,9 +2080,10 @@ def run(root, output, seconds, blocking, only=(), skip=()):
     results = analyze_modules(
         root, output, selected, changed, seconds, associations, restrict=True,
         progress=lambda interim: write_results(output, interim,
-                                               associations=association_verdict))
+                                               associations=association_verdict,
+                                               comment_only=comment_only))
     dispositions = judge_run(root, results, changed, base_text, partition)
-    write_results(output, results, dispositions, association_verdict, partition)
+    write_results(output, results, dispositions, association_verdict, partition, comment_only)
     clean = is_clean(results) and dispositions['clean'] and not association_errors
     return int(blocking and not clean)
 
@@ -2012,13 +2137,14 @@ def full_scope(root, output, seconds, days):
     results = analyze_modules(root, output, selected, changed, seconds, associations,
                               restrict=False)
     stale = stale_entries(root, results)
+    comment_only = comment_only_counts(selected, changed)
     modules = [{key: value for key, value in result.items() if not key.startswith('_')}
                for result in results]
     (output / 'results.json').write_text(json.dumps(
         {'window': window, 'modules': modules, 'stale_entries': stale,
-         'associations': association_verdict}, indent=2) + '\n')
+         'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n')
     (output / 'summary.md').write_text(
-        format_full_scope(window, results, stale, association_verdict))
+        format_full_scope(window, results, stale, association_verdict, comment_only))
     # A mutation result never decides an outcome here (CONV-206); broken tooling still raises.
     return 0
 

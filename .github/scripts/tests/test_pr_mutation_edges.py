@@ -595,7 +595,7 @@ def repository():
         git('commit', '-qm', 'base')
         base = git('rev-parse', 'HEAD')
         git('checkout', '-qb', 'pr')
-        text = source.read_text().replace('// line 11\n', '// line 11 changed\n')
+        text = source.read_text().replace('// line 11\n', 'interface Line11 {}\n')
         source.write_text(text)
         git('commit', '-qam', 'change line 11')
         yield root, base, git

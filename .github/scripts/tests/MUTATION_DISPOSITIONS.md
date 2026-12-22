@@ -442,3 +442,85 @@ The call builds a report from an empty mutant list, and the changed-line index i
 | Mutant | Line | Original | Mutated |
 |---|---|---|---|
 | `x_resolve_empty_scope__mutmut_15` | 1467 | **build_report([], index, allow_empty=True)) | **build_report([], None, allow_empty=True)) |
+
+## Comment-only source round (CONV-205)
+
+Run: mutmut 3.8.1 with `test_pr_mutation_comment_only.py`, `test_pr_mutation.py` and
+`test_pr_mutation_edges.py`, limited by mutant name to the functions this change wrote or edited:
+897 mutants, 709 killed, 147 survived and 41 ended by signal 9 without a verdict. 40 of the last
+two groups were checked further: those whose original line is in this change's diff, by text. Each
+was injected into a copy of the script and run against those three files and
+`test_pr_mutation_dispositions.py`; the unmutated copy passes all four. 15 were killed.
+This round added behaviour tests for requirements the first tests had missed: an escaped
+backslash removed from a string, a malformed escape followed by a backslash pair, a former symbolic
+link listed before a comment-only source, each split job's own list, the list of a run killed
+between modules, and a list exactly at the summary's limit. Of the other 25, 21 are listed here;
+4 are `shell=` variants on unchanged lines that match by text and are covered by the sections above.
+The other 148 undecided or surviving mutants sit on lines this change did not write and were not
+examined.
+
+mutmut does not mutate the two lexer patterns. 54 hand-made variants of them were each killed by
+`test_pr_mutation_comment_only.py`.
+
+### equivalent (wording): 7
+
+CONV-205 fixes that the summary lists each comment-only source per module with its number of changed lines and how many it left out. The explaining sentence, its letter case and the blank lines around the list are not specified; the mutants change only those.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_format_comment_only__mutmut_13` | 1483 | 'they were not mutated and selected no test (CONV-205).', ''] | 'XXthey were not mutated and selected no test (CONV-205).XX', ''] |
+| `x_format_comment_only__mutmut_14` | 1483 | 'they were not mutated and selected no test (CONV-205).', ''] | 'they were not mutated and selected no test (conv-205).', ''] |
+| `x_format_comment_only__mutmut_15` | 1483 | 'they were not mutated and selected no test (CONV-205).', ''] | 'THEY WERE NOT MUTATED AND SELECTED NO TEST (CONV-205).', ''] |
+| `x_format_comment_only__mutmut_16` | 1483 | 'they were not mutated and selected no test (CONV-205).', ''] | 'they were not mutated and selected no test (CONV-205).', 'XXXX'] |
+| `x_format_comment_only__mutmut_22` | 1487 | return lines + [''] | return lines + ['XXXX'] |
+| `x_format_summary__mutmut_62` | 1547 | return '\n'.join(lines + ['No changed main Java/Kotlin code; PIT skipped.', '']) | return '\n'.join(lines + ['XXNo changed main Java/Kotlin code; PIT skipped.XX', '']) |
+| `x_format_summary__mutmut_65` | 1547 | return '\n'.join(lines + ['No changed main Java/Kotlin code; PIT skipped.', '']) | return '\n'.join(lines + ['No changed main Java/Kotlin code; PIT skipped.', 'XXXX']) |
+
+### equivalent (explicit default): 6
+
+`subprocess` defaults to `shell=False` and `None` is falsy, as recorded for the other Git calls above.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_comment_only_sources__mutmut_13` | 257 | shell=False) | shell=None) |
+| `x_comment_only_sources__mutmut_15` | 257 | shell=False) | ) |
+| `x_comment_only_sources__mutmut_49` | 264 | details.split()[2]], shell=False) | details.split()[2]], shell=None) |
+| `x_comment_only_sources__mutmut_51` | 264 | details.split()[2]], shell=False) | details.split()[2]], ) |
+| `x_merge_base_commit__mutmut_3` | 1929 | 'HEAD'], shell=False).decode().strip()) | 'HEAD'], shell=None).decode().strip()) |
+| `x_merge_base_commit__mutmut_5` | 1929 | 'HEAD'], shell=False).decode().strip()) | 'HEAD'], ).decode().strip()) |
+
+### equivalent (unspecified layout): 3
+
+CONV-206 specifies the content of the scheduled `results.json`, not its indentation; every JSON reader parses the same document.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_full_scope__mutmut_90` | 2145 | 'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n') | 'associations': association_verdict, 'comment_only': comment_only}, indent=None) + '\n') |
+| `x_full_scope__mutmut_92` | 2145 | 'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n') | 'associations': association_verdict, 'comment_only': comment_only}, ) + '\n') |
+| `x_full_scope__mutmut_103` | 2145 | 'associations': association_verdict, 'comment_only': comment_only}, indent=2) + '\n') | 'associations': association_verdict, 'comment_only': comment_only}, indent=3) + '\n') |
+
+### equivalent (fixed path): 2
+
+Every path passed here starts with `bundles/` or is the constant `.github/mutation-dispositions.toml`, so none is option-like, and the extra literal path `XX--XX` names nothing in the tree.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_comment_only_sources__mutmut_33` | 256 | '-r', '-z', merge_base_commit(root, base), '--', *candidates], | '-r', '-z', merge_base_commit(root, base), 'XX--XX', *candidates], |
+| `x_merge_base_file__mutmut_22` | 1936 | '--name-only', merge_base, '--', path], | '--name-only', merge_base, 'XX--XX', path], |
+
+### equivalent (unused default): 2
+
+The only production caller, `write_results`, always passes the output directory's name, so the default never reaches a summary. The line changed only because it gained a parameter.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_format_summary__mutmut_1` | 1529 | artifact='pr-mutation', comment_only=None): | artifact='XXpr-mutationXX', comment_only=None): |
+| `x_format_summary__mutmut_2` | 1529 | artifact='pr-mutation', comment_only=None): | artifact='PR-MUTATION', comment_only=None): |
+
+### equivalent (unreachable input): 1
+
+`partition` and `rpartition` differ only for a path that holds a tab. `changed_line_map` runs first and refuses such a path, because Git quotes it in the diff.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_comment_only_sources__mutmut_40` | 260 | details, _, path = os.fsdecode(record).partition('\t') | details, _, path = os.fsdecode(record).rpartition('\t') |

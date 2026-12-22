@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) and
+  [CONV-206](CONV-conventions.md#conv-206--scheduled-full-scope-mutation-report).
+  A Java source whose changes are only comments and white space selects no target class and no
+  test. It is defined by equal token sequences, stays listed in the summary, and any doubt counts
+  as changed code.
+
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
   unseeded XXH3 function on 64-bit Linux, from a trusted absolute library path the operator
