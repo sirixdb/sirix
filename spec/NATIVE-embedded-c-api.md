@@ -910,12 +910,13 @@ page boundaries do not change records, ordering, or the captured head.
 
 ## 4. Requirement-to-suite traceability and derived tests
 
-All named runtime suites below are **planned**, not existing tests. Each row
-covers the complete requirement, including every MUST and its §3 refinements.
-Implementations add failing tests before wrappers and tag tests/enforcement sites
-with the requirement ID. JSON and XML run the same lifetime/error/buffer matrix;
-model-specific fixtures add XML namespaces, attributes, mixed text, comments,
-processing instructions, constructed nodes and typed XQuery atomics.
+All named runtime suites below are **planned**, not existing tests, except where
+a row marks one delivered. Each row covers the complete requirement, including
+every MUST and its §3 refinements. Implementations add failing tests before
+wrappers and tag tests/enforcement sites with the requirement ID. JSON and XML
+run the same lifetime/error/buffer matrix; model-specific fixtures add XML
+namespaces, attributes, mixed text, comments, processing instructions,
+constructed nodes and typed XQuery atomics.
 
 | ID | Named suite(s) | Required cases / independent oracle / mutations to kill |
 |---|---|---|
@@ -943,12 +944,12 @@ processing instructions, constructed nodes and typed XQuery atomics.
 | NATIVE-406 | NativeRuntimeLifecycle | Repeated cycles, live-child BUSY, worker drain failure retains storage, terminal poison prevents recreate, no unload; reverse drain/free or omit poison |
 | NATIVE-407 | NativeMemoryEnvelope; NativeHeaderContract (default constants only) | Effective limits, no persisted override, quota/admission exhaustion, accounting baseline, overflow/options; remove charge/refund or use global arena |
 | NATIVE-501 | NativePackageMatrix | Native execution on each claimed platform, all four languages, frozen format round-trip with JVM oracle, reproducible pins/SBOM/metadata/examples; remove package component |
-| NATIVE-502 | NativeLibraryArtifact | Classpath without REST/CLI/Kotlin API/MCP/benchmark/example modules or a logging backend, metadata inventory equality, no dependent module, unchanged executable targets; add a forbidden module, a logging backend or an unlisted metadata directory |
-| NATIVE-503 | NativeLibraryArtifact | Builder version equals the single workflow pin, explicit `x86-64-v3`, hashed dependency records, SNAPSHOT marked; disagreeing pins, another builder, `native` CPU target, altered hash, unmarked SNAPSHOT |
-| NATIVE-504 | NativeLibraryArtifact | Exact export set and symbol kinds, preview SONAME/version/capabilities, every preview function with canary buffers and records; add or drop an export, keep GraalVM's export list, stable SONAME or major, nonzero capability, return OK, leave an output, write a buffer, chunk or error record |
-| NATIVE-505 | NativeLibraryArtifact | Host prefixes absent from binary and manifest, `DT_NEEDED` equality, no RPATH/RUNPATH/TEXTREL/executable stack; plant a prefix, add a dependency or a run path |
-| NATIVE-506 | NativeLibraryArtifact | Manifest schema and every derived value recomputed from the file; alter size, hash, SONAME, dependency or export, drop a field |
-| NATIVE-507 | NativeLibraryArtifact | `dlopen`/`dlsym` and linked C11 client in an empty environment, no thread/exec/libjvm; probe link from the same object returns 42 twice with shutdown and teardown 0; link roots equal the probe's exports and no image section is smaller; missing symbol, resolvable Graal name, failed or absent probe observation, exec in the trace, a link without roots that publishes the facade alone |
+| NATIVE-502 | NativeLibraryArtifact (delivered) | Classpath without REST/CLI/Kotlin API/MCP/benchmark/example modules or a logging backend, metadata inventory equality, no dependent module, unchanged executable targets; add a forbidden module, a logging backend or an unlisted metadata directory |
+| NATIVE-503 | NativeLibraryArtifact (delivered) | Builder version equals the single workflow pin, explicit `x86-64-v3`, hashed dependency records, SNAPSHOT marked; disagreeing pins, another builder, `native` CPU target, altered hash, unmarked SNAPSHOT |
+| NATIVE-504 | NativeLibraryArtifact (delivered) | Exact export set and symbol kinds, preview SONAME/version/capabilities, every preview function with canary buffers and records; add or drop an export, keep GraalVM's export list, stable SONAME or major, nonzero capability, return OK, leave an output, write a buffer, chunk or error record |
+| NATIVE-505 | NativeLibraryArtifact (delivered) | Host prefixes absent from binary and manifest, `DT_NEEDED` equality, no RPATH/RUNPATH/TEXTREL/executable stack; plant a prefix, add a dependency or a run path |
+| NATIVE-506 | NativeLibraryArtifact (delivered) | Manifest schema and every derived value recomputed from the file; alter size, hash, SONAME, dependency or export, drop a field |
+| NATIVE-507 | NativeLibraryArtifact (delivered) | `dlopen`/`dlsym` and linked C11 client in an empty environment, no thread/exec/libjvm; probe link from the same object returns 42 twice with shutdown and teardown 0; link roots equal the probe's exports and no image section is smaller; missing symbol, resolvable Graal name, failed or absent probe observation, exec in the trace, a link without roots that publishes the facade alone |
 | NATIVE-508 | NativeExecutableArtifact (delivered for `sirix-cli`) | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; initialize logback at build time, drop the silent set-up, plant a path |
 
 Use fixed logged seeds for release regressions and explore generated JSON/XML,
