@@ -29,7 +29,7 @@ Each published artifact MUST be listed here with the platforms it is supported o
 |---|---|---|
 | `sirix-cli` and `sirix-rest-api` native archives | Linux x64: glibc 2.34 or later, a processor with the x86-64-v3 instructions (AVX2; Intel Haswell, AMD Excavator or later) | Linux arm64, macOS arm64 and Windows x64, built from source with the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain); no binary is published |
 | Container image `sirixdb/sirix:<version>` | Linux x64 | Linux arm64, built from the [Dockerfile](../Dockerfile) |
-| Jars on Maven Central | JDK 25 on Linux x64: every published module, each one smoke-tested by the release (OPS-104). JDK 25 on Linux arm64, macOS arm64 and Windows x64: `sirix-core`, `sirix-query`, `sirix-kotlin-api` and `sirix-kotlin-cli`, the modules whose tests the `TestPlatforms` lanes of [gradle.yml](../.github/workflows/gradle.yml) run there on every pull request | `sirix-rest-api`, `sirix-mcp`, `sirix-benchmarks` and `sirix-example` on Linux arm64, macOS arm64 and Windows x64 |
+| Jars on Maven Central | JDK 25 on Linux x64: every published module, each one smoke-tested by the release (OPS-104). JDK 25 on Linux arm64, macOS arm64 and Windows x64: `sirix-core`, `sirix-query`, `sirix-kotlin-api` and `sirix-kotlin-cli`, the modules whose tests the `TestPlatforms` lanes of [gradle.yml](../.github/workflows/gradle.yml) run there on every pull request, without the `heavy`-tagged suites | `sirix-rest-api`, `sirix-mcp`, `sirix-benchmarks` and `sirix-example` on Linux arm64, macOS arm64 and Windows x64 |
 
 The packaging step MUST refuse a native binary that needs a newer glibc than the table says.
 
