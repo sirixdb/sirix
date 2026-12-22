@@ -18,28 +18,24 @@ import java.util.concurrent.Callable;
 import java.util.function.Function;
 
 /**
- * Non-JMH scale runner that measures <em>ingest</em> throughput of {@link ParallelJsonShredder} —
- * sharding a generated JSON dataset across {@code P} resources shredded concurrently — against the
- * single-writer baseline (one resource, one writer thread).
+ * Non-JMH scale runner that measures <em>ingest</em> throughput of
+ * {@link ParallelJsonShredder} — sharding a generated JSON dataset across {@code P} resources
+ * shredded concurrently — against the single-writer baseline (one resource, one writer thread).
  *
- * <p>
- * Both arms run through the <strong>same</strong> {@link ParallelJsonShredder#shredPartitioned}
- * entry point; the single-writer baseline is simply {@code partitions = 1, maxConcurrency = 1}.
- * That isolates the one variable under test — the number of concurrent writers/resources — from
- * session, transaction, auto-commit, serialization and resource-config differences, all of which
- * are held identical. The records are byte-for-byte the same shape as {@link ScaleBenchMain} so the
- * per-record shred cost matches the query-side benchmark.
+ * <p>Both arms run through the <strong>same</strong> {@link ParallelJsonShredder#shredPartitioned}
+ * entry point; the single-writer baseline is simply {@code partitions = 1, maxConcurrency = 1}. That
+ * isolates the one variable under test — the number of concurrent writers/resources — from session,
+ * transaction, auto-commit, serialization and resource-config differences, all of which are held
+ * identical. The records are byte-for-byte the same shape as {@link ScaleBenchMain} so the per-record
+ * shred cost matches the query-side benchmark.
  *
- * <p>
- * Usage:
- * 
+ * <p>Usage:
  * <pre>
  *   java io.sirix.query.bench.ParallelScaleBenchMain &lt;recordCount&gt; &lt;partitions&gt; [maxConcurrency=0] [mode=both|single|parallel]
  * </pre>
- * 
- * {@code maxConcurrency <= 0} uses {@code availableProcessors}. For a clean headline number, run
- * the two modes as separate JVM processes ({@code mode=single} then {@code mode=parallel}) so
- * neither benefits from the other's warm JIT.
+ * {@code maxConcurrency <= 0} uses {@code availableProcessors}. For a clean headline number, run the
+ * two modes as separate JVM processes ({@code mode=single} then {@code mode=parallel}) so neither
+ * benefits from the other's warm JIT.
  */
 public final class ParallelScaleBenchMain {
 
@@ -51,12 +47,8 @@ public final class ParallelScaleBenchMain {
     }
     final long recordCount = Long.parseLong(args[0]);
     final int partitions = Integer.parseInt(args[1]);
-    final int maxConcurrency = args.length < 3
-        ? 0
-        : Integer.parseInt(args[2]);
-    final String mode = args.length < 4
-        ? "both"
-        : args[3];
+    final int maxConcurrency = args.length < 3 ? 0 : Integer.parseInt(args[2]);
+    final String mode = args.length < 4 ? "both" : args[3];
     if (partitions < 1) {
       System.err.println("partitions must be >= 1");
       System.exit(1);
@@ -71,16 +63,16 @@ public final class ParallelScaleBenchMain {
     final boolean pathSummary = Boolean.parseBoolean(System.getProperty("buildPathSummary", "false"));
     final HashType hash = HashType.fromString(System.getProperty("hashType", "NONE"));
 
-    System.out.printf("# Records: %,d   Partitions: %d   maxConcurrency: %s   mode: %s%n", recordCount, partitions,
-        maxConcurrency <= 0
-            ? "cores(" + Runtime.getRuntime().availableProcessors() + ")"
-            : String.valueOf(maxConcurrency),
-        mode);
+    System.out.printf("# Records: %,d   Partitions: %d   maxConcurrency: %s   mode: %s%n",
+        recordCount, partitions, maxConcurrency <= 0 ? "cores(" + Runtime.getRuntime().availableProcessors() + ")"
+            : String.valueOf(maxConcurrency), mode);
     System.out.printf("# Allocator: %s   offheap=%d MB   autoCommit=%,d nodes   pathSummary=%s   hash=%s%n",
         alloc.getClass().getSimpleName(), offheap / (1L << 20), autoCommit, pathSummary, hash);
 
-    final Function<String, ResourceConfiguration> configFactory =
-        name -> ResourceConfiguration.newBuilder(name).buildPathSummary(pathSummary).hashType(hash).build();
+    final Function<String, ResourceConfiguration> configFactory = name -> ResourceConfiguration.newBuilder(name)
+        .buildPathSummary(pathSummary)
+        .hashType(hash)
+        .build();
 
     Double singleRecPerSec = null;
     Double parallelRecPerSec = null;
@@ -98,11 +90,10 @@ public final class ParallelScaleBenchMain {
     }
   }
 
-  /**
-   * Run one arm: shred {@code recordCount} records split into {@code partitions} resources, timed.
-   */
-  private static double run(final String label, final long recordCount, final int partitions, final int maxConcurrency,
-      final int autoCommit, final Function<String, ResourceConfiguration> configFactory) throws Exception {
+  /** Run one arm: shred {@code recordCount} records split into {@code partitions} resources, timed. */
+  private static double run(final String label, final long recordCount, final int partitions,
+      final int maxConcurrency, final int autoCommit, final Function<String, ResourceConfiguration> configFactory)
+      throws Exception {
     final Path dbDir = Files.createTempDirectory("sirix-pshred-bench-" + label + "-");
     Databases.createJsonDatabase(new DatabaseConfiguration(dbDir));
     final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbDir);
@@ -114,9 +105,7 @@ public final class ParallelScaleBenchMain {
       final List<Callable<JsonReader>> parts = new ArrayList<>(partitions);
       long nextId = 0;
       for (int p = 0; p < partitions; p++) {
-        final long count = base + (p < remainder
-            ? 1
-            : 0);
+        final long count = base + (p < remainder ? 1 : 0);
         final long startId = nextId;
         nextId += count;
         // Per-slice RNG seed → each partition is deterministic and independent (no shared Random
@@ -129,8 +118,8 @@ public final class ParallelScaleBenchMain {
           ParallelJsonShredder.shredPartitioned(database, parts, "records", configFactory, autoCommit, maxConcurrency);
       final long ms = (System.nanoTime() - t0) / 1_000_000L;
       final double recPerSec = recordCount * 1000.0 / Math.max(1, ms);
-      System.out.printf("%-9s | partitions=%-4d | %,9d ms | %,12.0f rec/s | resources=%d%n", label, partitions, ms,
-          recPerSec, names.size());
+      System.out.printf("%-9s | partitions=%-4d | %,9d ms | %,12.0f rec/s | resources=%d%n",
+          label, partitions, ms, recPerSec, names.size());
       return recPerSec;
     } finally {
       database.close();

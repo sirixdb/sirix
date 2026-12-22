@@ -250,9 +250,16 @@ subprojects {
         // and no repo-wide reformat is required.
         ratchetFrom 'origin/main'
         java {
+            // Files the profile does not rewrite. The ratchet is per file, not per line, so
+            // touching one symbol in a file whose legacy formatting differs from the profile
+            // reflows the whole file onto the diff. For ParallelScaleBenchMain — a benchmark
+            // runner with no specified behaviour and no test that executes it — those reflowed
+            // lines are changed main-source lines the CONV-202 mutation lane and the new-coverage
+            // gate must then judge, and CONV-202 leaves them unresolvable.
             targetExclude "**/index/art/Abstract*Test.java",
                           "**/index/art/NavigableKeySetStringTest.java",
-                          "**/index/art/acc/**"
+                          "**/index/art/acc/**",
+                          "**/query/bench/ParallelScaleBenchMain.java"
             eclipse().configFile("${rootDir}/eclipse/sirix-formatter.xml")
         }
     }
