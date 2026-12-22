@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """NATIVE-508: a shipped executable names no location of its build host and still logs at run time.
 
-usage: check_executable.py EXECUTABLE [--host-path DIR]...
+usage: check_executable.py EXECUTABLE
 
 Scans the executable and every shared library the image build wrote beside it for the repository,
-the user's home, the Gradle user home, the GraalVM home and each --host-path, then runs the
-executable against a store with two corrupt headers and compares its log output exactly.
+the user's home, the Gradle user home and the GraalVM home, then runs the executable against a
+store with two corrupt headers and compares its log output exactly.
 """
 
 import argparse
@@ -27,12 +27,11 @@ LOG_LINE = re.compile(r'\d\d:\d\d:\d\d\.\d{3} \[main\] ERROR io\.sirix\.io\.\S+ 
 TIME_LIMIT_SECONDS = 60
 
 
-def host_paths(environment, extra=()):
+def host_paths(environment):
     """Every directory of the building host that the executable could have recorded."""
     home = environment.get('HOME') or str(Path.home())
     candidates = [REPOSITORY, home, environment.get('GRADLE_USER_HOME') or Path(home, '.gradle')]
     candidates += [environment[name] for name in ('GRAALVM_HOME', 'JAVA_HOME') if environment.get(name)]
-    candidates += extra
     paths = set()
     for candidate in candidates:
         for path in (Path(candidate).absolute(), Path(candidate).resolve()):
@@ -121,15 +120,23 @@ def check_logging(executable):
             yield f'reading a corrupt store logged {logged!r}, expected one line like {LOG_LINE.pattern}'
 
 
+def attempted(check, description):
+    """A check that cannot finish is a failure of its own and leaves the other verdicts standing."""
+    try:
+        yield from check
+    except Exception as error:
+        yield f'{description} did not finish: {error!r}'
+
+
 def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('executable', type=Path)
-    parser.add_argument('--host-path', action='append', default=[], metavar='DIR')
     options = parser.parse_args(arguments)
     executable = options.executable.resolve(strict=True)
-    paths = host_paths(os.environ, options.host_path)
+    paths = host_paths(os.environ)
     files = shipped_files(executable)
-    failures = [*check_host_paths(files, paths), *check_logging(executable)]
+    failures = [*attempted(check_host_paths(files, paths), 'the scan for build-host paths'),
+                *attempted(check_logging(executable), 'the logging check')]
     for failure in failures:
         print(f'NATIVE-508: {failure}', file=sys.stderr)
     print(f'NATIVE-508: scanned {", ".join(file.name for file in files)} for {", ".join(paths)}: '

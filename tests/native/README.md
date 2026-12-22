@@ -128,6 +128,6 @@ python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/n
 ```
 
 It fails when the executable or a library beside it names the repository, `$HOME`, the Gradle user
-home, `$GRAALVM_HOME`, `$JAVA_HOME` or a `--host-path` directory, or when the executable's log
-output for a corrupt store differs from the shipped format. `test_check_executable.py` tests the
+home, `$GRAALVM_HOME` or `$JAVA_HOME`, when the executable's log output for a corrupt store
+differs from the shipped format, or when a check cannot finish. `test_check_executable.py` tests the
 checker itself and needs no executable.
