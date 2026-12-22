@@ -333,8 +333,10 @@ public final class PathStats {
    * Read a record produced by {@link #writeTo(BytesOut)} from {@code source}.
    *
    * <p>
-   * Tolerates a record that stops before the optional trailing presence-bitmap field, which is the
-   * only shape variation the layout admits.
+   * The layout admits no shape variation: a record that stops before the length of the trailing
+   * presence bitmap is refused (FMT-404).
+   *
+   * @throws IllegalStateException if the record ends before its page-key bitmap length
    */
   public static PathStats readFrom(final BytesIn<?> source) {
     final PathStats s = new PathStats();
@@ -358,7 +360,12 @@ public final class PathStats {
     s.sumDirty = source.readBoolean();
     s.doubleTyped = source.readBoolean();
     s.countDirty = source.readBoolean();
-    final int bitmapLen = readOptionalIntLength(source);
+    // FMT-404: every writer emits this length (-1 for no bitmap), so a record that ends before it
+    // is truncated and is refused; it is not a record without a bitmap.
+    if (source.remaining() < Integer.BYTES) {
+      throw new IllegalStateException("Truncated path statistics: the record ends before its page-key bitmap length");
+    }
+    final int bitmapLen = source.readInt();
     if (bitmapLen > 0) {
       final byte[] bmBytes = new byte[bitmapLen];
       source.read(bmBytes, 0, bitmapLen);
@@ -374,7 +381,7 @@ public final class PathStats {
       // that proved the nameKey is present nowhere).
       s.pageKeys = new RoaringBitmap();
     }
-    // bitmapLen == -1 → leave pageKeys null (legacy / absent).
+    // bitmapLen == -1 → leave pageKeys null (no bitmap).
     return s;
   }
 
@@ -414,20 +421,5 @@ public final class PathStats {
       source.read(bytes, 0, length);
     }
     return bytes;
-  }
-
-  /**
-   * Read an {@code int} length prefix, treating end-of-stream as {@code -1}. Used for the optional
-   * trailing presence-bitmap field that older on-disk records may not contain.
-   */
-  private static int readOptionalIntLength(final BytesIn<?> source) {
-    try {
-      return source.readInt();
-    } catch (final RuntimeException eof) {
-      // Bytes-based backends throw a RuntimeException on underflow rather
-      // than a checked EOFException — treat either as "legacy record, field
-      // not present" and fall back to the null-equivalent sentinel.
-      return -1;
-    }
   }
 }

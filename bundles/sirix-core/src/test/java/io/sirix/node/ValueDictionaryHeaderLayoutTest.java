@@ -220,7 +220,7 @@ final class ValueDictionaryHeaderLayoutTest {
     try (final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer()) {
       NodeKind.VALUE_DICTIONARY_HEADER.serialize(bytes, header, null);
       final byte[] wire = bytes.toByteArray();
-      assertEquals(HEADER_BYTES + TRIPLE_TRAILER_BYTES, wire.length, "the triple is written when anything is set");
+      assertEquals(HEADER_BYTES + RANK_TRAILER_BYTES, wire.length, "the trailer is written when anything is set");
       final ValueDictionaryHeaderNode read =
           (ValueDictionaryHeaderNode) NodeKind.VALUE_DICTIONARY_HEADER.deserialize(Bytes.wrapForRead(wire), 7L, null,
               null);
@@ -235,28 +235,26 @@ final class ValueDictionaryHeaderLayoutTest {
 
   /** {@code version, entryCount, forwardRootKey, reverseRootKey, generation}: 4 + 4 + 8 + 8 + 4. */
   private static final int HEADER_BYTES = 28;
-  /** {@code orderedPrefixCount, blockIndexKey}: 4 + 8 — pinned here, and the codec must agree. */
-  private static final int PAIR_TRAILER_BYTES = 12;
-  /** The pair plus {@code rankTableKey}. */
-  private static final int TRIPLE_TRAILER_BYTES = 20;
+  /** {@code orderedPrefixCount, blockIndexKey, rankTableKey}: 4 + 8 + 8 — pinned here. */
+  private static final int RANK_TRAILER_BYTES = 20;
 
   @Test
-  @DisplayName("The trailer lengths the codec accepts are the wire shape this test pins")
+  @DisplayName("The trailer length the codec accepts is the wire shape this test pins")
   void trailerConstantsMatchTheWire() {
-    assertEquals(PAIR_TRAILER_BYTES, ValueDictionaryHeaderNode.PAIR_TRAILER_BYTES);
-    assertEquals(TRIPLE_TRAILER_BYTES, ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES);
+    assertEquals(RANK_TRAILER_BYTES, ValueDictionaryHeaderNode.RANK_TRAILER_BYTES);
   }
 
   /**
    * A trailer of any other length is corruption, not a shorter or longer header: a lenient reader
-   * that took "12 or more" as the pair and "20 or more" as the triple would read a rank table key out
-   * of whatever followed. One byte too few, one too many, and a bare 4-byte fragment must all refuse,
-   * and the message must name the length it saw and the three it accepts.
+   * that took "20 or more" as the trailer would read a rank table key out of whatever followed. One
+   * byte too few, one too many, and a bare 4-byte fragment must all refuse, and the message must name
+   * the length it saw and the two it accepts. Twelve bytes, the trailer without its rank-table key,
+   * is no form of the 1.0 format either (FMT-404).
    */
   @Test
-  @DisplayName("A trailer of 4, 11, 13, 19, 21 or 24 bytes is refused, naming the legal lengths")
+  @DisplayName("A trailer of 4, 11, 12, 13, 19, 21 or 24 bytes is refused, naming the legal lengths")
   void illegalTrailerLengthsAreRefused() {
-    for (final int trailer : new int[] {1, 4, 8, 11, 13, 16, 19, 21, 24, 28}) {
+    for (final int trailer : new int[] {1, 4, 8, 11, 12, 13, 16, 19, 21, 24, 28}) {
       try (final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer()) {
         bytes.writeInt(ValueDictionaryHeaderNode.VERSION);
         bytes.writeInt(512);
@@ -272,20 +270,18 @@ final class ValueDictionaryHeaderLayoutTest {
             () -> NodeKind.VALUE_DICTIONARY_HEADER.deserialize(Bytes.wrapForRead(wire), 7L, null, null),
             () -> "a trailer of " + trailer + " bytes");
         assertTrue(refused.getMessage().contains("trailer of " + trailer + " bytes"), refused.getMessage());
-        assertTrue(refused.getMessage().contains("0, 12 and 20"), refused.getMessage());
+        assertTrue(refused.getMessage().contains("0 and 20"), refused.getMessage());
       }
     }
   }
 
   /**
-   * Every header written before the rank table existed carries the PAIR — including the 100M artefact
-   * whose rebuild is disk-blocked — and must keep reading as a dictionary WITHOUT a table. The bytes
-   * are written by hand so this pins the wire shape, not merely the current serializer's agreement
-   * with itself.
+   * A trailer that stops before the rank-table key is written by no 1.0 writer (FMT-404): it is
+   * refused, never read as a dictionary without a table. The bytes are written by hand.
    */
   @Test
-  @DisplayName("A pair-only trailer (every pre-rank-table header) reads with no rank table")
-  void pairOnlyTrailerReadsWithoutARankTable() {
+  @DisplayName("A trailer without the rank-table key is refused")
+  void trailerWithoutTheRankTableKeyIsRefused() {
     try (final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer()) {
       bytes.writeInt(ValueDictionaryHeaderNode.VERSION);
       bytes.writeInt(512);
@@ -295,23 +291,14 @@ final class ValueDictionaryHeaderLayoutTest {
       bytes.writeInt(512);
       bytes.writeLong(77L);
       final byte[] wire = bytes.toByteArray();
-      assertEquals(HEADER_BYTES + PAIR_TRAILER_BYTES, wire.length);
-      final ValueDictionaryHeaderNode read =
-          (ValueDictionaryHeaderNode) NodeKind.VALUE_DICTIONARY_HEADER.deserialize(Bytes.wrapForRead(wire), 7L, null,
-              null);
-      assertEquals(512, read.getEntryCount());
-      assertEquals(3, read.getGeneration());
-      assertEquals(512, read.getOrderedPrefixCount());
-      assertEquals(77L, read.getBlockIndexKey());
-      assertEquals(0L, read.getRankTableKey());
-      assertFalse(read.hasRankTable());
-      assertTrue(read.isFullyOrdered());
-      assertTrue(read.idsAreCollationOrdered(), "a rank-pass dictionary's ids ARE its positions");
-      assertTrue(read.supportsValueProbe());
+      assertEquals(HEADER_BYTES + 12, wire.length);
+      final IllegalStateException refused = assertThrows(IllegalStateException.class,
+          () -> NodeKind.VALUE_DICTIONARY_HEADER.deserialize(Bytes.wrapForRead(wire), 7L, null, null));
+      assertTrue(refused.getMessage().contains("trailer of 12 bytes"), refused.getMessage());
     }
   }
 
-  /** A header written before any trailer existed: exactly 28 bytes, every trailer field a zero. */
+  /** A header without a trailer: exactly 28 bytes, every trailer field a zero. */
   @Test
   @DisplayName("A trailer-less header reads every trailer field as zero")
   void trailerLessHeaderReadsZeros() {
@@ -336,12 +323,11 @@ final class ValueDictionaryHeaderLayoutTest {
   }
 
   /**
-   * A header with nothing to say writes NO trailer, so a streaming dictionary's header is
-   * byte-for-byte what it was before the rank pass or the segment lane existed; one with anything to
-   * say writes the whole triple, never a bare pair.
+   * A header with nothing to say writes NO trailer, so a streaming dictionary's header carries none;
+   * one with anything to say writes the whole trailer, never a part of it.
    */
   @Test
-  @DisplayName("An all-zero trailer is omitted; any set field writes the whole triple")
+  @DisplayName("An all-zero trailer is omitted; any set field writes the whole trailer")
   void trailerIsAllOrNothing() {
     try (final BytesOut<?> bytes = Bytes.elasticOffHeapByteBuffer()) {
       NodeKind.VALUE_DICTIONARY_HEADER.serialize(bytes,
@@ -352,7 +338,7 @@ final class ValueDictionaryHeaderLayoutTest {
       NodeKind.VALUE_DICTIONARY_HEADER.serialize(bytes,
           new ValueDictionaryHeaderNode(42L, ValueDictionaryHeaderNode.VERSION, 3, 0L, 9L, 1, 3), null);
       final byte[] wire = bytes.toByteArray();
-      assertEquals(HEADER_BYTES + TRIPLE_TRAILER_BYTES, wire.length, "an ordered prefix alone writes the triple");
+      assertEquals(HEADER_BYTES + RANK_TRAILER_BYTES, wire.length, "an ordered prefix alone writes the whole trailer");
       final ValueDictionaryHeaderNode read =
           (ValueDictionaryHeaderNode) NodeKind.VALUE_DICTIONARY_HEADER.deserialize(Bytes.wrapForRead(wire), 42L, null,
               null);

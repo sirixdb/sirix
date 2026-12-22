@@ -104,7 +104,8 @@ public final class FlyweightNodeFactory {
       case 51 -> new ObjectNamedNullNode(nodeKey, hashFunction); // OBJECT_NAMED_NULL
       case 52 -> new ObjectNamedObjectNode(nodeKey, hashFunction); // OBJECT_NAMED_OBJECT
       case 53 -> new ObjectNamedArrayNode(nodeKey, hashFunction); // OBJECT_NAMED_ARRAY
-      default -> throw new IllegalArgumentException("Unknown flyweight node kind ID: " + nodeKindId);
+      default -> throw new IllegalArgumentException(
+          FormatReservations.refusedNodeKindMessage(nodeKindId, "Unknown flyweight node kind ID: " + nodeKindId));
     };
   }
 }

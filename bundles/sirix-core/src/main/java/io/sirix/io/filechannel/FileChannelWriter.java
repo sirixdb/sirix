@@ -1817,7 +1817,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       final long recordChecksum, final long pageHash) {
     final int base = ringIndex * IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES;
     tailLogView.putInt(base, revision);
-    tailLogView.putInt(base + Integer.BYTES, 0);
+    tailLogView.putInt(base + IOStorage.REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET, 0);
     tailLogView.putLong(base + 8, offset);
     tailLogView.putLong(base + 16, timestampMicros);
     tailLogView.putLong(base + 24, recordChecksum);
