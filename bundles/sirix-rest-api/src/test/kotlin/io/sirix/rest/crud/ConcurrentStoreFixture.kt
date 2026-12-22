@@ -87,7 +87,11 @@ internal class ConcurrentStoreFixture(private val location: Path, private val mo
         private fun waitsForDatabase(): Boolean = thread.state == Thread.State.WAITING &&
             thread.stackTrace.any { it.className == MutationGate::class.java.name && it.methodName == "acquireDatabase" }
 
+        /** Waits for a started request to end, bounded; a request never started has nothing to end. */
         fun join() {
+            if (thread.state == Thread.State.NEW) {
+                return
+            }
             thread.join(Duration.ofMinutes(1))
             check(!thread.isAlive) { "The caller did not finish" }
         }
