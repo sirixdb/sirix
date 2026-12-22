@@ -6,6 +6,8 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
@@ -31,6 +33,9 @@ public final class ReadTransactionScope {
     void closeReadOnlyTrxs(ReadTransactionScope scope, Throwable failure);
   }
 
+  private final ReentrantLock lock = new ReentrantLock();
+  /** Signalled by every task of this scope that finishes. */
+  private final Condition taskFinished = lock.newCondition();
   private final Set<Participant> participants = Collections.newSetFromMap(new IdentityHashMap<>(2));
   private int runningTasks;
   private boolean released;
@@ -81,25 +86,37 @@ public final class ReadTransactionScope {
   }
 
   private <T> T runTask(final Supplier<T> task) {
-    synchronized (this) {
+    lock.lock();
+    try {
       if (released) {
         throw new IllegalStateException("The query this task belongs to has failed");
       }
       runningTasks++;
+    } finally {
+      lock.unlock();
     }
     try {
       return ScopedValue.where(CURRENT, this).call(task::get);
     } finally {
-      synchronized (this) {
+      lock.lock();
+      try {
         runningTasks--;
-        notifyAll();
+        taskFinished.signalAll();
+      } finally {
+        lock.unlock();
       }
     }
   }
 
   /** Records that {@code participant} holds a transaction begun in this scope. */
-  public synchronized void enlist(final Participant participant) {
-    participants.add(Objects.requireNonNull(participant));
+  public void enlist(final Participant participant) {
+    Objects.requireNonNull(participant);
+    lock.lock();
+    try {
+      participants.add(participant);
+    } finally {
+      lock.unlock();
+    }
   }
 
   /**
@@ -111,20 +128,17 @@ public final class ReadTransactionScope {
   public void release(final Throwable failure) {
     Objects.requireNonNull(failure);
     final List<Participant> holders;
-    boolean interrupted = false;
-    synchronized (this) {
+    lock.lock();
+    try {
       released = true;
       while (runningTasks > 0) {
-        try {
-          wait();
-        } catch (final InterruptedException e) {
-          interrupted = true;
-        }
+        // Uninterruptible: a transaction a running task still reads through must not be closed under
+        // it. An interrupt that arrives meanwhile is handed back to the caller once the wait ends.
+        taskFinished.awaitUninterruptibly();
       }
       holders = new ArrayList<>(participants);
-    }
-    if (interrupted) {
-      Thread.currentThread().interrupt();
+    } finally {
+      lock.unlock();
     }
     for (final Participant holder : holders) {
       holder.closeReadOnlyTrxs(this, failure);
