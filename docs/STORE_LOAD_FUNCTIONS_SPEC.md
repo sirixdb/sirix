@@ -315,7 +315,11 @@ The suites that carry these clauses today are `ResourceReplacementTest` (engine)
 `RetiredStoreFlagTest`, `ReplaceResourceTest` and `DropResourceTest` (one of each per node
 model), `ReplaceAndDropAuthorizationTest`, the two `StoreIntoExistingDatabaseTest` suites
 and, for the REST route, `PutPreconditionHttpTest`, `PutResourceLifecycleTest`,
-`CreateOrReplacePreconditionTest` and `CreateOrReplaceResourceAuthorizationTest`.
+`CreateOrReplacePreconditionTest` and `CreateOrReplaceResourceAuthorizationTest`. The
+concurrent-creation clause of [Add](#add-store-and-load) is carried for the library stores
+by the two `StoreIntoExistingDatabaseTest` suites and for the stores a REST query runs
+against by `ConcurrentStoreIntoMissingDatabaseTest`,
+`ConcurrentStoreIntoMissingDatabaseProperty` and `SessionStoreDelegationTest`.
 
 Behaviour tests MUST be derived from the clauses above, not from the implementation, and
 MUST include at least:
