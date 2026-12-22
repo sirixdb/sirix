@@ -23,6 +23,9 @@
   exactly the forms a 1.0 writer emits. Three forms that no writer emits stop being read: the
   value-dictionary header trailer without its rank-table key, a path-statistics record that ends
   before its page-key bitmap length, and number-region encodings 0 and 1.
+- Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
+  A shipped native executable contains no path of the host that built it, and creating its logging
+  context at run time changes neither its log output nor its standard output.
 
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
