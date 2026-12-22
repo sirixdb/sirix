@@ -40,8 +40,11 @@ The chapter also covers the two query-side readers of stored descendant counts: 
 `sdb:descendant-count` (QRY-701) and the planner's size estimates (QRY-702). Their storage and
 maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 
-Last, it covers how every read path resolves a revision that a query does not name (QRY-801), the
+It also covers how every read path resolves a revision that a query does not name (QRY-801), the
 engine side of the REST snapshot (REST-403).
+
+Last, it covers what a failed query releases in a session that outlives it, and what survives the
+failure for the next query (QRY-802).
 
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
 giving it a membership column (a separate specification, decision D3), group-by, order-by, string or numeric literals
