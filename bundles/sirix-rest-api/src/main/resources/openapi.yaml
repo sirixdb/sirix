@@ -883,7 +883,8 @@ paths:
         to a resource configured with `requirePreconditions` (428; the `ETag`
         is present only when that resource is this one). A refusal happens
         before the refused write starts, and everything the query had not yet
-        committed is rolled back.
+        committed is rolled back. What a function such as `sdb:commit` already
+        committed earlier in the same query stays.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
