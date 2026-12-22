@@ -32,13 +32,15 @@ ROOT = Path(__file__).resolve().parents[3]
 # (com.vanniktech.maven.publish, MavenPublishBaseExtension.publishToMavenCentral). Reporting the
 # two sets separately keeps "is published" and "is released without asking" apart. The jar is the
 # one that provides the applied plugin, so the upload sentence is read from the artifact this
-# build really resolves.
+# build really resolves. A classified artifact is reported as `<module>:<classifier>`, because a
+# user asks for one by that pair.
 PROBE = """
 import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
 
 gradle.projectsEvaluated {
     def published = [] as TreeSet
     def automatic = [] as TreeSet
+    def classified = [] as TreeSet
     def jars = [] as TreeSet
     gradle.rootProject.allprojects.each { project ->
         def plugin = project.plugins.findPlugin('com.vanniktech.maven.publish')
@@ -50,6 +52,11 @@ gradle.projectsEvaluated {
                 return
             }
             published.add(project.name)
+            task.publication.artifacts.each { artifact ->
+                if (artifact.classifier) {
+                    classified.add(project.name + ':' + artifact.classifier)
+                }
+            }
             if (task.taskDependencies.getDependencies(task)*.name.contains('enableAutomaticMavenCentralPublishing')) {
                 automatic.add(project.name)
             }
@@ -57,6 +64,7 @@ gradle.projectsEvaluated {
     }
     println('published-modules=' + published.join(' '))
     println('automatic-release=' + automatic.join(' '))
+    println('classified-artifacts=' + classified.join(' '))
     println('publish-plugin-jar=' + jars.join(' '))
 }
 """
@@ -137,8 +145,9 @@ def ask_gradle(*properties):
     done = run_gradle(*properties)
     if done.returncode != 0:
         raise AssertionError(f'gradlew {" ".join(properties)} failed:\n{done.stdout}\n{done.stderr}')
-    reported = dict(re.findall(r'(?m)^(published-modules|automatic-release|publish-plugin-jar)=(.*)$', done.stdout))
-    if set(reported) != {'published-modules', 'automatic-release', 'publish-plugin-jar'}:
+    reported = dict(re.findall(r'(?m)^(published-modules|automatic-release|classified-artifacts'
+                               r'|publish-plugin-jar)=(.*)$', done.stdout))
+    if set(reported) != {'published-modules', 'automatic-release', 'classified-artifacts', 'publish-plugin-jar'}:
         raise AssertionError(f'the probe reported nothing:\n{done.stdout}\n{done.stderr}')
     return {name: set(value.split()) for name, value in reported.items()}
 
@@ -200,6 +209,11 @@ class PublishingContractTest(unittest.TestCase):
                 said = done.stdout + done.stderr
                 for named in ['mavenCentralStaged', "'true'", "'false'"]:
                     self.assertIn(named, said)
+
+    def test_the_fat_jar_of_the_rest_server_is_published(self):
+        # docs/QUICKSTART.md points a user at this classifier on Maven Central, and the consumer
+        # build of the jars smoke test resolves `io.sirix:sirix-rest-api:<version>:fat`.
+        self.assertIn('sirix-rest-api:fat', self.released['classified-artifacts'])
 
     def test_the_smoke_test_covers_every_published_module(self):
         self.assertEqual(self.released['published-modules'], self.tested)
