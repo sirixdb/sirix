@@ -86,7 +86,7 @@ For jars, every published module MUST also resolve from the staged repository to
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [release.yml](../.github/workflows/release.yml) `stage-binaries`, `stage-jars`, `stage-image`, `smoke`, `publish`, `discard`; [maven_central.py](../.github/scripts/maven_central.py)
-- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `BlockingTest`, which runs the staging and promotion steps against recording stand-ins; [release_build_contract.py](../.github/scripts/tests/release_build_contract.py) for the staged, unreleased deployment; [test_maven_central.py](../.github/scripts/tests/test_maven_central.py); the rehearsal (OPS-106).
+- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `BlockingTest`, which runs the staging and promotion steps against recording stand-ins; [release_build_contract.py](../.github/scripts/tests/release_build_contract.py) for the staged, unreleased deployment and for the sentence the publishing plugin reports it in; [test_maven_central.py](../.github/scripts/tests/test_maven_central.py); the rehearsal (OPS-106).
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Promotion is three calls to three services and cannot be atomic. Maven Central goes first because it is the one that cannot be undone and the one that can still refuse.
 

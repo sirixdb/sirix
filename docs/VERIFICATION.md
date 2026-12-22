@@ -90,7 +90,11 @@ For jars that are not on Maven Central yet, publish them into a directory
 `SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/`.
 
 The scripts have their own tests, with stand-in artifacts that each misbehave in one way, and the
-workflow's own steps are run against stand-in tools that record what they are asked to do:
+workflow's own steps are run against stand-in tools that record what they are asked to do.
+`maven_central.py` is mutation-tested with mutmut and each check of `smoke.sh` is neutralised in
+turn, under the rules of [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record);
+the per-mutant record is
+[`MUTATION_DISPOSITIONS_RELEASE.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_RELEASE.md). Locally:
 
 ```bash
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_release_*.py'
