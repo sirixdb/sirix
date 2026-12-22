@@ -316,11 +316,14 @@ translated first, and an added, renamed, unreadable or lexically incomplete sour
 changed code, as every Kotlin source does. One changed token keeps the whole source selected with all
 its tests. A comment edited at the end of a code line therefore no longer brings that line's
 existing mutants into the verdict, unless the file also changes code. Its dispositions entries are
-judged exactly as before, except that an entry of a class the lane did not mutate is no longer
-told to remap or delete it - nothing measured its mutants. The job summary lists each
-comment-only source with its number of changed lines, and a module with no other changed source
-is not analysed. The [scheduled full-scope report](#scheduled-full-scope-mutation-report) keeps
-mutating such a source, so its pre-existing debt stays measured.
+judged exactly as before, except that only a class whose generated set this run completed can be
+told its mutant is gone: neither an entry of a class the lane did not mutate nor one of a module
+whose evidence the run rejected is directed to remap or delete it (rule 5 of
+[CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)). The job
+summary lists each comment-only source with its number of changed lines, and a module with no other
+changed source is not analysed. The
+[scheduled full-scope report](#scheduled-full-scope-mutation-report) keeps mutating such a source,
+so its pre-existing debt stays measured.
 
 Changed **lines** come from a second diff, `git diff -U0 --merge-base <base> -- bundles/`, whose
 base side is the merge base of `<base>` and the checked-out revision and whose new side is the
