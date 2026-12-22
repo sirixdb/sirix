@@ -68,8 +68,8 @@ final class FailedQueryReaderReleaseTest {
   private static final Path STORE = Path.of(System.getProperty("user.home"), "sirix-data");
 
   /**
-   * Matches of {@code name} per path-summary level in the {@code names} resource. Well above the
-   * 200 entries a concurrent axis queues, so its producer is still blocked when the query fails.
+   * Matches of {@code name} per path-summary level in the {@code names} resource. Well above the 200
+   * entries a concurrent axis queues, so its producer is still blocked when the query fails.
    */
   private static final int NAMES_PER_LEVEL = 300;
 
@@ -217,8 +217,8 @@ final class FailedQueryReaderReleaseTest {
    * unwinds, so a producer is either still running at the prompt, and counted there, or it ended
    * before it. A producer that ended was cancelled: whatever it logged on its way out has an
    * interruption as its root cause. A reader closed under a running producer would end it with the
-   * {@link IllegalStateException} or {@link NullPointerException} of a torn-down transaction
-   * instead, whether or not its queue had filled by then.
+   * {@link IllegalStateException} or {@link NullPointerException} of a torn-down transaction instead,
+   * whether or not its queue had filled by then.
    */
   @ParameterizedTest(name = "{0}")
   @MethodSource("concurrentDescendantFailures")
@@ -345,10 +345,8 @@ final class FailedQueryReaderReleaseTest {
    * path-summary levels, {@link #NAMES_PER_LEVEL} matches each.
    */
   private static String namesFixture() {
-    final String records =
-        "string-join(for $i in 1 to " + NAMES_PER_LEVEL + " return '{\"name\":' || $i || '}', ',')";
-    return "jn:store('$json','names','{\"o\":{\"p\":[' || " + records + " || ']},\"q\":[' || " + records
-        + " || ']}')";
+    final String records = "string-join(for $i in 1 to " + NAMES_PER_LEVEL + " return '{\"name\":' || $i || '}', ',')";
+    return "jn:store('$json','names','{\"o\":{\"p\":[' || " + records + " || ']},\"q\":[' || " + records + " || ']}')";
   }
 
   /**
