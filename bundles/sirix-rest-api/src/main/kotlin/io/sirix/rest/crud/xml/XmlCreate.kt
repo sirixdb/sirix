@@ -71,6 +71,7 @@ class XmlCreate(
                                     if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                                         body = serializeResource(manager, ctx)
                                     }
+                                    putPublishedToken(ctx, manager)
                                 }
                             }
                         }
@@ -121,7 +122,7 @@ class XmlCreate(
 
         // Serializes the just-created revision — the most recent one at this point.
         return XmlSerializeHelper().serializeXml(
-            serializer, out, routingContext, manager, manager.mostRecentRevisionNumber, null
+            serializer, out, routingContext, manager, intArrayOf(manager.mostRecentRevisionNumber)
         )
     }
 

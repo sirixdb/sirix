@@ -24,4 +24,8 @@
   `IllegalStateException` stays a 500. Run with `:sirix-rest-api:offlineTest --tests <class>`.
 - Lesson: a client error needs its own exception type and a mapping test; do not reuse a type the
   failure mapping treats as a server error, and do not widen the mapping to the shared base type.
+- Later: the node-hash precondition and `MissingNodePreconditionTest` were retired when the
+  revision token replaced it (REST-204). The lesson still holds: the token's refusals have their own
+  type, `PreconditionFailureException`, pinned by
+  `RequestFailureHandlingTest.preconditionFailureKeepsStatusAndTokenWhileIllegalStateStays500`.
   Recorded in [LESSONS.md](../LESSONS.md).

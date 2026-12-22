@@ -255,7 +255,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
                 val serializer = serializerBuilder.build()
 
-                return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
+                return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions)
             } finally {
                 tracked?.close()
                 observer?.workerFinished()
@@ -291,7 +291,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
             val serializer = serializerBuilder.build()
 
-            return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions, nodeId)
+            return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions)
         }
     }
 

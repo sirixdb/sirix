@@ -13,9 +13,7 @@ import io.brackit.query.jdm.StructuredItemStore
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.access.User
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
-import io.sirix.api.ResourceSession
 import io.vertx.ext.web.Route
 import java.nio.file.Files
 import java.nio.file.Path
@@ -131,22 +129,23 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
                 val wtx = manager.beginNodeTrx()
 
                 wtx.use {
-                    // Deleting a nonexistent node used to silently return success (204) — a client
-                    // whose target was already removed/replaced by a concurrent commit never
-                    // learned its precondition was stale.
+                    // REST-204: after writer admission, before any mutation. A supplied precondition
+                    // is evaluated first, so a node that a concurrent commit removed answers 412;
+                    // without one the absent node keeps its 404 rather than a silent success.
+                    checkWritePrecondition(routingCtx.request(), wtx, WriteTarget.subtree(nodeId))
                     wtx.moveToOrNotFound(nodeId)
-
-                    if (hashType(manager) != HashType.NONE && !wtx.isDocumentRoot) {
-                        checkNodeHashPrecondition(routingCtx, wtx.hash)
-                    }
 
                     wtx.remove()
                     wtx.commit()
+                    // REST-205: the delete of a node publishes one surviving resource head.
+                    routingCtx.response().putHeader(
+                        HttpHeaders.ETAG,
+                        ConditionalToken.entityTag(manager.resourceConfig, wtx.revisionNumber - 1)
+                    )
                 }
             }
         }.coAwait()
     }
 
-    protected abstract fun hashType(manager: ResourceSession<*, *>): HashType
     protected abstract fun getDatabaseType(): DatabaseType
 }

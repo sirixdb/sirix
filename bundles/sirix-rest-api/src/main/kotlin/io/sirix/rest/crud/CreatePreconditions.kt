@@ -9,10 +9,10 @@ import io.vertx.ext.web.handler.HttpException
  * when it fails. RFC 9110 §13.2.2 evaluates `If-None-Match` first, so a request carrying both is
  * refused on the existing resource whatever `If-Match` says.
  *
- * Token-valued `If-Match` belongs to the conditional-write token of REST-204, which this
- * deployment does not issue yet (it depends on the FMT-209 incarnation id). A supplied token would
- * therefore be compared against nothing, so it is refused as a client error rather than silently
- * ignored: a client must not believe it holds a protection the server cannot give.
+ * A token-valued `If-Match` is the conditional-write token of REST-204. Update and delete evaluate
+ * it; this route does not yet (REST-217). A supplied token would therefore be compared against
+ * nothing, so it is refused as a client error rather than silently ignored: a client must not
+ * believe it holds a protection the server did not give.
  *
  * The legacy request `ETag` header, which REST-204 keeps as an alias of `If-Match` on update and
  * delete, is not read here: this route never evaluated a precondition before, so no caller ever got
@@ -40,8 +40,8 @@ data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: B
                 "If-None-Match on resource creation accepts only '*' (create-only): '$ifNoneMatch'"
             }
             require(ifMatch == null || ifMatch == ANY) {
-                "If-Match on resource creation accepts only '*' until conditional-write tokens are issued: " +
-                    "'$ifMatch'"
+                "If-Match on resource creation accepts only '*': a conditional-write token is not evaluated " +
+                    "on this route yet: '$ifMatch'"
             }
             return CreatePreconditions(requireAbsent = ifNoneMatch != null, requirePresent = ifMatch != null)
         }

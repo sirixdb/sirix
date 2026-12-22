@@ -3,9 +3,7 @@ package io.sirix.rest.crud
 import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
-import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.ResourceSession
-import io.sirix.access.trx.node.HashType
 import io.sirix.query.ImplicitRevisionResolver
 import io.sirix.query.SirixQueryContext
 import io.sirix.query.json.BasicJsonDBStore
@@ -72,6 +70,10 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
         var body: Buffer?
 
+        if (!query.isNullOrEmpty()) {
+            // Before any storage access: the refusal depends on the request alone.
+            requireNoQueryPrecondition(ctx)
+        }
         val snapshot = if (query.isNullOrEmpty()) null else snapshotOf(ctx, jsonBody)
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
@@ -205,7 +207,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                         openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
 
                     rtx.use {
-                        val nodeHash = bindQueryContext(
+                        bindQueryContext(
                             rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore,
                             snapshot != null && contextRevisionImplicit && contextRevision[0] == 0
                         )
@@ -223,9 +225,6 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                                 manager,
                                 contextRevision
                             )
-                        }
-                        if (nodeHash != null) {
-                            routingContext.response().putHeader(HttpHeaders.ETAG, nodeHash.toString())
                         }
                     }
                 } else {
@@ -251,6 +250,21 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             }
             body
         }, false).coAwait()
+    }
+
+    /**
+     * REST-212 binds a precondition on a query to the resource the request path names and refuses
+     * one on the database-wide route, which names none. The resource-scoped check is not evaluated
+     * yet, so a precondition is refused on both routes rather than silently ignored: a client must
+     * not believe it holds a protection the server did not give.
+     */
+    fun requireNoQueryPrecondition(routingContext: RoutingContext) {
+        val request = routingContext.request()
+        require(request.getHeader(HttpHeaders.IF_MATCH) == null && request.getHeader(HttpHeaders.ETAG) == null) {
+            "If-Match (or the legacy ETag request header) is not accepted on a query: a database-wide query " +
+                "addresses no single resource, and a resource-scoped query does not evaluate it yet. Send the " +
+                "query without it, or use the update and delete routes for a conditional write."
+        }
     }
 
     fun snapshotOf(routingContext: RoutingContext, jsonBody: JsonObject?): QuerySnapshot? {
@@ -282,7 +296,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     private fun bindQueryContext(
         rtx: R, nodeId: Long?, manager: T, dbCollection: W,
         queryCtx: SirixQueryContext, jsonDBStore: JsonSessionDBStore, contextAbsent: Boolean
-    ): Long? {
+    ) {
         if (nodeId == null) {
             rtx.moveToFirstChild()
         } else {
@@ -290,15 +304,11 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             rtx.moveToOrNotFound(nodeId)
         }
         if (contextAbsent) {
-            return null
+            return
         }
-        val nodeHash = if (nodeId != null && manager.resourceConfig.hashType != HashType.NONE) {
-            (rtx as NodeReadOnlyTrx).hash
-        } else {
-            null
-        }
+        // REST-205: a query result is not the serialization of one revision and carries no ETag;
+        // a node hash is never an entity tag.
         handleQueryExtra(rtx, dbCollection, queryCtx, jsonDBStore)
-        return nodeHash
     }
 
     private suspend fun serializeResource(

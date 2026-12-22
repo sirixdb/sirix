@@ -1,19 +1,14 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
-import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.ResourceSession
-import io.sirix.api.json.JsonResourceSession
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import java.nio.file.Path
-import java.time.LocalDateTime
-import java.time.ZoneId
 
 abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
         private val location: Path){
@@ -61,29 +56,24 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
             val manager = database.beginResourceSession(resource)
 
             manager.use {
-                eTagOf(manager, revision, revisionTimestamp, nodeId)?.let {
-                    ctx.response().putHeader(HttpHeaders.ETAG, it)
-                }
+                ctx.response().putHeader(HttpHeaders.ETAG, eTagOf(manager, revision, revisionTimestamp, nodeId))
             }
         }
 
         ctx.response().end()
     }
-    private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String? {
-        val withoutHashes = manager.resourceConfig.hashType == HashType.NONE
-        if (withoutHashes && nodeId == null) {
-            return null
-        }
+
+    /**
+     * REST-205: the token of the revision actually served, the one a revision number, a timestamp
+     * or the default selection resolved to. It does not depend on the resource's hash configuration.
+     * A `nodeId` selects no other token, but it must exist in that revision, as for GET.
+     */
+    private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String {
         val revisionNumber = getRevisionNumber(revision, revisionTimestamp, manager)
-        manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx ->
-            val cursor = rtx as NodeCursor
-            if (nodeId != null) {
-                cursor.moveToOrNotFound(nodeId)
-            } else if (rtx.isDocumentRoot) {
-                cursor.moveToFirstChild()
-            }
-            return if (withoutHashes) null else rtx.hash.toString()
+        if (nodeId != null) {
+            manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
         }
+        return ConditionalToken.entityTag(manager.resourceConfig, revisionNumber)
     }
 
     private fun getRevisionNumber(rev: String?, revTimestamp: String?, manager: T): Int {
