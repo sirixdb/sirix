@@ -1,0 +1,29 @@
+Immutable compatibility fixture: compat-1-0-store.zip
+Producer: the sirix-core 1.0 format writer, through FormatCompatibilityFixtureTest.writeFixture
+(run with -Dsirix.format.writeCompatFixture=<directory>).
+SHA-256: 7d28b3a4bf40bdaaa9b09651d5c6fad2f4e1b3c6e652afce2dfcb1e2731f1bc6
+
+A whole database as a 1.0 writer leaves it: database settings, one JSON resource "fixture"
+with its resource settings, data file, revisions file, index definitions and update-operation
+files. Only the closed database's .lock file was excluded from the archive.
+The resource uses the default configuration plus path statistics and the valid-time paths
+/[]/from and /[]/to. Five indexes cover name, path, CAS, projection and valid time.
+Revision 1 holds:
+[{"name":"first","from":1,"to":100},{"name":"second","from":2,"to":200}]
+The first name becomes "revised" in revision 2 and "third" in revision 3.
+The uber page carries no feature word and no extension block.
+
+Do not regenerate with a later writer: FMT-403 makes this the store an earlier writer left.
+FormatCompatibilityFixtureTest compares the archive with the SHA-256 above, so a regenerated
+archive fails until this file and the test are changed together, deliberately.
+
+The test extracts a private copy for each rule and never changes the archive:
+- older store on a newer reader: the copy as it is;
+- newer store without an unknown feature bit: the copy with beacons that carry an optional
+  extension entry no 1.0 reader knows, and resource settings with an extensions object;
+- newer store with an unknown feature bit: the copy with beacons that set one bit of the
+  incompat, readOnlyCompat or compat word.
+The beacons and the settings change are written by hand from FMT-107, FMT-205 and CONF-102.
+
+readers-1-0-format.zip stays the page-reader oracle of LegacyPageReadersFixtureTest; its
+settings file predates FMT-209, so it is not a whole 1.0 store.

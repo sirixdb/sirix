@@ -40,13 +40,11 @@ public final class ValueDictionaryHeaderNode implements DataRecord {
   public static final int VERSION = 0;
 
   /**
-   * Byte length of the ordering trailer's PAIR shape {@code (orderedPrefixCount, blockIndexKey)} --
-   * what every header before the rank table carried; the 100M artefact holds only pairs.
+   * Byte length of the ordering trailer {@code (orderedPrefixCount, blockIndexKey, rankTableKey)}. A
+   * header carries the whole trailer or none of it; no other length is a form of the 1.0 format
+   * (FMT-404).
    */
-  public static final int PAIR_TRAILER_BYTES = Integer.BYTES + Long.BYTES;
-
-  /** Byte length of the TRIPLE shape, the pair followed by {@code rankTableKey}. */
-  public static final int TRIPLE_TRAILER_BYTES = PAIR_TRAILER_BYTES + Long.BYTES;
+  public static final int RANK_TRAILER_BYTES = Integer.BYTES + Long.BYTES + Long.BYTES;
 
   private final long nodeKey;
 

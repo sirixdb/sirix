@@ -188,7 +188,8 @@ final class ReservedEncryptionIdsConformanceTest {
   @DisplayName("other unassigned required tags stay unknown, and the optional tags 1 to 3 are skipped")
   void otherTagsKeepTheirMeaning() throws IOException {
     final byte[] image = indirectPageImage();
-    for (final int tag : new int[] {0x80, 0x84, 0x90, 0xBF, 0xC1, 0xC2, 0xFF}) {
+    // 0x84 is reserved by FMT-225 and covered by ReservedIdentifiersConformanceTest.
+    for (final int tag : new int[] {0x80, 0x85, 0x90, 0xBF, 0xC1, 0xC2, 0xFF}) {
       final byte[] unknown = withBlock(image, entry(tag, 1));
       assertOnlyUnknown(IllegalStateException.class, "Unknown required page extension " + tag, () -> decode(unknown),
           "tag 0x" + Integer.toHexString(tag));
@@ -227,7 +228,7 @@ final class ReservedEncryptionIdsConformanceTest {
         assertReserved(IllegalStateException.class, PURPOSES[index], () -> decode(behindLastRevert), what);
       }
     }
-    for (final int tag : new int[] {0x84, 0xC1}) {
+    for (final int tag : new int[] {0x85, 0xC1}) {
       final byte[] unknown = withBlock(plain, entry(tag, 1));
       assertOnlyUnknown(IllegalStateException.class, "Unknown required page extension " + tag, () -> decode(unknown),
           "tag 0x" + Integer.toHexString(tag));
@@ -254,7 +255,7 @@ final class ReservedEncryptionIdsConformanceTest {
         assertReserved(UnsupportedStoreFeatureException.class, PURPOSES[index], () -> decode(beforeFeatures), what);
       }
     }
-    for (final int tag : new int[] {0x84, 0xC2}) {
+    for (final int tag : new int[] {0x85, 0xC2}) {
       final byte[] unknown = withBlock(plain, entry(tag, 1));
       assertOnlyUnknown(UnsupportedStoreFeatureException.class,
           "Unknown required uber extension 0x" + Integer.toHexString(tag), () -> decode(unknown),
@@ -276,7 +277,7 @@ final class ReservedEncryptionIdsConformanceTest {
   @DisplayName("the extension-block writer refuses a reserved tag and keeps its state")
   void writerRefusesTheReservedTags() {
     final byte[] expected =
-        written(PageExtensions.builder().add(1, new byte[] {7}).add(0x84, new byte[] {8, 9}).build());
+        written(PageExtensions.builder().add(1, new byte[] {7}).add(0x85, new byte[] {8, 9}).build());
     for (int index = 0; index < RESERVED_TAGS.length; index++) {
       final int tag = RESERVED_TAGS[index];
       final PageExtensions.Builder builder = PageExtensions.builder().add(1, new byte[] {7});
@@ -284,15 +285,15 @@ final class ReservedEncryptionIdsConformanceTest {
           assertThrows(IllegalArgumentException.class, () -> builder.add(tag, new byte[] {1}));
       assertTrue(refusal.getMessage().contains(PURPOSES[index]), refusal.getMessage());
       assertTrue(refusal.getMessage().contains("must not be written"), refusal.getMessage());
-      assertArrayEquals(expected, written(builder.add(0x84, new byte[] {8, 9}).build()),
+      assertArrayEquals(expected, written(builder.add(0x85, new byte[] {8, 9}).build()),
           "the refused tag left no trace: tag 0x" + Integer.toHexString(tag));
 
       final PageExtensions.Builder fresh = PageExtensions.builder();
       assertThrows(IllegalArgumentException.class, () -> fresh.add(tag, new byte[0]));
       assertSame(PageExtensions.EMPTY, fresh.build());
     }
-    // The neighbours of the reserved range are still writable.
-    assertDoesNotThrow(() -> PageExtensions.builder().add(0x80, new byte[0]).add(0x84, new byte[0]).build());
+    // The neighbours of the reserved range 0x81 to 0x84 (FMT-223, FMT-225) are still writable.
+    assertDoesNotThrow(() -> PageExtensions.builder().add(0x80, new byte[0]).add(0x85, new byte[0]).build());
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -318,14 +319,18 @@ final class ReservedEncryptionIdsConformanceTest {
   }
 
   @Test
-  @DisplayName("the other incompat bits stay unknown, and bit 0 of the other words is judged as before")
+  @DisplayName("the other incompat bits never name access-group encryption, and bit 0 of the other words is judged as before")
   void otherFeatureBitsKeepTheirMeaning() {
     for (int bit = 1; bit < Integer.SIZE; bit++) {
       final StoreFeatures features = new StoreFeatures(1 << bit, 0, 0);
       for (final Executable access : new Executable[] {features::requireReadable, features::requireWritable,
           features::requireToolCompatible}) {
-        assertOnlyUnknown(UnsupportedStoreFeatureException.class, "Unknown store feature bits in incompat", access,
-            "incompat bit " + bit);
+        final UnsupportedStoreFeatureException refusal =
+            assertThrows(UnsupportedStoreFeatureException.class, access, "incompat bit " + bit);
+        assertTrue(refusal.getMessage().contains("Unknown store feature bits in incompat"), refusal.getMessage());
+        assertFalse(refusal.getMessage().contains(FEATURE_RESERVATION), refusal.getMessage());
+        // Bits 1 to 4 are reserved by FMT-225; every higher bit names no reservation at all.
+        assertEquals(bit <= 4, refusal.getMessage().contains("reserved"), refusal.getMessage());
       }
     }
     // FMT-209 owns readOnlyCompat bit 0: known, so every access level passes.
@@ -333,12 +338,18 @@ final class ReservedEncryptionIdsConformanceTest {
     assertDoesNotThrow(readOnlyCompat::requireReadable);
     assertDoesNotThrow(readOnlyCompat::requireWritable);
     assertDoesNotThrow(readOnlyCompat::requireToolCompatible);
-    // compat bit 0 is unassigned: ordinary access passes, a maintenance tool is refused as unknown.
+    // compat bit 0 is not reserved for access-group encryption (FMT-225 reserves it for a retention
+    // horizon): ordinary access passes and a maintenance tool is refused.
     final StoreFeatures compat = new StoreFeatures(0, 0, 1);
     assertDoesNotThrow(compat::requireReadable);
     assertDoesNotThrow(compat::requireWritable);
+    final UnsupportedStoreFeatureException compatRefusal =
+        assertThrows(UnsupportedStoreFeatureException.class, compat::requireToolCompatible);
+    assertTrue(compatRefusal.getMessage().contains("Unknown store feature bits in compat"), compatRefusal.getMessage());
+    assertFalse(compatRefusal.getMessage().contains(FEATURE_RESERVATION), compatRefusal.getMessage());
+    // compat bit 2 is unassigned: a maintenance tool is refused as unknown.
     assertOnlyUnknown(UnsupportedStoreFeatureException.class, "Unknown store feature bits in compat",
-        compat::requireToolCompatible, "compat bit 0");
+        new StoreFeatures(0, 0, 4)::requireToolCompatible, "compat bit 2");
     assertDoesNotThrow(StoreFeatures.NONE::requireToolCompatible);
   }
 }

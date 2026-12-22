@@ -315,7 +315,7 @@ Kind-specific flag assignments are defined by the constants and the
 A build predating the block refuses bit 7; current readers skip unknown optional entries.
 Unknown kind-specific flags and required entries still refuse loudly. The stable kind-id
 registry is defined by `PageKind` and pinned by `GoldenFormatTest.pageKindIdsArePinned`;
-retired ids 7 and 14 are rejected.
+the retired ids 7 and 14 and the reserved id 20 are rejected (see the tables below).
 
 **Reserved values.** These values are reserved for a later release, so that it can add them without
 a second format generation. A 1.0 writer never emits them and a 1.0 reader refuses them, naming
@@ -335,6 +335,45 @@ pinned by `GoldenFormatTest.reservedFormatIdsArePinned`.
 A reservation is not support: 1.0 has no Zstandard codec, one indirect-page reference form, and
 no access groups, key generations or wrapped keys. Its only encryption is the byte-pipeline handler
 with one keyset for the resource.
+
+**Values reserved for erasure, retention and ledger hashes**
+([FMT-225](../spec/FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)).
+None of these features exists in 1.0. The values are constants of `FormatReservations`, pinned by
+`GoldenFormatTest.retiredAndReservedIdentifiersArePinned`; a 1.0 writer never emits them.
+
+| Value | Where | Reserved for | A 1.0 reader |
+|---|---|---|---|
+| page kind `20` | the page-kind byte of a page image | a redirect page, standing in for a rewritten one | refuses the page |
+| record kind `46` | the kind of a record | the tombstone left where a record was erased | refuses the record |
+| record kind `47` | the kind of a record | a protected value, kept under a key that can be destroyed | refuses the record |
+| index type `14` | the index-type byte of a record page | the erasure log | refuses the page |
+| reference slot `13` | the reference bitmap of a revision root page | the root of the erasure log | refuses the page |
+| hash form `2` | the hash-form byte of a page reference ([§3](#3-integrity)) | a 32-byte digest | refuses the page |
+| `incompat` bit 1 (`0x00000002`) | the store feature words | redactions | refuses every access |
+| `incompat` bit 2 (`0x00000004`) | the store feature words | protected values | refuses every access |
+| `incompat` bit 3 (`0x00000008`) | the store feature words | ledger hashes | refuses every access |
+| `incompat` bit 4 (`0x00000010`) | the store feature words | redirect pages | refuses every access |
+| `readOnlyCompat` bit 1 (`0x00000002`) | the store feature words | blinded node hashes | reads; refuses writes and tools |
+| `compat` bit 0 (`0x00000001`) | the store feature words | a retention horizon | reads and writes; refuses tools |
+| `compat` bit 1 (`0x00000002`) | the store feature words | page digests | reads and writes; refuses tools |
+| extension tag `0x84` | the page-extension block of every page kind | the redaction record of a page | refuses the page |
+| extension tag `0x04` | the page-extension block of every page kind | the digest of a page | skips the entry |
+
+**Retired identifiers**
+([FMT-224](../spec/FMT-disk-format.md#fmt-224--retired-identifiers)). No 1.0 structure uses them
+and no release may assign them: page kinds `7` and `14`, record kinds `17`, `18`, `19`, `26` and
+`55`. They are refused as permanently unassigned, and the engine fails at start-up if a page kind,
+record kind or index type is declared with a retired or reserved id.
+`GoldenFormatTest.noAssignedIdentifierUsesARetiredOrReservedValue` fails when one is reused.
+
+**Reserved header fields**
+([FMT-226](../spec/FMT-disk-format.md#fmt-226--reserved-header-fields)). They hold zero and are
+not extension points: the three superblock spare bytes at offsets 13 to 15
+(`Superblock.SPARE_BYTES_OFFSET`), refused when nonzero, and the 32-bit word at offset 4 of a
+revision-record tail-log entry (`IOStorage.REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET`), which
+makes the entry invalid when nonzero. Bits 24 to 31 of each store feature word belong to extensions
+outside the open-source core (`StoreFeatures.EXTENSION_FEATURE_BITS`).
+`GoldenFormatTest.reservedHeaderFieldsArePinned` pins the positions.
 
 Metadata readers require whole-image consumption after the body: Name, Uber, Indirect,
 RevisionRoot, PathSummary, CAS, Path, DeweyID, Vector, ProjectionIndex, ValidTimeIndex,
@@ -685,7 +724,10 @@ persisted resource directory, including hidden derived siblings, before opening 
 creating a target. Later explicit revision-index refresh reads the current beacon.
 The open-work and preservation regressions are in `InterruptedFirstCommitRecoveryStoreFeaturesTest`.
 
-For 1.x, bits 0–23 in each word belong to the open-source core and bits 24–31 to extensions.
+For 1.x, bits 0–23 in each word belong to the open-source core and bits 24–31 to extensions
+(`StoreFeatures.CORE_FEATURE_BITS`, `StoreFeatures.EXTENSION_FEATURE_BITS`). The bits that are
+reserved are listed under [Reserved values](#2-pages); what a later release may change, and which
+word a change needs, is in [§6](#6-compatibility-after-10).
 Features must be staged on the transaction's private UberPage before first use and published
 in the same commit that first writes them, through the existing atomic beacon protocol (§1).
 Activation only grows: cloning and explicit `truncateTo` retain the committed words even when
@@ -699,7 +741,8 @@ using one without its corresponding store `incompat` bit is corruption.
 Generic DATA reference containers (`SerializationType.DATA`) encode the hash discriminator as
 `[hashForm u8]`: 0 means no hash, 1 means an eight-byte XXH3-64 hash in canonical big-endian order.
 Every other value is refused before consuming a hash payload. Form 2 is reserved for a future
-32-byte digest and is **not supported**. This rule applies to the four-reference, bitmap and full
+32-byte digest (`FormatReservations.RESERVED_HASH_FORM_DIGEST_256`) and is **not supported**; its
+refusal names the reservation. This rule applies to the four-reference, bitmap and full
 containers; it does not add hashes to offset-only HOT references. `StrictReferenceFormatTest`
 checks all unsupported form bytes.
 
@@ -803,6 +846,60 @@ explicitly decided; **nothing remains open**:
   *performance* roadmap item, not a format gap. It slots into the existing PAX-region +
   structuralFlags + envelope-flags extension points without a format break, so nothing about
   V0's future-proofness depends on it. Tracked in `ROADMAP.md`.
+
+
+## 6. Compatibility after 1.0
+
+The rules are owned by
+[FMT-403](../spec/FMT-disk-format.md#fmt-403--compatibility-after-10); this section is the guide to
+them. *1.0 reader* and *1.0 writer* mean the engine of any 1.0.x release, and a *later release* is
+any release after 1.0 that keeps format version 1.0. Stores written before 1.0 are not part of
+this: no release reads them ([FMT-401](../spec/FMT-disk-format.md#fmt-401--10-format-baseline)).
+
+**What a 1.0 reader accepts.**
+
+| Store | A 1.0 reader and writer |
+|---|---|
+| written by 1.0 | read every revision, verify checksums as configured, accept further commits, leave the bytes of earlier revisions unchanged |
+| written by a later release, no feature bit the 1.0 engine does not know | accept it exactly as a 1.0 store. An optional page-extension entry it does not know is skipped, and so is the settings `extensions` object. A page it rewrites loses the skipped entries. |
+| written by a later release, an unknown `compat` bit | read and write as above; maintenance tools (backup, restore) refuse |
+| written by a later release, an unknown `readOnlyCompat` bit | read every revision; refuse every write, including revert, truncate and index creation, and do no healing or cleanup; tools refuse |
+
+**What a 1.0 reader refuses.** A store with an unknown `incompat` bit is refused when its resource
+is opened, before any page is read and without changing a byte. Wherever it reads them, a 1.0
+reader also refuses: a format version other than 1.0's; a page kind, record kind or index type it
+does not know, the retired and reserved ones included; a page flag outside the mask of its page
+kind; a required page-extension entry it does not know; a hash form other than 0 and 1; a codec ID
+it does not decode; a settings member it does not know outside `extensions`; bytes behind the body
+of a page kind that is read whole; a nonzero reserved header field; and a version or encoding of a
+persisted structure that no 1.0 writer emits
+([FMT-404](../spec/FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)). A refusal
+for a feature bit names the word and the bits and asks for an upgrade; for a reserved value it also
+says what the value is reserved for. There is no downgrade path: the engine never offers to remove
+a feature from a store.
+
+**Which change needs which feature-word class.** A later release classifies a change by what a
+1.0 engine would do with it:
+
+| The change | Needs |
+|---|---|
+| data a 1.0 reader skips and a 1.0 writer may drop on rewrite: an optional page-extension entry, a member of the settings `extensions` object | no bit |
+| data that readers and writers can ignore but a maintenance tool has to preserve or check | a `compat` bit |
+| data a 1.0 reader reads past correctly but a 1.0 writer would drop, leave stale or contradict | a `readOnlyCompat` bit |
+| anything a 1.0 reader refuses or would misread: a new page kind, record kind, index type, hash form, codec ID, page flag, required page-extension entry, settings member outside `extensions`, or a new version or encoding of a persisted structure | an `incompat` bit |
+| the superblock, the beacon and tail-log geometry, the revision-record layout, the page frame prefix, a reserved header field | a new layout version, which a 1.0 reader refuses as an unsupported format version |
+
+A later release sets a bit in the commit that first writes the feature and never clears it, and it
+writes nothing a 1.0 reader refuses before the store uses that feature. A store that uses no
+feature beyond 1.0 therefore stays readable and writable by a 1.0 engine after a later release has
+written to it. A reserved or retired value is never given another meaning.
+
+**The rules as fixtures.** `io.sirix.format.FormatCompatibilityFixtureTest` runs each row on a
+store that is checked in as bytes (`src/test/resources/format/compat-1-0-store.zip`): the store
+unchanged; the store with beacons that carry an unknown optional entry and settings with an
+`extensions` object; and the store with one unknown bit in each feature word in turn. The beacons
+are written by hand from the layouts in §1 and under
+[UberPage store feature words](#uberpage-store-feature-words).
 
 
 ## JSON revision-diff sidecars

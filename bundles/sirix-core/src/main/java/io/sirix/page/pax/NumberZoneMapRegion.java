@@ -403,9 +403,8 @@ public final class NumberZoneMapRegion {
   /**
    * Build the payload from a parsed {@link NumberRegion.Header}.
    *
-   * @return the payload bytes, or {@code null} when the number region carries no per-tag zone map
-   *         (the legacy {@code ENC_PLAIN_LONG} / {@code ENC_BIT_PACKED} kinds) or has no tags, in
-   *         which case there is nothing worth writing
+   * @return the payload bytes, or {@code null} when the header carries no per-tag bounds or has no
+   *         tags, in which case there is nothing worth writing
    */
   public static byte[] encode(final NumberRegion.Header source) {
     if (!encodable(source)) {

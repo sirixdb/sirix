@@ -20,8 +20,8 @@ import java.util.Objects;
  * <h2>Wire format</h2>
  * 
  * <pre>
- * byte   encodingKind         // 0 = PLAIN_LONG, 1 = BIT_PACKED  (legacy, no per-tag zone maps)
- *                             // 2 = PLAIN_LONG_ZM, 3 = BIT_PACKED_ZM (with per-tag zone maps)
+ * byte   encodingKind         // 2 = PLAIN_LONG_ZM, 3 = BIT_PACKED_ZM (with per-tag zone maps);
+ *                             // 0 and 1 are not forms of the 1.0 format and are refused (FMT-404)
  * byte   tagKind              // 0 = nameKey-tagged (compression-only)
  *                             // 1 = pathNodeKey-tagged (SIMD-safe for path-scoped scans)
  * int    count                // total values across all tags
@@ -33,7 +33,6 @@ import java.util.Objects;
  * int[dictSize]  dictEntries  // parent nameKey values, ordered by local id
  * int[dictSize]  tagStart     // starting value index for each tag
  * int[dictSize]  tagCount     // number of values with each tag
- * // ZM-variants only (encodingKind == 2 or 3):
  * long[dictSize] tagMin       // per-tag minimum value
  * long[dictSize] tagMax       // per-tag maximum value
  * byte[] valueBytes           // values grouped/sorted by tag
@@ -86,16 +85,18 @@ public final class NumberRegion {
   private static final VarHandle INT_LE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
-  public static final byte ENC_PLAIN_LONG = 0;
-  public static final byte ENC_BIT_PACKED = 1;
-  /** PLAIN_LONG with per-tag zone maps appended (tagMin[], tagMax[]). */
+  /**
+   * Plain 64-bit values with per-tag zone maps (tagMin[], tagMax[]). The lowest encoding kind of the
+   * 1.0 format: kinds 0 and 1, the same layouts without per-tag bounds, are not forms of it and
+   * {@link Header#parseInto(MemorySegment, MemorySegment)} refuses them (FMT-404).
+   */
   public static final byte ENC_PLAIN_LONG_ZM = 2;
-  /** BIT_PACKED with per-tag zone maps appended (tagMin[], tagMax[]). */
+  /** Frame-of-reference bit-packed values with per-tag zone maps (tagMin[], tagMax[]). */
   public static final byte ENC_BIT_PACKED_ZM = 3;
   /**
    * Value-bytes encoded via {@link NumberRegionCompact} (FOR+BP with its own embedded header: version
    * + bitWidth + varint count + minValue + body). Outer tag dict + zone maps remain intact. Written
-   * when wiring is enabled; reader supports all four encoding kinds for backward compatibility.
+   * when wiring is enabled.
    */
   public static final byte ENC_COMPACT_ZM = 4;
 
@@ -282,7 +283,7 @@ public final class NumberRegion {
   public static final byte TAG_KIND_NAME = 0;
   public static final byte TAG_KIND_PATH_NODE = 1;
 
-  /** @return true if the encoding kind includes per-tag zone-map arrays. */
+  /** @return true if the encoding kind includes per-tag zone-map arrays, as every 1.0 kind does. */
   public static boolean hasZoneMap(final byte encodingKind) {
     return encodingKind >= ENC_PLAIN_LONG_ZM;
   }
@@ -294,7 +295,7 @@ public final class NumberRegion {
    *         through a FOR unpack loop.
    */
   public static boolean isBitPacked(final byte encodingKind) {
-    return encodingKind == ENC_BIT_PACKED || encodingKind == ENC_BIT_PACKED_ZM || encodingKind == ENC_COMPACT_ZM;
+    return encodingKind == ENC_BIT_PACKED_ZM || encodingKind == ENC_COMPACT_ZM;
   }
 
   /** @return true iff {@code encodingKind == ENC_COMPACT_ZM}. */
@@ -383,9 +384,9 @@ public final class NumberRegion {
     public int[] dict; // length ≥ dictSize
     public int[] tagStart; // length ≥ dictSize
     public int[] tagCount; // length ≥ dictSize
-    /** Per-tag minimum value. Populated only when {@link #hasZoneMap(byte)}; else null. */
+    /** Per-tag minimum value; populated by every parse. */
     public long[] tagMin;
-    /** Per-tag maximum value. Populated only when {@link #hasZoneMap(byte)}; else null. */
+    /** Per-tag maximum value; populated by every parse. */
     public long[] tagMax;
     /**
      * First byte of the value area, or {@link #PER_TAG_NO_PAGE_WIDE_OFFSET} for
@@ -454,6 +455,12 @@ public final class NumberRegion {
       if (encodingKind == ENC_PER_TAG_FOR) {
         return parsePerTagFor(payload, bb.position());
       }
+      // FMT-404: once per region, never per value. Everything outside the kinds a 1.0 writer emits,
+      // the two kinds without per-tag bounds included, is refused instead of read as plain longs.
+      if (encodingKind < ENC_PLAIN_LONG_ZM || encodingKind > ENC_DELTA_ZM) {
+        throw new IllegalStateException("Unknown number region encoding " + encodingKind
+            + " — written by a newer version of the storage format, or corrupt data");
+      }
       tagWidth = null;
       tagDecodeBase = null;
       tagValueOffset = null;
@@ -482,19 +489,15 @@ public final class NumberRegion {
         tagStart[i] = bb.readInt();
       for (int i = 0; i < dictSize; i++)
         tagCount[i] = bb.readInt();
-      if (hasZoneMap(encodingKind)) {
-        if (tagMin == null || tagMin.length < dictSize)
-          tagMin = new long[Math.max(4, dictSize)];
-        if (tagMax == null || tagMax.length < dictSize)
-          tagMax = new long[Math.max(4, dictSize)];
-        for (int i = 0; i < dictSize; i++)
-          tagMin[i] = bb.readLong();
-        for (int i = 0; i < dictSize; i++)
-          tagMax[i] = bb.readLong();
-      } else {
-        tagMin = null;
-        tagMax = null;
-      }
+      // Every kind that reaches this point carries per-tag bounds.
+      if (tagMin == null || tagMin.length < dictSize)
+        tagMin = new long[Math.max(4, dictSize)];
+      if (tagMax == null || tagMax.length < dictSize)
+        tagMax = new long[Math.max(4, dictSize)];
+      for (int i = 0; i < dictSize; i++)
+        tagMin[i] = bb.readLong();
+      for (int i = 0; i < dictSize; i++)
+        tagMax[i] = bb.readLong();
       if (encodingKind == ENC_COMPACT_ZM) {
         // Parse the nested compact header. Populate valueBase/valueBitWidth
         // so existing decoders can treat compact-ZM uniformly. Set

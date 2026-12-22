@@ -7285,9 +7285,6 @@ public enum PageKind {
    */
   private static final Map<Byte, PageKind> INSTANCEFORID = new HashMap<>();
 
-  /** Permanently unassigned persisted page-kind ID; never reuse it for another page layout. */
-  private static final byte RESERVED_PAGE_KIND_ID_14 = 14;
-
   /**
    * Mapping of class -> page.
    */
@@ -9485,8 +9482,10 @@ public enum PageKind {
 
   static {
     for (final PageKind page : values()) {
-      if (page.id == RESERVED_PAGE_KIND_ID_14) {
-        throw new ExceptionInInitializerError("PageKind ID 14 is permanently reserved");
+      // FMT-224, FMT-225: a retired or reserved ID must never name a page kind.
+      if (FormatReservations.isReservedPageKindId(page.id & 0xFF)) {
+        throw new ExceptionInInitializerError(
+            "PageKind ID " + (page.id & 0xFF) + " of " + page + " is retired or reserved");
       }
       final PageKind duplicateId = INSTANCEFORID.put(page.id, page);
       if (duplicateId != null) {
@@ -9717,7 +9716,8 @@ public enum PageKind {
   public static PageKind getKind(final byte id) {
     final PageKind page = INSTANCEFORID.get(id);
     if (page == null) {
-      throw new IllegalStateException("Unknown PageKind id: " + id + " (0x" + Integer.toHexString(id & 0xFF) + ")");
+      throw new IllegalStateException(FormatReservations.refusedPageKindMessage(id & 0xFF,
+          "Unknown PageKind id: " + id + " (0x" + Integer.toHexString(id & 0xFF) + ")"));
     }
     return page;
   }
