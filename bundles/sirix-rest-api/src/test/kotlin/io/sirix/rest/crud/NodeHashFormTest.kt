@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import java.lang.Long.parseUnsignedLong
 import java.nio.file.Path
 
 /**
@@ -50,7 +51,7 @@ class NodeHashFormTest {
                 val eTag = eTag(client, port, Format.JSON, nodeKey)
                 assertTrue(eTagPattern.matches(eTag), eTag)
                 assertTrue(hashPattern.matches(hash), hash)
-                assertEquals(eTag.toLong(), java.lang.Long.parseUnsignedLong(hash, 16), "node $nodeKey")
+                assertEquals(eTag.toLong(), parseUnsignedLong(hash, 16), "node $nodeKey")
             }
         }
     }

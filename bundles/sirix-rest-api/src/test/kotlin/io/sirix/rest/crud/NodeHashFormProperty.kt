@@ -21,6 +21,7 @@ import net.jqwik.api.lifecycle.AfterContainer
 import net.jqwik.api.lifecycle.BeforeContainer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import java.lang.Long.parseUnsignedLong
 
 /**
  * REST-218, accepted form, over arbitrary node hashes. Half of them have a hexadecimal form without
@@ -56,7 +57,7 @@ class NodeHashFormProperty {
     @Provide
     fun hashes(): Arbitrary<Long> = Arbitraries.oneOf(
         Arbitraries.longs(),
-        Arbitraries.strings().numeric().ofLength(16).map { java.lang.Long.parseUnsignedLong(it, 16) }
+        Arbitraries.strings().numeric().ofLength(16).map { parseUnsignedLong(it, 16) }
     )
 
     private fun assertRefused(response: Pair<Int, String>) {

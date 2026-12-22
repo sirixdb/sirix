@@ -110,7 +110,8 @@ internal object OpenApiResponses {
         }
         val revisions = revisionsSelected(parameters)
         val schema = when {
-            "query" in parameters -> if (planWrapped(parameters)) "QueryResultWithPlan" else "QueryResult"
+            !parameters["query"].isNullOrEmpty() ->
+                if (planWrapped(parameters)) "QueryResultWithPlan" else "QueryResult"
             template == ROOT -> "DatabaseList"
             "diffagainst" in parameters -> "DiffReadRecord"
             revisions == null -> return null
