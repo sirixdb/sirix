@@ -1329,10 +1329,11 @@ components:
       description: |
         EXPERIMENTAL (queries, JSON output only): wrap the result as
         `{"results": …, "plan": …}` with the compiled query plan. Only `true`
-        enables it (case-insensitive). Ignored without `query`, together with
-        `startResultSeqIndex` and on the XML output path, each of which answers
-        the plain result envelope. The first URL value wins over a `plan` body
-        member.
+        enables it (case-insensitive). Ignored without `query`, where the route
+        answers its ordinary database listing or resource body, and ignored
+        together with `startResultSeqIndex` and on the XML output path, each of
+        which answers the plain result envelope. The first URL value wins over a
+        `plan` body member.
       schema: { type: boolean, default: false }
     planStage:
       name: planStage

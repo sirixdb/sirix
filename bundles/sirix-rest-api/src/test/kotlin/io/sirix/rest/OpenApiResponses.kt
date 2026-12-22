@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal object OpenApiResponses {
     private const val JSON = "application/json"
     private const val RESOURCE = "/{database}/{resource}"
+    private const val ROOT = "/"
 
     private val document = DescendantCountRestSupport.openApi(DescendantCountRestSupport.bundledOpenApi())
     private val paths = DescendantCountRestSupport.objectAt(document, "paths")
@@ -79,7 +80,8 @@ internal object OpenApiResponses {
         val media = content?.get(mediaType) as? Map<*, *>
             ?: throw AssertionError("$name: undocumented body of type $mediaType: $body")
         if (mediaType == JSON) {
-            val schema = if (status == 200 && template == RESOURCE && method == "GET") readSchema(uri) else null
+            val selected = status == 200 && method == "GET" && (template == RESOURCE || template == ROOT)
+            val schema = if (selected) readSchema(template, uri) else null
             checkValue(name, schema ?: media["schema"] as Map<*, *>, body)
         }
     }
@@ -96,10 +98,10 @@ internal object OpenApiResponses {
     }
 
     /**
-     * Stored JSON has any shape, so the documented alternatives of a resource read accept every
-     * body. The request says which alternative it asked for; hold the body against that one.
+     * Stored JSON has any shape, so the documented alternatives of a read accept every body. The
+     * request says which alternative it asked for; hold the body against that one.
      */
-    private fun readSchema(uri: String): Map<*, *>? {
+    private fun readSchema(template: String, uri: String): Map<*, *>? {
         val parameters = LinkedHashMap<String, String>()
         for (pair in uri.substringAfter('?', "").split('&')) {
             // Like the handlers, the first occurrence of a repeated parameter wins.
@@ -109,6 +111,7 @@ internal object OpenApiResponses {
         val revisions = revisionsSelected(parameters)
         val schema = when {
             "query" in parameters -> if (planWrapped(parameters)) "QueryResultWithPlan" else "QueryResult"
+            template == ROOT -> "DatabaseList"
             "diffagainst" in parameters -> "DiffReadRecord"
             revisions == null -> return null
             revisions > 1 -> "MultiRevisionEnvelope"

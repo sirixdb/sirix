@@ -106,6 +106,23 @@ class OpenApiContractTest {
         rejected("violates") { check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, wrapped) }
     }
 
+    /** `GET /` lists databases or answers a query; which one is the request's choice, not the body's. */
+    @Test
+    fun theRootRouteIsHeldAgainstTheRepresentationItAskedFor() {
+        val listing = """{"databases":[{"name":"db","type":"json"}]}"""
+        val result = """{"rest":[1]}"""
+        val planned = """{"results":{"rest":[1]},"plan":null}"""
+        check("GET", "/", 200, listing)
+        check("GET", "/?withResources=true", 200, listing)
+        check("GET", "/?query=1", 200, result)
+        check("GET", "/?query=1&plan=true", 200, planned)
+        check("GET", "/?query=1&plan=true&startResultSeqIndex=0", 200, result)
+        rejected("violates") { check("GET", "/", 200, result) }
+        rejected("violates") { check("GET", "/?query=1", 200, listing) }
+        rejected("violates") { check("GET", "/?query=1&plan=true", 200, result) }
+        rejected("violates") { check("GET", "/?query=1", 200, planned) }
+    }
+
     @Test
     fun theClientFailsTheRequestThatReceivedAnUndescribedResponse() = runBlocking {
         val vertx = Vertx.vertx()
