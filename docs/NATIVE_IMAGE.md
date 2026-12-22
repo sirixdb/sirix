@@ -8,8 +8,9 @@ The `:sirix-query:nativeCompile` task builds a Graal native image for
 The native build is pinned to **Oracle GraalVM 25.6 GA** (`GRAALVM_VERSION` 25.6.5.1,
 `JAVA_VERSION` 25.0.5.1) in `.github/workflows/gradle.yml` and
 `.github/workflows/native-library-smoke.yml`. `.github/workflows/native-library.yml` names no
-version: it reads this pin with `tests/native/check_library.py pin`, which fails when the
-workflows disagree, and the libsirix check rejects a binary built by another version
+version: its pin step is `tests/native/check_library.py pin --github-output "$GITHUB_OUTPUT"`,
+which writes the step output itself and fails the step when the workflows disagree, and the
+libsirix check rejects a binary built by another version
 ([NATIVE-503](../spec/NATIVE-embedded-c-api.md#native-503--pinned-toolchain-dependencies-and-cpu-target)). It therefore follows the GraalVM **innovation**
 line, not the 25.0.x LTS line: Native Image on the LTS line cannot build
 build-time-initialized, address-less FFM downcall handles

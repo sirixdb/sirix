@@ -1319,6 +1319,39 @@ class CommandLineTest(DependencyFixtures):
         self.assertEqual(0, result.returncode)
         self.assertEqual(checker.toolchain_pin(ROOT / '.github/workflows') + '\n', result.stdout)
 
+    def agreeing(self, *versions):
+        """A workflow directory, and a step-output file that already holds one line."""
+        base = self.directory()
+        base.mkdir()
+        workflows = base / 'workflows'
+        workflows.mkdir()
+        for number, version in enumerate(versions):
+            (workflows / f'w{number}.yml').write_text(ToolchainTest.STEP.format(version=version))
+        output = base / 'github-output'
+        output.write_text('built=yes\n')
+        return base, workflows, output
+
+    def test_the_pin_command_writes_the_one_pin_as_a_step_output(self):
+        """`$GITHUB_OUTPUT` holds one `name=value` line per output, appended by the step."""
+        _, workflows, output = self.agreeing("'25.6.5.1'", '"25.6.5.1"')
+        status, stdout, stderr = self.run_checker(
+            ['pin', '--workflows', str(workflows), '--github-output', str(output)])
+        self.assertEqual(0, status, stdout + stderr)
+        self.assertEqual('25.6.5.1\n', stdout)
+        self.assertEqual('built=yes\nversion=25.6.5.1\n', output.read_text())
+
+    def test_a_pin_the_workflows_disagree_on_writes_no_step_output(self):
+        base, workflows, output = self.agreeing("'25.6.5.1'", "'25.0.3'")
+        status, stdout, stderr = self.run_checker(
+            ['pin', '--workflows', str(workflows), '--github-output', str(output)])
+        self.assertCouldNotRun(status, stdout, stderr, 'pin different GraalVM versions')
+        self.assertEqual('built=yes\n', output.read_text())
+        absent = base / 'absent-output'
+        status, stdout, stderr = self.run_checker(
+            ['pin', '--workflows', str(workflows), '--github-output', str(absent)])
+        self.assertCouldNotRun(status, stdout, stderr, 'pin different GraalVM versions')
+        self.assertFalse(absent.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -53,14 +53,21 @@ Exit status of `check_library.py verify`: 0 all checks passed, 1 a requirement i
 violation is printed as `FAIL NATIVE-…`), 2 the check could not run (a missing tool, an input that
 cannot be read or is malformed, a bad command line, a host location with fewer than two path
 components, which is too short to search for, or an unexpected internal error). Every could-not-run
-reason is one line and names the input it is about. A check that cannot run is never reported as a
-pass or as a violation, and no input ends the run in a traceback. The closing
+reason names the input it is about, and is one line, or one line followed by the failing tool's own
+diagnostics (a compiler's or `readelf`'s, printed as that tool wrote them). A check that cannot run
+is never reported as a pass or as a violation, and no input ends the run in a traceback. The closing
 `PASS: NativeLibraryArtifact` is printed only when every requirement's check ran: `--probe-directory`
 and `--link-log` are required, so the NATIVE-507 comparisons and engine flows cannot be skipped.
 A manifest whose sections are missing, unknown or of the wrong JSON type is a NATIVE-506 violation,
 not a could-not-run; the NATIVE-503 checks that read those sections are then skipped. Every other
 input is judged before it is used: the dependencies file must be a nonempty list of entries with a
 nonempty string path and, when present, string coordinates, or neither subcommand runs.
+
+`check_library.py pin` has the same endings. It prints the one pin of the workflows, and with
+`--github-output PATH` also appends the single line `version=<pin>` to that file, the `name=value`
+step-output format of `$GITHUB_OUTPUT`. The workflow's pin step is that one command, so the ending
+is the step's: a disagreement over the pin fails the step and leaves the file as it found it,
+instead of passing an empty version to `setup-graalvm`.
 
 ## Scripted mutations
 

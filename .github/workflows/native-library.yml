@@ -48,9 +48,7 @@ jobs:
         id: pin
         # NATIVE-503: this job names no version of its own. It builds with the one version the
         # other workflows pin (docs/NATIVE_IMAGE.md, "Toolchain") and fails when they disagree.
-        run: |
-          version=$(python3 tests/native/check_library.py pin)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        run: python3 tests/native/check_library.py pin --github-output "$GITHUB_OUTPUT"
       - uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
         with:
           version: ${{ steps.pin.outputs.version }}

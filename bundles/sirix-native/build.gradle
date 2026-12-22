@@ -122,7 +122,7 @@ def generateNativeLibraryExports = tasks.register('generateNativeLibraryExports'
     inputs.file(symbols)
     outputs.file(exportList)
     doLast {
-        def names = symbols.readLines().collect { it.trim() }.findAll { !it.isEmpty() }
+        def names = symbols.readLines().collect { it.split('#', 2)[0].trim() }.findAll { !it.isEmpty() }
         def malformed = names.findAll { !(it ==~ /sirix_[a-z0-9_]+/) }
         if (names.isEmpty() || !malformed.isEmpty() || names.toSet().size() != names.size()) {
             throw new GradleException("NATIVE-504: ${symbols} must list unique sirix_* functions; malformed: ${malformed}")

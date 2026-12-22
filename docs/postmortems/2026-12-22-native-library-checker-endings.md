@@ -10,7 +10,9 @@
   dlopen client exited 127`: a tooling gap printed as a requirement failure.
   (b) An unreadable input ended in a traceback and exit 1, the status reserved for a violation, and
   the workflow's pin step stayed green when `check_library.py pin` failed, because the exit status
-  of a command substitution inside `echo` is discarded.
+  of a command substitution inside `echo` is discarded; the step then handed `setup-graalvm` an
+  empty version. The step no longer composes shell: `pin --github-output "$GITHUB_OUTPUT"` writes
+  the step output itself, so the step's ending is the checker's.
   (c) `verify` without `--probe-directory` ran no NATIVE-507 check at all and still printed
   `PASS: NativeLibraryArtifact` and exited 0.
   (d) A manifest section of the wrong JSON type, and a dependencies file that is not a list of
@@ -22,12 +24,14 @@
   but never implemented as a contract. Each ending was decided at the site that happened to notice
   the problem — one helper resolved its tools through `env` and let the inner exec status become a
   verdict, one read raised a bare `OSError`, one check was wrapped in `if`, several inputs were
-  consumed field by field without a type ever being checked. Nothing owned the question "which
-  ending is this", so each new input or helper was free to invent a fourth answer.
+  consumed field by field without a type ever being checked, and one ending was recomposed in shell
+  by the caller. Nothing owned the question "which ending is this", so each new input, helper or
+  caller was free to invent a fourth answer.
 - Why tests missed it: every test asserted what a check decides about a good or a deliberately
   broken artifact. None asserted how the run ends when a check cannot run or does not run, so the
   three endings were never enumerated anywhere executable, and a missing check was indistinguishable
-  in the output from a check that passed.
+  in the output from a check that passed. The workflow's own pin step was never executed by a test
+  at all, so the shell that discarded its ending could not be caught by one either.
 - Regression test: `CommandLineTest` now enumerates the endings through the command line.
   `test_a_missing_trace_tool_cannot_run_the_check_and_is_not_a_violation` runs with a `PATH` lacking
   each tool; `test_a_check_that_cannot_run_exits_two` covers every unreadable input;
@@ -36,7 +40,10 @@
   `test_a_malformed_dependencies_file_cannot_be_verified` and
   `test_a_malformed_dependencies_file_writes_no_manifest` cover the dependencies file in both
   subcommands; `test_an_unexpected_internal_error_is_reported_as_could_not_run` covers the
-  last-resort ending. Each fails before its fix and passes after. Command:
+  last-resort ending. For (b)'s step output,
+  `test_the_pin_command_writes_the_one_pin_as_a_step_output` and
+  `test_a_pin_the_workflows_disagree_on_writes_no_step_output` run the command the workflow runs and
+  read the file `setup-graalvm` would read. Each fails before its fix and passes after. Command:
   `python3 -m unittest discover -s tests/native -p 'test_*.py'`.
 - Lesson: [A checker's endings are a contract of their own](../LESSONS.md#lessons-from-failures).
   Enumerate them and test each one through the command line, or the tool will answer a question it

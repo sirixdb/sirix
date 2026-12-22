@@ -10,7 +10,8 @@ Requirements: spec/NATIVE-embedded-c-api.md, section 2.5. Check specification: L
 Exit status: 0 every check of every requirement passed, 1 a requirement is violated and each
 violation is printed as `FAIL NATIVE-...`, 2 the check could not run. No input ends the run in a
 traceback: a malformed manifest is a NATIVE-506 violation, anything else that cannot be read or
-understood, including an unexpected internal error, is reported in one line and exits 2.
+understood, including an unexpected internal error, exits 2 with a reason of one line, or of one
+line followed by the failing tool's own diagnostics.
 """
 
 import argparse
@@ -898,11 +899,26 @@ def command_verify(options):
     return 0
 
 
+def command_pin(options):
+    """NATIVE-503: the one pin of the workflows, on stdout and as a GitHub step output.
+
+    The step output is the `name=value` line format of `$GITHUB_OUTPUT`, appended only once the
+    pin is known, so a run that cannot read it leaves the file as it found it.
+    """
+    pin = toolchain_pin(options.workflows)
+    if options.github_output is not None:
+        with open(options.github_output, 'a') as stream:
+            stream.write(f'version={pin}\n')
+    print(pin)
+    return 0
+
+
 def parser():
     top = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = top.add_subparsers(dest='command', required=True)
     pin = commands.add_parser('pin', help='print the GraalVM pin of the workflows')
     pin.add_argument('--workflows', default=ROOT / '.github/workflows')
+    pin.add_argument('--github-output', help='append `version=<pin>` to this step-output file')
     manifest = commands.add_parser('manifest', help='write the manifest of a built binary')
     manifest.add_argument('--library', required=True)
     manifest.add_argument('--build-output', required=True)
@@ -933,8 +949,7 @@ def main(argv=None):
     options = parser().parse_args(argv)
     try:
         if options.command == 'pin':
-            print(toolchain_pin(options.workflows))
-            return 0
+            return command_pin(options)
         if options.command == 'manifest':
             return command_manifest(options)
         return command_verify(options)
