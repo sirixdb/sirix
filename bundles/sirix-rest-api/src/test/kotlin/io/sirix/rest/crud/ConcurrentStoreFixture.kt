@@ -30,15 +30,14 @@ internal const val DATABASE = "db"
 enum class Model(private val prefix: String) {
     JSON("jn"), XML("xn");
 
-    /** A `store` or `load` call adding [value] as [resource]; `null` asks for an automatic name. */
-    fun call(function: String, resource: String?, value: String): String {
-        val name = resource?.let { "'$it'" } ?: "()"
+    /** A `store` or `load` call adding [value] as [resource]. */
+    fun call(function: String, resource: String, value: String): String {
         val content = when {
             this == JSON -> "'{\"v\":\"$value\"}'"
             function == "store" -> "<v>$value</v>"
             else -> "'<v>$value</v>'"
         }
-        return "$prefix:$function('$DATABASE',$name,$content)"
+        return "$prefix:$function('$DATABASE','$resource',$content)"
     }
 
     fun document(value: String): String = if (this == JSON) "{\"v\":\"$value\"}" else "<v>$value</v>"
@@ -94,13 +93,40 @@ internal class ConcurrentStoreFixture(private val location: Path, private val mo
         }
     }
 
-    /** Holds the database while [callers] start and [meanwhile] runs, then lets all of them finish. */
+    /**
+     * Holds the database while [callers] start and [meanwhile] runs, then lets all of them finish.
+     *
+     * Every caller has ended once this returns or throws, a failed park and a throwing [meanwhile]
+     * included: one left running would go on shredding into [location] and mutating the global
+     * database registry while the case tears them down. A failure while joining is reported under
+     * the failure the case was meant to catch, as a suppressed one.
+     */
     fun race(callers: List<Caller>, meanwhile: () -> Unit = {}) {
-        MutationGate.acquireDatabase(location.resolve(DATABASE)).use {
-            callers.forEach { it.startAndPark() }
-            meanwhile()
+        val raced = runCatching {
+            MutationGate.acquireDatabase(location.resolve(DATABASE)).use {
+                callers.forEach { it.startAndPark() }
+                meanwhile()
+            }
+        }.exceptionOrNull()
+        val joined = joinAll(callers)
+        if (raced != null) {
+            joined?.let(raced::addSuppressed)
+            throw raced
         }
-        callers.forEach { it.join() }
+        if (joined != null) {
+            throw joined
+        }
+    }
+
+    /** Joins every caller, bounded, and answers the first failure with the rest suppressed. */
+    private fun joinAll(callers: List<Caller>): Throwable? {
+        var failure: Throwable? = null
+        for (caller in callers) {
+            val thrown = runCatching { caller.join() }.exceptionOrNull() ?: continue
+            val first = failure
+            if (first == null) failure = thrown else first.addSuppressed(thrown)
+        }
+        return failure
     }
 
     /** Creates the database with one resource, as another request that got there first. */
