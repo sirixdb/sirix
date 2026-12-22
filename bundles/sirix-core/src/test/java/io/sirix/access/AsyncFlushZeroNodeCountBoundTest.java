@@ -49,7 +49,7 @@ final class AsyncFlushZeroNodeCountBoundTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(true)
                                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                                    .storageType(StorageType.FILE_CHANNEL)

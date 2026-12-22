@@ -121,7 +121,7 @@ public final class AnyKGroupsSegmentKeyRewriteTest {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(dbFile().toPath())) {
       db.createResource(ResourceConfiguration.newBuilder(RES)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              // A page whose values are dictionary ids expands only on

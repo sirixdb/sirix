@@ -66,7 +66,7 @@ final class CountHarnessSelfTest {
         : Databases.createXmlDatabase(configuration));
     try (final Database<?> db = model.open(database)) {
       assertTrue(db.createResource(ResourceConfiguration.newBuilder(CountModel.RESOURCE)
-                                                        .hashKind(HashType.ROLLING)
+                                                        .hashType(HashType.ROLLING)
                                                         .storageType(StorageType.FILE_CHANNEL)
                                                         .useDeweyIDs(false)
                                                         .build()));

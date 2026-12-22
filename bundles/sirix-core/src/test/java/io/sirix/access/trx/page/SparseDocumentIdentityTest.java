@@ -49,7 +49,7 @@ final class SparseDocumentIdentityTest {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
-                                                   .hashKind(hash)
+                                                   .hashType(hash)
                                                    .useDeweyIDs(dewey)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {

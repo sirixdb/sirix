@@ -578,7 +578,7 @@ final class ProjectionIndexXmlIntegrationTest {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder(VERSIONED_RESOURCE)
                                                               .storageType(StorageType.FILE_CHANNEL)
                                                               .storeDiffs(false)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .buildPathSummary(true)
                                                               .buildPathStatistics(false)
                                                               .useDeweyIDs(true)

@@ -54,7 +54,7 @@ final class CASCoverageEpochTest {
       database.createResource(ResourceConfiguration.newBuilder("rows")
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeDiffs(false)
                                                    .build());
       try (var session = database.beginResourceSession("rows"); var writer = session.beginNodeTrx()) {

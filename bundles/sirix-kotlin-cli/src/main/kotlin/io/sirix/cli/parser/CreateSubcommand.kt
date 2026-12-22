@@ -14,6 +14,7 @@ class CreateSubcommand : AbstractDataCommand("create", "Create a Sirix DB") {
         DESCENDANT_COUNTS_OPTION,
         description = DESCENDANT_COUNTS_DESCRIPTION
     )
+    private val hashType by option(CliArgType.NodeHashType, HASH_TYPE_OPTION, description = HASH_TYPE_DESCRIPTION)
     private var dataBasetype: DatabaseType? = null
 
     override fun execute() {
@@ -23,8 +24,8 @@ class CreateSubcommand : AbstractDataCommand("create", "Create a Sirix DB") {
 
     override fun createCliCommand(options: io.sirix.cli.CliOptions): CliCommand {
         return when (dataBasetype) {
-            DatabaseType.XML -> XmlCreate(options, dataCommandOptions, descendantCounts ?: true)
-            DatabaseType.JSON -> JsonCreate(options, dataCommandOptions, descendantCounts ?: true)
+            DatabaseType.XML -> XmlCreate(options, dataCommandOptions, descendantCounts ?: true, hashType)
+            DatabaseType.JSON -> JsonCreate(options, dataCommandOptions, descendantCounts ?: true, hashType)
             else -> throw IllegalStateException("Unknown DatabaseType '$type'!")
         }
     }

@@ -35,7 +35,7 @@ final class XmlHashFoldAllocationBudgetTest {
     try (final var database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><e>value</e><n/></root>"),

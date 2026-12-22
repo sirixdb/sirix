@@ -668,19 +668,19 @@ tests = ["io.sirix.access.trx.node.DescendantCountApiConformanceTest"]
 
 [[association]]
 class = "io.sirix.cli.commands.AbstractCreate"
-tests = ["io.sirix.cli.commands.HashKindCommandTest", "io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest"]
+tests = ["io.sirix.cli.commands.HashKindCommandTest", "io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 [[association]]
 class = "io.sirix.cli.commands.CliCommand"
-tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest"]
+tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 [[association]]
 class = "io.sirix.cli.commands.CreateResource"
-tests = ["io.sirix.cli.commands.HashKindCommandTest", "io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest"]
+tests = ["io.sirix.cli.commands.HashKindCommandTest", "io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 [[association]]
 class = "io.sirix.cli.parser.CliArgType"
-tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest"]
+tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathNode"
@@ -792,11 +792,11 @@ tests = ["io.sirix.service.json.replay.DescendantCountReplayValidatorConformance
 
 [[association]]
 class = "io.sirix.cli.parser.CreateResourceSubCommand"
-tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest"]
+tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 [[association]]
 class = "io.sirix.cli.parser.CreateSubcommand"
-tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest"]
+tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 # CONF-111 / JAPI-113: spec-derived parsing, persisted hashes and creation authorization.
 [[association]]

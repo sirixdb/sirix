@@ -44,7 +44,7 @@ final class BasicJsonDiffWorkBudgetTest {
       final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                                                 .storageType(StorageType.FILE_CHANNEL)
                                                                 .versioningApproach(REPLAY_VERSIONING)
-                                                                .hashKind(hashType)
+                                                                .hashType(hashType)
                                                                 .useDeweyIDs(deweyIDs)
                                                                 .build();
       try (
@@ -96,7 +96,7 @@ final class BasicJsonDiffWorkBudgetTest {
         final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                                                   .storageType(StorageType.FILE_CHANNEL)
                                                                   .versioningApproach(REPLAY_VERSIONING)
-                                                                  .hashKind(hashType)
+                                                                  .hashType(hashType)
                                                                   .useDeweyIDs(deweyIDs)
                                                                   .build();
         try (
@@ -154,7 +154,7 @@ final class BasicJsonDiffWorkBudgetTest {
       final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                                                 .storageType(StorageType.FILE_CHANNEL)
                                                                 .versioningApproach(REPLAY_VERSIONING)
-                                                                .hashKind(hashType)
+                                                                .hashType(hashType)
                                                                 .useDeweyIDs(deweyIDs)
                                                                 .build();
       try (

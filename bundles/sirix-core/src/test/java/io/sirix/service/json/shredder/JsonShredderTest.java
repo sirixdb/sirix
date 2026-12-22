@@ -237,7 +237,7 @@ public final class JsonShredderTest {
                                                  .storeDiffs(true)
                                                  .storeNodeHistory(false)
                                                  .storeChildCount(true)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .useTextCompression(false)
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .useDeweyIDs(false)

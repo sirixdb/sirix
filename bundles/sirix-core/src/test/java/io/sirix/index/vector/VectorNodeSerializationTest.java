@@ -42,14 +42,14 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 /**
- * Roundtrip serialization tests for {@link VectorNode} and {@link VectorIndexMetadataNode}
- * through {@link NodeKind} serialize/deserialize.
+ * Roundtrip serialization tests for {@link VectorNode} and {@link VectorIndexMetadataNode} through
+ * {@link NodeKind} serialize/deserialize.
  */
 public final class VectorNodeSerializationTest {
 
   /** Lightweight ResourceConfiguration (never accessed by vector serialization). */
   private static final ResourceConfiguration CONFIG =
-      ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+      ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
 
   @Test
   public void testVectorNodeRoundtripSimple() {
@@ -77,11 +77,10 @@ public final class VectorNodeSerializationTest {
     final int[] neighborCounts = new int[1];
 
     // Layer 0 has sorted neighbor keys.
-    neighbors[0] = new long[]{5L, 10L, 20L, 50L};
+    neighbors[0] = new long[] {5L, 10L, 20L, 50L};
     neighborCounts[0] = 4;
 
-    final VectorNode original = new VectorNode(100L, 1L, vector, 0,
-        neighbors, neighborCounts, 3);
+    final VectorNode original = new VectorNode(100L, 1L, vector, 0, neighbors, neighborCounts, 3);
 
     final VectorNode deserialized = serializeAndDeserializeVectorNode(original);
 
@@ -128,19 +127,18 @@ public final class VectorNodeSerializationTest {
     final int[] neighborCounts = new int[maxLayer + 1];
 
     // Layer 0: 5 neighbors.
-    neighbors[0] = new long[]{2L, 5L, 8L, 12L, 20L};
+    neighbors[0] = new long[] {2L, 5L, 8L, 12L, 20L};
     neighborCounts[0] = 5;
 
     // Layer 1: 3 neighbors.
-    neighbors[1] = new long[]{3L, 15L, 30L};
+    neighbors[1] = new long[] {3L, 15L, 30L};
     neighborCounts[1] = 3;
 
     // Layer 2: 1 neighbor.
-    neighbors[2] = new long[]{7L};
+    neighbors[2] = new long[] {7L};
     neighborCounts[2] = 1;
 
-    final VectorNode original = new VectorNode(50L, 10L, vector, maxLayer,
-        neighbors, neighborCounts, 10);
+    final VectorNode original = new VectorNode(50L, 10L, vector, maxLayer, neighbors, neighborCounts, 10);
 
     final VectorNode deserialized = serializeAndDeserializeVectorNode(original);
 
@@ -185,8 +183,7 @@ public final class VectorNodeSerializationTest {
     neighborCounts[1] = 0;
     neighborCounts[2] = 0;
 
-    final VectorNode original = new VectorNode(1L, 1L, vector, maxLayer,
-        neighbors, neighborCounts, 0);
+    final VectorNode original = new VectorNode(1L, 1L, vector, maxLayer, neighbors, neighborCounts, 0);
 
     final VectorNode deserialized = serializeAndDeserializeVectorNode(original);
 
@@ -214,11 +211,10 @@ public final class VectorNodeSerializationTest {
     final float[] vector = {1.0f, 2.0f, 3.0f};
     final long[][] neighbors = new long[1][];
     final int[] neighborCounts = new int[1];
-    neighbors[0] = new long[]{5L, 10L};
+    neighbors[0] = new long[] {5L, 10L};
     neighborCounts[0] = 2;
 
-    final VectorNode original = new VectorNode(42L, 10L, vector, 0,
-        neighbors, neighborCounts, 5);
+    final VectorNode original = new VectorNode(42L, 10L, vector, 0, neighbors, neighborCounts, 5);
     final VectorNode deserialized = serializeAndDeserializeVectorNode(original);
 
     assertEquals(original, deserialized);
@@ -227,11 +223,9 @@ public final class VectorNodeSerializationTest {
 
   @Test
   public void testVectorIndexMetadataNodeRoundtrip() {
-    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(
-        0L, 42L, 3, 128, "L2", 1000L, 5);
+    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(0L, 42L, 3, 128, "L2", 1000L, 5);
 
-    final VectorIndexMetadataNode deserialized =
-        serializeAndDeserializeMetadataNode(original);
+    final VectorIndexMetadataNode deserialized = serializeAndDeserializeMetadataNode(original);
 
     assertEquals(0L, deserialized.getNodeKey());
     assertEquals(42L, deserialized.getEntryPointKey());
@@ -248,15 +242,13 @@ public final class VectorNodeSerializationTest {
 
   @Test
   public void testVectorIndexMetadataNodeEmptyGraph() {
-    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(
-        0L, 256, "COSINE", 0);
+    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(0L, 256, "COSINE", 0);
 
     assertEquals(-1L, original.getEntryPointKey());
     assertEquals(-1, original.getMaxLevel());
     assertEquals(0L, original.getNodeCount());
 
-    final VectorIndexMetadataNode deserialized =
-        serializeAndDeserializeMetadataNode(original);
+    final VectorIndexMetadataNode deserialized = serializeAndDeserializeMetadataNode(original);
 
     assertEquals(0L, deserialized.getNodeKey());
     assertEquals(-1L, deserialized.getEntryPointKey());
@@ -269,11 +261,9 @@ public final class VectorNodeSerializationTest {
 
   @Test
   public void testVectorIndexMetadataNodeInnerProduct() {
-    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(
-        0L, 99L, 5, 768, "INNER_PRODUCT", 50000L, 12);
+    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(0L, 99L, 5, 768, "INNER_PRODUCT", 50000L, 12);
 
-    final VectorIndexMetadataNode deserialized =
-        serializeAndDeserializeMetadataNode(original);
+    final VectorIndexMetadataNode deserialized = serializeAndDeserializeMetadataNode(original);
 
     assertEquals(99L, deserialized.getEntryPointKey());
     assertEquals(5, deserialized.getMaxLevel());
@@ -285,10 +275,8 @@ public final class VectorNodeSerializationTest {
 
   @Test
   public void testVectorIndexMetadataNodeEquality() {
-    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(
-        0L, 42L, 3, 128, "L2", 1000L, 5);
-    final VectorIndexMetadataNode deserialized =
-        serializeAndDeserializeMetadataNode(original);
+    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(0L, 42L, 3, 128, "L2", 1000L, 5);
+    final VectorIndexMetadataNode deserialized = serializeAndDeserializeMetadataNode(original);
 
     assertEquals(original, deserialized);
     assertEquals(original.hashCode(), deserialized.hashCode());
@@ -336,14 +324,14 @@ public final class VectorNodeSerializationTest {
     assertEquals(0, node.getNeighborCount(1));
 
     // Set neighbors for layer 0.
-    node.setNeighbors(0, new long[]{10L, 20L, 30L}, 3);
+    node.setNeighbors(0, new long[] {10L, 20L, 30L}, 3);
     assertEquals(3, node.getNeighborCount(0));
     assertEquals(10L, node.getNeighbors(0)[0]);
     assertEquals(20L, node.getNeighbors(0)[1]);
     assertEquals(30L, node.getNeighbors(0)[2]);
 
     // Set neighbors for layer 1.
-    node.setNeighbors(1, new long[]{5L}, 1);
+    node.setNeighbors(1, new long[] {5L}, 1);
     assertEquals(1, node.getNeighborCount(1));
     assertEquals(5L, node.getNeighbors(1)[0]);
   }
@@ -373,7 +361,7 @@ public final class VectorNodeSerializationTest {
 
   @Test(expected = IllegalArgumentException.class)
   public void testVectorNodeNegativeMaxLayer() {
-    new VectorNode(1L, 1L, new float[]{1.0f}, -1, 0);
+    new VectorNode(1L, 1L, new float[] {1.0f}, -1, 0);
   }
 
   @Test(expected = IllegalArgumentException.class)
@@ -393,17 +381,15 @@ public final class VectorNodeSerializationTest {
     NodeKind.VECTOR_NODE.serialize(sink, original, CONFIG);
 
     final BytesIn<?> source = sink.asBytesIn();
-    return (VectorNode) NodeKind.VECTOR_NODE.deserialize(
-        source, original.getNodeKey(), null, CONFIG);
+    return (VectorNode) NodeKind.VECTOR_NODE.deserialize(source, original.getNodeKey(), null, CONFIG);
   }
 
-  private static VectorIndexMetadataNode serializeAndDeserializeMetadataNode(
-      final VectorIndexMetadataNode original) {
+  private static VectorIndexMetadataNode serializeAndDeserializeMetadataNode(final VectorIndexMetadataNode original) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
     NodeKind.VECTOR_INDEX_METADATA.serialize(sink, original, CONFIG);
 
     final BytesIn<?> source = sink.asBytesIn();
-    return (VectorIndexMetadataNode) NodeKind.VECTOR_INDEX_METADATA.deserialize(
-        source, original.getNodeKey(), null, CONFIG);
+    return (VectorIndexMetadataNode) NodeKind.VECTOR_INDEX_METADATA.deserialize(source, original.getNodeKey(), null,
+        CONFIG);
   }
 }

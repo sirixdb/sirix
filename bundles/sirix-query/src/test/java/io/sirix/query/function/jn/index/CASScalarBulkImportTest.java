@@ -40,7 +40,7 @@ final class CASScalarBulkImportTest {
     try (var database = Databases.openJsonDatabase(databasePath)) {
       database.createResource(ResourceConfiguration.newBuilder("rows")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeNodeHistory(false)
                                                    .storeDiffs(false)
                                                    .build());

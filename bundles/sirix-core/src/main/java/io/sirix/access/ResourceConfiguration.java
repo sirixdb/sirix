@@ -207,7 +207,7 @@ public final class ResourceConfiguration {
 
   /**
    * Default node-hash kind for a newly created resource: {@link HashType#NONE}. Hashing is an
-   * explicit choice — call {@link Builder#hashKind(HashType)} to maintain an incremental Merkle-tree
+   * explicit choice — call {@link Builder#hashType(HashType)} to maintain an incremental Merkle-tree
    * hash ({@link HashType#ROLLING}), the only other supported kind (CONF-111). Override the default
    * for a whole JVM with {@code -Dsirix.hashType=ROLLING}; an unsupported value fails this class's
    * initialization, so no resource is created with a substituted default.
@@ -1250,7 +1250,7 @@ public final class ResourceConfiguration {
       final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(file.getFileName().toString());
       builder.binaryEncodingVersion(binaryEncodingVersion)
              .byteHandlerPipeline(pipeline)
-             .hashKind(hashing)
+             .hashType(hashing)
              .versioningApproach(revisioning)
              .maxNumberOfRevisionsToRestore(revisionToRestore)
              .storageType(storage)
@@ -1574,17 +1574,22 @@ public final class ResourceConfiguration {
     }
 
     /**
-     * Set the hash kind to use for the nodes. The default is {@link #DEFAULT_HASH_TYPE}
-     * ({@link HashType#NONE}): node hashing is opt-in.
+     * Set the hash type to use for the nodes. The default is {@link #DEFAULT_HASH_TYPE}
+     * ({@link HashType#NONE}): node hashing is opt-in. The choice is persisted with the resource
+     * settings when the resource is created and read back on every open.
+     *
+     * <p>
+     * A resource without node hashes has no hash-based {@code ETag} on the REST API, and no
+     * {@code If-Match} precondition can be checked against a node hash.
      *
      * <p>
      * See {@link #DEFAULT_HASH_TYPE} for configuration and privacy consequences.
      *
-     * @param hashKind hash kind to use
+     * @param hashType hash type to use
      * @return reference to the builder object
      */
-    public Builder hashKind(final HashType hashKind) {
-      this.hashType = requireNonNull(hashKind);
+    public Builder hashType(final HashType hashType) {
+      this.hashType = requireNonNull(hashType);
       return this;
     }
 

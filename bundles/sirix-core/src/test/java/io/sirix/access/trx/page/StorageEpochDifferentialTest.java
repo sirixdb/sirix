@@ -128,7 +128,7 @@ final class StorageEpochDifferentialTest {
                                                               .storageType(storage)
                                                               .stringCompressionType(compression)
                                                               .byteHandlerPipeline(new ByteHandlerPipeline())
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .versioningApproach(VersioningType.FULL)
                                                               .useDeweyIDs(false)
                                                               .storeNodeHistory(false)

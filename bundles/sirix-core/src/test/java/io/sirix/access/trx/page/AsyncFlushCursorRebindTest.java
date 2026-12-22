@@ -117,7 +117,7 @@ final class AsyncFlushCursorRebindTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .build());

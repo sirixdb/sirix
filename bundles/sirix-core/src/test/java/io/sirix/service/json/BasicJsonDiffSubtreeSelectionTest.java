@@ -174,7 +174,7 @@ final class BasicJsonDiffSubtreeSelectionTest {
   }
 
   private static ResourceConfiguration configuration(final HashType hash) {
-    return ResourceConfiguration.newBuilder("resource").hashKind(hash).useDeweyIDs(true).storeDiffs(true).build();
+    return ResourceConfiguration.newBuilder("resource").hashType(hash).useDeweyIDs(true).storeDiffs(true).build();
   }
 
   /**

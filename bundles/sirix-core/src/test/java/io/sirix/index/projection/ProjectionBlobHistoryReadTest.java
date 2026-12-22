@@ -54,7 +54,7 @@ final class ProjectionBlobHistoryReadTest {
                                                               .storeDiffs(false)
                                                               .storeNodeHistory(false)
                                                               .buildPathSummary(false)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .build()));
       try (JsonResourceSession session = database.beginResourceSession("resource")) {
         for (int revision = 1; revision <= 70; revision++) {

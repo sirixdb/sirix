@@ -11,7 +11,7 @@ states what is and is not settled.
 ## The decision
 
 **Node hashes are off by default since 1.0.** A resource created without an explicit
-`hashKind(...)` uses `HashType.NONE`:
+`hashType(...)` uses `HashType.NONE`:
 
 | Entry point | Default |
 |---|---|
@@ -20,8 +20,9 @@ states what is and is not settled.
 | Kotlin CLI (`create-resource`, `create`) | `NONE` |
 | REST (`?hashType=`) | `NONE` (unchanged — the REST server never defaulted to hashes) |
 
-Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)`,
-the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+Hashing stays available as an explicit, per-resource choice: `hashType(HashType.ROLLING)`,
+the `hashType` store option, `?hashType=ROLLING` on REST resource creation,
+`--hash-type ROLLING` on the CLI create commands, or
 `-Dsirix.hashType=ROLLING` to restore the old Java default for a whole JVM. The query stores
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.

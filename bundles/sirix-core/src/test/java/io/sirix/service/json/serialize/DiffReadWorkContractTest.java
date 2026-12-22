@@ -34,7 +34,7 @@ final class DiffReadWorkContractTest extends CoreDiffReadFixture {
     Databases.createJsonDatabase(new DatabaseConfiguration(databasePath()));
     try (var database = Databases.openJsonDatabase(databasePath())) {
       database.createResource(ResourceConfiguration.newBuilder("moves")
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .useDeweyIDs(true)
                                                    .build());

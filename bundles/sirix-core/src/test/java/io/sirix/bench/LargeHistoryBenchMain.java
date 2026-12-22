@@ -24,27 +24,31 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Large-history benchmark: builds a resource with N tiny commits (a single number-value update
- * per commit, explicit {@code wtx.commit()} — no auto-commit batching) and then measures the
- * operations whose latency could plausibly scale with the length of the revision history:
+ * Large-history benchmark: builds a resource with N tiny commits (a single number-value update per
+ * commit, explicit {@code wtx.commit()} — no auto-commit batching) and then measures the operations
+ * whose latency could plausibly scale with the length of the revision history:
  *
  * <ul>
- *   <li>database + resource-session open</li>
- *   <li>{@code getHistory()} (full list) and {@code getHistory(100)} (most-recent page)</li>
- *   <li>{@code beginNodeReadOnlyTrx(rev)} + a 3-step read for rev 1 / N/2 / N</li>
- *   <li>{@code BasicJsonDiff.generateDiff} for (1,2) and (N-1,N)</li>
- *   <li>whole-document serialization at revision 1 and revision N</li>
+ * <li>database + resource-session open</li>
+ * <li>{@code getHistory()} (full list) and {@code getHistory(100)} (most-recent page)</li>
+ * <li>{@code beginNodeReadOnlyTrx(rev)} + a 3-step read for rev 1 / N/2 / N</li>
+ * <li>{@code BasicJsonDiff.generateDiff} for (1,2) and (N-1,N)</li>
+ * <li>whole-document serialization at revision 1 and revision N</li>
  * </ul>
  *
- * Every metric is reported twice: <b>cold</b> = first run after {@link Databases#clearGlobalCaches()}
- * (sirix in-process caches dropped; the OS page cache stays warm — documented caveat) and
- * <b>warm</b> = median of {@value #WARM_ITERATIONS} subsequent runs. A JIT warm-up pass runs all
- * operations untimed first so "cold" isolates cache state, not compilation.
+ * Every metric is reported twice: <b>cold</b> = first run after
+ * {@link Databases#clearGlobalCaches()} (sirix in-process caches dropped; the OS page cache stays
+ * warm — documented caveat) and <b>warm</b> = median of {@value #WARM_ITERATIONS} subsequent runs.
+ * A JIT warm-up pass runs all operations untimed first so "cold" isolates cache state, not
+ * compilation.
  *
- * <p>Usage: {@code LargeHistoryBenchMain [numCommits=10000] [workDir=<tmp>]}
+ * <p>
+ * Usage: {@code LargeHistoryBenchMain [numCommits=10000] [workDir=<tmp>]}
  *
- * <p>Compile/run without gradle (test classpath captured in a file, one path per line is NOT
- * needed — a single colon-joined line works):
+ * <p>
+ * Compile/run without gradle (test classpath captured in a file, one path per line is NOT needed —
+ * a single colon-joined line works):
+ * 
  * <pre>
  *   javac --enable-preview --release 25 --add-modules jdk.incubator.vector \
  *     -cp "$(cat /tmp/sirix-test-cp.txt)" -d /tmp/wave4-d/classes \
@@ -78,11 +82,12 @@ public final class LargeHistoryBenchMain {
     long run() throws Exception;
   }
 
-  private LargeHistoryBenchMain() {
-  }
+  private LargeHistoryBenchMain() {}
 
   public static void main(final String[] args) throws Exception {
-    final int numCommits = args.length > 0 ? Integer.parseInt(args[0]) : 10_000;
+    final int numCommits = args.length > 0
+        ? Integer.parseInt(args[0])
+        : 10_000;
     final Path dbPath = (args.length > 1
         ? Paths.get(args[1])
         : Files.createTempDirectory("sirix-histbench-")).resolve("db");
@@ -90,39 +95,38 @@ public final class LargeHistoryBenchMain {
 
     System.out.printf(Locale.ROOT, "# LargeHistoryBench: %d commits, dbPath=%s%n", numCommits, dbPath);
     System.out.printf(Locale.ROOT, "# JVM: %s %s, availableProcessors=%d, maxHeap=%dMB%n",
-                      System.getProperty("java.vendor"), System.getProperty("java.runtime.version"),
-                      Runtime.getRuntime().availableProcessors(),
-                      Runtime.getRuntime().maxMemory() >> 20);
+        System.getProperty("java.vendor"), System.getProperty("java.runtime.version"),
+        Runtime.getRuntime().availableProcessors(), Runtime.getRuntime().maxMemory() >> 20);
 
     // ---------------------------------------------------------------- build phase
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     final long buildStart = System.nanoTime();
     long counterNodeKey;
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath)) {
-      database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                   .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-                                                   .buildPathSummary(true)
-                                                   .storeChildCount(true)
-                                                   // isolation knob for commit-rate profiling: the per-record
-                                                   // revision-references list grows by one per touching commit
-                                                   .storeNodeHistory(Boolean.parseBoolean(
-                                                       System.getProperty("bench.storeNodeHistory", "true")))
-                                                   .hashKind(HashType.ROLLING)
-                                                   // isolation knob: the per-commit diff-file create is the only
-                                                   // remaining file creation in a growing directory
-                                                   .storeDiffs(Boolean.parseBoolean(
-                                                       System.getProperty("bench.storeDiffs", "true")))
-                                                   .storageType(StorageType.FILE_CHANNEL)
-                                                   .build());
+      database.createResource(
+          ResourceConfiguration.newBuilder(resource)
+                               .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                               .buildPathSummary(true)
+                               .storeChildCount(true)
+                               // isolation knob for commit-rate profiling: the per-record
+                               // revision-references list grows by one per touching commit
+                               .storeNodeHistory(
+                                   Boolean.parseBoolean(System.getProperty("bench.storeNodeHistory", "true")))
+                               .hashType(HashType.ROLLING)
+                               // isolation knob: the per-commit diff-file create is the only
+                               // remaining file creation in a growing directory
+                               .storeDiffs(Boolean.parseBoolean(System.getProperty("bench.storeDiffs", "true")))
+                               .storageType(StorageType.FILE_CHANNEL)
+                               .build());
       try (final JsonResourceSession session = database.beginResourceSession(resource)) {
         var wtx = session.beginNodeTrx();
         try {
           // Revision 1: the initial document (insertSubtreeAsFirstChild commits implicitly).
           wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(INITIAL_DOC));
           wtx.moveToDocumentRoot();
-          wtx.moveToFirstChild();   // object
-          wtx.moveToFirstChild();   // object key "counter"
-          wtx.moveToFirstChild();   // number value
+          wtx.moveToFirstChild(); // object
+          wtx.moveToFirstChild(); // object key "counter"
+          wtx.moveToFirstChild(); // number value
           counterNodeKey = wtx.getNodeKey();
 
           // Revisions 2..N: one tiny field update per explicit commit.
@@ -133,8 +137,8 @@ public final class LargeHistoryBenchMain {
             wtx.commit();
             if (i % 1000 == 0) {
               final long now = System.nanoTime();
-              System.out.printf(Locale.ROOT, "#   built %6d commits  (last 1000: %.1fs, %.0f commits/s)%n",
-                                i, (now - windowStart) / 1e9, 1000.0 / ((now - windowStart) / 1e9));
+              System.out.printf(Locale.ROOT, "#   built %6d commits  (last 1000: %.1fs, %.0f commits/s)%n", i,
+                  (now - windowStart) / 1e9, 1000.0 / ((now - windowStart) / 1e9));
               if (Boolean.getBoolean("bench.clearCachesEvery1k")) {
                 // isolation knob: splits "buffer-pool occupancy / sweeper pressure" from
                 // algorithmic per-commit growth when chasing commit-rate decline
@@ -156,10 +160,8 @@ public final class LargeHistoryBenchMain {
     }
     final double buildSeconds = (System.nanoTime() - buildStart) / 1e9;
     final long bytesOnDisk = directorySize(dbPath);
-    System.out.printf(Locale.ROOT,
-                      "# build: %d commits in %.1fs (%.2fms/commit avg), on-disk size=%.1f MB%n",
-                      numCommits, buildSeconds, buildSeconds * 1000.0 / numCommits,
-                      bytesOnDisk / (1024.0 * 1024.0));
+    System.out.printf(Locale.ROOT, "# build: %d commits in %.1fs (%.2fms/commit avg), on-disk size=%.1f MB%n",
+        numCommits, buildSeconds, buildSeconds * 1000.0 / numCommits, bytesOnDisk / (1024.0 * 1024.0));
 
     // ---------------------------------------------------------------- measurement phase
     final List<Row> rows = new ArrayList<>();
@@ -182,31 +184,23 @@ public final class LargeHistoryBenchMain {
     }
 
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath);
-         final JsonResourceSession session = database.beginResourceSession(resource)) {
+        final JsonResourceSession session = database.beginResourceSession(resource)) {
 
       final int latest = session.getMostRecentRevisionNumber();
       if (latest != numCommits) {
         throw new IllegalStateException("expected " + numCommits + " revisions, got " + latest);
       }
 
-      measure(rows, "getHistory() full [" + latest + "]", null,
-              () -> session.getHistory().size());
-      measure(rows, "getHistory(100) page", null,
-              () -> session.getHistory(100).size());
-      measure(rows, "beginNodeReadOnlyTrx(1)+read", null,
-              () -> openTrxAndRead(session, 1));
-      measure(rows, "beginNodeReadOnlyTrx(" + midRevision + ")+read", null,
-              () -> openTrxAndRead(session, midRevision));
-      measure(rows, "beginNodeReadOnlyTrx(" + latest + ")+read", "latest",
-              () -> openTrxAndRead(session, latest));
-      measure(rows, "diff(1,2)", null,
-              () -> new BasicJsonDiff(dbName).generateDiff(session, 1, 2).length());
+      measure(rows, "getHistory() full [" + latest + "]", null, () -> session.getHistory().size());
+      measure(rows, "getHistory(100) page", null, () -> session.getHistory(100).size());
+      measure(rows, "beginNodeReadOnlyTrx(1)+read", null, () -> openTrxAndRead(session, 1));
+      measure(rows, "beginNodeReadOnlyTrx(" + midRevision + ")+read", null, () -> openTrxAndRead(session, midRevision));
+      measure(rows, "beginNodeReadOnlyTrx(" + latest + ")+read", "latest", () -> openTrxAndRead(session, latest));
+      measure(rows, "diff(1,2)", null, () -> new BasicJsonDiff(dbName).generateDiff(session, 1, 2).length());
       measure(rows, "diff(" + (latest - 1) + "," + latest + ")", null,
-              () -> new BasicJsonDiff(dbName).generateDiff(session, latest - 1, latest).length());
-      measure(rows, "serialize revision 1", null,
-              () -> serializeRevision(session, 1));
-      measure(rows, "serialize revision " + latest, "latest",
-              () -> serializeRevision(session, latest));
+          () -> new BasicJsonDiff(dbName).generateDiff(session, latest - 1, latest).length());
+      measure(rows, "serialize revision 1", null, () -> serializeRevision(session, 1));
+      measure(rows, "serialize revision " + latest, "latest", () -> serializeRevision(session, latest));
     }
 
     // ---------------------------------------------------------------- report
@@ -220,16 +214,16 @@ public final class LargeHistoryBenchMain {
         }
         samples.append(String.format(Locale.ROOT, "%.2f", w));
       }
-      System.out.printf(Locale.ROOT, "%-38s %12.2f %12.2f   [%s]%s%n",
-                        row.metric, row.coldMs, row.warmMedian(), samples,
-                        row.note == null ? "" : "  (" + row.note + ")");
+      System.out.printf(Locale.ROOT, "%-38s %12.2f %12.2f   [%s]%s%n", row.metric, row.coldMs, row.warmMedian(),
+          samples, row.note == null
+              ? ""
+              : "  (" + row.note + ")");
     }
-    System.out.printf(Locale.ROOT, "BUILD,commits=%d,total_s=%.1f,ms_per_commit=%.2f,disk_mb=%.1f%n",
-                      numCommits, buildSeconds, buildSeconds * 1000.0 / numCommits,
-                      bytesOnDisk / (1024.0 * 1024.0));
+    System.out.printf(Locale.ROOT, "BUILD,commits=%d,total_s=%.1f,ms_per_commit=%.2f,disk_mb=%.1f%n", numCommits,
+        buildSeconds, buildSeconds * 1000.0 / numCommits, bytesOnDisk / (1024.0 * 1024.0));
     for (final Row row : rows) {
-      System.out.printf(Locale.ROOT, "CSV,%s,cold_ms=%.3f,warm_med_ms=%.3f%n",
-                        row.metric.replace(',', ';'), row.coldMs, row.warmMedian());
+      System.out.printf(Locale.ROOT, "CSV,%s,cold_ms=%.3f,warm_med_ms=%.3f%n", row.metric.replace(',', ';'), row.coldMs,
+          row.warmMedian());
     }
 
     // Scaling flags: pairs that SHOULD be ~constant w.r.t. history position.
@@ -262,7 +256,7 @@ public final class LargeHistoryBenchMain {
 
   private static long openAndClose(final Path dbPath, final String resource) {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath);
-         final JsonResourceSession session = database.beginResourceSession(resource)) {
+        final JsonResourceSession session = database.beginResourceSession(resource)) {
       return session.getMostRecentRevisionNumber();
     }
   }
@@ -271,10 +265,10 @@ public final class LargeHistoryBenchMain {
   private static long openTrxAndRead(final JsonResourceSession session, final int revision) {
     try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
       rtx.moveToDocumentRoot();
-      rtx.moveToFirstChild();   // object
+      rtx.moveToFirstChild(); // object
       final long descendants = rtx.getDescendantCount();
-      rtx.moveToFirstChild();   // object key "counter"
-      rtx.moveToFirstChild();   // number value
+      rtx.moveToFirstChild(); // object key "counter"
+      rtx.moveToFirstChild(); // number value
       return rtx.getNumberValue().longValue() + descendants;
     }
   }
@@ -296,8 +290,8 @@ public final class LargeHistoryBenchMain {
     final double ratio = Math.max(a, b) / Math.min(a, b);
     if (ratio > 5.0) {
       System.out.printf(Locale.ROOT,
-                        "SCALING FLAG: warm '%s'=%.2fms vs '%s'=%.2fms (x%.1f apart — expected ~constant)%n",
-                        earlyMetric, early.warmMedian(), lateMetric, late.warmMedian(), ratio);
+          "SCALING FLAG: warm '%s'=%.2fms vs '%s'=%.2fms (x%.1f apart — expected ~constant)%n", earlyMetric,
+          early.warmMedian(), lateMetric, late.warmMedian(), ratio);
     }
   }
 

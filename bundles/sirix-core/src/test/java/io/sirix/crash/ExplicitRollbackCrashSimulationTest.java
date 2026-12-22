@@ -89,7 +89,7 @@ public final class ExplicitRollbackCrashSimulationTest {
           database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                        .storageType(StorageType.FILE_CHANNEL)
                                                        .versioningApproach(VersioningType.FULL)
-                                                       .hashKind(HashType.NONE)
+                                                       .hashType(HashType.NONE)
                                                        .buildPathSummary(false)
                                                        .storeDiffs(false)
                                                        .build());

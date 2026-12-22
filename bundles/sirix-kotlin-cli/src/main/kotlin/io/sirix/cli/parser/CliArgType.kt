@@ -1,5 +1,6 @@
 package io.sirix.cli.parser
 
+import io.sirix.access.trx.node.HashType
 import kotlinx.cli.ArgType
 import java.time.LocalDateTime
 import java.util.*
@@ -9,7 +10,15 @@ internal const val DESCENDANT_COUNTS_OPTION = "descendant-counts"
 
 internal const val DESCENDANT_COUNTS_DESCRIPTION =
     "Whether the created resource(s) store descendant counts: true (default) or false. " +
-        "Node hashes (sirix.hashType=ROLLING) require true."
+        "Node hashes (--hash-type ROLLING) require true."
+
+/** The option of the commands that create resources which chooses CONF-111's hash type. */
+internal const val HASH_TYPE_OPTION = "hash-type"
+
+internal const val HASH_TYPE_DESCRIPTION =
+    "The node hashes the created resource(s) store: NONE (default) or ROLLING. " +
+        "Without node hashes there is no hash ETag and no hash-based If-Match on the REST API. " +
+        "Overrides the JVM property sirix.hashType; fixed at creation."
 
 abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(hasParameter) {
 
@@ -32,6 +41,21 @@ abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(ha
             "true" -> true
             "false" -> false
             else -> throw IllegalArgumentException("Option $name is expected to be true or false. '$value' is provided.")
+        }
+    }
+
+    /**
+     * A supported node-hash type (CONF-111), matched without regard to letter case as on every other
+     * creation surface. Anything else is refused, naming the value and the supported types.
+     */
+    object NodeHashType : CliArgType<HashType>(true) {
+        override val description: kotlin.String
+            get() = "{ NONE | ROLLING }"
+
+        override fun convert(value: kotlin.String, name: kotlin.String): HashType = try {
+            HashType.fromString(value)
+        } catch (unsupported: IllegalArgumentException) {
+            throw IllegalArgumentException("Option $name: ${unsupported.message}", unsupported)
         }
     }
 

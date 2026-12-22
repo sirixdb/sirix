@@ -38,7 +38,7 @@ final class UnstoredChildCountProjectionTest {
       database.createResource(ResourceConfiguration.newBuilder("omitted")
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioning)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .storeChildCount(false)
                                                    .build());
       try (var session = database.beginResourceSession("omitted"); var writer = session.beginNodeTrx()) {

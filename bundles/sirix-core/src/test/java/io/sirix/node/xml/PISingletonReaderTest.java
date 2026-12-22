@@ -96,7 +96,7 @@ final class PISingletonReaderTest {
   @DisplayName("FMT-501: the singleton reader of a processing instruction consumes exactly the written image")
   void theReaderConsumesExactlyTheWrittenImage(final boolean counts, final HashType hashKind) {
     final ResourceConfiguration config =
-        new ResourceConfiguration.Builder("resource").hashKind(hashKind).descendantCounts(counts).build();
+        new ResourceConfiguration.Builder("resource").hashType(hashKind).descendantCounts(counts).build();
     final PINode first = new PINode(FIRST_KEY, 13L, 2, 3, 100L, 98L, NULL_KEY, NULL_KEY, CHILD_COUNT, 0L, 0L, 5L, 14,
         15, 13, FIRST_VALUE, false, HASH_FUNCTION, (byte[]) null, new QNm("first"));
     final PINode second = new PINode(SECOND_KEY, 1000L, 3, 4, NULL_KEY, 1001L, NULL_KEY, NULL_KEY, CHILD_COUNT, 0L, 0L,

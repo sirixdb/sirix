@@ -117,7 +117,7 @@ class RestDescendantCountMetadataConformanceTest {
         Databases.openJsonDatabase(path).use { database ->
             for (resource in Resource.entries) {
                 database.createResource(
-                    CountSeam.builder(resource.name, resource.counts).hashKind(resource.hash).build()
+                    CountSeam.builder(resource.name, resource.counts).hashType(resource.hash).build()
                 )
                 database.beginResourceSession(resource.name).use { session ->
                     session.beginNodeTrx().use { writer ->

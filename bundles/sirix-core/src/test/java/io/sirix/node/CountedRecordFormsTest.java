@@ -84,7 +84,7 @@ final class CountedRecordFormsTest {
   @DisplayName("FMT-501: a document root read from its stream image holds the count exactly when the resource stores counts")
   void aDocumentRootIsReadFromItsStreamImage(final NodeKind kind, final boolean counts, final HashType hashKind) {
     final ResourceConfiguration config =
-        new ResourceConfiguration.Builder("root").hashKind(hashKind).descendantCounts(counts).build();
+        new ResourceConfiguration.Builder("root").hashType(hashKind).descendantCounts(counts).build();
     final StructNode first = root(kind, 1L, COUNT);
     final StructNode second = root(kind, NULL_KEY, 0L);
     first.setHash(0x1122334455667788L);

@@ -123,7 +123,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -183,7 +183,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .storageType(StorageType.FILE_CHANNEL)
                                              .build());
@@ -341,7 +341,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -391,7 +391,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -448,7 +448,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -518,7 +518,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -585,7 +585,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -705,7 +705,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)

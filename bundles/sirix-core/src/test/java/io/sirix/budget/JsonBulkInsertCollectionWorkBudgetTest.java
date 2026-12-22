@@ -57,7 +57,7 @@ final class JsonBulkInsertCollectionWorkBudgetTest {
     JsonTestHelper.deleteEverything();
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                                               .storageType(StorageType.FILE_CHANNEL)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .useDeweyIDs(deweyIDs)
                                                               .storeDiffs(storeDiffs)
                                                               .build();

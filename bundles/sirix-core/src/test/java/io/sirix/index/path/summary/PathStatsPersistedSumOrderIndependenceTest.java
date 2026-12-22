@@ -128,7 +128,7 @@ final class PathStatsPersistedSumOrderIndependenceTest {
   private static Snapshot load(final Load load) {
     JsonTestHelper.deleteEverything();
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .storeNodeHistory(false)
                                                               .buildPathSummary(true)
                                                               .buildPathStatistics(true)

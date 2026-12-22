@@ -50,7 +50,7 @@ public final class JsonNodeTrxInsertTest {
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.MEMORY_MAPPED)
@@ -106,12 +106,12 @@ public final class JsonNodeTrxInsertTest {
   }
 
   /**
-   * Regression test for the iter#32 P2 fusion "nested object collapses to its first primitive
-   * value" bug. Shred {@code {"location":{"state":"CA","city":"Los Angeles"}}}, read it back
-   * via {@link JsonSerializer}, and assert the serializer round-trips the inner object exactly
-   * — without unwrapping it to its first inline field. Also covers the pre-fusion
-   * {@code maxLevel} pagination contract: at the level boundary the inner OBJECT_NAMED_OBJECT
-   * must collapse to {@code {}} (not leak its children). Both bugs lived in the
+   * Regression test for the iter#32 P2 fusion "nested object collapses to its first primitive value"
+   * bug. Shred {@code {"location":{"state":"CA","city":"Los Angeles"}}}, read it back via
+   * {@link JsonSerializer}, and assert the serializer round-trips the inner object exactly — without
+   * unwrapping it to its first inline field. Also covers the pre-fusion {@code maxLevel} pagination
+   * contract: at the level boundary the inner OBJECT_NAMED_OBJECT must collapse to {@code {}} (not
+   * leak its children). Both bugs lived in the
    * {@link io.sirix.service.json.serialize.JsonLimitedSerializer} (incorrect
    * {@code isObjectKeyValue}/{@code shouldVisitChildren}) and {@code JsonDBObject.get(QNm)}
    * (extraneous descent into OBJECT_NAMED_OBJECT first child).
@@ -121,13 +121,14 @@ public final class JsonNodeTrxInsertTest {
     final String doc = "{\"location\":{\"state\":\"CA\",\"city\":\"Los Angeles\"}}";
 
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
-         final var session = database.beginResourceSession(RESOURCE)) {
+        final var session = database.beginResourceSession(RESOURCE)) {
       try (final var wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(doc));
         wtx.commit();
       }
 
-      // Tree shape: doc-root -> OBJECT -> OBJECT_NAMED_OBJECT(location) -> two OBJECT_NAMED_STRING leaves.
+      // Tree shape: doc-root -> OBJECT -> OBJECT_NAMED_OBJECT(location) -> two OBJECT_NAMED_STRING
+      // leaves.
       try (final var rtx = session.beginNodeReadOnlyTrx()) {
         rtx.moveToDocumentRoot();
         int n = 0;
@@ -358,7 +359,7 @@ public final class JsonNodeTrxInsertTest {
       assertEquals(3, wtx.getChildCount());
       // Descendant count after inserting {"foo":"bar"} into the fused "bar" object (with
       // skipRootJsonToken=YES since the parent is also an object container):
-      //   2 existing (hello, helloo fused) + 1 inserted (foo fused) = 3 descendants.
+      // 2 existing (hello, helloo fused) + 1 inserted (foo fused) = 3 descendants.
       assertEquals(3, wtx.getDescendantCount());
       assertTrue(wtx.moveToFirstChild());
       assertEquals("foo", wtx.getName().getLocalName());
@@ -406,9 +407,9 @@ public final class JsonNodeTrxInsertTest {
 
       assertEquals(4, wtx.getChildCount());
       assertEquals(5, wtx.getDescendantCount());
-      assertTrue(wtx.moveToFirstChild());           // bar
-      assertTrue(wtx.moveToRightSibling());         // null
-      assertTrue(wtx.moveToRightSibling());         // new array
+      assertTrue(wtx.moveToFirstChild()); // bar
+      assertTrue(wtx.moveToRightSibling()); // null
+      assertTrue(wtx.moveToRightSibling()); // new array
       assertTrue(wtx.isArray());
       assertTrue(wtx.moveToFirstChild());
       assertEquals("foo", wtx.getValue());
@@ -435,9 +436,9 @@ public final class JsonNodeTrxInsertTest {
       // Descendant count is 6 in legacy mode (array existing 2 + new-obj + foo-key + bar + tail 1)
       // or 5 under fusion because foo:"bar" collapses into one fused OBJECT_NAMED_STRING record.
       assertEquals(5, wtx.getDescendantCount());
-      assertTrue(wtx.moveToFirstChild());           // bar
-      assertTrue(wtx.moveToRightSibling());         // null
-      assertTrue(wtx.moveToRightSibling());         // new object
+      assertTrue(wtx.moveToFirstChild()); // bar
+      assertTrue(wtx.moveToRightSibling()); // null
+      assertTrue(wtx.moveToRightSibling()); // new object
       assertTrue(wtx.isObject());
       assertTrue(wtx.moveToFirstChild());
       final boolean fused = wtx.getKind().isFusedObjectNamed();
@@ -452,9 +453,9 @@ public final class JsonNodeTrxInsertTest {
   }
 
   /**
-   * Regression test for fast-path prepareRecordForModificationDocument.
-   * Verifies that parent/sibling links remain correct after inserting children
-   * into a parent that was already mutated in the same transaction.
+   * Regression test for fast-path prepareRecordForModificationDocument. Verifies that parent/sibling
+   * links remain correct after inserting children into a parent that was already mutated in the same
+   * transaction.
    */
   @Test
   public void testParentSiblingLinksAfterInsert() throws IOException {

@@ -177,7 +177,7 @@ final class JsonDeletedKeyRegressionTest {
     final var database = Databases.openJsonDatabase(path);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .storageType(StorageType.FILE_CHANNEL)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .versioningApproach(versioning)
                                                  .maxNumberOfRevisionsToRestore(4)
                                                  .useDeweyIDs(deweyIDs)

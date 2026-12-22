@@ -187,7 +187,7 @@ final class FreshlyInsertedCursorSelfMoveTest {
     final String resource = "fresh-allocation-fsst";
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .stringCompressionType(StringCompressionType.FSST)
                                                    .build());
       try (final var session = database.beginResourceSession(resource)) {

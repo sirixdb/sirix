@@ -57,7 +57,7 @@ final class AdoptedPageRefusalTest {
 
   private static ResourceConfiguration config() {
     return ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .storeNodeHistory(false)
                                 .build();
   }

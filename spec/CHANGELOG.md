@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
+  [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
+  hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
+  alias, and the CLI create commands take `--hash-type`. The persisted member stays `hashKind` and
+  the default stays NONE.
+
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
   unseeded XXH3 function on 64-bit Linux, from a trusted absolute library path the operator

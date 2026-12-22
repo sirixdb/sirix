@@ -34,13 +34,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Chicago-corpus scale gate: imports the ~4.4 GiB {@code cityofchicago.json} dataset with the
- * exact configuration of the manual {@link JsonShredderTest} harness (auto-committing epochs of
+ * Chicago-corpus scale gate: imports the ~4.4 GiB {@code cityofchicago.json} dataset with the exact
+ * configuration of the manual {@link JsonShredderTest} harness (auto-committing epochs of
  * {@code (262_144 << 4) + 262_144} nodes — the same constant the {@code maxNodes} default in
- * {@code JsonNodeTrxImpl} is tuned for) and then verifies CONCURRENT read-only traversals over
- * the imported resource agree with each other and with a post-order reference walk.
+ * {@code JsonNodeTrxImpl} is tuned for) and then verifies CONCURRENT read-only traversals over the
+ * imported resource agree with each other and with a post-order reference walk.
  *
- * <p>Opt-in only — multi-minute runtime and the dataset is gitignored:
+ * <p>
+ * Opt-in only — multi-minute runtime and the dataset is gitignored:
  *
  * <pre>
  *   ./gradlew :sirix-core:test --tests "*ChicagoImportAndParallelTraversalTest*" -Dsirix.chicago.run=true
@@ -71,7 +72,7 @@ public final class ChicagoImportAndParallelTraversalTest {
   @Test
   public void importChicagoAndTraverseInParallel() throws Exception {
     assumeTrue("true".equals(System.getProperty("sirix.chicago.run")),
-               "opt-in via -Dsirix.chicago.run=true (multi-minute, needs the 4.4 GiB Chicago dataset)");
+        "opt-in via -Dsirix.chicago.run=true (multi-minute, needs the 4.4 GiB Chicago dataset)");
     assumeTrue(Files.exists(CHICAGO), "cityofchicago.json not present under src/test/resources/json");
 
     Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
@@ -83,7 +84,7 @@ public final class ChicagoImportAndParallelTraversalTest {
                                                    .storeDiffs(true)
                                                    .storeNodeHistory(false)
                                                    .storeChildCount(true)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .useTextCompression(false)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .useDeweyIDs(false)
@@ -92,7 +93,7 @@ public final class ChicagoImportAndParallelTraversalTest {
 
       final long importStart = System.nanoTime();
       try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
-           final var trx = session.beginNodeTrx(MAX_NODES_PER_EPOCH)) {
+          final var trx = session.beginNodeTrx(MAX_NODES_PER_EPOCH)) {
         trx.insertSubtreeAsFirstChild(JsonShredder.createFileReader(CHICAGO));
       }
       logger.info("Chicago import done [" + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - importStart) + "s].");
@@ -100,7 +101,7 @@ public final class ChicagoImportAndParallelTraversalTest {
       final long maxNodeKey;
       final int revisions;
       try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
-           final var rtx = session.beginNodeReadOnlyTrx()) {
+          final var rtx = session.beginNodeReadOnlyTrx()) {
         maxNodeKey = rtx.getMaxNodeKey();
         revisions = rtx.getRevisionNumber();
       }
@@ -137,8 +138,8 @@ public final class ChicagoImportAndParallelTraversalTest {
           for (int i = 0; i < PARALLELISM; i++) {
             counts[i] = futures.get(i).get(30, TimeUnit.MINUTES);
           }
-          logger.info("parallel descendant traversals (" + PARALLELISM + " threads) done [" + TimeUnit.NANOSECONDS.toSeconds(
-              System.nanoTime() - traverseStart) + "s], count=" + counts[0]);
+          logger.info("parallel descendant traversals (" + PARALLELISM + " threads) done ["
+              + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - traverseStart) + "s], count=" + counts[0]);
 
           for (int i = 1; i < PARALLELISM; i++) {
             assertEquals(counts[0], counts[i], "thread " + i + " saw a different node count");
@@ -154,8 +155,8 @@ public final class ChicagoImportAndParallelTraversalTest {
               axis.nextLong();
               postOrderCount++;
             }
-            logger.info("post-order traversal done [" + TimeUnit.NANOSECONDS.toSeconds(
-                System.nanoTime() - postOrderStart) + "s], count=" + postOrderCount);
+            logger.info("post-order traversal done ["
+                + TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - postOrderStart) + "s], count=" + postOrderCount);
             assertEquals(counts[0], postOrderCount, "post-order count diverges from descendant-axis count");
           }
         } finally {

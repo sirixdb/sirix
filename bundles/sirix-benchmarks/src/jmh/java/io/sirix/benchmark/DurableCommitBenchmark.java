@@ -44,29 +44,33 @@ import java.util.stream.Stream;
  * versioned-document shape {@code docs/COMPARISON_POSTGRES.md} measures: a small JSON document
  * whose history grows by one single-field commit at a time.
  *
- * <p>Reported in microseconds per operation ({@link Mode#AverageTime}) because that is the number
+ * <p>
+ * Reported in microseconds per operation ({@link Mode#AverageTime}) because that is the number
  * under discussion — a commit's device round-trips and a read's per-transaction setup — and because
  * throughput hides the fixed per-operation costs both changes attack.
  *
- * <p>The probes are deliberately layered, so a regression lands on a specific layer. Each pair
- * differs from the one above it by exactly one thing, which is what lets a difference be
- * attributed rather than merely observed:
+ * <p>
+ * The probes are deliberately layered, so a regression lands on a specific layer. Each pair differs
+ * from the one above it by exactly one thing, which is what lets a difference be attributed rather
+ * than merely observed:
  * <ul>
- *   <li>{@link #durableCommit} — one durable single-field commit, the W1 unit;</li>
- *   <li>{@link #openTransactionAndClose} — open a read transaction and close it, no traversal: the
- *       per-transaction setup alone (revision-root load, channel borrow, epoch registration);</li>
- *   <li>{@link #openTransactionAndPointRead} — the same, plus ONE node read;</li>
- *   <li>{@link #pointReadOnHeldCursor} — that one node through an already-open cursor, i.e. a
- *       single {@code moveTo} with the setup subtracted;</li>
- *   <li>{@link #walkRevisionOnHeldCursor} / {@link #walkRevisionOwningTransaction} — every node of
- *       the revision, with no serializer attached: the traversal on its own, warm and cold;</li>
- *   <li>{@link #serializeThroughBorrowedCursor} / {@link #serializeOwningTransaction} — the same
- *       two cursors with the emitter added back, i.e. full-document serialization with and without
- *       a client-supplied transaction;</li>
- *   <li>{@link #serializeWithLevelLimit} — the separate limited-serializer hot loop.</li>
+ * <li>{@link #durableCommit} — one durable single-field commit, the W1 unit;</li>
+ * <li>{@link #openTransactionAndClose} — open a read transaction and close it, no traversal: the
+ * per-transaction setup alone (revision-root load, channel borrow, epoch registration);</li>
+ * <li>{@link #openTransactionAndPointRead} — the same, plus ONE node read;</li>
+ * <li>{@link #pointReadOnHeldCursor} — that one node through an already-open cursor, i.e. a single
+ * {@code moveTo} with the setup subtracted;</li>
+ * <li>{@link #walkRevisionOnHeldCursor} / {@link #walkRevisionOwningTransaction} — every node of
+ * the revision, with no serializer attached: the traversal on its own, warm and cold;</li>
+ * <li>{@link #serializeThroughBorrowedCursor} / {@link #serializeOwningTransaction} — the same two
+ * cursors with the emitter added back, i.e. full-document serialization with and without a
+ * client-supplied transaction;</li>
+ * <li>{@link #serializeWithLevelLimit} — the separate limited-serializer hot loop.</li>
  * </ul>
  *
- * <p>Run with:
+ * <p>
+ * Run with:
+ * 
  * <pre>
  * ./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*DurableCommitBenchmark.*'
  * </pre>
@@ -91,13 +95,21 @@ public class DurableCommitBenchmark {
     final StringBuilder builder = new StringBuilder(2_600);
     builder.append("{\"id\":1,\"counter\":0,\"name\":\"versioned-document\",\"tags\":[");
     for (int i = 0; i < 16; i++) {
-      builder.append(i == 0 ? "" : ",").append('"').append("tag-").append(i).append('"');
+      builder.append(i == 0
+          ? ""
+          : ",").append('"').append("tag-").append(i).append('"');
     }
     builder.append("],\"payload\":{");
     for (int i = 0; i < 24; i++) {
-      builder.append(i == 0 ? "" : ",")
-             .append("\"field").append(i).append("\":\"")
-             .append("value-").append(i).append("-0123456789abcdef")
+      builder.append(i == 0
+          ? ""
+          : ",")
+             .append("\"field")
+             .append(i)
+             .append("\":\"")
+             .append("value-")
+             .append(i)
+             .append("-0123456789abcdef")
              .append('"');
     }
     builder.append("}}");
@@ -123,9 +135,9 @@ public class DurableCommitBenchmark {
 
     /**
      * Node key of the {@code counter} MEMBER — the named record. Fused object records carry their
-     * primitive inline, so this is normally the same record {@link #counterValueKey} names, which
-     * is what makes the name/value probe pair a controlled comparison: same node, same
-     * {@code moveTo}, differing only in which accessor is called.
+     * primitive inline, so this is normally the same record {@link #counterValueKey} names, which is
+     * what makes the name/value probe pair a controlled comparison: same node, same {@code moveTo},
+     * differing only in which accessor is called.
      */
     long counterMemberKey;
 
@@ -141,11 +153,10 @@ public class DurableCommitBenchmark {
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                                    .maxNumberOfRevisionsToRestore(3)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .storeDiffs(false)
-                                                   .byteHandlerPipeline(
-                                                       new ByteHandlerPipeline(new FFILz4Compressor()))
+                                                   .byteHandlerPipeline(new ByteHandlerPipeline(new FFILz4Compressor()))
                                                    .build());
       session = database.beginResourceSession(RESOURCE);
 
@@ -163,15 +174,15 @@ public class DurableCommitBenchmark {
     /** Find the value node of the {@code counter} member once, so probes need no lookup. */
     private long locateCounterValueKey() {
       try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-        rtx.moveToFirstChild();      // the document's root object
-        rtx.moveToFirstChild();      // its first member
+        rtx.moveToFirstChild(); // the document's root object
+        rtx.moveToFirstChild(); // its first member
         while (!"counter".equals(rtx.getName().getLocalName())) {
           if (!rtx.moveToRightSibling()) {
             throw new IllegalStateException("the benchmark document must carry a 'counter' member");
           }
         }
         counterMemberKey = rtx.getNodeKey();
-        rtx.moveToFirstChild();      // the member's value
+        rtx.moveToFirstChild(); // the member's value
         return rtx.getNodeKey();
       }
     }
@@ -233,13 +244,13 @@ public class DurableCommitBenchmark {
   /**
    * Open a read transaction, read ONE object key's name, close.
    *
-   * <p>The counterpart to {@link #openTransactionAndPointRead}, which reads a value instead. The
-   * two differ by exactly one thing — whether the revision's NAME dictionary has to be consulted —
-   * and that is the only per-transaction state a serializer touches which a bare traversal does
-   * not. {@link #walkRevisionOwningTransaction} showed the traversal through a cold cursor costs
-   * barely more than the open itself, so if an owning serialization is far more expensive than a
-   * borrowed one, name resolution is where the difference has to live. This probe says whether it
-   * does.
+   * <p>
+   * The counterpart to {@link #openTransactionAndPointRead}, which reads a value instead. The two
+   * differ by exactly one thing — whether the revision's NAME dictionary has to be consulted — and
+   * that is the only per-transaction state a serializer touches which a bare traversal does not.
+   * {@link #walkRevisionOwningTransaction} showed the traversal through a cold cursor costs barely
+   * more than the open itself, so if an owning serialization is far more expensive than a borrowed
+   * one, name resolution is where the difference has to live. This probe says whether it does.
    */
   @Benchmark
   public void openTransactionAndReadOneName(final VersionedDocumentState state, final Blackhole blackhole) {
@@ -257,12 +268,13 @@ public class DurableCommitBenchmark {
   }
 
   /**
-   * Transaction open and close with NO traversal beyond reaching the document root — the fixed
-   * cost {@link #serializeOwningTransaction} pays over {@link #serializeThroughBorrowedCursor}.
+   * Transaction open and close with NO traversal beyond reaching the document root — the fixed cost
+   * {@link #serializeOwningTransaction} pays over {@link #serializeThroughBorrowedCursor}.
    *
-   * <p>Exists because the difference between those two probes is much larger than
-   * {@link #openTransactionAndPointRead} can account for, and the two candidate explanations —
-   * an expensive open, versus a first traversal through a COLD cursor (per-kind singletons still
+   * <p>
+   * Exists because the difference between those two probes is much larger than
+   * {@link #openTransactionAndPointRead} can account for, and the two candidate explanations — an
+   * expensive open, versus a first traversal through a COLD cursor (per-kind singletons still
    * unallocated, the reader's most-recently-read page slots still empty) — call for completely
    * different fixes. Subtracting this probe from that difference isolates the second.
    */
@@ -274,9 +286,9 @@ public class DurableCommitBenchmark {
   }
 
   /**
-   * Walk every node of the revision through the long-lived cursor, with no serializer attached —
-   * the traversal alone: one {@code moveTo} per node plus the structural-key reads the descendant
-   * axis needs to find the next one.
+   * Walk every node of the revision through the long-lived cursor, with no serializer attached — the
+   * traversal alone: one {@code moveTo} per node plus the structural-key reads the descendant axis
+   * needs to find the next one.
    */
   @Benchmark
   public long walkRevisionOnHeldCursor(final VersionedDocumentState state) {
@@ -286,11 +298,12 @@ public class DurableCommitBenchmark {
   /**
    * The same walk through a transaction opened and closed inside the measurement.
    *
-   * <p>Paired with {@link #walkRevisionOnHeldCursor} and {@link #openTransactionAndClose} this
-   * splits the gap between the two serialize probes three ways: what the open costs, what a COLD
-   * cursor costs a traversal (per-kind singletons still unallocated, the reader's
-   * most-recently-read page slots still empty), and what is left for the serializer's own
-   * per-call state. Without the split, a difference of that size has no attributable owner.
+   * <p>
+   * Paired with {@link #walkRevisionOnHeldCursor} and {@link #openTransactionAndClose} this splits
+   * the gap between the two serialize probes three ways: what the open costs, what a COLD cursor
+   * costs a traversal (per-kind singletons still unallocated, the reader's most-recently-read page
+   * slots still empty), and what is left for the serializer's own per-call state. Without the split,
+   * a difference of that size has no attributable owner.
    */
   @Benchmark
   public long walkRevisionOwningTransaction(final VersionedDocumentState state) {
@@ -327,11 +340,12 @@ public class DurableCommitBenchmark {
   /**
    * The LIMITED path — any {@code maxLevel}/{@code maxNodes}/{@code maxChildren} makes
    * {@link JsonSerializer} hand the work to {@code JsonLimitedSerializer}, a separate emitter with
-   * its own hot loop. That is what a paginated REST read goes through, so it needs its own probe:
-   * the unlimited probes above cannot see a regression (or an improvement) in it at all.
+   * its own hot loop. That is what a paginated REST read goes through, so it needs its own probe: the
+   * unlimited probes above cannot see a regression (or an improvement) in it at all.
    *
-   * <p>{@code maxLevel(2)} with metadata is the shape the REST layer actually requests — enough
-   * levels to walk fused structural records and emit their {@code key}/{@code metadata}/{@code
+   * <p>
+   * {@code maxLevel(2)} with metadata is the shape the REST layer actually requests — enough levels
+   * to walk fused structural records and emit their {@code key}/{@code metadata}/{@code
    * value} envelopes, which is where that serializer does its per-node work.
    */
   @Benchmark

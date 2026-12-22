@@ -104,7 +104,7 @@ final class OverflowSlotSidecarVersioningTest {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storeDiffs(false)
                                 .storeNodeHistory(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .useDeweyIDs(useDeweyIDs)
                                 .stringCompressionType(StringCompressionType.NONE)

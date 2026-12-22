@@ -62,7 +62,7 @@ final class StreamingDictionaryOverflowRetentionTest {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(versioningType)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .useDeweyIDs(false)
                                                    .storeNodeHistory(false)
                                                    .build());

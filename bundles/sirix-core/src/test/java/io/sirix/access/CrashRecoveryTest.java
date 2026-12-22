@@ -28,32 +28,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Smoke tests for Sirix's crash-recovery path.
  *
- * <p>The protocol:
+ * <p>
+ * The protocol:
  * <ul>
- *   <li>A write trx, on creation, drops a {@code .commit} marker file at
- *       {@code <resource>/log/.commit}.</li>
- *   <li>On successful {@link JsonNodeTrx#commit()} the marker is deleted
- *       (see {@code AbstractNodeTrxImpl.commit}).</li>
- *   <li>If a process crashes mid-commit (kill -9, OOM, host power loss), the marker
- *       remains. The next writer creation observes it and calls
- *       {@code Writer.truncateTo(storageEngineWriter, lastCommittedRev)} —
- *       trimming the storage file back to the last good revision.</li>
+ * <li>A write trx, on creation, drops a {@code .commit} marker file at
+ * {@code <resource>/log/.commit}.</li>
+ * <li>On successful {@link JsonNodeTrx#commit()} the marker is deleted (see
+ * {@code AbstractNodeTrxImpl.commit}).</li>
+ * <li>If a process crashes mid-commit (kill -9, OOM, host power loss), the marker remains. The next
+ * writer creation observes it and calls
+ * {@code Writer.truncateTo(storageEngineWriter, lastCommittedRev)} — trimming the storage file back
+ * to the last good revision.</li>
  * </ul>
  *
- * <p>These tests don't simulate a kernel-level partial write (that would need
- * fault-injection at the storage layer); instead they verify the higher-level
- * invariants the recovery code is responsible for:
+ * <p>
+ * These tests don't simulate a kernel-level partial write (that would need fault-injection at the
+ * storage layer); instead they verify the higher-level invariants the recovery code is responsible
+ * for:
  * <ol>
- *   <li>A stale {@code .commit} marker on a clean storage file is benignly handled
- *       by the next writer creation — the truncation runs but is a no-op because
- *       there's nothing past the last revision.</li>
- *   <li>Subsequent write transactions resume normally and previously-committed
- *       revisions remain readable bit-for-bit.</li>
+ * <li>A stale {@code .commit} marker on a clean storage file is benignly handled by the next writer
+ * creation — the truncation runs but is a no-op because there's nothing past the last
+ * revision.</li>
+ * <li>Subsequent write transactions resume normally and previously-committed revisions remain
+ * readable bit-for-bit.</li>
  * </ol>
  *
- * <p>Locking these invariants in test prevents regressions where a refactor might,
- * say, fail the writer creation when the marker is present, or accidentally
- * over-truncate the storage and lose committed data.
+ * <p>
+ * Locking these invariants in test prevents regressions where a refactor might, say, fail the
+ * writer creation when the marker is present, or accidentally over-truncate the storage and lose
+ * committed data.
  */
 final class CrashRecoveryTest {
 
@@ -73,29 +76,26 @@ final class CrashRecoveryTest {
 
   /** Resolve the .commit marker path the way {@code AbstractResourceSession.getCommitFile()} does. */
   private static Path commitMarkerPath(final Path databasePath, final String resourceName) {
-    return databasePath
-        .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
-        .resolve(resourceName)
-        .resolve(ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath())
-        .resolve(".commit");
+    return databasePath.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                       .resolve(resourceName)
+                       .resolve(ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath())
+                       .resolve(".commit");
   }
 
   /** Resolve the underlying {@code sirix.revisions} dual-beacon file for a resource. */
   private static Path revisionsFilePath(final Path databasePath, final String resourceName) {
-    return databasePath
-        .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
-        .resolve(resourceName)
-        .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-        .resolve("sirix.revisions");
+    return databasePath.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                       .resolve(resourceName)
+                       .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                       .resolve("sirix.revisions");
   }
 
   /** Resolve the underlying {@code sirix.data} storage file for a resource. */
   private static Path dataFilePath(final Path databasePath, final String resourceName) {
-    return databasePath
-        .resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
-        .resolve(resourceName)
-        .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-        .resolve("sirix.data");
+    return databasePath.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                       .resolve(resourceName)
+                       .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                       .resolve("sirix.data");
   }
 
   @Test
@@ -106,12 +106,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       final var resourceConfig = ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.MEMORY_MAPPED)
-          .build();
+                                                      .storeDiffs(false)
+                                                      .hashType(HashType.NONE)
+                                                      .buildPathSummary(false)
+                                                      .versioningApproach(VersioningType.FULL)
+                                                      .storageType(StorageType.MEMORY_MAPPED)
+                                                      .build();
       db.createResource(resourceConfig);
 
       // Commit one revision. Capture its number — the resource's revision counter starts
@@ -131,8 +131,7 @@ final class CrashRecoveryTest {
 
         // Sanity: the .commit marker should NOT exist after a clean shutdown.
         final Path commitMarker = commitMarkerPath(dbPath, RESOURCE);
-        assertFalse(Files.exists(commitMarker),
-            "post-clean-commit marker must not exist; got " + commitMarker);
+        assertFalse(Files.exists(commitMarker), "post-clean-commit marker must not exist; got " + commitMarker);
 
         // Simulate a crash mid-commit: drop a stale .commit marker. The on-disk image
         // is already consistent (no garbage past the last revision), so the recovery
@@ -165,23 +164,22 @@ final class CrashRecoveryTest {
 
         // Pre-crash revision is still readable.
         try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(preCrashRevision)) {
-          assertEquals(preCrashRevision, rtx.getRevisionNumber(),
-              "pre-crash revision is still readable");
+          assertEquals(preCrashRevision, rtx.getRevisionNumber(), "pre-crash revision is still readable");
         }
       }
     }
   }
 
   /**
-   * Stronger crash simulation: write the storage file out fully, take a baseline of the
-   * file size, then forge a partial-write by appending 4 KiB of garbage past the end of
-   * the last successful revision's footer. Drop the {@code .commit} marker. On reopen,
-   * {@code Writer.truncateTo(...)} must trim the garbage so the file ends on the last
-   * committed revision boundary — a real "process crashed mid-commit, leaving torn
-   * bytes" scenario.
+   * Stronger crash simulation: write the storage file out fully, take a baseline of the file size,
+   * then forge a partial-write by appending 4 KiB of garbage past the end of the last successful
+   * revision's footer. Drop the {@code .commit} marker. On reopen, {@code Writer.truncateTo(...)}
+   * must trim the garbage so the file ends on the last committed revision boundary — a real "process
+   * crashed mid-commit, leaving torn bytes" scenario.
    *
-   * <p>Without this test there's nothing in CI that exercises the truncation path with
-   * actual bytes to truncate; the simpler smoke test only verifies the no-op case.
+   * <p>
+   * Without this test there's nothing in CI that exercises the truncation path with actual bytes to
+   * truncate; the simpler smoke test only verifies the no-op case.
    */
   @Test
   @DisplayName("partial write past the last revision is truncated by the recovery path")
@@ -195,12 +193,12 @@ final class CrashRecoveryTest {
       // memory-mapped backend would be similar but uses sparse files plus mmap, which is
       // harder to extend with a plain RandomAccessFile without flushing the mmap view.
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
@@ -220,12 +218,11 @@ final class CrashRecoveryTest {
       // Use 0xCC to make it obvious in any post-mortem hex dump.
       final byte[] garbage = new byte[4096];
       Arrays.fill(garbage, (byte) 0xCC);
-      try (final var ch = java.nio.channels.FileChannel.open(dataFile,
-          StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+      try (final var ch =
+          java.nio.channels.FileChannel.open(dataFile, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
         ch.write(java.nio.ByteBuffer.wrap(garbage));
       }
-      assertEquals(baselineSize + 4096, Files.size(dataFile),
-          "garbage append must extend the file");
+      assertEquals(baselineSize + 4096, Files.size(dataFile), "garbage append must extend the file");
 
       // Forge the .commit marker — this is what tells the recovery code the previous
       // writer crashed mid-commit.
@@ -248,8 +245,7 @@ final class CrashRecoveryTest {
       // remain visible to readers"). The specific assertion: at offset baselineSize,
       // the file MUST NOT contain the 0xCC garbage signature.
       final long postRecoverySize = Files.size(dataFile);
-      assertTrue(postRecoverySize >= baselineSize,
-          "post-recovery file must be at least baselineSize");
+      assertTrue(postRecoverySize >= baselineSize, "post-recovery file must be at least baselineSize");
 
       try (final RandomAccessFile raf = new RandomAccessFile(dataFile.toFile(), "r")) {
         // Read what's at the old garbage offset. If the file was extended by a new
@@ -276,9 +272,8 @@ final class CrashRecoveryTest {
 
       // And the pre-crash revision must still be readable bit-for-bit.
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(1)) {
-        assertEquals(1, rtx.getRevisionNumber(),
-            "revision 1 must still be readable after a partial-write recovery");
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(1)) {
+        assertEquals(1, rtx.getRevisionNumber(), "revision 1 must still be readable after a partial-write recovery");
       }
     }
   }
@@ -295,12 +290,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       final int targetRevision;
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
@@ -328,8 +323,8 @@ final class CrashRecoveryTest {
       final long baselineSize = Files.size(dataFile);
       final byte[] garbage = new byte[4096];
       Arrays.fill(garbage, (byte) 0xCC);
-      try (final var ch = java.nio.channels.FileChannel.open(dataFile,
-          StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+      try (final var ch =
+          java.nio.channels.FileChannel.open(dataFile, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
         ch.write(java.nio.ByteBuffer.wrap(garbage));
       }
       Files.createFile(commitMarkerPath(dbPath, RESOURCE));
@@ -344,7 +339,7 @@ final class CrashRecoveryTest {
       // The targetRevision (3 of the bootstrap-offset count) must remain readable —
       // recovery must not have rolled back to revision 1 or 0.
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(targetRevision)) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(targetRevision)) {
         assertEquals(targetRevision, rtx.getRevisionNumber(),
             "last pre-crash revision must remain reachable after recovery");
       }
@@ -377,12 +372,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.MEMORY_MAPPED)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.MEMORY_MAPPED)
+                                             .build());
 
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
@@ -395,23 +390,22 @@ final class CrashRecoveryTest {
 
       // Reopening still sees the committed revision; no truncation needed.
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-        assertTrue(rtx.getRevisionNumber() >= 1,
-            "expected at least one revision after a clean commit");
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+        assertTrue(rtx.getRevisionNumber() >= 1, "expected at least one revision after a clean commit");
       }
     }
   }
 
   /**
-   * Kernel-level crash scenario: the writer added bytes to {@code sirix.data} but the
-   * process died before the {@code .commit} marker was created (or kernel hadn't
-   * flushed the marker's parent directory yet). On reopen there's no marker, so the
-   * recovery truncation path does NOT fire. The invariant we test: the
-   * previously-committed revision must still be reachable, AND opening a new write
-   * trx must succeed (no silent corruption from the orphaned trailing bytes).
+   * Kernel-level crash scenario: the writer added bytes to {@code sirix.data} but the process died
+   * before the {@code .commit} marker was created (or kernel hadn't flushed the marker's parent
+   * directory yet). On reopen there's no marker, so the recovery truncation path does NOT fire. The
+   * invariant we test: the previously-committed revision must still be reachable, AND opening a new
+   * write trx must succeed (no silent corruption from the orphaned trailing bytes).
    *
-   * <p>This is the "torn write without marker" gap that the operations doc calls out
-   * — coverage previously stopped at the marker-driven path.
+   * <p>
+   * This is the "torn write without marker" gap that the operations doc calls out — coverage
+   * previously stopped at the marker-driven path.
    */
   @Test
   @DisplayName("torn-write without .commit marker: orphan bytes don't corrupt the last committed revision")
@@ -421,12 +415,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       final int preCrashRevision;
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
@@ -446,8 +440,8 @@ final class CrashRecoveryTest {
       final Path dataFile = dataFilePath(dbPath, RESOURCE);
       final byte[] garbage = new byte[2048];
       Arrays.fill(garbage, (byte) 0xEE);
-      try (final var ch = java.nio.channels.FileChannel.open(dataFile,
-          StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+      try (final var ch =
+          java.nio.channels.FileChannel.open(dataFile, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
         ch.write(java.nio.ByteBuffer.wrap(garbage));
       }
       assertFalse(Files.exists(commitMarkerPath(dbPath, RESOURCE)),
@@ -457,7 +451,7 @@ final class CrashRecoveryTest {
       // boundary anchors the revision graph; bytes past it are unreachable and
       // shouldn't matter.
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(preCrashRevision)) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(preCrashRevision)) {
         assertEquals(preCrashRevision, rtx.getRevisionNumber(),
             "last-committed revision must remain reachable when orphan bytes follow it");
       }
@@ -479,7 +473,7 @@ final class CrashRecoveryTest {
       // acknowledged-in-memory commit whose durable writes were swallowed must fail here.
       Databases.clearGlobalCaches();
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         assertEquals(preCrashRevision + 1, rtx.getRevisionNumber(),
             "the post-garbage commit must produce (and recovery must surface) the next revision "
                 + "— an unchanged revision number means writes were silently swallowed");
@@ -488,14 +482,14 @@ final class CrashRecoveryTest {
   }
 
   /**
-   * Dual-beacon torn write: the uber page lives in two checksummed beacon slots in
-   * {@code sirix.data} ({@code IOStorage.PRIMARY_BEACON_OFFSET} and
-   * {@code IOStorage.SECONDARY_BEACON_OFFSET}, one filesystem block apart). If the primary
-   * tears, the secondary is the recovery anchor. We simulate a torn primary by corrupting its
-   * slot and verifying recovery still works.
+   * Dual-beacon torn write: the uber page lives in two checksummed beacon slots in {@code sirix.data}
+   * ({@code IOStorage.PRIMARY_BEACON_OFFSET} and {@code IOStorage.SECONDARY_BEACON_OFFSET}, one
+   * filesystem block apart). If the primary tears, the secondary is the recovery anchor. We simulate
+   * a torn primary by corrupting its slot and verifying recovery still works.
    *
-   * <p>If recovery only consults the primary, this test will fail and we'll have caught a
-   * regression in the dual-beacon contract.
+   * <p>
+   * If recovery only consults the primary, this test will fail and we'll have caught a regression in
+   * the dual-beacon contract.
    */
   @Test
   @DisplayName("dual-beacon torn write: first uberpage beacon corrupt, second intact")
@@ -505,12 +499,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       final int preCrashRevision;
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
@@ -539,31 +533,27 @@ final class CrashRecoveryTest {
       // broken (or the implementation doesn't currently honor it — in which case
       // this test documents the gap until it's fixed).
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(preCrashRevision)) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(preCrashRevision)) {
         assertEquals(preCrashRevision, rtx.getRevisionNumber(),
             "second beacon should serve as the recovery anchor when the first is torn");
       } catch (final Exception e) {
         // Document the actual behavior. If recovery DOESN'T fall back to the
         // second beacon today, the test surfaces that limitation rather than
         // hiding it. Re-throw with a descriptive message.
-        throw new AssertionError(
-            "dual-beacon recovery did not fall back to the secondary beacon slot; the primary "
-                + "was corrupted but the secondary was intact. Either the recovery code consults "
-                + "only the primary (a gap to address), or the corruption shape is wrong for this "
-                + "storage backend.",
+        throw new AssertionError("dual-beacon recovery did not fall back to the secondary beacon slot; the primary "
+            + "was corrupted but the secondary was intact. Either the recovery code consults "
+            + "only the primary (a gap to address), or the corruption shape is wrong for this " + "storage backend.",
             e);
       }
     }
   }
 
   /**
-   * Concurrent reader during recovery: a read-only trx is held open while a writer
-   * crashes mid-commit (forged via the {@code .commit} marker + garbage tail). The
-   * reader must either:
-   * (a) continue to serve the revision it was opened against, or
-   * (b) fail cleanly with a SirixException — NOT throw a low-level
-   *     {@code BufferOverflowException} / {@code IndexOutOfBoundsException} that
-   *     would indicate silent corruption reached the read path.
+   * Concurrent reader during recovery: a read-only trx is held open while a writer crashes mid-commit
+   * (forged via the {@code .commit} marker + garbage tail). The reader must either: (a) continue to
+   * serve the revision it was opened against, or (b) fail cleanly with a SirixException — NOT throw a
+   * low-level {@code BufferOverflowException} / {@code IndexOutOfBoundsException} that would indicate
+   * silent corruption reached the read path.
    */
   @Test
   @DisplayName("concurrent reader survives a crash + recovery on the writer side")
@@ -573,12 +563,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
         try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
@@ -591,7 +581,7 @@ final class CrashRecoveryTest {
       // calls for the same resource return the same instance. To test "reader open
       // during recovery" we share one session for both roles.
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
         final int readerRev = reader.getRevisionNumber();
 
         // Simulate the writer crash: garbage tail + .commit marker. The marker
@@ -599,8 +589,8 @@ final class CrashRecoveryTest {
         final Path dataFile = dataFilePath(dbPath, RESOURCE);
         final byte[] garbage = new byte[4096];
         Arrays.fill(garbage, (byte) 0xCC);
-        try (final var ch = java.nio.channels.FileChannel.open(dataFile,
-            StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+        try (final var ch =
+            java.nio.channels.FileChannel.open(dataFile, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
           ch.write(java.nio.ByteBuffer.wrap(garbage));
         }
         Files.createFile(commitMarkerPath(dbPath, RESOURCE));
@@ -632,14 +622,14 @@ final class CrashRecoveryTest {
   }
 
   /**
-   * Stale-forward SECONDARY beacon after crash-recovery truncation (double-fault scenario): a
-   * writer that died between the secondary and primary beacon writes leaves primary=R (old,
-   * acknowledged) and secondary=R+1 (new, never acknowledged). Recovery — anchored on the
-   * primary — truncates revision R+1's data, but used to leave the secondary advertising the
-   * now-truncated revision until the NEXT commit rewrote the slots. In that (unbounded, under
-   * read-mostly load) window a primary corruption made fallback dereference the stale-forward
-   * secondary ("Truncated revisions record …") and the resource unopenable although revision R
-   * was fully intact. {@code truncateTo} now repairs the mismatching slot from the matching one.
+   * Stale-forward SECONDARY beacon after crash-recovery truncation (double-fault scenario): a writer
+   * that died between the secondary and primary beacon writes leaves primary=R (old, acknowledged)
+   * and secondary=R+1 (new, never acknowledged). Recovery — anchored on the primary — truncates
+   * revision R+1's data, but used to leave the secondary advertising the now-truncated revision until
+   * the NEXT commit rewrote the slots. In that (unbounded, under read-mostly load) window a primary
+   * corruption made fallback dereference the stale-forward secondary ("Truncated revisions record …")
+   * and the resource unopenable although revision R was fully intact. {@code truncateTo} now repairs
+   * the mismatching slot from the matching one.
    */
   @Test
   @DisplayName("stale-forward secondary beacon is repaired by recovery truncation (double fault survives)")
@@ -649,12 +639,12 @@ final class CrashRecoveryTest {
 
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.FULL)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.FULL)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       final int firstRevision;
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
@@ -712,7 +702,7 @@ final class CrashRecoveryTest {
       Databases.clearGlobalCaches();
 
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         assertEquals(firstRevision, rtx.getRevisionNumber(),
             "the repaired secondary beacon must anchor the open at the truncated-to revision");
         assertTrue(rtx.moveToFirstChild(), "the surviving revision's data must be readable");

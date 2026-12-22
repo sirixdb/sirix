@@ -73,7 +73,7 @@ public class ObjectNamedNodesTest {
         hashFunction, (byte[]) null);
     checkNamedNull(node);
 
-    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
 
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.OBJECT_NAMED_NULL.serialize(data, node, config);
@@ -116,7 +116,7 @@ public class ObjectNamedNodesTest {
         Constants.NULL_REVISION_NUMBER, 0, 0L, value, hashFunction, (byte[]) null);
     checkNamedBoolean(node, value);
 
-    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.OBJECT_NAMED_BOOLEAN.serialize(data, node, config);
 
@@ -167,7 +167,7 @@ public class ObjectNamedNodesTest {
         Constants.NULL_REVISION_NUMBER, 0, 0L, value, hashFunction, (byte[]) null);
     checkNamedNumber(node, value);
 
-    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.OBJECT_NAMED_NUMBER.serialize(data, node, config);
 
@@ -230,7 +230,7 @@ public class ObjectNamedNodesTest {
         Constants.NULL_REVISION_NUMBER, 0, 0L, value, hashFunction, (byte[]) null);
     checkNamedString(node, value);
 
-    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.OBJECT_NAMED_STRING.serialize(data, node, config);
 

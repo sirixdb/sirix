@@ -54,7 +54,7 @@ class ResizeFieldCorrectnessTest {
   void setUp() {
     arena = Arena.ofConfined();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT,
-        new ResourceConfiguration.Builder("testResource").hashKind(HashType.ROLLING).build(), 1,
+        new ResourceConfiguration.Builder("testResource").hashType(HashType.ROLLING).build(), 1,
         arena.allocate(SIXTYFOUR_KB), null);
 
     objectNode = new ObjectNode(NODE_KEY, PARENT_KEY, PREV_REVISION, LAST_MOD_REVISION, RIGHT_SIB_KEY, LEFT_SIB_KEY,

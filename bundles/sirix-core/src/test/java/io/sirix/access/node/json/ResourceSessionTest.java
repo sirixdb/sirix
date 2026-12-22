@@ -88,7 +88,7 @@ public final class ResourceSessionTest {
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.MEMORY_MAPPED)
@@ -132,7 +132,7 @@ public final class ResourceSessionTest {
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.MEMORY_MAPPED)
@@ -230,7 +230,7 @@ public final class ResourceSessionTest {
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.MEMORY_MAPPED)
@@ -292,7 +292,7 @@ public final class ResourceSessionTest {
     try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.MEMORY_MAPPED)

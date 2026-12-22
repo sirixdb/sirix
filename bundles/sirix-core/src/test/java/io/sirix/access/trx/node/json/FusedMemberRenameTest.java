@@ -63,7 +63,7 @@ final class FusedMemberRenameTest {
     try (final var db = Databases.openJsonDatabase(path)) {
       db.createResource(ResourceConfiguration.newBuilder("r")
                                              .versioningApproach(versioning)
-                                             .hashKind(hash)
+                                             .hashType(hash)
                                              .storeChildCount(hash == HashType.ROLLING)
                                              .buildPathSummary(true)
                                              .build());

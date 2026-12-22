@@ -78,7 +78,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
 | `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
 | `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
-| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `ccdbf2b9e964852bc20b3c1223dbd53ff062ecca283e1c2bbf04e13d7aaff49f` |
+| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `22b6c68da1902c0a5c95ed4a5152e0f0c4ce522e323bca51f7ca36f5c019a00d` |
 | `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |
 | `io.sirix.access.User` | stable | [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java) | `641eff1314d825d395e9a5e8416fa4b5e1d404297179d6575f99460a75968857` |
 | `io.sirix.access.trx.node.AfterCommitState` | stable | [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java) | `d47399134850df4088e1c3b80289ca858cb3211a6862ebb5e46c55a451c6e681` |
@@ -1147,7 +1147,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [internal] public Builder persistenter(final RecordSerializer persistenter);
 [stable] public Builder storeDiffs(final boolean storeDiffs);
 [stable] public Builder versioningApproach(final VersioningType versioning);
-[stable] public Builder hashKind(final HashType hashKind);
+[stable] public Builder hashType(final HashType hashType);
 [stable] public Builder descendantCounts(final boolean descendantCounts);
 [internal] public Builder byteHandlerPipeline(final ByteHandlerPipeline byteHandler);
 [stable] public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore);

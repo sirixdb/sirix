@@ -59,7 +59,7 @@ final class HashKindConfigurationConformanceTest {
 
   private static ResourceConfiguration configuration(final HashType kind) {
     return ResourceConfiguration.newBuilder(CountModel.RESOURCE)
-                                .hashKind(kind)
+                                .hashType(kind)
                                 .storageType(StorageType.FILE_CHANNEL)
                                 .build();
   }

@@ -256,7 +256,7 @@ public final class PostgresBulkBench {
       // The features PostgreSQL's plain table has no equivalent for. Reporting only the tuned
       // configuration would overstate SirixDB; reporting only the defaults would hide the fact
       // that the comparison is not feature-for-feature either way.
-      b = b.hashKind(HashType.NONE).buildPathSummary(false).storeDiffs(false).storeNodeHistory(false);
+      b = b.hashType(HashType.NONE).buildPathSummary(false).storeDiffs(false).storeNodeHistory(false);
     }
     // Path statistics default to false (ResourceConfiguration.Builder#pathStatistics), and the
     // published comparison never turned them on — which means every scan number in

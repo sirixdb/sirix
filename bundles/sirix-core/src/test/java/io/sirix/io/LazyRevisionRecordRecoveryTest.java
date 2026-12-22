@@ -36,22 +36,24 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * Durability contract of the LAZY REVISION RECORD commit profile
  * ({@code -Dsirix.commit.lazyRevisionRecord}, on by default with preallocated commits).
  *
- * <p>Under that profile the {@code sirix.revisions} channel is opened BUFFERED and the per-commit
+ * <p>
+ * Under that profile the {@code sirix.revisions} channel is opened BUFFERED and the per-commit
  * 32-byte record is no longer made durable by its own {@code force}. Instead the record rides a
  * 16-entry ring embedded in the trailing pad of BOTH uber-beacon slots: the ring is written before
  * the write-ahead {@code fdatasync} that already hardens the data file, so a committed revision's
  * record is durable the moment its beacon is. That removes one of the three device round-trips per
  * commit (3 -&gt; 2) without weakening crash recovery.
  *
- * <p>The invariants under test:
+ * <p>
+ * The invariants under test:
  * <ol>
- *   <li>every committed revision's record is present AND checksum-valid in both beacon rings;</li>
- *   <li>a record lost from the revisions file inside the ring window is salvaged transparently and
- *       the file is self-healed in place, so the next open needs no salvage;</li>
- *   <li>a record lost OUTSIDE the ring window fails loudly rather than silently serving garbage;</li>
- *   <li>records about to be EVICTED from the ring are forced to the revisions file first, so the
- *       ring going away entirely never costs a committed revision;</li>
- *   <li>a torn/zeroed ring entry never masquerades as a valid record.</li>
+ * <li>every committed revision's record is present AND checksum-valid in both beacon rings;</li>
+ * <li>a record lost from the revisions file inside the ring window is salvaged transparently and
+ * the file is self-healed in place, so the next open needs no salvage;</li>
+ * <li>a record lost OUTSIDE the ring window fails loudly rather than silently serving garbage;</li>
+ * <li>records about to be EVICTED from the ring are forced to the revisions file first, so the ring
+ * going away entirely never costs a committed revision;</li>
+ * <li>a torn/zeroed ring entry never masquerades as a valid record.</li>
  * </ol>
  */
 final class LazyRevisionRecordRecoveryTest {
@@ -83,8 +85,7 @@ final class LazyRevisionRecordRecoveryTest {
   }
 
   private static Path dataFilePath(final Path dbPath) {
-    return resourcePath(dbPath).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                               .resolve(IOStorage.FILENAME);
+    return resourcePath(dbPath).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(IOStorage.FILENAME);
   }
 
   private static Path revisionsFilePath(final Path dbPath) {
@@ -106,7 +107,7 @@ final class LazyRevisionRecordRecoveryTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -137,7 +138,7 @@ final class LazyRevisionRecordRecoveryTest {
   /** Open every revision {@code 1..last} through the full session path. */
   private static void assertAllRevisionsReadable(final Path dbPath, final int last) {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath);
-         final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
       for (int revision = 1; revision <= last; revision++) {
         try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
           assertEquals(revision, rtx.getRevisionNumber(), "time-travel to revision " + revision);
@@ -149,8 +150,7 @@ final class LazyRevisionRecordRecoveryTest {
 
   /** The raw 32 bytes of a revision record in {@code sirix.revisions}. */
   private static byte[] readRecordBytes(final Path dbPath, final int revision) throws Exception {
-    final ByteBuffer buffer = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE)
-                                        .order(ByteOrder.LITTLE_ENDIAN);
+    final ByteBuffer buffer = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     try (final FileChannel channel = FileChannel.open(revisionsFilePath(dbPath), StandardOpenOption.READ)) {
       long position = IOStorage.revisionsFileOffset(revision);
       while (buffer.hasRemaining()) {
@@ -186,14 +186,14 @@ final class LazyRevisionRecordRecoveryTest {
    * Assert that opening the given revision fails as UNSALVAGEABLE. The failure surfaces as a
    * {@link SirixIOException} on the direct read path, but the eager revision-record prefetch loads
    * records asynchronously, so the very same exception can also arrive wrapped in a
-   * {@link CompletionException}. What matters is the diagnosis, not the wrapper: the cause chain
-   * must name the exhausted salvage source.
+   * {@link CompletionException}. What matters is the diagnosis, not the wrapper: the cause chain must
+   * name the exhausted salvage source.
    */
   private static void assertUnsalvageable(final Path dbPath, final int revision) {
     final Throwable thrown = assertThrows(Throwable.class, () -> {
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath);
-           final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+          final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
         rtx.moveToFirstChild();
       }
     }, "revision " + revision + " has no intact record anywhere and must not be served");
@@ -213,8 +213,8 @@ final class LazyRevisionRecordRecoveryTest {
   /** The 48-byte tail-log entry a revision occupies in the given beacon slot. */
   private static ByteBuffer readTailLogEntry(final Path dbPath, final long slotOffset, final int revision)
       throws Exception {
-    final ByteBuffer buffer = ByteBuffer.allocate(IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES)
-                                        .order(ByteOrder.LITTLE_ENDIAN);
+    final ByteBuffer buffer =
+        ByteBuffer.allocate(IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES).order(ByteOrder.LITTLE_ENDIAN);
     try (final FileChannel channel = FileChannel.open(dataFilePath(dbPath), StandardOpenOption.READ)) {
       long position = slotOffset + IOStorage.tailLogEntryOffsetInSlot(revision);
       while (buffer.hasRemaining()) {
@@ -254,7 +254,7 @@ final class LazyRevisionRecordRecoveryTest {
       primary.position(2 * Integer.BYTES);
       primary.get(staged);
       assertArrayEquals(readRecordBytes(dbPath, revision), staged,
-                        "the staged copy must equal the revisions-file record for revision " + revision);
+          "the staged copy must equal the revisions-file record for revision " + revision);
     }
   }
 
@@ -277,7 +277,7 @@ final class LazyRevisionRecordRecoveryTest {
 
     Databases.clearGlobalCaches();
     assertArrayEquals(before, readRecordBytes(dbPath, damaged),
-                      "the salvaged record must be written back over the wiped slot");
+        "the salvaged record must be written back over the wiped slot");
   }
 
   @Test
@@ -296,8 +296,7 @@ final class LazyRevisionRecordRecoveryTest {
     assertAllRevisionsReadable(dbPath, last);
 
     assertTrue(Files.size(revisionsFilePath(dbPath)) >= IOStorage.revisionsFileOffset(last)
-                   + IOStorage.REVISIONS_FILE_RECORD_SIZE,
-               "the healed file must cover the highest committed revision again");
+        + IOStorage.REVISIONS_FILE_RECORD_SIZE, "the healed file must cover the highest committed revision again");
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -356,10 +355,9 @@ final class LazyRevisionRecordRecoveryTest {
     // Flip a byte in the STAGED RECORD of both copies: revision tag and length stay intact, so only
     // the entry checksum can tell the copy apart from a good one.
     final int recordByteOffset = IOStorage.tailLogEntryOffsetInSlot(damaged) + 2 * Integer.BYTES + 1;
-    try (final FileChannel channel = FileChannel.open(dataFilePath(dbPath), StandardOpenOption.READ,
-                                                      StandardOpenOption.WRITE)) {
-      for (final long slotOffset : new long[] {IOStorage.PRIMARY_BEACON_OFFSET,
-          IOStorage.SECONDARY_BEACON_OFFSET}) {
+    try (final FileChannel channel =
+        FileChannel.open(dataFilePath(dbPath), StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+      for (final long slotOffset : new long[] {IOStorage.PRIMARY_BEACON_OFFSET, IOStorage.SECONDARY_BEACON_OFFSET}) {
         final long position = slotOffset + recordByteOffset;
         final ByteBuffer one = ByteBuffer.allocate(1);
         channel.read(one, position);

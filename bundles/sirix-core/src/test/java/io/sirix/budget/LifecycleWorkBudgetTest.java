@@ -67,7 +67,7 @@ final class LifecycleWorkBudgetTest {
     try (Database<?> database = open(format, path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .storeDiffs(false)
                                                    .useDeweyIDs(false)

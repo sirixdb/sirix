@@ -123,7 +123,7 @@ public final class ClickBenchParallelProjectionCostMain {
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .useDeweyIDs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .storeNodeHistory(false)
                                              .buildPathSummary(true)
                                              .build());

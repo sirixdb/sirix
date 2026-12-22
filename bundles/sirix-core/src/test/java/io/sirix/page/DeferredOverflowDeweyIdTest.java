@@ -97,7 +97,7 @@ final class DeferredOverflowDeweyIdTest {
     return ResourceConfiguration.newBuilder("deferred-metadata")
                                 .storeDiffs(storeDiffs)
                                 .useDeweyIDs(deweyIds)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .build();
   }
 

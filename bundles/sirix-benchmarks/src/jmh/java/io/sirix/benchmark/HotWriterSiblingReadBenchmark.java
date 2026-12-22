@@ -168,7 +168,7 @@ public class HotWriterSiblingReadBenchmark {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .versioningApproach(VersioningType.FULL)
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .useDeweyIDs(false)
                                                    .build());

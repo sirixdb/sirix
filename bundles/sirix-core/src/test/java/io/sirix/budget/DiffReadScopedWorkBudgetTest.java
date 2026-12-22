@@ -46,7 +46,7 @@ final class DiffReadScopedWorkBudgetTest {
         for (final int width : new int[] {1000, 10000}) {
           final String resource = settings.name() + width;
           database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                       .hashKind(settings.hashKind)
+                                                       .hashType(settings.hashKind)
                                                        .descendantCounts(settings.counts)
                                                        .storageType(storage)
                                                        .storeDiffs(false)
@@ -107,7 +107,7 @@ final class DiffReadScopedWorkBudgetTest {
     try (var database = Databases.openJsonDatabase(path)) {
       for (final CountModel.Settings settings : CountModel.Settings.values()) {
         database.createResource(ResourceConfiguration.newBuilder(settings.name())
-                                                     .hashKind(settings.hashKind)
+                                                     .hashType(settings.hashKind)
                                                      .descendantCounts(settings.counts)
                                                      .storageType(storage)
                                                      .storeDiffs(false)

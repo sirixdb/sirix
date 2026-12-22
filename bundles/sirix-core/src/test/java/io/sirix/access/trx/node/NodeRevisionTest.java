@@ -49,7 +49,7 @@ final class NodeRevisionTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (var db = Databases.openJsonDatabase(path)) {
       db.createResource(
-          ResourceConfiguration.newBuilder("res").storeChildCount(counts).hashKind(HashType.NONE).build());
+          ResourceConfiguration.newBuilder("res").storeChildCount(counts).hashType(HashType.NONE).build());
       try (var session = db.beginResourceSession("res"); var w = session.beginNodeTrx()) {
         w.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"x\":1,\"a\":[true],\"b\":[2,3]}"));
         w.moveTo(2);

@@ -49,17 +49,17 @@ final class AsyncCommitTest {
     Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storeDiffs(false)
-          .hashKind(HashType.NONE)
-          .buildPathSummary(false)
-          .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+                                             .storeDiffs(false)
+                                             .hashType(HashType.NONE)
+                                             .buildPathSummary(false)
+                                             .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
 
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
-           // maxNodes = 1024 → each threshold crossing runs phase 1 inline and hardens revision
-           // N in the background while inserts continue into epoch N+1.
-           final JsonNodeTrx wtx = session.beginNodeTrx(1024, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT)) {
+          // maxNodes = 1024 → each threshold crossing runs phase 1 inline and hardens revision
+          // N in the background while inserts continue into epoch N+1.
+          final JsonNodeTrx wtx = session.beginNodeTrx(1024, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT)) {
         final long arrayNodeKey = wtx.insertArrayAsFirstChild().getNodeKey();
         for (int i = 0; i < 5000; i++) {
           wtx.moveTo(arrayNodeKey);
@@ -73,10 +73,9 @@ final class AsyncCommitTest {
     // Reopen: multiple revisions must exist (≈ 5000/1024 intermediate + the final commit), and
     // every revision must open cleanly with a consistent page tree.
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile());
-         final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
       final int mostRecent = session.getMostRecentRevisionNumber();
-      assertTrue(mostRecent >= 4,
-          "expected several pipelined revisions plus the final commit, got " + mostRecent);
+      assertTrue(mostRecent >= 4, "expected several pipelined revisions plus the final commit, got " + mostRecent);
 
       long previousCount = -1;
       for (int rev = 1; rev <= mostRecent; rev++) {
@@ -84,9 +83,8 @@ final class AsyncCommitTest {
           rtx.moveToDocumentRoot();
           assertTrue(rtx.moveToFirstChild(), "array must be reachable in revision " + rev);
           final long count = rtx.getChildCount();
-          assertTrue(count >= previousCount,
-              "child count must be non-decreasing across revisions; rev " + rev + " has " + count
-                  + " after " + previousCount);
+          assertTrue(count >= previousCount, "child count must be non-decreasing across revisions; rev " + rev + " has "
+              + count + " after " + previousCount);
           previousCount = count;
         }
       }
@@ -99,9 +97,7 @@ final class AsyncCommitTest {
   void asyncCommit_withMemoryMapped_throwsClearly() {
     Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
-      db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storageType(StorageType.MEMORY_MAPPED)
-          .build());
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.MEMORY_MAPPED).build());
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
         final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
             () -> session.beginNodeTrx(1024, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT));
@@ -115,9 +111,7 @@ final class AsyncCommitTest {
   void asyncCommit_withTimedAutoCommit_throwsClearly() {
     Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
-      db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-          .storageType(StorageType.FILE_CHANNEL)
-          .build());
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL).build());
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
         final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
             () -> session.beginNodeTrx(1024, 30, TimeUnit.SECONDS, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT));

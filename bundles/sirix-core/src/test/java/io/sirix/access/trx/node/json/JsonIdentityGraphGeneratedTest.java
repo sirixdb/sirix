@@ -256,7 +256,7 @@ final class JsonIdentityGraphGeneratedTest {
     database.createResource(ResourceConfiguration.newBuilder("resource")
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(config.versioning())
-                                                 .hashKind(config.hash())
+                                                 .hashType(config.hash())
                                                  .useDeweyIDs(config.dewey())
                                                  .buildPathStatistics(true)
                                                  .storeDiffs(diffs)

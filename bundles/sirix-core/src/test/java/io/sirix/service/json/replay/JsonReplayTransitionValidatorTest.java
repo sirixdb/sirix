@@ -126,7 +126,7 @@ final class JsonReplayTransitionValidatorTest {
     database.createResource(ResourceConfiguration.newBuilder("resource")
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(versioning)
-                                                 .hashKind(HashType.NONE)
+                                                 .hashType(HashType.NONE)
                                                  // These cases are about validation without stored counts,
                                                  // which a hashless resource no longer implies (CONF-110).
                                                  .descendantCounts(false)

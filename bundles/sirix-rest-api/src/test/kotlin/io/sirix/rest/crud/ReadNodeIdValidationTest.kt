@@ -240,7 +240,7 @@ class ReadNodeIdValidationTest {
         Databases.createJsonDatabase(config)
         val keys = linkedMapOf<String, Long>()
         Databases.openJsonDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { trx ->
                     trx.insertSubtreeAsFirstChild(
@@ -381,7 +381,7 @@ class ReadNodeIdValidationTest {
         val config = DatabaseConfiguration(location.resolve("db"))
         if (format == Format.XML) Databases.createXmlDatabase(config) else Databases.createJsonDatabase(config)
         return openDatabase(format).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { trx ->
                     val wtx = trx as NodeCursor

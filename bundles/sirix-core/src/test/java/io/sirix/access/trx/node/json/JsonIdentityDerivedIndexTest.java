@@ -306,7 +306,7 @@ final class JsonIdentityDerivedIndexTest {
     database.createResource(ResourceConfiguration.newBuilder("resource")
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(versioning)
-                                                 .hashKind(hash)
+                                                 .hashType(hash)
                                                  .useDeweyIDs(dewey)
                                                  .buildPathStatistics(true)
                                                  .validTimePaths("validFrom", "validTo")
