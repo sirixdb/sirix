@@ -1173,7 +1173,9 @@ components:
         `metadata.hash` of a JSON read is the same 64-bit value in another
         encoding, 16 lowercase hexadecimal digits, and is not accepted where the
         precondition is read: an update or delete of a non-root node on such a
-        resource. Elsewhere `If-Match` is not read at all.
+        resource. On any other update or delete `If-Match` is not read at all.
+        `PUT /{database}/{resource}` reads it under its own rule, as a
+        precondition on the resource that accepts only `*`.
       schema: { type: string, pattern: '^-?[0-9]+$' }
 
   parameters:
@@ -1617,8 +1619,9 @@ components:
             carries the same 64-bit value as a signed decimal integer, and only
             that form is accepted where `If-Match` is read as a precondition: an
             update or delete of a non-root node on a resource that stores hashes.
-            On a document-root target, or a resource with `hashType=NONE`, no
-            `If-Match` value is read, so neither form is a precondition there.
+            On an update or delete with a document-root target, or on a
+            resource with `hashType=NONE`, no `If-Match` value is read, so
+            neither form is a precondition there.
             On a container node (an object, an array, a fused
             named object or array, or the document root) this is the stored
             subtree hash, and is present only when the resource stores hashes
