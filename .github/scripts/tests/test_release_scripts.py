@@ -11,9 +11,22 @@ import unittest
 import zipfile
 
 from release_fixture import run_alone
+from test_release_smoke import CLI
 
 
 RELEASE = Path(__file__).resolve().parents[3] / 'tests/release'
+
+# Answers `objdump -T FILE` for each file on its own, from the versions GLIBC gives it. A file the
+# map does not name is no dynamic executable, which is how objdump reports one.
+OBJDUMP = '#!' + sys.executable + r""" -I
+import json, os, sys
+answers = json.loads(os.environ['GLIBC'])
+name = os.path.basename(sys.argv[-1])
+if name not in answers:
+    sys.exit('objdump: %s: file format not recognized' % name)
+for version in answers[name].split():
+    print('0000 g    DF *UND*  0000  (GLIBC_%s) a_symbol' % version)
+"""
 
 # Fails like an instrumented tool can fail, and records what it was asked to do.
 INSTRUMENTED = '#!' + sys.executable + r''' -I
@@ -42,6 +55,9 @@ if '-l' in arguments:
     record(command[0], command[-1])
     dump()
     sys.exit(3 if fault == 'fails' and command[0] == 'update' else 0)
+
+if fault == 'exits':
+    sys.exit('started and gave up')
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *arguments):
@@ -95,14 +111,17 @@ class PackageTest(ScriptCase):
         self.tool(self.build / 'sirix-cli', '#!/bin/sh\necho started\n')
         (self.build / 'libjsvml.so').write_text('library')
         (self.build / 'default.iprof').write_text('{}')
+        self.tool(self.tools / 'objdump', OBJDUMP)
         self.needs('2.17 2.34')
 
-    def needs(self, versions):
-        lines = '\n'.join(f'0000 g DF *UND* 0000 (GLIBC_{version}) symbol' for version in versions.split())
-        self.tool(self.tools / 'objdump', f"#!/bin/sh\ncat <<'E'\n{lines}\nE\n")
+    def needs(self, versions, **files):
+        """What every file of the archive names, except the files given a list of their own."""
+        self.glibc = dict.fromkeys(['sirix-cli', 'sirix-rest-api', 'libjsvml.so'], versions)
+        self.glibc.update(files)
 
     def package(self, binary='sirix-cli', version='1.0.0-beta8'):
-        return self.run_script('package-native.sh', self.build, binary, version, self.directory / 'out')
+        return self.run_script('package-native.sh', self.build, binary, version, self.directory / 'out',
+                               GLIBC=json.dumps(self.glibc))
 
     def test_the_archive_holds_the_program_its_libraries_and_the_licence(self):
         run = self.package()
@@ -134,13 +153,27 @@ class PackageTest(ScriptCase):
                 self.assertFalse((self.directory / 'out').exists())
 
     def test_versions_compare_as_numbers(self):
-        self.needs('2.9 2.33 2.2.5')
-        self.assertEqual(0, self.package().returncode)
+        # 2.9 is older than the promised 2.34 and sorts after it as text; both must be packed.
+        for versions in ['2.9 2.33 2.2.5', '2.9']:
+            with self.subTest(versions):
+                self.needs(versions)
+                self.assertEqual(0, self.package().returncode)
+
+    def test_every_file_of_the_archive_must_run_on_the_promised_glibc(self):
+        # OPS-101 promises glibc 2.34 for the archive, so the program and every library it loads
+        # from beside it must stay within it, and the refusal names the file that does not.
+        for offender in ['sirix-cli', 'libjsvml.so']:
+            with self.subTest(offender):
+                self.needs('2.17 2.34', **{offender: '2.17 2.38'})
+                run = self.package()
+                self.assertEqual(1, run.returncode, run.stderr)
+                self.assertIn(f'{offender} needs glibc 2.38', run.stderr)
+                self.assertFalse((self.directory / 'out').exists())
 
     def test_what_is_no_release_binary_is_refused(self):
         self.needs('')
         self.assertEqual(1, self.package().returncode, 'no glibc version')
-        self.tool(self.tools / 'objdump', '#!/bin/sh\nexit 1\n')
+        self.glibc = {}
         self.assertEqual(1, self.package().returncode, 'no dynamic executable')
         self.assertEqual(1, self.package(binary='sirix-rest-api').returncode, 'not built')
         self.assertEqual(2, self.package(binary='sirix-shell').returncode)
@@ -197,6 +230,36 @@ class TrainTest(ScriptCase):
                 self.assertEqual((1, ''), (run.returncode, run.stdout))
                 self.assertIn('Training failed', run.stderr)
 
+    def test_a_wrong_call_trains_nothing(self):
+        executable = self.tool(self.directory / 'build/sirix-cli', INSTRUMENTED)
+        text = self.directory / 'build/notes.txt'
+        text.write_text('not a program')
+        output = self.directory / 'profiles'
+        self.calls = self.directory / 'wrong.calls'
+        self.calls.touch()
+        for arguments, settings in [((), {}), ((executable,), {}), ((executable, output, output), {}),
+                                    ((self.directory / 'build/missing', output), {}), ((text, output), {}),
+                                    ((executable, output), {'TRAIN_RECORDS': '0'}),
+                                    ((executable, output), {'TRAIN_ROUNDS': 'many'})]:
+            with self.subTest(arguments=[str(argument) for argument in arguments], **settings):
+                run = self.run_script('train-profile.sh', *arguments, CALLS=str(self.calls), **settings)
+                self.assertEqual(2, run.returncode, run.stderr)
+                self.assertEqual([], list(output.iterdir()) if output.exists() else [])
+                self.assertEqual([], self.recorded())
+
+    def test_a_server_that_ends_while_the_training_waits_is_named(self):
+        run = self.train('sirix-rest-api', 'exits')
+        self.assertEqual(1, run.returncode)
+        self.assertIn('the server ended', run.stderr)
+        self.assertIn('gave up', run.stderr)
+
+    def test_a_binary_without_a_workload_is_refused(self):
+        run = self.train('sirix-shell')
+        self.assertEqual(1, run.returncode)
+        self.assertIn('no workload for sirix-shell', run.stderr)
+        self.assertEqual([], self.recorded())
+        self.assertEqual([], list((self.directory / 'profiles').iterdir()))
+
     def test_old_profiles_are_not_reused(self):
         (self.directory / 'profiles').mkdir()
         (self.directory / 'profiles/old.iprof').write_text('{}')
@@ -206,20 +269,43 @@ class TrainTest(ScriptCase):
 
 
 class BreakTest(ScriptCase):
-    def test_a_broken_archive_fails_the_smoke_test_and_nothing_before_it(self):
-        root = self.directory / 'sirix-cli-1.0.0-linux-x64'
-        self.tool(root / 'sirix-cli', '#!/bin/sh\n' + '# padding\n' * 1000)
+    def archive(self, program=CLI):
+        """A staged archive of the command-line tool, packed as the native job packs it."""
+        root = self.directory / 'sirix-cli-1.2.3-linux-x64'
+        self.tool(root / 'sirix-cli', program)
         archive = self.directory / f'{root.name}.tar.gz'
         with tarfile.open(archive, 'w:gz') as tar:
             tar.add(root, arcname=root.name)
+        return archive
+
+    def smoke(self, archive):
+        return self.run_script('smoke.sh', archive, SMOKE_TIMEOUT='10', SMOKE_STOP_TIMEOUT='2')
+
+    def test_a_broken_archive_fails_the_smoke_test_that_the_whole_one_passes(self):
+        archive = self.archive()
+        whole = self.smoke(archive)
+        self.assertEqual(0, whole.returncode, whole.stdout + whole.stderr)
+        self.assertIn('PASS', whole.stdout)
+
         before = archive.read_bytes()
         self.assertEqual(0, self.run_script('break-artifact.sh', archive).returncode)
         self.assertNotEqual(before, archive.read_bytes())
         subprocess.run(['sha256sum', '--check', '--strict', f'{archive.name}.sha256'], cwd=self.directory, check=True,
                        capture_output=True)
-        run = self.run_script('smoke.sh', archive)
-        self.assertEqual(1, run.returncode)
-        self.assertIn('FAIL', run.stderr)
+
+        broken = self.smoke(archive)
+        self.assertEqual(1, broken.returncode)
+        self.assertIn(f'FAIL: {archive.name}: store:', broken.stderr)
+        self.assertNotIn('PASS', broken.stdout)
+
+    def test_a_wrong_call_leaves_the_artifact_as_it_is(self):
+        archive = self.archive(program='#!/bin/sh\necho started\n')
+        before = archive.read_bytes()
+        for arguments in [(), (archive, archive)]:
+            with self.subTest(len(arguments)):
+                self.assertEqual(2, self.run_script('break-artifact.sh', *arguments).returncode)
+        self.assertEqual(before, archive.read_bytes())
+        self.assertFalse(Path(f'{archive}.sha256').exists())
 
     def test_a_broken_jar_keeps_its_metadata_and_loses_its_classes(self):
         folder = self.directory / 'jars/io/sirix/sirix-query/1.0.0'
@@ -243,9 +329,11 @@ class BreakTest(ScriptCase):
                          (self.directory / 'Dockerfile').read_text())
 
     def test_what_cannot_be_broken_is_an_error(self):
-        for target in ['', 'notes.txt', 'missing.tar.gz', 'image:', f'maven:{self.directory}']:
+        # 2 is a call the script refuses, 1 an artifact that is not there to break.
+        for target, status in [('', 2), ('notes.txt', 2), ('image:', 2), ('missing.tar.gz', 1),
+                               (f'maven:{self.directory}', 1)]:
             with self.subTest(target):
-                self.assertNotEqual(0, self.run_script('break-artifact.sh', target).returncode)
+                self.assertEqual(status, self.run_script('break-artifact.sh', target).returncode)
 
 
 if __name__ == '__main__':

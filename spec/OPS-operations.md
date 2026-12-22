@@ -7,9 +7,9 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-What a release publishes, on which platforms, and what must be true of a published artifact before anyone can download it (OPS-101 to OPS-106). The database lock and process ownership, backup and restore, and the command-line and shell contracts belong to this chapter too and are not written yet ([issue 1373](https://github.com/sirixdb/sirix/issues/1373)); until they are, the [operations guide](../docs/operations.md) and the [backup guide](../docs/BACKUP.md) describe them without normative force. The C library has its own chapter, [NATIVE](NATIVE-embedded-c-api.md).
+What a release publishes, on which platforms, and what must be true of a published artifact before anyone can download it (OPS-101 to OPS-106). Only a release is in scope: what the `Deploy` job of [gradle.yml](../.github/workflows/gradle.yml) pushes from `main` is not. The database lock and process ownership, backup and restore, and the command-line and shell contracts belong to this chapter too and are not written yet ([issue 1373](https://github.com/sirixdb/sirix/issues/1373)); until they are, the [operations guide](../docs/operations.md) and the [backup guide](../docs/BACKUP.md) describe them without normative force. The C library has its own chapter, [NATIVE](NATIVE-embedded-c-api.md).
 
-**Terms.** A *published artifact* is one of: a native archive attached to the GitHub release; the container image on Docker Hub; a jar on Maven Central. A *staged* artifact is the same bytes in a place the public is not pointed at: a draft GitHub release, an image pushed without a tag, a Maven Central deployment that is validated and not released. *Promotion* makes a staged artifact public without building, repacking or uploading it again.
+**Terms.** A *published artifact* is one of the three things a release makes public: a native archive attached to the GitHub release; the version-tagged container image on Docker Hub; a jar on Maven Central. Nothing else this repository pushes is one. In particular `sirixdb/sirix:latest`, which the `Deploy` job of [gradle.yml](../.github/workflows/gradle.yml) builds and pushes from `main` on every push and on the schedule, is public and is what `docker pull sirixdb/sirix` resolves to, is smoke-tested by nothing and gated by no release, and is outside OPS-101 to OPS-106. A *staged* artifact is the same bytes in a place the public is not pointed at: a draft GitHub release, an image pushed without a tag, a Maven Central deployment that is validated and not released. *Promotion* makes a staged artifact public without building, repacking or uploading it again.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ Each published artifact MUST be listed here with the platforms it is supported o
 | Artifact | Supported | Built, not supported |
 |---|---|---|
 | `sirix-cli` and `sirix-rest-api` native archives | Linux x64: glibc 2.34 or later, a processor with the x86-64-v3 instructions (AVX2; Intel Haswell, AMD Excavator or later) | Linux arm64, macOS arm64 and Windows x64, built from source with the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain); no binary is published |
-| Container image `sirixdb/sirix` | Linux x64 | Linux arm64, built from the [Dockerfile](../Dockerfile) |
+| Container image `sirixdb/sirix:<version>` | Linux x64 | Linux arm64, built from the [Dockerfile](../Dockerfile) |
 | Jars on Maven Central | JDK 25 on Linux x64 and arm64, macOS arm64 and Windows x64 (the REST server jars: Linux x64) | the REST server jars on the other platforms |
 
 The packaging step MUST refuse a native binary that needs a newer glibc than the table says.
@@ -65,9 +65,9 @@ A published native binary MUST be compiled with a profile that the same workflow
 - **Code:** [smoke.sh](../tests/release/smoke.sh); [release.yml](../.github/workflows/release.yml) `smoke`
 - **Verified by:** [test_release_smoke.py](../.github/scripts/tests/test_release_smoke.py); [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `CoverageTest`; [release_build_contract.py](../.github/scripts/tests/release_build_contract.py), which compares the modules the smoke test resolves with the modules Gradle publishes; the smoke run itself.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** `sirix-benchmarks` and `sirix-example` have no entry point that stores data, so for them only the last paragraph applies. Pull requests run the test on the REST server's fat jar only.
+- **Gap/note:** `sirix-benchmarks` and `sirix-example` have no entry point that stores data, so for them only the last paragraph applies. Pull requests run the test on the REST server's fat jar only. The `latest` image of the `Deploy` job is no published artifact (Scope), and nothing smoke-tests it.
 
-One script tests every artifact, given its path, image reference or Maven coordinates, and exits 0 only when every step below held. The release runs it against the staged artifact **as downloaded from where it is staged**, never against the build output it came from.
+One script tests every published artifact, given its path, image reference or Maven coordinates, and exits 0 only when every step below held. The release runs it against the staged artifact **as downloaded from where it is staged**, never against the build output it came from.
 
 1. **Start.** The artifact starts as its documentation says a user starts it. The server answers `GET /health` with `{"status":"UP"}`.
 2. **Store** a JSON resource as revision 1.
