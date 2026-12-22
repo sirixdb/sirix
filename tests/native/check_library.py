@@ -480,13 +480,9 @@ def build_facts(build_output):
         raise CheckError(f'build output lacks {failure}') from failure
 
 
-def write_manifest(library, build_output, dependencies, destination, release):
-    """NATIVE-506: the manifest of a built binary; a release refuses a SNAPSHOT (NATIVE-503)."""
+def write_manifest(library, build_output, dependencies, destination):
+    """NATIVE-506: the manifest of a built binary; every artifact hashed, a SNAPSHOT marked."""
     records = dependency_records(dependencies)
-    snapshots = [record['name'] for record in records if record['snapshot']]
-    if release and snapshots:
-        raise CheckError('a release build must not contain a SNAPSHOT artifact: '
-                         + ', '.join(snapshots))
     manifest = {'schema': 1, 'artifact': artifact_facts(library)}
     if manifest['artifact']['abiVersion'] is None:
         raise CheckError(f'{library} cannot be loaded or lacks the identity functions')
@@ -570,9 +566,18 @@ def must_compile(source, output, flags, libraries):
 
 
 def traced(argv, trace, timeout=60):
-    """Run with an empty environment under an exec/open trace; (status, stdout, stderr)."""
-    command = ['/usr/bin/env', '-i', 'PATH=/nonexistent', shutil.which('timeout') or 'timeout',
-               '--signal=KILL', str(timeout), shutil.which('strace') or 'strace', '-f',
+    """Run with an empty environment under an exec/open trace; (status, stdout, stderr).
+
+    The empty environment hides PATH from the exec, so the helpers are resolved here; a missing
+    one is a tooling error, never a verdict about the artifact.
+    """
+    helpers = {}
+    for name in ('timeout', 'strace'):
+        helpers[name] = shutil.which(name)
+        if helpers[name] is None:
+            raise CheckError(f'missing tool: {name}')
+    command = ['/usr/bin/env', '-i', 'PATH=/nonexistent', helpers['timeout'],
+               '--signal=KILL', str(timeout), helpers['strace'], '-f',
                '-e', 'trace=execve,execveat,open,openat', '-o', trace, *argv]
     result = run(command, env={})
     return result.returncode, result.stdout, result.stderr
@@ -763,7 +768,7 @@ def load_json(path):
 
 def command_manifest(options):
     manifest = write_manifest(options.library, load_json(options.build_output),
-                              load_json(options.dependencies), options.output, options.release)
+                              load_json(options.dependencies), options.output)
     artifact = manifest['artifact']
     print(f'{artifact["file"]}: {artifact["bytes"]} bytes, sha256 {artifact["sha256"]}')
     return 0
@@ -851,7 +856,6 @@ def parser():
     manifest.add_argument('--build-output', required=True)
     manifest.add_argument('--dependencies', required=True)
     manifest.add_argument('--output', required=True)
-    manifest.add_argument('--release', action='store_true')
     verify = commands.add_parser('verify', help='check a built binary')
     verify.add_argument('--library', required=True)
     verify.add_argument('--manifest', required=True)

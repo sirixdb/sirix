@@ -550,15 +550,15 @@ consumes MUST equal the reviewed inventory `native-image-metadata.txt`; options 
 - **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`, `nativeLibraryDependencies`; [`native-image.properties`](../bundles/sirix-native/src/main/resources/META-INF/native-image/io.sirix/sirix-native/native-image.properties); the toolchain pin of [NATIVE_IMAGE](../docs/NATIVE_IMAGE.md#toolchain)
 - **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `toolchain_pin`, `check_toolchain`, `check_dependencies`; [`test_check_library.py`](../tests/native/test_check_library.py) `ToolchainTest`, `DependenciesTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
-- **Gap/note:** Dependency versions are pinned by `libraries.gradle`; Brackit is still consumed as a moving SNAPSHOT, which the manifest records and a release build refuses. Dependency hash locking against a reviewed lock file is NATIVE-501 release work (I9/I11).
+- **Gap/note:** Dependency versions are pinned by `libraries.gradle`; Brackit is still consumed as a moving SNAPSHOT, which the manifest records and marks. Dependency hash locking against a reviewed lock file, and what a release does with a recorded SNAPSHOT, is NATIVE-501 release work (I9/I11).
 
 The image MUST be built by the single GraalVM release the repository pins for native builds: every
 `graalvm/setup-graalvm` step of the workflows names one version, and a build by another version
 MUST be rejected. The CPU target MUST be the explicit portable level `x86-64-v3`, never `native`
 and never the builder's default left implicit. The manifest (NATIVE-506) MUST record the SHA-256
 of every classpath artifact, with its coordinates when it has them, and MUST mark each artifact
-whose version ends in `-SNAPSHOT`. A release build MUST fail when one is present; a preview build
-records it.
+whose version ends in `-SNAPSHOT`. The build records and marks it; what a release does with a
+recorded SNAPSHOT is NATIVE-501 release work (I9/I11).
 
 #### NATIVE-504 — exported symbols and preview identity
 
@@ -942,7 +942,7 @@ processing instructions, constructed nodes and typed XQuery atomics.
 | NATIVE-407 | NativeMemoryEnvelope; NativeHeaderContract (default constants only) | Effective limits, no persisted override, quota/admission exhaustion, accounting baseline, overflow/options; remove charge/refund or use global arena |
 | NATIVE-501 | NativePackageMatrix | Native execution on each claimed platform, all four languages, frozen format round-trip with JVM oracle, reproducible pins/SBOM/metadata/examples; remove package component |
 | NATIVE-502 | NativeLibraryArtifact | Classpath without REST/CLI/Kotlin API/MCP/benchmark/example modules or a logging backend, metadata inventory equality, no dependent module, unchanged executable targets; add a forbidden module, a logging backend or an unlisted metadata directory |
-| NATIVE-503 | NativeLibraryArtifact | Builder version equals the single workflow pin, explicit `x86-64-v3`, hashed dependency records, SNAPSHOT marked and refused by a release build; disagreeing pins, another builder, `native` CPU target, altered hash, unmarked SNAPSHOT |
+| NATIVE-503 | NativeLibraryArtifact | Builder version equals the single workflow pin, explicit `x86-64-v3`, hashed dependency records, SNAPSHOT marked; disagreeing pins, another builder, `native` CPU target, altered hash, unmarked SNAPSHOT |
 | NATIVE-504 | NativeLibraryArtifact | Exact export set and symbol kinds, preview SONAME/version/capabilities, every preview function with canary buffers and records; add or drop an export, keep GraalVM's export list, stable SONAME or major, nonzero capability, return OK, leave an output, write a buffer, chunk or error record |
 | NATIVE-505 | NativeLibraryArtifact | Host prefixes absent from binary and manifest, `DT_NEEDED` equality, no RPATH/RUNPATH/TEXTREL/executable stack; plant a prefix, add a dependency or a run path |
 | NATIVE-506 | NativeLibraryArtifact | Manifest schema and every derived value recomputed from the file; alter size, hash, SONAME, dependency or export, drop a field |

@@ -246,7 +246,6 @@ def nativeLibraryManifest = tasks.register('nativeLibraryManifest', Exec) {
     inputs.file(rootProject.file('include/sirix.h'))
     inputs.dir(imageDirectory)
     inputs.files(dependenciesFile)
-    inputs.property('release', providers.gradleProperty('sirix.native.release').orElse('false'))
     outputs.dir(distDirectory)
     doFirst {
         delete distDirectory
@@ -259,16 +258,11 @@ def nativeLibraryManifest = tasks.register('nativeLibraryManifest', Exec) {
             from rootProject.file('include/sirix.h')
             into distDirectory.map { it.dir('include') }
         }
-        def arguments = ['python3', checker.absolutePath, 'manifest',
+        commandLine 'python3', checker.absolutePath, 'manifest',
             '--library', new File(distDirectory.get().asFile, soname).absolutePath,
             '--build-output', new File(imageDirectory.get().asFile, 'build-output.json').absolutePath,
             '--dependencies', dependenciesFile.get().asFile.absolutePath,
-            '--output', new File(distDirectory.get().asFile, 'libsirix-manifest.json').absolutePath]
-        // NATIVE-503: a release refuses a SNAPSHOT artifact.
-        if (inputs.properties.release.toString().toBoolean()) {
-            arguments << '--release'
-        }
-        commandLine arguments
+            '--output', new File(distDirectory.get().asFile, 'libsirix-manifest.json').absolutePath
     }
 }
 

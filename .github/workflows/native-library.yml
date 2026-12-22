@@ -10,9 +10,7 @@ on:
       - 'tests/native/**'
       - 'gradle/**'
       - '*.gradle'
-      - '.github/workflows/native-library.yml'
-      - '.github/workflows/native-library-smoke.yml'
-      - '.github/workflows/gradle.yml'
+      - '.github/workflows/**'
   push:
     branches: [main]
     paths:
@@ -23,9 +21,7 @@ on:
       - 'tests/native/**'
       - 'gradle/**'
       - '*.gradle'
-      - '.github/workflows/native-library.yml'
-      - '.github/workflows/native-library-smoke.yml'
-      - '.github/workflows/gradle.yml'
+      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:

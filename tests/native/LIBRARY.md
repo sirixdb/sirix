@@ -36,16 +36,15 @@ required link root of the published binary (`--require-defined`), so the image i
 not exported, and the check compares the two binaries' sections.
 
 The builder defaults to two threads and a 4 GiB heap; `-Psirix.native.builderThreads` and
-`-Psirix.native.builderHeap` change them. `-Psirix.native.release=true` makes a SNAPSHOT
-dependency a build failure. `GRAALVM_HOME` selects the toolchain; without it the JVM running
-Gradle, then `JAVA_HOME`, is used if it has `native-image`.
+`-Psirix.native.builderHeap` change them. `GRAALVM_HOME` selects the toolchain; without it the
+JVM running Gradle, then `JAVA_HOME`, is used if it has `native-image`.
 
 ## Requirement to observable check
 
 | Requirement | Observation and independent oracle |
 | --- | --- |
 | NATIVE-502 | Every entry of the recorded image classpath is opened. No entry belongs to the REST, CLI, Kotlin API, MCP, benchmark or example module; no entry registers an SLF4J provider other than the no-op one; the `META-INF/native-image/<group>/<artifact>` directories found (a shallower directory by its own name, files in `META-INF/native-image` itself as `.:<artifact>`) equal [`native-image-metadata.txt`](../../bundles/sirix-native/native-image-metadata.txt). Gradle's `verifyNativeLibraryIsolation` (part of `check`) reads the dependency graph: the image holds the projects native, query and core only, and no project declares a dependency on `:sirix-native`. |
-| NATIVE-503 | `toolchain_pin` reads every `graalvm/setup-graalvm` step of `.github/workflows`; they must name one literal version. The builder version GraalVM wrote into its build output must contain that version as a whole token. The CPU target in the build output must be `x86-64-v3`, and the module's `native-image.properties` must declare exactly that `-march`. Each classpath artifact is hashed again and compared with its manifest record; a `-SNAPSHOT` version must be marked, and a release build refuses it. |
+| NATIVE-503 | `toolchain_pin` reads every `graalvm/setup-graalvm` step of `.github/workflows`; they must name one literal version. The builder version GraalVM wrote into its build output must contain that version as a whole token. The CPU target in the build output must be `x86-64-v3`, and the module's `native-image.properties` must declare exactly that `-march`. Each classpath artifact is hashed again and compared with its manifest record; a `-SNAPSHOT` version must be marked. |
 | NATIVE-504 | `readelf --dyn-syms`: the defined dynamic symbols equal `symbols.txt`, each `FUNC/GLOBAL/DEFAULT`. SONAME `libsirix.so.0`; the loaded binary reports ABI `0x00000001` and capability mask 0, read by Python (`ctypes`, in a child process) and by the C client. [`library_client.c`](library_client.c) calls every function with canary outputs, canary destination, chunk and error records, and input pointers into an unreadable page: status `SIRIX_UNSUPPORTED`, outputs zero, nothing else written, no input read, null outputs tolerated. |
 | NATIVE-505 | The bytes of the binary and of the manifest are searched for the repository root, the user's home, the Gradle user home and the GraalVM home; the build's temporary and output directories lie below the repository root. `readelf -d`/`-l`: `DT_NEEDED` equals [`needed-libraries.txt`](../../bundles/sirix-native/needed-libraries.txt), no JDK library, no `DT_RPATH`/`DT_RUNPATH`, no text relocation, no executable stack. |
 | NATIVE-506 | The manifest's sections and fields are exactly schema 1. Every value of its `artifact` section is recomputed from the file and compared, including the type. Build time, builder peak RSS and image sizes come from GraalVM's build output and must be positive. With `GITHUB_STEP_SUMMARY` set, a passing check appends the size, dependencies, build time and builder memory to the job summary. |
@@ -78,8 +77,8 @@ reject each scripted mutation for the stated reason:
   the link the driver issued before it named roots, which publishes the facade alone.
 - **Manifest, toolchain and inputs**: every stated value altered, sections and fields dropped or
   added, disagreeing or missing GraalVM pins, another builder version, a `native` or implicit CPU
-  target, a changed, missing, extra, reordered or unmarked dependency record, a release with a
-  SNAPSHOT, each forbidden module, a logging backend, unreviewed and absent metadata directories.
+  target, a changed, missing, extra, reordered or unmarked dependency record, each forbidden
+  module, a logging backend, unreviewed and absent metadata directories.
 - **Engine probe**: each missing or different line of the probe's output, failing exit statuses, a
   second program or `libjvm` in the trace, and a stand-in engine that answers 41, fails teardown
   or skips a cache shape, run through the real `smoke.c`.

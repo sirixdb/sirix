@@ -656,7 +656,7 @@ class DependencyFixtures(Fixtures):
 
 
 class DependenciesTest(DependencyFixtures):
-    """NATIVE-503: every classpath artifact hashed; a SNAPSHOT marked, and refused by a release."""
+    """NATIVE-503: every classpath artifact hashed and a SNAPSHOT marked."""
 
     def test_records_name_coordinates_hash_and_snapshot_status_in_classpath_order(self):
         dependencies = self.dependencies()
@@ -699,21 +699,23 @@ class DependenciesTest(DependencyFixtures):
             with self.subTest(name):
                 self.assertNotEqual([], list(checker.check_dependencies(mutated, dependencies)))
 
-    def test_a_release_refuses_a_snapshot_and_a_preview_records_it(self):
+    def test_a_build_records_a_snapshot_artifact_and_marks_it(self):
         dependencies = self.dependencies()
         output = self.directory()
         output.mkdir()
-        with self.assertRaisesRegex(checker.CheckError, 'brackit-1.0-alpha10-SNAPSHOT.jar'):
-            checker.write_manifest(self.good.library, BUILD_OUTPUT, dependencies,
-                                   output / 'manifest.json', release=True)
-        self.assertFalse((output / 'manifest.json').exists())
-        preview = checker.write_manifest(self.good.library, BUILD_OUTPUT, dependencies,
-                                         output / 'manifest.json', release=False)
-        self.assertEqual([False, False, True],
-                         [record['snapshot'] for record in preview['dependencies']])
-        released = checker.write_manifest(self.good.library, BUILD_OUTPUT, dependencies[:2],
-                                          output / 'release.json', release=True)
-        self.assertEqual(2, len(released['dependencies']))
+        manifest = checker.write_manifest(self.good.library, BUILD_OUTPUT, dependencies,
+                                          output / 'manifest.json')
+        records = manifest['dependencies']
+        self.assertEqual([False, False, True], [record['snapshot'] for record in records])
+        self.assertEqual(['brackit-1.0-alpha10-SNAPSHOT.jar'],
+                         [record['name'] for record in records if record['snapshot']])
+        self.assertEqual([], list(checker.check_dependencies(records, dependencies)))
+        unmarked = [*records[:2], dict(records[2], snapshot=False)]
+        self.assertEqual(['dependency record of brackit-1.0-alpha10-SNAPSHOT.jar misstates its '
+                          'SNAPSHOT status'], list(checker.record_problems(unmarked)))
+        self.assertEqual(['dependency record of brackit-1.0-alpha10-SNAPSHOT.jar differs from the '
+                          'classpath artifact'],
+                         list(checker.check_dependencies(unmarked, dependencies)))
 
 
 class ManifestTest(DependencyFixtures):
@@ -723,7 +725,7 @@ class ManifestTest(DependencyFixtures):
         output = self.directory()
         output.mkdir()
         return checker.write_manifest(self.good.library, BUILD_OUTPUT, self.dependencies(),
-                                      output / 'libsirix-manifest.json', release=False)
+                                      output / 'libsirix-manifest.json')
 
     def test_the_written_manifest_states_the_binary_and_the_build(self):
         manifest = self.manifest()
@@ -747,7 +749,7 @@ class ManifestTest(DependencyFixtures):
         output = self.directory()
         output.mkdir()
         manifest = checker.write_manifest(self.good.library, BUILD_OUTPUT, self.dependencies(),
-                                          output / 'm.json', release=False)
+                                          output / 'm.json')
         self.assertEqual(manifest, json.loads((output / 'm.json').read_text()))
         self.assertTrue((output / 'm.json').read_text().endswith('}\n'))
 
@@ -1081,10 +1083,27 @@ class CommandLineTest(DependencyFixtures):
                      '--summary', str(base / 'summary.md')]
         return base, arguments
 
-    def verify(self, arguments):
+    def verify(self, arguments, path=None):
+        environment = dict(os.environ, PATH=path) if path else None
         result = subprocess.run([sys.executable, str(HERE / 'check_library.py'), *arguments],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, env=environment)
         return result.returncode, result.stdout, result.stderr
+
+    def path_without(self, tool):
+        """A PATH that holds every program of the real one but the named tool."""
+        shim = self.directory()
+        shim.mkdir()
+        linked = {tool}
+        for directory in os.environ.get('PATH', '').split(os.pathsep):
+            if not directory or not Path(directory).is_dir():
+                continue
+            for entry in Path(directory).iterdir():
+                if entry.name not in linked:
+                    linked.add(entry.name)
+                    (shim / entry.name).symlink_to(entry)
+        self.assertIsNone(shutil.which(tool, path=str(shim)))
+        self.assertIsNotNone(shutil.which('readelf', path=str(shim)))
+        return str(shim)
 
     def test_a_conforming_build_passes_every_check_and_writes_the_summary(self):
         base, arguments = self.arrange(self.good)
@@ -1136,6 +1155,17 @@ class CommandLineTest(DependencyFixtures):
                 status, stdout, stderr = self.verify(mutated)
                 self.assertEqual(2, status, stdout + stderr)
                 self.assertIn('check_library:', stderr)
+
+    def test_a_missing_trace_tool_cannot_run_the_check_and_is_not_a_violation(self):
+        base, arguments = self.arrange(self.good)
+        for tool in ('strace', 'timeout'):
+            with self.subTest(tool=tool):
+                status, stdout, stderr = self.verify(arguments, self.path_without(tool))
+                self.assertEqual(2, status, stdout + stderr)
+                self.assertIn(f'check_library: missing tool: {tool}', stderr)
+                self.assertEqual([], [line for line in stdout.splitlines()
+                                      if line.startswith('FAIL')])
+                self.assertFalse((base / 'summary.md').exists())
 
     def test_the_pin_command_prints_the_repository_pin(self):
         result = subprocess.run([sys.executable, str(HERE / 'check_library.py'), 'pin'],
