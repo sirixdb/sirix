@@ -589,7 +589,9 @@ paths:
         `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
         revisions with `snapshot` (see `POST /`; without `revision` or
         `revision-timestamp` the context item is pinned too). An empty `query`
-        counts as absent and the stored document is serialized as above.
+        counts as absent and the stored document is serialized as above, except
+        together with `diffAgainst`, which refuses `query` even when it is
+        empty.
 
         JSON-only serialization parameters: `maxChildren`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
@@ -1217,7 +1219,8 @@ components:
       description: |
         JSONiq / XQuery expression to evaluate. An empty value (`?query=`, or a
         valueless `?query`) counts as absent: the route answers its non-query
-        response instead.
+        response instead. A diff-annotated read (`diffAgainst`) is the
+        exception: it refuses the parameter with 400, with or without a value.
       schema: { type: string }
     nodeIdentity:
       name: nodeIdentity
