@@ -696,8 +696,11 @@ def loaded_sections(library):
 def image_problems(library, probe_library):
     """NATIVE-507: the published binary holds the image of the probe link, not the facade alone.
 
-    The linker tables that differ by design (dynamic symbols, relocations, PLT and GOT, unwind
-    index) are not compared; the code, read-only data, data and image-heap sections are.
+    Compared are the sections that carry the image: the allocated code and data sections
+    (`PROGBITS`, `NOBITS`) of `loaded_sections`, less the PLT, GOT, unwind index and init/fini
+    stubs. The dynamic symbol, string, hash, version and relocation tables, whose sizes follow the
+    export list and not the image, are none of those, so the probe link may export any number of
+    symbols of any length under any version node.
     """
     excluded = ('.plt', '.got', '.eh_frame', '.init', '.fini')
     product, probe = loaded_sections(library), loaded_sections(probe_library)

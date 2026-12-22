@@ -319,6 +319,40 @@ class LinkDriverTest(Fixtures):
         self.assertEqual([], list(checker.image_problems(self.good.library, probe)))
         self.assertGreaterEqual(checker.loaded_sections(self.good.library)['.rodata'], 262144)
 
+    STUB_EXPORTS = tuple(f'IsolateEnterStub__io_0024sirix_0024Engine_0024entry_{number:03d}'
+                         for number in range(200))
+
+    def alternative_probe(self, exports, node=''):
+        """Another link of the same image object: more exported names, not one byte more code."""
+        directory = self.directory()
+        directory.mkdir()
+        script = directory / 'graalvm.list'
+        script.write_text(f'{node} {{\n  global:\n'
+                          + ''.join(f'    {name};\n' for name in (*ENGINE_SYMBOLS, *exports))
+                          + '  local:\n    *;\n};\n')
+        probe = directory / 'libsirix_smoke.so'
+        cc('-shared', '-Wl,--gc-sections', f'-Wl,--version-script,{script}',
+           *(f'-Wl,--defsym={name}=smoke_core' for name in exports),
+           '-o', probe, self.good.directory / 'engine.o')
+        return probe
+
+    def test_a_probe_that_exports_far_more_and_longer_names_holds_the_image(self):
+        probe = self.alternative_probe(self.STUB_EXPORTS)
+        exported, _ = checker.dynamic_symbols(probe)
+        published, _ = checker.dynamic_symbols(self.good.library)
+        self.assertGreater(sum(len(record['name']) for record in exported),
+                           10 * sum(len(record['name']) for record in published))
+        self.assertGreaterEqual(checker.loaded_sections(probe)['.rodata'], 262144)
+        self.assertEqual([], list(checker.image_problems(self.good.library, probe)))
+
+    def test_a_probe_whose_version_script_names_a_node_holds_the_image(self):
+        probe = self.alternative_probe(self.STUB_EXPORTS, 'SIRIX_PREVIEW_0')
+        exported, _ = checker.dynamic_symbols(probe)
+        published, _ = checker.dynamic_symbols(self.good.library)
+        self.assertIn('SIRIX_PREVIEW_0', {record['version'] for record in exported})
+        self.assertEqual({''}, {record['version'] for record in published})
+        self.assertEqual([], list(checker.image_problems(self.good.library, probe)))
+
     def test_a_link_without_roots_publishes_the_facade_alone_and_is_rejected(self):
         # The command the driver issued before it named link roots: the linker's section
         # collection drops the whole image, because the preview facade references none of it.
