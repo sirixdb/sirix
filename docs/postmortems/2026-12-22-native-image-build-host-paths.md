@@ -7,8 +7,8 @@
 - Symptom: A shared image built by the I2 smoke recipe from the core/query classpath contains
   `Resource [logback.xml] occurs at [jar:file:<repository>/bundles/sirix-core/build/libs/…]` and
   `Found resource [logback.xml] at [file:<repository>/bundles/sirix-query/build/resources/main/logback.xml]`:
-  absolute paths of the machine that built it. A locally built `sirix-cli` native executable
-  carries the same strings, so the CLI, REST and query executables are affected as built today.
+  absolute paths of the machine that built it. A `sirix-cli` native executable built then carried
+  the same strings, so the CLI, REST and query executables were all affected when this was found.
   Impact: an artifact discloses its builder's directory layout and user name, and two builds of
   the same inputs in different directories differ.
 - Trigger: `--initialize-at-build-time=ch.qos.logback` with logback on the image classpath. Any
@@ -31,5 +31,7 @@
   logback and binds SLF4J's no-op provider.
 - Lesson: [A build-time initialized class keeps what it saw on the builder](../LESSONS.md#lessons-from-failures).
   Search a native artifact's bytes for the builder's own locations before publishing it.
-- Open: the CLI, REST and query executables keep build-time logback and therefore their builder's
-  paths. Changing them is outside the library target; it needs its own issue.
+- Open: the REST and `sirix-query` executables keep build-time logback and therefore their
+  builder's paths.
+  [NATIVE-508](../../spec/NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path)
+  closed this for `sirix-cli`; changing the remaining two is outside the library target.
