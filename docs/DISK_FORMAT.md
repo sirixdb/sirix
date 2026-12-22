@@ -596,7 +596,9 @@ fail-fast lookups, never ordinals.
   `[i64 count][i64 nullCount][i64 sum][i64 sumHi][i64 min][i64 max]`
   `[minBytes][maxBytes][hll][u8 minDirty][u8 maxDirty][f64 sumFraction][u8 sumDirty]`
   `[u8 doubleTyped][u8 countDirty][pageKeys?]`, where each optional block is a length-prefixed
-  payload with `-1` meaning absent and the page-key trailer may be missing entirely.
+  payload with `-1` meaning absent. Every writer emits the page-key length, so a record that ends
+  before it is refused as truncated
+  ([FMT-404](../spec/FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)).
   `sumHi` is the high half of a 128-bit integral accumulator, so what is persisted depends on the
   observed VALUES and not on how many flushes or chunks the load took.
   **No per-record version discriminator, by decision.** This record is versioned by neither a

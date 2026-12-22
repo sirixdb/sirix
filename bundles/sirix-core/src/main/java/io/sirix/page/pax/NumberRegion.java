@@ -27,8 +27,8 @@ import java.util.Objects;
  * int    count                // total values across all tags
  * long   valueMin             // zone-map lower bound (across all tags)
  * long   valueMax             // zone-map upper bound
- * long   valueBase             // BIT_PACKED base; 0 for PLAIN_LONG
- * byte   valueBitWidth        // BIT_PACKED width 1..63; 64 for PLAIN_LONG
+ * long   valueBase             // BIT_PACKED_ZM base; 0 for PLAIN_LONG_ZM
+ * byte   valueBitWidth        // BIT_PACKED_ZM width 1..63; 64 for PLAIN_LONG_ZM
  * int    dictSize             // parent-nameKey dictionary size
  * int[dictSize]  dictEntries  // parent nameKey values, ordered by local id
  * int[dictSize]  tagStart     // starting value index for each tag
@@ -36,8 +36,8 @@ import java.util.Objects;
  * long[dictSize] tagMin       // per-tag minimum value
  * long[dictSize] tagMax       // per-tag maximum value
  * byte[] valueBytes           // values grouped/sorted by tag
- *                             //   (PLAIN_LONG: count × 8 bytes
- *                             //    BIT_PACKED: count × valueBitWidth bits)
+ *                             //   (PLAIN_LONG_ZM: count × 8 bytes
+ *                             //    BIT_PACKED_ZM: count × valueBitWidth bits)
  * </pre>
  *
  * <h2>Wire format — {@link #ENC_PER_TAG_FOR} (6)</h2>
