@@ -91,6 +91,21 @@ class OpenApiContractTest {
         check("GET", "/db/res?start-revision-timestamp=2020-01-01&end-revision-timestamp=2020-01-02", 200, """{"a":1}""")
     }
 
+    /** `plan=true` wraps a query result, and a window makes the server ignore it again. */
+    @Test
+    fun aPlanRequestIsHeldAgainstThePlanWrapper() {
+        val plain = """{"rest":[1]}"""
+        val wrapped = """{"results":{"rest":[1]},"plan":{"op":"Start"}}"""
+        check("GET", "/db/res?query=1&plan=true", 200, wrapped)
+        check("GET", "/db/res?query=1&plan=true&planStage=candidates", 200, """{"results":{"rest":[1]},"plan":null}""")
+        check("GET", "/db/res?query=1", 200, plain)
+        check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, plain)
+        check("GET", "/db/res?query=1&plan=false", 200, plain)
+        rejected("violates") { check("GET", "/db/res?query=1&plan=true", 200, plain) }
+        rejected("violates") { check("GET", "/db/res?query=1", 200, wrapped) }
+        rejected("violates") { check("GET", "/db/res?query=1&plan=true&startResultSeqIndex=0", 200, wrapped) }
+    }
+
     @Test
     fun theClientFailsTheRequestThatReceivedAnUndescribedResponse() = runBlocking {
         val vertx = Vertx.vertx()

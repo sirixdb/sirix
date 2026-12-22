@@ -108,7 +108,7 @@ internal object OpenApiResponses {
         }
         val revisions = revisionsSelected(parameters)
         val schema = when {
-            "query" in parameters -> "QueryResult"
+            "query" in parameters -> if (planWrapped(parameters)) "QueryResultWithPlan" else "QueryResult"
             "diffagainst" in parameters -> "DiffReadRecord"
             revisions == null -> return null
             revisions > 1 -> "MultiRevisionEnvelope"
@@ -119,6 +119,13 @@ internal object OpenApiResponses {
         // REST-203: an empty document reads as null, with metadata too.
         return if (schema == "MetadataWrappedNode") mapOf("anyOf" to listOf(requested, mapOf("type" to "null"))) else requested
     }
+
+    /**
+     * Whether the query result carries the compiled plan. `plan=true` wraps it, except under a
+     * result window, where the server ignores the plan parameters and answers the plain envelope.
+     */
+    private fun planWrapped(parameters: Map<String, String>): Boolean =
+        parameters["plan"].toBoolean() && "startresultseqindex" !in parameters
 
     /**
      * How many revisions the request serializes, or null when the URI does not say: the timestamp

@@ -4,7 +4,6 @@ import io.vertx.core.buffer.Buffer
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -46,14 +45,20 @@ class XmlDiffRefusalTest {
 
     @Test
     fun schemaDocumentsTheRefusal() {
-        val operation = DescendantCountRestSupport.objectAt(
-            DescendantCountRestSupport.openApi(DescendantCountRestSupport.bundledOpenApi()),
-            "paths", "/{database}/{resource}/diff", "get"
+        val document = DescendantCountRestSupport.openApi(DescendantCountRestSupport.bundledOpenApi())
+        val responses = DescendantCountRestSupport.objectAt(
+            document, "paths", "/{database}/{resource}/diff", "get", "responses"
         )
-        assertTrue(DescendantCountRestSupport.objectAt(operation, "responses").containsKey("400"))
-        val description = operation["description"] as String
-        val statement = description.split(". ", ".\n").single { it.contains("XML") }
-        assertTrue(statement.contains("400"), statement)
-        assertFalse(statement.contains("null"), statement)
+        val refusal = resolve(document, requireNotNull(responses["400"]) { "the diff GET declares no 400" })
+        val body = DescendantCountRestSupport.objectAt(refusal, "content", "application/json")
+        assertEquals(
+            DescendantCountRestSupport.objectAt(document, "components", "schemas", "Error"),
+            resolve(document, requireNotNull(body["schema"]) { "the 400 declares no JSON schema" })
+        )
+    }
+
+    private fun resolve(document: Map<*, *>, node: Any): Map<*, *> {
+        val reference = (node as Map<*, *>)["\$ref"] as? String ?: return node
+        return DescendantCountRestSupport.objectAt(document, *reference.removePrefix("#/").split('/').toTypedArray())
     }
 }

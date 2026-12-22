@@ -7,8 +7,9 @@ section: Fixed
   `metadata.hash`. Every 400 for a missing, malformed or stale `If-Match` now states the accepted
   form. `info.version` is the version of the build instead of `1.0.0-alpha22`. `POST /token` sends the
   documented `Content-Type: application/json`. The `withMetaData` schema declares the `all` and
-  `false` its own description always named and the server always served. The REST test suites check
-  every response against the schema
+  `false` its own description always named and the server always served. `plan` and `planStage`,
+  and the `{"results": …, "plan": …}` body they produce, are documented on the two GET query routes
+  that have always honoured them. The REST test suites check every response against the schema
   ([REST-101](spec/REST-api.md#rest-101--one-rest-schema-baseline),
   [REST-208](spec/REST-api.md#rest-208--json-only-diff),
   [REST-218](spec/REST-api.md#rest-218--missing-node-hash-precondition)).

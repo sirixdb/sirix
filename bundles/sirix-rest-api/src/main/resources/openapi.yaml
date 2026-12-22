@@ -146,11 +146,16 @@ paths:
             default: false
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
             Database listing (no `query` given) or query result (`query` given).
+            With `plan=true` the JSON result is wrapped as
+            `{"results": …, "plan": …}`, except on a windowed request, which
+            answers the plain result envelope.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -162,6 +167,7 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/DatabaseList'
                   - $ref: '#/components/schemas/QueryResult'
+                  - $ref: '#/components/schemas/QueryResultWithPlan'
             application/xml:
               schema:
                 type: string
@@ -640,6 +646,8 @@ paths:
         - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
@@ -672,6 +680,7 @@ paths:
                   - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
+                  - $ref: '#/components/schemas/QueryResultWithPlan'
             application/xml:
               schema:
                 type: string
@@ -1314,6 +1323,25 @@ components:
       in: query
       description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
+    plan:
+      name: plan
+      in: query
+      description: |
+        EXPERIMENTAL (queries, JSON output only): wrap the result as
+        `{"results": …, "plan": …}` with the compiled query plan. Only `true`
+        enables it (case-insensitive). Ignored without `query`, together with
+        `startResultSeqIndex` and on the XML output path, each of which answers
+        the plain result envelope. The first URL value wins over a `plan` body
+        member.
+      schema: { type: boolean, default: false }
+    planStage:
+      name: planStage
+      in: query
+      description: 'EXPERIMENTAL: which plan stage(s) `plan=true` includes (case-insensitive); an unknown value reads as `optimized`.'
+      schema:
+        type: string
+        enum: [parsed, optimized, both, candidates]
+        default: optimized
     snapshot:
       name: snapshot
       in: query
