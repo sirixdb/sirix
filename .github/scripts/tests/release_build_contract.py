@@ -123,13 +123,18 @@ def reported_by_the_plugin(jar, deployment):
     return lines
 
 
-def ask_gradle(*properties):
-    """What the real build reports about its Maven Central publications, with these properties."""
+def run_gradle(*properties):
+    """The real build, configured with these properties and asked to report its publications."""
     with tempfile.TemporaryDirectory() as directory:
         probe = Path(directory, 'publishing-probe.gradle')
         probe.write_text(PROBE)
-        done = subprocess.run([str(ROOT / 'gradlew'), '--console=plain', '-q', '-I', str(probe), *properties, 'help'],
+        return subprocess.run([str(ROOT / 'gradlew'), '--console=plain', '-q', '-I', str(probe), *properties, 'help'],
                               cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+def ask_gradle(*properties):
+    """What the real build reports about its Maven Central publications, with these properties."""
+    done = run_gradle(*properties)
     if done.returncode != 0:
         raise AssertionError(f'gradlew {" ".join(properties)} failed:\n{done.stdout}\n{done.stderr}')
     reported = dict(re.findall(r'(?m)^(published-modules|automatic-release|publish-plugin-jar)=(.*)$', done.stdout))
@@ -171,6 +176,7 @@ class PublishingContractTest(unittest.TestCase):
     def setUpClass(cls):
         cls.released = ask_gradle()
         cls.staged = ask_gradle('-PmavenCentralStaged=true')
+        cls.unstaged = ask_gradle('-PmavenCentralStaged=false')
         cls.tested = ask_the_smoke_test()
 
     def test_a_staged_deployment_is_not_released_automatically(self):
@@ -181,6 +187,19 @@ class PublishingContractTest(unittest.TestCase):
     def test_without_the_property_a_deployment_is_released_as_before(self):
         self.assertEqual(self.released['published-modules'], self.released['automatic-release'])
         self.assertNotEqual(set(), self.released['published-modules'])
+
+    def test_false_publishes_and_releases_what_no_property_does(self):
+        self.assertEqual(self.released['published-modules'], self.unstaged['published-modules'])
+        self.assertEqual(self.released['automatic-release'], self.unstaged['automatic-release'])
+
+    def test_a_value_that_is_neither_true_nor_false_stops_the_build(self):
+        for given in ['-PmavenCentralStaged', '-PmavenCentralStaged=yes']:
+            with self.subTest(given=given):
+                done = run_gradle(given)
+                self.assertNotEqual(0, done.returncode, f'{given} configured the build:\n{done.stdout}')
+                said = done.stdout + done.stderr
+                for named in ['mavenCentralStaged', "'true'", "'false'"]:
+                    self.assertIn(named, said)
 
     def test_the_smoke_test_covers_every_published_module(self):
         self.assertEqual(self.released['published-modules'], self.tested)

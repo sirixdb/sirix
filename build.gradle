@@ -1,4 +1,5 @@
 import net.ltgt.gradle.errorprone.CheckSeverity
+import org.gradle.api.GradleException
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.kotlin.gradle.dsl.jvm.JvmTargetValidationMode
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
@@ -273,8 +274,13 @@ subprojects {
         // SonatypeHost was removed in gradle-maven-publish-plugin 0.34.0; the Central
         // Portal is the only supported host and automatic release is the boolean arg.
         // -PmavenCentralStaged=true uploads and leaves the deployment validated but not public: the
-        // release workflow smoke-tests it first and releases it afterwards (OPS-105).
-        publishToMavenCentral(!providers.gradleProperty('mavenCentralStaged').map { it.toBoolean() }.getOrElse(false))
+        // release workflow smoke-tests it first and releases it afterwards (OPS-105). Only 'true'
+        // and 'false' are accepted; 'false' releases automatically, as no property at all does.
+        final String staged = providers.gradleProperty('mavenCentralStaged').getOrElse('false')
+        if (staged != 'true' && staged != 'false') {
+            throw new GradleException("mavenCentralStaged must be 'true' or 'false', not '${staged}'")
+        }
+        publishToMavenCentral(staged == 'false')
         signAllPublications()
 
         pom {
