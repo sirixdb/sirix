@@ -63,23 +63,30 @@ def annotated(draw):
 
 @st.composite
 def java_types(draw, names, depth=0):
-    """The source of one type and the references its text states, by label."""
+    """A type's source, the references it states by label, the marks CONV-401 refuses because
+    they carry no test, and whether the type holds a test at all."""
     name = next(names)
     marks, stated = draw(annotated())
-    expected = [(name, *reference) for reference in stated]
-    parts = []
+    parts, expected, refused, tests = [], [], [], False
     for _ in range(draw(st.integers(0, 3))):
         method = next(names).lower()
         method_marks, method_stated = draw(annotated())
         body = draw(DECOYS).replace('static final ', '')
         parts.append(f'{draw(DECOYS)}  @Test {method_marks}\n  void {method}(final int a) {{\n{body}  }}\n')
         expected += [(f'{name}#{method}', *reference) for reference in method_stated]
+        tests = True
     if depth < 2 and draw(st.booleans()):
-        nested, inner = draw(java_types(names, depth + 1))
+        nested, inner, inner_refused, inner_tests = draw(java_types(names, depth + 1))
         parts.append(nested)
         expected += [(f'{name}${label}', *reference) for label, *reference in inner]
+        refused += inner_refused
+        tests = tests or inner_tests
     source = f'{draw(DECOYS)}{marks}\nfinal class {name} {{\n{"".join(parts)}}}\n'
-    return source, expected
+    if tests:
+        expected += [(name, *reference) for reference in stated]
+    else:
+        refused += ['malformed-reference'] * len(stated)
+    return source, expected, refused, tests
 
 
 def names():
@@ -89,16 +96,30 @@ def names():
         yield f'T{index}'
 
 
+class Files:
+    """The generated sources, as the repository `JvmSources` reads them from."""
+
+    def __init__(self, texts):
+        self.texts = texts
+
+    def with_suffix(self, *suffixes):
+        return [path for path in self.texts if path.endswith(suffixes)]
+
+    def read(self, path):
+        return self.texts[path]
+
+
 # @Verifies("CONV-401")
 class ReferencePropertyTest(unittest.TestCase):
 
     @given(st.data())
     def test_a_java_source_maps_exactly_the_annotations_it_states(self, data):
-        text, expected = data.draw(java_types(names()))
+        text, expected, refused, _ = data.draw(java_types(names()))
+        path = 'a/src/test/java/T1.java'
+        sources = spec_trace.JvmSources(Files({path: 'package a.b;\n' + text}))
         references = spec_trace.References()
-        source = spec_trace.JvmSource('src/test/java/T1.java', 'package a.b;\n' + text)
-        spec_trace.scan_jvm_tests(source, references)
-        self.assertEqual([], references.defects)
+        spec_trace.scan_jvm_tests(sources, sources.source(path), references)
+        self.assertEqual(refused, [defect.rule for defect in references.defects])
         self.assertEqual(sorted(('a.b.' + label, name, kind) for label, name, kind in expected),
                          sorted((mapping.name, mapping.requirement, mapping.kind)
                                 for mapping in references.mappings))

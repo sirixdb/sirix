@@ -771,7 +771,9 @@ void aFailedCleanupIsNoFailedCommit() { ... }
 ```
 
 In Kotlin the form is the same. In a Python test it is the comment line `# @Verifies("CONV-402")`
-above the class or method; in code, `spec: TXN-307` inside any comment.
+above the class or method; in code, `spec: TXN-307` inside any comment. The citation has to carry a
+test - a test method, or a type that declares, nests or inherits one - because nothing else ever
+runs; anywhere else it is reported as a malformed reference.
 
 The report has four parts, in the job summary and in the `spec-trace` artifact:
 

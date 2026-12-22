@@ -19,6 +19,17 @@ again after tests were added, and an added test cannot revive a killed mutant. T
 the revision measured; `git hash-object` on a file checks it against this record. Mutant names are
 mutmut's and are valid for that blob only.
 
+Changed after that measurement, not measured again: `ANNOTATION` with the `ANNOTATION_START` it
+now composes and `JvmSource.attach_annotations`, which searches with it; `scan_jvm_tests` and
+`scan_references`, which pass the parsed sources into it; `JvmSources.tests_of` and
+`PythonSource.is_test`, which decide whether a mark carries a test; and `Classifier.classify`,
+whose branch for a mapping without a test became unreachable and was removed. In the tests,
+`RepositoryTest` is gone, `ReferenceTest` and `ReferencePropertyTest` have the cases of the carrier
+rule, and `GateTest` lost the two that asserted a lane class for a mark carrying no test. Two
+entries below sit in those functions and are not measured again until the next run:
+`xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts and `x_scan_references__mutmut_48`
+among the survivors that do not compile or do not occur. The rest of the record stands.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini
@@ -29,7 +40,7 @@ also_copy =
     tests/
 pytest_add_cli_args =
     -k
-    not RepositoryTest and not WorkflowTest and not code_owners and not ProgramTest
+    not WorkflowTest and not code_owners and not ProgramTest
 ```
 
 In the copy, let `trace_fixture.py` import `spec_trace` by name, so that the instrumented module is

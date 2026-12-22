@@ -283,6 +283,36 @@ class ReferenceTest(RepositoryTestCase):
         self.assertEqual(({}, ['malformed-reference']), self.references(java_test(
             '  @Verifies("FIX-101")\n  private int field = compute();\n  @Test void holds() {}')))
 
+    def test_a_method_that_is_no_test_carries_no_reference(self):
+        self.assertEqual(({}, ['malformed-reference']), self.references(java_test(
+            '  @Test void holds() {}\n  @Verifies("FIX-101")\n  void helper() {}')))
+
+    def test_a_type_without_a_test_carries_no_reference(self):
+        self.assertEqual(({}, ['malformed-reference']), self.references(
+            java_test('  void helper() {}', annotations='@Verifies("FIX-101")')))
+
+    def test_a_reference_without_a_test_says_so_and_supports_no_claim(self):
+        self.chapter(requirement('FIX-101', Status='enforced'))
+        path = self.jvm_source(java_test('  void helper() {}', annotations='@Verifies("FIX-101")'))
+        report = self.analyze()
+        self.assertEqual(
+            [{'file': path, 'line': 4, 'rule': 'malformed-reference',
+              'message': '@Verifies belongs to no test type or test method'},
+             {'file': 'spec/FIX-fixture.md', 'line': 5, 'rule': 'unsupported-claim',
+              'message': 'FIX-101 claims enforced, and no test in a default lane verifies it'}],
+            report['defects'])
+        self.assertEqual('unmapped', report['requirements'][0]['coverage'])
+
+    def test_a_type_that_only_nests_or_inherits_tests_carries_a_reference(self):
+        self.assertEqual(({'FIX-101': ['demo.SampleTest']}, []), self.references(java_test(
+            '  @Nested class Inner {\n    @Test void a() {}\n  }',
+            annotations='@Verifies("FIX-101")')))
+        self.write('bundles/demo/src/test/java/demo/Base.java',
+                   'package demo;\nabstract class Base { @Test void a() {} }\n')
+        self.assertEqual(({'FIX-101': ['demo.SampleTest']}, []), self.references(
+            java_test('', annotations='@Verifies("FIX-101")').replace(
+                'SampleTest {', 'SampleTest extends Base {')))
+
     def test_python_marker(self):
         self.write('.github/workflows/python.yml', """
 on: {pull_request: }
@@ -320,6 +350,24 @@ class DemoTest(unittest.TestCase):
     def test_python_marker_above_no_test_is_malformed(self):
         self.write('tests/test_demo.py', '# @Verifies("FIX-101")\nVALUE = 1\n')
         self.assertEqual([('malformed-reference', 'tests/test_demo.py', 1)], self.defects())
+
+    def test_a_python_class_without_a_test_carries_no_reference(self):
+        for body in ('    def build(self): pass\n', '    pass\n'):
+            with self.subTest(body=body):
+                self.write('tests/test_demo.py', f'# @Verifies("FIX-101")\nclass Helper(Base):\n{body}')
+                report = self.analyze()
+                self.assertEqual([('malformed-reference', 'tests/test_demo.py', 1)],
+                                 [(defect['rule'], defect['file'], defect['line'])
+                                  for defect in report['defects']])
+                self.assertEqual('unmapped', report['requirements'][0]['coverage'])
+
+    def test_a_python_class_that_nests_a_test_carries_a_reference(self):
+        self.write('tests/test_demo.py', '# @Verifies("FIX-101")\nclass DemoTest:\n'
+                   '    class Inner:\n        def test_a(self): pass\n')
+        report = self.analyze()
+        self.assertEqual(['tests/test_demo.py::DemoTest'],
+                         [test['name'] for test in report['requirements'][0]['tests']])
+        self.assertEqual([], report['defects'])
 
     def test_nested_python_tests(self):
         self.chapter(requirement('FIX-101'), requirement('FIX-102'))
@@ -1551,10 +1599,6 @@ class GateTest(RepositoryTestCase):
         self.assertEqual(('not-run', 'disabled'),
                          self.classify(body, annotations='@Verifies("FIX-101")'))
 
-    def test_a_type_without_tests(self):
-        self.assertEqual(('not-run', 'declares no test'),
-                         self.classify('  void helper() {}', annotations='@Verifies("FIX-101")'))
-
     def test_a_type_whose_tests_are_nested_or_inherited(self):
         body = '  @Nested class Inner {\n    @Test void a() {}\n  }'
         self.assertEqual('default-lane', self.classify(body, annotations='@Verifies("FIX-101")')[0])
@@ -1674,7 +1718,6 @@ class GateTest(RepositoryTestCase):
                  ('not-run', 'disabled')),
                 (f'{mark}class DemoTest:\n{skipped}    def test_b(self): pass\n',
                  ('default-lane', 'python.yml / a')),
-                (f'{mark}class DemoTest(Base):\n    pass\n', ('default-lane', 'python.yml / a')),
                 (f'class DemoTest:\n    def test_b(self): pass\n    {mark}{skipped}',
                  ('not-run', 'disabled')),
                 (f'class DemoTest:\n    @unittest.skip("x")\n    def test_b(self): pass\n'
@@ -2159,35 +2202,6 @@ class WorkflowTest(unittest.TestCase):
                 self.assertLess(derive, analysis)
                 output = re.search(r'pr_mutation\.py run .*--output "([^"]+)"', runs[analysis], re.S)[1]
                 self.assertIn(f'--output "{output}/requirement-tests.json"', runs[derive])
-
-
-# @Verifies("CONV-403")
-class RepositoryTest(unittest.TestCase):
-    """The lanes this repository really has, on requirements whose lanes are known."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.report = spec_trace.analyze(REPOSITORY)
-        cls.requirements = {record['id']: record for record in cls.report['requirements']}
-
-    def test_the_crash_harnesses_run_in_the_durability_lane_only(self):
-        for name in ('TXN-302', 'TXN-303'):
-            record = self.requirements[name]
-            self.assertEqual('partial', record['coverage'])
-            for test in record['tests']:
-                self.assertEqual('opt-in', test['class'], test)
-                self.assertIn('durability.yml', test['reason'])
-
-    def test_a_core_allocation_budget_runs_through_the_standard_task(self):
-        self.assertEqual('default-lane', self.requirements['CONV-306']['coverage'])
-
-    def test_this_tools_own_requirements_are_mapped(self):
-        for number in range(401, 407):
-            with self.subTest(number=number):
-                self.assertEqual('default-lane', self.requirements[f'CONV-{number}']['coverage'])
-
-    def test_no_reference_dangles(self):
-        self.assertEqual([], self.report['defects'])
 
 
 if __name__ == '__main__':

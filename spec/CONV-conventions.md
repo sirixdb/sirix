@@ -1084,7 +1084,7 @@ anything else exits 2 naming the option and the value, before git runs.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Verifies.java](../bundles/sirix-core/src/test/java/io/sirix/spec/Verifies.java); [spec_trace.py](tools/spec_trace.py) `scan_references`, `scan_jvm_tests`, `scan_python_tests`
+- **Code:** [Verifies.java](../bundles/sirix-core/src/test/java/io/sirix/spec/Verifies.java); [spec_trace.py](tools/spec_trace.py) `scan_references`, `scan_jvm_tests`, `scan_python_tests`, `tests_of`
 - **Verified by:** [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
 - **Gap/note:** Added on 2026-12-22 (issue 1359). A handful of tests carry the annotation; annotating the rest of the suite is the backlog CONV-404 waives. The planned-test marks `@QryPlanned`, `@CountPlanned` and `@PlannedCoreDiffRead` name requirements too but are not references: a planned test is no evidence (CONV-102).
@@ -1102,9 +1102,12 @@ forms and no others:
 retained at run time, MUST be repeatable, and MUST apply to test types and methods only. One
 annotation names one requirement, as a string literal; a test of several requirements repeats it.
 `kind` is the evidence kind, one lowercase word, `test` when absent. On a type, the annotation
-covers every test the type declares, its nested types included; on a method, that method.
-An annotation in a comment or a string literal is not a reference. An annotation whose arguments
-are not in the form above MUST be reported as malformed, never skipped.
+covers every test the type declares, its nested types and its supertypes included; on a method,
+that method. A reference MUST carry a test: an annotation on a method that is no test, or on a type
+that covers none, MUST be reported as malformed, because an element no lane ever executes is no
+evidence. Python inheritance is not resolved, so a Python class carries a reference through the
+tests it declares or nests. An annotation in a comment or a string literal is not a reference. An
+annotation whose arguments are not in the form above MUST be reported as malformed, never skipped.
 
 ### CONV-402 — Traceability report
 
@@ -1160,7 +1163,7 @@ only, not on the file system or the time.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [spec_trace.py](tools/spec_trace.py) `read_lanes`, `read_build_script`, `classify_test`
-- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`, `RepositoryTest`
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
 - **Gap/note:** Added on 2026-12-22 (issue 1359). The classification is static. It does not see an assumption that is neither a system property nor an environment variable, one behind a helper method, a test that returns early instead of aborting (the bitemporal soak does), a test selection that a build script computes, or a workflow's path filter; whether a test ran and passed is CONV-102's result attribution.
 
@@ -1357,7 +1360,7 @@ remain required follow-up work.
 | CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |
 | CONV-401 | [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`. | partial |
 | CONV-402 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest` (the fixture repository's three gaps), `ChapterTest`, `FindingTest`, `TouchedTest`, `FailClosedTest`, `CommandLineTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ChapterPropertyTest`. | partial |
-| CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`, `RepositoryTest`. | partial |
+| CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`. | partial |
 | CONV-404 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `WaiverTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `WaiverPropertyTest`. | partial |
 | CONV-405 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `BlockingTest`, `WorkflowTest`. | partial |
 | CONV-406 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py). | partial |

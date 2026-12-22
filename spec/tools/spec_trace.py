@@ -376,7 +376,9 @@ def link_problem(repository, path, target, targets):
 
 LEXEME = re.compile(r'//|/\*|"""|"|\'|`')
 WORD_BEFORE = re.compile(r'(`[^`\n]*`|[\w$]+)\s*$')
-ANNOTATION = re.compile(r'(?<!\w)@(?!interface\b)(?:[\w$]+\.)*([\w$]+)')
+ANNOTATION = re.compile(r'@(?!interface\b)(?:[\w$]+\.)*([\w$]+)')
+# A run starts at a word boundary, so that a Kotlin label such as `return@loop` opens none.
+ANNOTATION_START = re.compile(r'(?<!\w)' + ANNOTATION.pattern)
 MODIFIER = re.compile(r'(?:public|protected|private|internal|static|final|abstract|sealed|open|'
                       r'non-sealed|strictfp|synchronized|default|native|override|suspend|inline|'
                       r'data|inner|annotation|enum(?=\s+class\b))\b')
@@ -595,7 +597,7 @@ class JvmSource:
         """Give each annotation to the type or method it precedes; the others are strays."""
         by_offset = {element.offset: element for element in self.types}
         index = 0
-        while match := ANNOTATION.search(self.code, index):
+        while match := ANNOTATION_START.search(self.code, index):
             annotations, index = self.annotation_run(match.start())
             # `@interface` declares a type whose keyword starts after the `@`.
             element = by_offset.get(index + 1 if self.code.startswith('@', index) else index)
@@ -736,12 +738,16 @@ def is_jvm_test(path):
     return '/src/test/' in path
 
 
-def scan_jvm_tests(source, references):
+def scan_jvm_tests(sources, source, references):
     for element in source.types + source.methods:
-        for annotation in element.annotations:
-            if annotation.name == 'Verifies':
-                references.add_verifies(source, element, annotation.arguments,
-                                        line_of(source.text, annotation.offset))
+        marks = [annotation for annotation in element.annotations
+                 if annotation.name == 'Verifies']
+        if not marks:
+            continue
+        carrier = element if sources.tests_of(source, element) else None
+        for annotation in marks:
+            references.add_verifies(source, carrier, annotation.arguments,
+                                    line_of(source.text, annotation.offset))
     for annotation in source.strays:
         if annotation.name == 'Verifies':
             references.add_verifies(source, None, annotation.arguments,
@@ -794,7 +800,12 @@ class PythonSource:
         return element
 
     def is_test(self, element):
-        return element.kind == 'type' or element.name.rpartition('.')[2].startswith('test')
+        """A method unittest runs, or a class that declares or nests one."""
+        if element.kind == 'method':
+            return element.name.rpartition('.')[2].startswith('test')
+        return any(other.kind == 'method' and self.is_test(other)
+                   and any(part is element for part in other.chain())
+                   for other in self.elements)
 
     def label(self, element):
         return f'{self.path}::{element.name}'
@@ -832,7 +843,7 @@ def scan_references(repository, sources):
         else:
             source = sources.source(path)
             if verifies and is_jvm_test(path):
-                scan_jvm_tests(source, references)
+                scan_jvm_tests(sources, source, references)
             comments = [(line_of(text, offset), comment) for offset, comment in source.comments
                         if 'spec:' in comment]
         for line, comment in comments:
@@ -1533,7 +1544,7 @@ class JvmSources:
     def tests_of(self, source, element):
         """`(source, method)` of the tests an annotated element covers, inherited ones included."""
         if element.kind == 'method':
-            return [(source, element)]
+            return [(source, element)] if is_test_method(element) else []
         found = [(source, method) for method in source.methods if is_test_method(method)
                  and any(part is element for part in method.chain())]
         for owner, parent in self.lineage(source, element):
@@ -1570,10 +1581,8 @@ class Classifier:
         source, element = mapping.source, mapping.element
         if isinstance(source, PythonSource):
             return self.classify_python(source, element)
-        tests = self.sources.tests_of(source, element)
-        if not tests:
-            return NOT_RUN, 'declares no test'
-        return min((self.classify_test(source, element, *test) for test in tests),
+        return min((self.classify_test(source, element, *test)
+                    for test in self.sources.tests_of(source, element)),
                    key=lambda verdict: RANK[verdict[0]])
 
     def traits(self, source, element, declared_in, method):
