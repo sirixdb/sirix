@@ -201,12 +201,12 @@ field-path width still affects other epoch record/path-state work. Historical mu
 `NativeImageDowncallConfigTest` keeps the configuration behind the 150 ms from drifting. It asks the
 build rather than reading it: `bundles/sirix-query/build.gradle` defines the argument once, adds it
 to the main image, and hands the test what Gradle itself evaluated. So it checks that the opt-in
-produces exactly one argument naming the two holders and the default produces none; that the main
-image really initializes the two holders early when, and only when, the build asked for it (run the
+produces exactly one argument naming the holders and the default produces none; that the main
+image really initializes every holder early when, and only when, the build asked for it (run the
 suite with `-Pnative.preinitializeDowncalls=true` to check the other state); that the smoke-test
 image, which keeps the portable run-time configuration on every toolchain, never does; that the
 documented `-P` switch is the property the build really consults, so a rename cannot leave it silently
-doing nothing; that the argument names two classes that exist and still hold nothing but their call
+doing nothing; that the argument names classes that exist and still hold nothing but their call
 signature, so initializing them at build time is legal; and that no shared `native-image.properties`
 initializes a holder early, by name, outer class or package. It asserts on nothing a document says: prose is
 reworded without changing a build, and a test that breaks on that points at the wrong file.
@@ -220,7 +220,7 @@ What it **cannot** catch, stated plainly because it is the larger part:
 - **whether the binary someone measured was built with the option.** A benchmark binary built
   without `-Pnative.preinitializeDowncalls=true` is slower by that margin and nothing here notices;
 - **any other build setting** with a performance effect (optimization level, PGO profile, GC,
-  `-march`). It guards these two holders because they are the ones that already cost something.
+  `-march`). It guards these holders because downcall adapters already cost something.
 
 All four belong to the timed layer.
 

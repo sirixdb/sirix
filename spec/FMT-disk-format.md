@@ -143,12 +143,33 @@ Persisted page images MUST use the registered page-kind byte followed by binary 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readPageImage`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`write`; [PageHasher.java](../bundles/sirix-core/src/main/java/io/sirix/io/PageHasher.java); [HashAlgorithm.java](../bundles/sirix-core/src/main/java/io/sirix/io/HashAlgorithm.java)
-- **Verified by:** [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures.
-- **Evidence class:** code+test (source inspection)
-- **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
+- **Code:** [FileChannelReader.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelReader.java):`readPageImage`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`write`; [PageHasher.java](../bundles/sirix-core/src/main/java/io/sirix/io/PageHasher.java):`computeLong`; [NativePageChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/NativePageChecksum.java):`load`, `verified`, `ChecksumCall`; [HashAlgorithm.java](../bundles/sirix-core/src/main/java/io/sirix/io/HashAlgorithm.java)
+- **Verified by:** [NativePageChecksumTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumTest.java); [NativePageChecksumCompatibilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumCompatibilityTest.java); [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures.
+- **Evidence class:** code+test (focused execution of the mapped checksum suites; mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** The admission, selection, lifetime and corruption assertions run without a native library. The installed-library assertions, and with them the foreign call itself, are conditional: they are skipped unless a supported host provides libxxhash, so no default lane has executed them for this baseline. Frame-corruption conformance remains planned.
 
 Each ordinary data-page frame MUST begin with a four-byte length prefix followed by the stored page image. Readers MUST reject invalid lengths, truncated frames and enabled checksum mismatches before exposing decoded content. Page checksums MUST protect the stored representation used by the writer, independently of optional node/Merkle hashing. XXH3 checksums and page salts MUST NOT be presented as cryptographic authentication.
+
+Readers MAY verify nonempty, direct, non-mapped FileChannel buffers
+with the system's unseeded XXH3_64bits function on 64-bit Linux. The
+operator must supply a trusted absolute library path through the process
+property `sirix.io.xxhashLibrary`. The library MUST NOT be chosen by
+resource contents or searched for in the working directory. An absent,
+invalid or relative path, unavailable symbol or linker, or failed
+compatibility check MUST leave the Java checksum path usable. Before
+use, verify nonzero inputs against Java in every XXH3 length
+class, from a single byte through the multi-stripe range.
+
+The result MUST match Java for every byte in position through limit
+exclusive, including unaligned and read-only views. Preserve the mark,
+position, limit, order and content. Pass the live segment to the
+synchronous call without retaining an address. Closed and wrong-thread
+access must still fail. Never retry a checksum mismatch to accept a page.
+Heap, empty and mapped buffers, public segment hashing and writes keep
+their existing behavior. No stored bytes, cache or preparation pass may
+be added. An optimized native build may preinitialize the call signature
+alone under the existing downcall opt-in. The library, symbol, setting
+and data belong to the running process.
 
 ### FMT-203 — Optional page extensions
 
@@ -1261,7 +1282,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-107 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`uberPageBytesArePinned`; [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java); [LazyRevisionRecordRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/LazyRevisionRecordRecoveryTest.java) **Planned:** BeaconFrameConformance: independent length/payload/hash byte vectors and boundary lengths adjacent to the tail-log region. | partial |
 | FMT-108 | [PreallocatedCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/PreallocatedCommitTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java); [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java) | designed |
 | FMT-201 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`pageKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`nodeKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned`; [BinaryEncodingVersionStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/BinaryEncodingVersionStrictTest.java); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java) | partial |
-| FMT-202 | [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures. | partial |
+| FMT-202 | [NativePageChecksumTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumTest.java); [NativePageChecksumCompatibilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/NativePageChecksumCompatibilityTest.java); [RevisionRootPageHashValidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRootPageHashValidationTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FrameCorruptionConformance: negative/oversized/truncated lengths, bit flips, compressed and uncompressed images; compare FILE_CHANNEL and MEMORY_MAPPED failures. | partial |
 | FMT-203 | [PageExtensionsWriterTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageExtensionsWriterTest.java); [PageKindTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageKindTest.java):`optionalExtensionsPreserveSaltAndRecordsWhileRequiredEntriesRefuse` **Planned:** ExtensionReadConformance: all truncation positions, repeated/decreasing tags, oversized/overflowing lengths, required versus optional tags and rewritten bytes. | partial |
 | FMT-204 | [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java):`everyUnknownBitFollowsTheAccessMatrix`; [InterruptedFirstCommitRecoveryStoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InterruptedFirstCommitRecoveryStoreFeaturesTest.java) | partial |
 | FMT-205 | [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java) | partial |

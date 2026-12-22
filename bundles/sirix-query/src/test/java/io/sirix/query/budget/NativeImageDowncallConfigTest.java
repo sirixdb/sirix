@@ -26,13 +26,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Guards the native-image setting that cost every Q2 and Q3 query about 150 ms when it changed:
- * when the two FFM downcall adapters are initialized.
+ * when the FFM downcall adapters are initialized.
  *
  * <p>
  * Initialized at image build time, the adapters are constants the compiler can inline through;
- * initialized at run time, every native decode and every fadvise goes through a slower call path.
- * The portable default has to be run time, because the GraalVM 25.0.x LTS line rejects a build-time
- * downcall handle outright, so an optimized build opts in with
+ * initialized at run time, each native decode, checksum and fadvise goes through a slower call
+ * path. The portable default has to be run time, because the GraalVM 25.0.x LTS line rejects a
+ * build-time downcall handle outright, so an optimized build opts in with
  * {@code -Pnative.preinitializeDowncalls=true}. None of that is Java code a compiler or a result
  * test looks at, and each piece fails silently:
  *
@@ -72,9 +72,9 @@ final class NativeImageDowncallConfigTest {
 
   private static final String BUILD_TIME_FLAG = "--initialize-at-build-time=";
 
-  /** The two adapters, by the binary names a builder argument has to use. */
-  private static final List<String> HOLDERS =
-      List.of("io.sirix.page.SirixLZ77NativeDecoder$DecodeCall", "io.sirix.io.filechannel.PosixFadvise$AdviceCall");
+  /** The adapters, by the binary names a builder argument has to use. */
+  private static final List<String> HOLDERS = List.of("io.sirix.page.SirixLZ77NativeDecoder$DecodeCall",
+      "io.sirix.io.filechannel.PosixFadvise$AdviceCall", "io.sirix.io.NativePageChecksum$ChecksumCall");
 
   private static final String ARGS_WHEN_OPTED_IN = "sirix.test.nativeImage.downcallArgs.optedIn";
 
@@ -89,9 +89,9 @@ final class NativeImageDowncallConfigTest {
   private static final String SMOKE_TEST_IMAGE_ARGS = "sirix.test.nativeImage.buildTimeArgs.smokeTest";
 
   @Test
-  void theOptInProducesOneArgumentNamingExactlyTheTwoHolders() {
+  void theOptInProducesOneArgumentNamingExactlyTheSignatureHolders() {
     assertEquals(List.of(BUILD_TIME_FLAG + String.join(",", HOLDERS)), evaluatedByTheBuild(ARGS_WHEN_OPTED_IN),
-        OPT_IN + " must add one build-time initialization argument, for the two downcall holders and nothing else");
+        OPT_IN + " must add one build-time initialization argument, for the downcall holders and nothing else");
     assertEquals(List.of(), evaluatedByTheBuild(ARGS_BY_DEFAULT),
         "without the opt-in the build must add nothing: the portable configuration is the run-time one");
   }
@@ -101,7 +101,7 @@ final class NativeImageDowncallConfigTest {
     final List<String> early = holdersCoveredBy(buildTimeEntries(evaluatedByTheBuild(MAIN_IMAGE_ARGS)));
     if (Boolean.parseBoolean(evaluated(OPT_IN_REQUESTED))) {
       assertEquals(Set.copyOf(HOLDERS), Set.copyOf(early),
-          "this build passed " + OPT_IN + ", so the main image must initialize both holders at build time");
+          "this build passed " + OPT_IN + ", so the main image must initialize all holders at build time");
     } else {
       assertEquals(List.of(), early, "this build did not pass " + OPT_IN + ", yet the main image initializes a "
           + "downcall holder at build time: the GraalVM 25.0.x LTS line rejects that with a linkToNative error");

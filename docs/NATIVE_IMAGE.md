@@ -308,7 +308,7 @@ where it would fail the build.
 An optimized main image can opt in with `-Pnative.preinitializeDowncalls=true`. This adds:
 
 ```text
---initialize-at-build-time=io.sirix.page.SirixLZ77NativeDecoder$DecodeCall,io.sirix.io.filechannel.PosixFadvise$AdviceCall
+--initialize-at-build-time=io.sirix.page.SirixLZ77NativeDecoder$DecodeCall,io.sirix.io.filechannel.PosixFadvise$AdviceCall,io.sirix.io.NativePageChecksum$ChecksumCall
 ```
 
 The option is independent of the chosen main class, schema, query, storage contents, and PGO profile.
@@ -319,7 +319,7 @@ configuration. Shell commands must single-quote the raw Native Image argument to
 This optimization was verified on GraalVM CE `25.3.4.1` and on the Oracle GraalVM 25.4 development
 build (`25.4.4.1.1-dev`, Java `25.0.4.1.1`, compiler revision
 `cb905c0ea0e868072ee525107e468ac2b5ff964d`), using `-O3`, G1 and the retained PGO profiles. Oracle
-GraalVM `25.0.3` and `25.0.4` reject it with `linkToNative`. Builds with the two
+GraalVM `25.0.3` and `25.0.4` reject it with `linkToNative`. Earlier builds with the LZ77 and file advice
 adapters preinitialized reproduced all five 100M JSONBench answers exactly and recovered the Q2/Q3
 regression that the run-time adapters introduced: roughly 160 ms per Q3 query and 90-120 ms per Q2
 query. This is ongoing call-path cost, rather than the 0.6-0.9 ms one-time adapter construction
@@ -330,8 +330,8 @@ build. It is not enabled automatically by version string or by benchmark detecti
 Follow the [builder-JDK setup](#toolchain) when enabling this option.
 
 `NativeImageDowncallConfigTest` (`sirix-query`, part of the ordinary test task) keeps the build script
-and the two holder classes in step. The build script defines the argument once and hands the test what
-Gradle evaluated, so it checks that the opt-in produces exactly one argument naming the two holders
+and the holder classes in step. The build script defines the argument once and hands the test what
+Gradle evaluated, so it checks that the opt-in produces exactly one argument naming the holders
 and the default produces none, that the main image initializes the holders early only when the
 build asked for it, that the smoke-test image never does, that the property the build consults is
 still the `-P` switch named above, that the argument names classes that exist and still hold nothing
@@ -359,3 +359,89 @@ ordinary database close still retains the engine's bounded warm caches. I4 must
 supply the complete terminal runtime owner and prove allocator release,
 outstanding-handle refusal and repeated isolate cycles. Passing this
 small C fixture is not full NATIVE-406 conformance or permission to hot-unload.
+
+## Optional XXH3 page verification
+
+When a verified FileChannel read brings in a page, Sirix checks the entire
+stored image before it decodes any part of it. On 64-bit Linux, a process
+can use an installed libxxhash for this step. The default remains Java.
+For example, on a Debian x86-64 host with libxxhash installed, pass
+`-Dsirix.io.xxhashLibrary=/usr/lib/x86_64-linux-gnu/libxxhash.so.0`
+when launching the image. Use only a trusted, administrator-controlled
+absolute path. Loading a library executes code before its output can be
+checked. Never take this setting from a client or a database.
+
+Build an optimized image with `-Pnative.preinitializeDowncalls=true`
+on a supported toolchain as described above. That build setting alone
+does not load a library. The property is read once on first use.
+Before using the system implementation, Sirix compares it with the
+Java result in every XXH3 length class, from a single byte through
+the multi-stripe range. If the setting is absent, linking is
+unavailable or the comparison fails, Sirix uses Java. The JVM can
+also use the setting with native access enabled, though measurements
+below give little reason to enable it there.
+
+Only nonempty, direct, non-mapped buffers qualify. The linker receives
+the segment covering position through limit exclusive and protects
+its lifetime during the call. A mismatch still raises the original
+corruption error. Writes, heap buffers, memory mappings, checksums on
+disk and the page format remain unchanged. See
+[FMT-202](../spec/FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
+
+### Historical string experiment
+
+We measured this change with an experimental historical reader under
+development for #1610. That reader and its fixture are separate from
+the checksum change. These figures describe the combined build. They do not establish a
+latency guarantee for other clients or the default configuration.
+
+The fixture held 32 changing strings in each of 128 JSON revisions.
+Each cold request opened a pin at the requested revision or prepared
+a SQLite statement in an already open database. A warm batch reused
+the latest pin or statement. The timer included consuming each value.
+Application caches and OS file residency were cleared before every
+cold request. The driver verified zero resident file pages and positive
+physical input. No keys were prepared. Timing excluded eviction and
+database open. The SQLite 3.45.1 C client used a WITHOUT ROWID table
+with a primary key on node and time.
+
+Four trials rotated process order for each runtime, with 9,600 cold
+and 2,304,000 warm queries per mode. Warm entries are the medians of
+batch percentiles over batches 41–48 of 12,000 requests. The two
+updated modes used the same binary. All native builds used Oracle
+GraalVM 25.6.5.1 and the same PGO profile. The JVM used C2 with the
+Vector module. The system library was libxxhash 0.8.2.
+
+| Runtime and reader | Open ms | Cold p50 µs | Cold p99 µs | Warm p50 ns | Warm p99 ns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native PGO, previous | 10.40 | 258.3 | 579.0 | 155 | 447 |
+| Native PGO, Java checksum | 11.26 | 261.1 | 566.0 | 156 | 462.5 |
+| Native PGO, system XXH3 | 9.04 | 213.2 | 503.2 | 155.5 | 427.5 |
+| SQLite with native series | 0.69 | 228.6 | 626.0 | 738 | 891.5 |
+| JVM, previous | 646.90 | 471.0 | 2,228.4 | 195 | 522.5 |
+| JVM, Java checksum | 635.93 | 468.7 | 2,170.6 | 174.5 | 485 |
+| JVM, system XXH3 | 638.38 | 476.5 | 2,142.2 | 177 | 479.5 |
+| SQLite with JVM series | 0.68 | 279.3 | 690.0 | 991 | 1,211.5 |
+
+The accelerated native reader had lower cold median and p99 than
+SQLite in all four trials. The smallest median lead was 1.6 µs.
+A second comparison pinned the driver and just these two engines
+to one performance core. With a fresh random seed and another 9,600
+cold requests each, Sirix measured 140.3 and 224.8 µs against 145.7
+and 280.4 µs for SQLite. These comparisons concern point reads in
+an open session. SQLite opened faster. Warm readings vary between
+runs, so the small differences between Sirix warm results are not
+a reliable speedup.
+
+On the JVM the option slightly increased cold median latency. Even
+the final 1,200 cold requests of each trial measured 371.6 and 797.9 µs
+against 272.1 and 688.3 µs for SQLite. Keep Java checksums as the
+default. All 28 Sirix copies retained the original two files and
+matched their SHA-256 digests, with 548,864 data bytes and 65,536
+revision bytes. That measures growth relative to Sirix's own baseline.
+The corresponding SQLite fixture occupied 176,128 bytes.
+
+With the option enabled, all 5 JSONBench answers, 43 ClickBench answers
+and 12 Supply History 1 results matched their oracles. These checks
+establish correctness on the tested fixtures. They do not measure
+the speed of analytical queries.
