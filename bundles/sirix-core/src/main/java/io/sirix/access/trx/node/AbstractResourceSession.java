@@ -1,6 +1,7 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.page.StoreFeatures;
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.ResourceAccessScope;
 
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
@@ -104,7 +105,7 @@ import static java.util.Objects.requireNonNull;
  */
 @SuppressWarnings("ConstantValue")
 public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
-    implements ResourceSession<R, W>, InternalResourceSession<R, W> {
+    implements ResourceSession<R, W>, InternalResourceSession<R, W>, ReadTransactionScope.Participant {
 
   private volatile @Nullable ValidTimeReadCache validTimeReadCache;
 
@@ -1418,8 +1419,15 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     try {
       final Node documentNode = getDocumentNode(storageEngineReader);
       reader = createNodeReadOnlyTrx(trxIDCounter.incrementAndGet(), storageEngineReader, documentNode);
+      final ReadTransactionScope scope = sessionOwned
+          ? ReadTransactionScope.current()
+          : null;
       synchronized (this) {
         assertNotClosed();
+        if (scope != null) {
+          ((AbstractNodeReadOnlyTrx<?, ?, ?>) reader).setScope(scope);
+          scope.enlist(this);
+        }
         if (sessionOwned && nodeTrxMap.put(reader.getId(), reader) != null) {
           throw new SirixUsageException(ID_GENERATION_EXCEPTION);
         }
@@ -1439,6 +1447,25 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
       }
       throw failure;
+    }
+  }
+
+  @Override
+  public void closeReadOnlyTrxs(final ReadTransactionScope scope, final Throwable failure) {
+    final List<R> begun = new ArrayList<>();
+    synchronized (this) {
+      for (final R trx : nodeTrxMap.values()) {
+        if (trx instanceof AbstractNodeReadOnlyTrx<?, ?, ?> reader && reader.isBegunIn(scope)) {
+          begun.add(trx);
+        }
+      }
+    }
+    for (final R trx : begun) {
+      try {
+        trx.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
     }
   }
 
@@ -2334,7 +2361,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public synchronized R getOrCreateSharedReadOnlyTrx(final int revision) {
     assertNotClosed();
     final var key = new SharedTrxKey(Thread.currentThread().threadId(), revision);
-    return sharedTrxMap.computeIfAbsent(key, k -> beginNodeReadOnlyTrx(revision));
+    // Shared by every query that reads this revision on this thread, so it outlives any one of them.
+    return sharedTrxMap.computeIfAbsent(key, k -> ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision)));
   }
 
   @Override

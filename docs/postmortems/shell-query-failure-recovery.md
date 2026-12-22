@@ -184,3 +184,32 @@ creating a database ([write-up](xml-store-resource-name.md), #1471). A failure w
   the eight XML snapshot/writer-ownership cases remain intact.
 - Lesson: rollback must reset retained query-item state as well as transactional storage; test
   recovery through the exact objects the caller keeps. See [Lessons](../LESSONS.md).
+
+## Follow-up: read transactions of a failed query
+
+- Invariant ([QRY-802](../../spec/QRY-query-execution.md#qry-802--a-failed-query-releases-the-read-transactions-it-opened)):
+  a failed query releases every read transaction it opened before the next prompt, and leaves
+  cross-query holders and earlier queries' transactions alone.
+- Symptom: the prompt already came back at once, but each failure left its readers open until the
+  shell ended: 20 runs of `for $i in (1,0) return jn:doc('db','r').a idiv $i` left 40. Each keeps
+  its revision's epoch ticket. Issue #1430 had asked for no leaked read transaction as well.
+- Root cause: items own their readers and nothing owned the items of a failed query. The first fix
+  gave a failed query a boundary for pending updates and writers only.
+- Why tests missed it: the recovery tests asserted output, status and writers. None counted readers.
+- Fix: the shell binds a `ReadTransactionScope` around each query. Sessions record the readers begun
+  in it, and a failure closes those still open. The query's own look-ahead and history tasks join
+  the scope, and the release waits for the ones still running. Holders that serve later queries open
+  their readers outside it.
+- Near miss: closing the vectorized executor's record cursor with the failed query changes no
+  answer. Later queries silently lose the vectorized route for the rest of the session. The
+  regression therefore asserts the executor's served-scan count, not only the result.
+- Regression tests: `FailedQueryReaderReleaseTest` drives the interactive loop through twelve failure
+  classes. It checks the open-reader gauge at the prompt, a bound on the time to the prompt and the
+  next queries. On the revision before the fix 10 of its 16 cases fail, for example
+  `expected: <4> but was: <6>`. Reverting any one holder or task site fails its own case.
+  `ReadTransactionScopeTest`, `ReadTransactionScopePropertyTest` and
+  `ReadTransactionReleaseFailureTest` cover ownership, waiting and close failures in the engine.
+  Command: `./gradlew :sirix-query:test --tests io.sirix.query.FailedQueryReaderReleaseTest`.
+- Unchanged: readers of a successful query stay open until the session closes.
+- Lesson: before closing what a failed unit of work opened, separate what it opened for itself from
+  what it opened for its successors, and assert that the successors keep their fast path.

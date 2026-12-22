@@ -2,6 +2,7 @@ package io.sirix.access.trx.node;
 
 import io.sirix.utils.CommitTimestamps;
 import io.sirix.utils.ReplayWorkDiagnostics;
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
@@ -107,6 +108,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * Resource manager this write transaction is bound to.
    */
   protected final InternalResourceSession<T, W> resourceSession;
+
+  /** The query scope this transaction was begun in, if any (QRY-802). Set before it is published. */
+  private @Nullable ReadTransactionScope scope;
 
   /**
    * Tracks whether the transaction is closed.
@@ -278,6 +282,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Initialize cursor state from document node.
     this.currentNodeKey = documentNode.getNodeKey();
     this.currentNodeKind = documentNode.getKind();
+  }
+
+  final void setScope(final ReadTransactionScope scope) {
+    this.scope = scope;
+  }
+
+  final boolean isBegunIn(final ReadTransactionScope candidate) {
+    return scope == candidate;
   }
 
   @Override
