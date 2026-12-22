@@ -625,7 +625,10 @@ entry fails in any of the six cases.
 The reporter itself is mutation-tested with mutmut under the same rules; its per-mutant record
 of equivalent survivors is
 [`.github/scripts/tests/MUTATION_DISPOSITIONS.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS.md),
-including the limits of the historical aggregate after review corrections.
+including the limits of the historical aggregate after review corrections. A test of the reporter
+has to load it under the module name `pr_mutation`: mutmut forwards a call to the mutant only when
+the active mutant's module matches the loaded module's, so a file that loads the same script under
+another name measures nothing and reports its mutants as surviving.
 
 The job runs on normal `pull_request` events, including forks and Dependabot, with only
 `contents: read`, no secrets, no persisted checkout credentials and read-only Gradle caches.
@@ -793,7 +796,8 @@ The report has four parts, in the job summary and in the `spec-trace` artifact:
   a review has the contract next to the diff.
 
 The report reads sources only. A test in a default lane is not proof that it passed. The reading
-of a lane is static: an `if` that is not about `github.event_name` - a job output such as
+of a lane is static: of an `if` only a comparison `github.event_name == '<event>'` is read.
+Every other condition - `github.event_name != '<event>'`, a job output such as
 `needs.Build.outputs.sonar-enabled`, an input, a repository variable - counts as unconditional, so
 a step or job it guards still reads as a default lane even though a pull request from a fork skips
 it ([CONV-403](../spec/CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test)).

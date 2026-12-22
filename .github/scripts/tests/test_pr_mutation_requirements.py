@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
-    'scripts.pr_mutation', Path(__file__).resolve().parents[1] / 'pr_mutation.py')
+    'pr_mutation', Path(__file__).resolve().parents[1] / 'pr_mutation.py')
 pr_mutation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pr_mutation)
 
