@@ -639,9 +639,10 @@ next query:
   opened. This includes a transaction that a task the query started opened for it: the parallel
   revision reads of `sdb:item-history` and the look-ahead of the temporal functions;
 - a transaction MUST NOT be closed while such a task may still use it: the release waits for the
-  query's running tasks. A task that has not started when the release begins MUST NOT open a
-  transaction. The wait is bounded by the revision reads already in flight; it MUST NOT wait for
-  work the query has not started;
+  query's running tasks. The producers of a concurrent axis are not such tasks: the failing
+  pipeline closes its iterators, which ends them, before the release begins. A task that has not
+  started when the release begins MUST NOT open a transaction. The wait is bounded by the revision
+  reads already in flight; it MUST NOT wait for work the query has not started;
 - a failure to close one transaction MUST NOT keep another open, and MUST NOT replace the query's
   failure as the one reported: it is suppressed on it.
 
