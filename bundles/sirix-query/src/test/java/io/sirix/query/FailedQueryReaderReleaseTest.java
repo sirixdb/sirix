@@ -1,6 +1,12 @@
 package io.sirix.query;
 
 import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.axis.DescendantAxis;
+import io.sirix.axis.concurrent.ConcurrentAxis;
+import io.sirix.axis.concurrent.ConcurrentAxisHelper;
 import io.sirix.metrics.TransactionMetrics;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import java.io.ByteArrayInputStream;
@@ -55,6 +61,17 @@ final class FailedQueryReaderReleaseTest {
   /** The shell's own store. Only a database addressed by name takes the vectorized route. */
   private static final Path STORE = Path.of(System.getProperty("user.home"), "sirix-data");
 
+  /**
+   * Matches of {@code name} per path-summary level in the {@code names} resource. Well above the
+   * 200 entries a concurrent axis queues, so its producer is still blocked when the query fails.
+   */
+  private static final int NAMES_PER_LEVEL = 300;
+
+  /** The descendant step over {@code names}: one match at level three, one at level four. */
+  private static final String NAMES = "jn:doc('$json','names')=>>name";
+
+  private static final String COUNT_OF_NAMES = "count(" + NAMES + ")";
+
   private final String suffix = UUID.randomUUID().toString();
 
   @AfterEach
@@ -64,10 +81,11 @@ final class FailedQueryReaderReleaseTest {
   }
 
   /**
-   * The shell waiting for input: how long the query before took, what was open and printed, and how
-   * many sorted scans the vectorized executor had served.
+   * The shell waiting for input: how long the query before took, what was open, running and printed,
+   * and how many sorted scans the vectorized executor had served.
    */
-  private record Prompt(Duration sincePreviousQuery, long openReaders, long servedScans, String output, String errors) {
+  private record Prompt(Duration sincePreviousQuery, long openReaders, int concurrentProducers, long servedScans,
+      String output, String errors) {
   }
 
   private static Stream<Arguments> failures() {
@@ -184,6 +202,89 @@ final class FailedQueryReaderReleaseTest {
     assertEquals(prompts.get(before).openReaders(), prompts.getLast().openReaders());
   }
 
+  /**
+   * A descendant step whose name matches at two path-summary levels is compiled into a
+   * {@code ConcurrentUnionAxis} of {@code ConcurrentAxis} producers, each filling a 200-entry queue
+   * on its own thread through its own read transaction. A query that abandons the step on one of its
+   * first items leaves those producers blocked on a full queue, and the release must not close a
+   * reader one of them is still reading through. The failing pipeline closes its iterators as it
+   * unwinds, so no producer is left when the prompt returns.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("concurrentDescendantFailures")
+  void noConcurrentDescendantProducerOutlivesTheFailedQueryThatStartedIt(final String name, final String failing,
+      final String error) throws Exception {
+    final List<String> queries = new ArrayList<>(fixture());
+    queries.add(namesFixture());
+    queries.add(COUNT_OF_NAMES);
+    final int before = queries.size();
+    queries.add(failing);
+    queries.add(failing);
+    queries.add(COUNT_OF_NAMES);
+
+    final List<Prompt> prompts = session(queries);
+
+    assertResult(String.valueOf(2 * NAMES_PER_LEVEL), prompts.get(before));
+    for (int failed = before + 1; failed <= before + 2; failed++) {
+      final Prompt prompt = prompts.get(failed);
+      assertTrue(prompt.errors().contains(error), prompt.errors());
+      assertEquals(1, prompt.errors().lines().filter(line -> line.startsWith("Error:")).count(), prompt.errors());
+      assertEquals(0, prompt.concurrentProducers(), "Producer threads left by " + name);
+      assertEquals(prompts.get(before).openReaders(), prompt.openReaders(), "Read transactions left by " + name);
+      assertTrue(prompt.sincePreviousQuery().compareTo(PROMPT_BOUND) < 0,
+          "The prompt took " + prompt.sincePreviousQuery());
+    }
+    assertResult(String.valueOf(2 * NAMES_PER_LEVEL), prompts.get(before + 3));
+  }
+
+  /**
+   * The producer count is the oracle of the test above, so it must be able to see a producer. One
+   * started here cannot have left {@link ConcurrentAxisHelper#run()}: its axis has far more results
+   * than the one taken here plus the 200 its queue holds, so it is blocked on the queue.
+   */
+  @Test
+  void aProducerIsSeenWhileItRuns() throws Exception {
+    final List<String> queries = new ArrayList<>(fixture());
+    queries.add(namesFixture());
+    session(queries);
+
+    assertEquals(0, runningConcurrentProducers());
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(STORE.resolve(database("json")));
+        final JsonResourceSession resource = database.beginResourceSession("names");
+        final JsonNodeReadOnlyTrx cursor = resource.beginNodeReadOnlyTrx();
+        final JsonNodeReadOnlyTrx producerReader = resource.beginNodeReadOnlyTrx();
+        final ConcurrentAxis<JsonNodeReadOnlyTrx> axis =
+            new ConcurrentAxis<>(cursor, new DescendantAxis(producerReader))) {
+      assertTrue(axis.hasNext());
+      axis.nextLong();
+      assertEquals(1, runningConcurrentProducers());
+    }
+    assertEquals(0, runningConcurrentProducers());
+  }
+
+  /** Live threads inside the producer body of a concurrent axis. */
+  private static int runningConcurrentProducers() {
+    int running = 0;
+    for (final var stack : Thread.getAllStackTraces().values()) {
+      for (final StackTraceElement frame : stack) {
+        if (ConcurrentAxisHelper.class.getName().equals(frame.getClassName()) && "run".equals(frame.getMethodName())) {
+          running++;
+          break;
+        }
+      }
+    }
+    return running;
+  }
+
+  private static Stream<Arguments> concurrentDescendantFailures() {
+    return Stream.of(Arguments.of("for over the step", "for $x in " + NAMES + " return $x idiv 0", "err:FOAR0001"),
+        Arguments.of("aggregate over the step", "sum(for $x in " + NAMES + " return $x idiv 0)", "err:FOAR0001"),
+        Arguments.of("quantifier over the step", "some $x in " + NAMES + " satisfies $x idiv 0 = 1", "err:FOAR0001"),
+        Arguments.of("comparison with the step", NAMES + " = (1 idiv 0)", "err:FOAR0001"),
+        Arguments.of("step bound and then abandoned", "let $s := " + NAMES + " return (jn:first($s), 1 idiv 0)",
+            "err:XPTY0004"));
+  }
+
   private static void assertResult(final String expected, final Prompt prompt) {
     assertEquals("", prompt.errors());
     assertTrue(prompt.output().contains("Query result" + System.lineSeparator() + expected + System.lineSeparator()),
@@ -201,6 +302,17 @@ final class FailedQueryReaderReleaseTest {
         "let $rows := jn:doc('$json','rows') let $index := jn:create-projection-index($rows,'/[]',('/[]/n'),('long')) "
             + "return {'revision': sdb:commit($rows)}",
         "xn:store('$xml','r',<a><b/></a>)");
+  }
+
+  /**
+   * Resource {@code names} with {@code name} under {@code o/p/[]} and under {@code q/[]}: two
+   * path-summary levels, {@link #NAMES_PER_LEVEL} matches each.
+   */
+  private static String namesFixture() {
+    final String records =
+        "string-join(for $i in 1 to " + NAMES_PER_LEVEL + " return '{\"name\":' || $i || '}', ',')";
+    return "jn:store('$json','names','{\"o\":{\"p\":[' || " + records + " || ']},\"q\":[' || " + records
+        + " || ']}')";
   }
 
   /**
@@ -224,8 +336,8 @@ final class FailedQueryReaderReleaseTest {
         return "";
       }
       prompts.add(new Prompt(Duration.ofNanos(System.nanoTime() - submitted[0]), TransactionMetrics.activeReadOnlyTrx(),
-          SirixVectorizedExecutor.sortedScanServedCount(), output.toString(StandardCharsets.UTF_8),
-          errors.toString(StandardCharsets.UTF_8)));
+          runningConcurrentProducers(), SirixVectorizedExecutor.sortedScanServedCount(),
+          output.toString(StandardCharsets.UTF_8), errors.toString(StandardCharsets.UTF_8)));
       if (prompts.size() > queries.size()) {
         throw new EndOfFileException();
       }
