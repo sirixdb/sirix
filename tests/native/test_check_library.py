@@ -816,6 +816,14 @@ class ManifestTest(DependencyFixtures):
             'schema true': lambda m: m.update(schema=True),
             'no dependency': lambda m: m.update(dependencies=[]),
             'dependencies not a list': lambda m: m.update(dependencies={}),
+            'dependencies null': lambda m: m.update(dependencies=None),
+            'dependencies a number': lambda m: m.update(dependencies=3),
+            'toolchain a list': lambda m: m.update(toolchain=[]),
+            'toolchain a string': lambda m: m.update(toolchain='graalvm'),
+            'artifact a number': lambda m: m.update(artifact=7),
+            'build null': lambda m: m.update(build=None),
+            'image a string': lambda m: m.update(image='x'),
+            'schema a mapping': lambda m: m.update(schema={}),
             'malformed dependency': lambda m: m['dependencies'][0].pop('sha256'),
             'dependency without hash': lambda m: m['dependencies'][0].update(sha256='abc'),
             'unmarked snapshot': lambda m: m['dependencies'][2].update(snapshot=False),
@@ -1177,12 +1185,8 @@ class CommandLineTest(DependencyFixtures):
 
     def test_a_check_that_cannot_run_exits_two(self):
         base, arguments = self.arrange(self.good)
-        without_log = [argument for argument in arguments]
-        position = without_log.index('--link-log')
-        del without_log[position:position + 2]
         missing = str(base / 'absent.txt')
         cases = {
-            'probe without link log': without_log,
             'unreadable manifest': [str(base / 'absent.json') if argument.endswith(
                 'libsirix-manifest.json') else argument for argument in arguments],
             'short host path': [*arguments, '--host-path', '/tmp'],
@@ -1209,6 +1213,44 @@ class CommandLineTest(DependencyFixtures):
                 self.assertEqual([], [line for line in stdout.splitlines()
                                       if line.startswith('FAIL')])
                 self.assertFalse((base / 'summary.md').exists())
+
+    def test_a_verify_without_the_probe_options_is_a_usage_error(self):
+        base, arguments = self.arrange(self.good)
+        for option in ('--probe-directory', '--link-log'):
+            with self.subTest(option):
+                position = arguments.index(option)
+                status, stdout, stderr = self.verify(
+                    [*arguments[:position], *arguments[position + 2:]])
+                self.assertEqual(2, status, stdout + stderr)
+                self.assertIn(f'the following arguments are required: {option}', stderr)
+                self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
+                self.assertFalse((base / 'summary.md').exists())
+
+    def test_a_manifest_section_of_the_wrong_type_is_a_violation_not_a_traceback(self):
+        base, arguments = self.arrange(self.good)
+        path = base / 'libsirix-manifest.json'
+        written = json.loads(path.read_text())
+        for section, value in (('toolchain', []), ('dependencies', None)):
+            with self.subTest(section=section, value=value):
+                path.write_text(json.dumps({**written, section: value}))
+                status, stdout, stderr = self.verify(arguments)
+                self.assertEqual((1, ''), (status, stderr), stdout)
+                self.assertTrue([line for line in stdout.splitlines()
+                                 if line.startswith('FAIL NATIVE-506 manifest:')], stdout)
+                self.assertNotIn('PASS NATIVE-503', stdout)
+                self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
+                self.assertFalse((base / 'summary.md').exists())
+
+    def test_an_unexpected_internal_error_exits_two_with_its_type(self):
+        base, arguments = self.arrange(self.good)
+        broken = base / 'broken-dependencies.json'
+        broken.write_text(json.dumps(['not-a-record']))
+        status, stdout, stderr = self.verify(
+            self.replacing(arguments, '--dependencies', str(broken)))
+        self.assertEqual(2, status, stdout + stderr)
+        self.assertIn('check_library: AttributeError:', stderr)
+        self.assertNotIn('Traceback', stderr)
+        self.assertNotIn('PASS: NativeLibraryArtifact', stdout)
 
     def test_the_pin_command_prints_the_repository_pin(self):
         result = subprocess.run([sys.executable, str(HERE / 'check_library.py'), 'pin'],

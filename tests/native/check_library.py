@@ -7,7 +7,10 @@ Requirements: spec/NATIVE-embedded-c-api.md, section 2.5. Check specification: L
     check_library.py manifest ...        write libsirix-manifest.json from the built binary
     check_library.py verify ...          check the binary, its manifest and its build inputs
 
-Exit status: 0 every check passed, 1 a requirement is violated, 2 the check could not run.
+Exit status: 0 every check of every requirement passed, 1 a requirement is violated and each
+violation is printed as `FAIL NATIVE-...`, 2 the check could not run. No input ends the run in a
+traceback: a malformed manifest is a NATIVE-506 violation, anything else that cannot be read or
+understood, including an unexpected internal error, is reported in one line and exits 2.
 """
 
 import argparse
@@ -515,6 +518,8 @@ def shape_problems(manifest):
         return
     if manifest['schema'] != 1 or isinstance(manifest['schema'], bool):
         yield f'manifest schema is {manifest["schema"]!r}, required 1'
+    if not isinstance(manifest['dependencies'], list):
+        yield f'manifest section dependencies is {manifest["dependencies"]!r}, required a list'
     for section, keys in MANIFEST_KEYS.items():
         if keys is not None and (not isinstance(manifest[section], dict)
                                  or set(manifest[section]) != keys):
@@ -821,18 +826,19 @@ def command_verify(options):
     findings = Findings()
     library = Path(options.library)
     manifest = load_json(options.manifest)
+    well_shaped = not list(shape_problems(manifest))
     inventory = read_list(options.symbols)
     classpath = [line for line in Path(options.classpath).read_text().splitlines() if line]
     facts = artifact_facts(library)
     findings.check('NATIVE-502', 'build inputs',
                    check_inputs(classpath, read_list(options.metadata_inventory)))
-    findings.check('NATIVE-503', 'toolchain',
-                   check_toolchain(manifest.get('toolchain', {}) if isinstance(manifest, dict)
-                                   else {}, toolchain_pin(options.workflows), options.properties))
-    findings.check('NATIVE-503', 'dependency records',
-                   check_dependencies(manifest.get('dependencies', [])
-                                      if isinstance(manifest, dict) else [],
-                                      load_json(options.dependencies)))
+    if well_shaped:
+        findings.check('NATIVE-503', 'toolchain',
+                       check_toolchain(manifest['toolchain'], toolchain_pin(options.workflows),
+                                       options.properties))
+        findings.check('NATIVE-503', 'dependency records',
+                       check_dependencies(manifest['dependencies'],
+                                          load_json(options.dependencies)))
     findings.check('NATIVE-504', 'exported symbols', check_exports(library, inventory))
     findings.check('NATIVE-504', 'preview identity', check_identity(facts))
     findings.check('NATIVE-505', 'host paths',
@@ -844,10 +850,9 @@ def command_verify(options):
     findings.check('NATIVE-504/507', 'loader clients',
                    run_client(library, options.client, options.header_directory, inventory,
                               options.absent, options.output_dir))
-    if options.probe_directory:
-        findings.check('NATIVE-507', 'engine probe',
-                       run_probe(library, options.probe_directory, options.smoke,
-                                 options.link_log, options.output_dir))
+    findings.check('NATIVE-507', 'engine probe',
+                   run_probe(library, options.probe_directory, options.smoke,
+                             options.link_log, options.output_dir))
     for requirement, name in findings.passed:
         print(f'PASS {requirement} {name}')
     for requirement, name, problem in findings.failures:
@@ -879,8 +884,8 @@ def parser():
     verify.add_argument('--dependencies', required=True)
     verify.add_argument('--host-path', action='append', required=True)
     verify.add_argument('--output-dir', required=True)
-    verify.add_argument('--probe-directory')
-    verify.add_argument('--link-log')
+    verify.add_argument('--probe-directory', required=True)
+    verify.add_argument('--link-log', required=True)
     verify.add_argument('--summary')
     verify.add_argument('--absent', action='append',
                         default=['graal_create_isolate', 'graal_attach_thread',
@@ -908,11 +913,12 @@ def main(argv=None):
             return 0
         if options.command == 'manifest':
             return command_manifest(options)
-        if options.probe_directory and not options.link_log:
-            raise CheckError('--probe-directory requires --link-log')
         return command_verify(options)
     except (CheckError, OSError) as failure:
         print(f'check_library: {failure}', file=sys.stderr)
+        return 2
+    except Exception as failure:
+        print(f'check_library: {type(failure).__name__}: {failure}', file=sys.stderr)
         return 2
 
 

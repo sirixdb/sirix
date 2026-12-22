@@ -51,8 +51,13 @@ without it the JVM running Gradle, then `JAVA_HOME`, is used if it has `native-i
 
 Exit status of `check_library.py verify`: 0 all checks passed, 1 a requirement is violated (each
 violation is printed as `FAIL NATIVE-…`), 2 the check could not run (a missing tool, an unreadable
-input, a host location with fewer than two path components, which is too short to search for).
-A check that cannot run is never reported as a pass or as a violation.
+input, a bad command line, a host location with fewer than two path components, which is too short
+to search for, or an unexpected internal error, reported with its type). A check that cannot run is
+never reported as a pass or as a violation, and no input ends the run in a traceback. The closing
+`PASS: NativeLibraryArtifact` is printed only when every requirement's check ran: `--probe-directory`
+and `--link-log` are required, so the NATIVE-507 comparisons and engine flows cannot be skipped.
+A manifest whose sections are missing, unknown or of the wrong JSON type is a NATIVE-506 violation,
+not a could-not-run; the NATIVE-503 checks that read those sections are then skipped.
 
 ## Scripted mutations
 
