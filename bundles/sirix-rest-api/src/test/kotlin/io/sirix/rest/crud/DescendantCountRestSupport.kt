@@ -4,6 +4,7 @@ import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.api.xml.XmlResourceSession
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.SirixVerticle
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -228,7 +229,7 @@ object DescendantCountRestSupport {
             verticle.start(started)
             started.future().coAwait()
             // Bound a missing HTTP response; this is a liveness limit, not a latency assertion.
-            val client = WebClient.create(vertx, WebClientOptions().setIdleTimeout(30))
+            val client = OpenApiResponses.client(vertx, WebClientOptions().setIdleTimeout(30))
             try {
                 block(client, listener.actualPort())
             } finally {

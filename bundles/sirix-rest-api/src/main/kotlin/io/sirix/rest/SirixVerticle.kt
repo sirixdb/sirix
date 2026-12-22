@@ -614,7 +614,7 @@ class SirixVerticle : CoroutineVerticle() {
         val credentials = Oauth2Credentials(dataToAuthenticate)
             .setFlow(oAuth2FlowType)
         val user = keycloak.authenticate(credentials).coAwait()
-        rc.response().end(user.principal().toString())
+        jsonResponse(rc).end(user.principal().toString())
     }
 
     private fun refreshToken(
@@ -624,11 +624,14 @@ class SirixVerticle : CoroutineVerticle() {
     ) {
         val user = UserImpl(dataToAuthenticate, JsonObject())
         keycloak.refresh(user).onSuccess { refreshedUser ->
-            rc.response().end(refreshedUser.principal().toString())
+            jsonResponse(rc).end(refreshedUser.principal().toString())
         }.onFailure { err ->
             rc.fail(err)
         }
     }
+
+    private fun jsonResponse(rc: RoutingContext) =
+        rc.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
 
     private fun formToJson(rc: RoutingContext): JsonObject {
         val formAttributes = rc.request().formAttributes()

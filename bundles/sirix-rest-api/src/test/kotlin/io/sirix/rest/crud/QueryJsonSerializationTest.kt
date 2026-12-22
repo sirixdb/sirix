@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.sirix.io.StorageType
 import io.sirix.query.json.BasicJsonDBStore
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.routerFailureHandler
 import io.vertx.core.Future
@@ -46,7 +47,7 @@ class QueryJsonSerializationTest {
         Mockito.`when`(authz.getAuthorizations(Mockito.any())).thenReturn(Future.succeededFuture())
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx)
         try {
             val router = Router.router(vertx)
             val handler = GetHandler(directory, keycloak, authz)

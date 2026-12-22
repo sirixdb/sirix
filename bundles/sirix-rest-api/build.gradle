@@ -1,3 +1,5 @@
+import org.apache.tools.ant.filters.ReplaceTokens
+
 buildscript {
     repositories {
         mavenCentral()
@@ -46,6 +48,8 @@ dependencies {
     testImplementation testLibraries.vertxJunit5
     testImplementation testLibraries.jsonassert
     testImplementation 'org.yaml:snakeyaml:2.7'
+    // OpenApiResponses validates REST responses against openapi.yaml.
+    testImplementation 'com.networknt:json-schema-validator:3.0.8'
     testImplementation testLibraries.mockitoCore
     // XmlLimitedReadProperty is a jqwik property.
     testImplementation testLibraries.jqwik
@@ -60,6 +64,19 @@ dependencies {
 
 
 description = 'Non-blocking REST-API for SirixDB.'
+
+// REST-101: openapi.yaml holds a placeholder, so the served info.version is always the build's.
+final def projectVersion = project.version.toString()
+processResources {
+    filteringCharset = 'UTF-8'
+    inputs.property 'projectVersion', projectVersion
+    filesMatching('openapi.yaml') {
+        filter(ReplaceTokens, tokens: [projectVersion: projectVersion])
+    }
+}
+tasks.withType(Test).configureEach {
+    systemProperty 'sirix.projectVersion', projectVersion
+}
 
 kotlin {
     jvmToolchain(25)

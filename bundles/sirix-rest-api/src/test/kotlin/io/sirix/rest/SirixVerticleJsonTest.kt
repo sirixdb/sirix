@@ -52,7 +52,7 @@ class SirixVerticleJsonTest {
         vertx.deployVerticle("io.sirix.rest.SirixVerticle", options)
             .onComplete(testContext.succeedingThenComplete())
 
-        client = WebClient.create(vertx, WebClientOptions().setTrustAll(true).setFollowRedirects(false))
+        client = OpenApiResponses.client(vertx, WebClientOptions().setTrustAll(true).setFollowRedirects(false))
     }
 
     @AfterEach

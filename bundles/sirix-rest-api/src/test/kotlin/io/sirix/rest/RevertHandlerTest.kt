@@ -224,7 +224,7 @@ class RevertHandlerTest {
 
     private suspend fun serve(user: User = NoneAuth.createUser(), block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx)
         try {
             val router = Router.router(vertx)
             router.post("/:database/:resource/revert").handler(BodyHandler.create())

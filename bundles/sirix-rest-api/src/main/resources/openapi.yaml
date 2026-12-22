@@ -14,7 +14,8 @@ openapi: 3.1.0
 
 info:
   title: SirixDB REST API
-  version: 1.0.0-alpha22
+  # Replaced with the project version when the build processes this resource (REST-101).
+  version: '@projectVersion@'
   description: |
     Non-blocking REST API for SirixDB, a temporal, versioned document store for
     JSON and XML.
@@ -660,7 +661,11 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
+                description: |
+                  Which alternative a body follows depends on the request, not on
+                  the body: stored JSON has any shape, so it can look like one of
+                  the others. An empty document reads as `null` in every mode.
+                anyOf:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
@@ -814,10 +819,10 @@ paths:
         Updates commit a new revision. Optimistic concurrency: when the
         resource stores hashes (`hashType` ≠ `NONE`) and the target is not the
         document root, the request **must** carry the node's current hash in
-        `If-Match` (legacy: a request `ETag` header). Either omission or a
-        stale hash fails with 400 without committing a revision. The error
-        message names `If-Match` and says whether the header is missing or its
-        value does not match the current node hash.
+        `If-Match` (legacy: a request `ETag` header), in the decimal form of the
+        `ETag` response header. A missing, malformed or stale hash fails with
+        400 without committing a revision. The error message names `If-Match`,
+        says what is wrong with it and states the accepted form.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
@@ -835,7 +840,11 @@ paths:
         - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
-          description: The target node's hash (from a previous `ETag`); required for non-root node updates when the resource stores hashes.
+          description: |
+            The target node's hash, exactly as a previous `ETag` response header
+            carried it: a signed decimal 64-bit integer, bare or in double quotes.
+            The hexadecimal `metadata.hash` of a JSON read is not accepted (400).
+            Required for non-root node updates when the resource stores hashes.
           schema: { type: string }
       requestBody:
         required: true
@@ -879,8 +888,9 @@ paths:
         Without `nodeId`: removes the whole resource (history included). With
         `nodeId`: removes that subtree in a new revision; subject to the same
         `If-Match` precondition as updates for non-root nodes with stored hashes.
-        In that case a missing or stale hash returns 400 with a message naming
-        `If-Match` and leaves the subtree unchanged.
+        In that case a missing, malformed or stale hash returns 400 with a
+        message naming `If-Match` and its accepted form, and leaves the subtree
+        unchanged.
         A `nodeId` that is not a 64-bit integer is a 400 and one that is not a
         node of the most recent revision is a 404; neither removes anything,
         and a malformed `nodeId` never falls back to removing the resource.
@@ -889,7 +899,11 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - name: If-Match
           in: header
-          description: The target node's hash, required for non-root node deletes when the resource stores hashes.
+          description: |
+            The target node's hash, exactly as a previous `ETag` response header
+            carried it: a signed decimal 64-bit integer, bare or in double quotes.
+            The hexadecimal `metadata.hash` of a JSON read is not accepted (400).
+            Required for non-root node deletes when the resource stores hashes.
           schema: { type: string }
       responses:
         '204':
@@ -1016,8 +1030,8 @@ paths:
       summary: Diff two revisions of a JSON resource
       description: |
         Computes (or serves pre-computed) update operations transforming
-        `first-revision` into `second-revision`. JSON resources only — for an
-        XML resource the response is the literal string `null`.
+        `first-revision` into `second-revision`. JSON resources only: for an
+        XML resource the request is refused with 400 and a message saying so.
         Constraint: `1 ≤ first-revision < second-revision`.
 
         Diffs of consecutive revisions are cached server-side; `include-data=true`
@@ -1134,9 +1148,14 @@ components:
       description: |
         The stable hash of the serialized node — pass it back via `If-Match`
         for optimistic concurrency. Only present when the resource was created
-        with `hashType` ≠ `NONE` (a bare long, not RFC-7232-quoted; quoted
-        forms are accepted on `If-Match`).
-      schema: { type: string }
+        with `hashType` ≠ `NONE`.
+
+        The value is a signed decimal 64-bit integer, sent without the quotes of
+        RFC 9110; `If-Match` accepts it bare or in double quotes. The
+        `metadata.hash` of a JSON read is the same 64-bit value in another
+        encoding, 16 lowercase hexadecimal digits, and is not accepted on
+        `If-Match`.
+      schema: { type: string, pattern: '^-?[0-9]+$' }
 
   parameters:
     database:
@@ -1551,9 +1570,12 @@ components:
             share one link.
         hash:
           type: string
+          pattern: '^[0-9a-f]{16}$'
           description: |
-            The node's stable hash, serialized as a string — it does not fit
-            in a double. On a container node (an object, an array, a fused
+            The node's stable hash as 16 lowercase hexadecimal digits, a string
+            because it does not fit in a double. The `ETag` response header
+            carries the same 64-bit value as a signed decimal integer, and only
+            that form is accepted on `If-Match`. On a container node (an object, an array, a fused
             named object or array, or the document root) this is the stored
             subtree hash, and is present only when the resource stores hashes
             (`hashType` ≠ `NONE`). On a leaf value node it is computed from the
@@ -1694,11 +1716,23 @@ components:
         metadata:
           $ref: '#/components/schemas/NodeMetadata'
         value:
-          description: Scalar value, or array of child `MetadataWrappedNode`s.
+          description: |
+            Scalar value, or array of child `MetadataWrappedNode`s. An array
+            without members is `[]` and an object without members is `{}`,
+            except that a read without `maxLevel` and `maxChildren` writes the
+            empty object of an object member as `[{}]`. In a read with one of
+            the two, `[]` and `{}` also stand for members that were cut off.
           oneOf:
             - type: array
               items:
-                $ref: '#/components/schemas/MetadataWrappedNode'
+                oneOf:
+                  - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - title: The empty object of an object member
+                    type: object
+                    maxProperties: 0
+            - title: The empty or cut-off object
+              type: object
+              maxProperties: 0
             - type: string
             - type: number
             - type: boolean

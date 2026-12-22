@@ -32,6 +32,20 @@ class TokenJsonObjectBodyTest {
         assertMissingJsonObject("text/plain")
     }
 
+    /** REST-101: the schema declares the token response as `application/json`; it carried no type. */
+    @Test
+    fun grantedAndRefreshedTokensAreDeclaredAsJson() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            for (body in listOf("""{"username":"admin","password":"admin"}""", """{"refresh_token":"token"}""")) {
+                val response = client.post(port, "127.0.0.1", "/token").putHeader("Content-Type", "application/json")
+                    .sendBuffer(Buffer.buffer(body)).coAwait()
+                assertEquals(200, response.statusCode(), response.bodyAsString())
+                assertEquals("application/json", response.getHeader("Content-Type"), body)
+                assertTrue(response.bodyAsJsonObject()!!.containsKey("access_token"), body)
+            }
+        }
+    }
+
     private suspend fun assertMissingJsonObject(contentType: String) {
         OfflineRestServer.withHttp(directory) { client, port ->
             val response: HttpResponse<Buffer> = client.post(port, "127.0.0.1", "/token")

@@ -12,6 +12,7 @@ import io.sirix.api.xml.XmlResourceSession
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.crud.json.JsonGet
 import io.sirix.rest.crud.json.JsonHead
@@ -423,7 +424,7 @@ class ReadNodeIdValidationTest {
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx, mounts = setOf("/json", "/xml"))
         try {
             val keycloak = Mockito.mock(OAuth2Auth::class.java)
             val user = NoneAuth.createUser()

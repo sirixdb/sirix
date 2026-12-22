@@ -14,14 +14,18 @@ P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revis
 ### REST-101 — One REST schema baseline
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):`start`
-- **Verified by:** No existing test mapped. **Planned:** RestOpenApiConformance: parse bundled schema, serve /openapi.yaml, compare bytes, validate positive/negative live responses for every operation.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** The baseline schema still labels itself 1.0.0-alpha22 and contains the XML-diff contradiction. The release artifact is not yet claimed frozen.
+- **Verified by:** [OpenApiContractTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiContractTest.kt) (version, and that the check rejects); [OpenApiReadProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiReadProperty.kt) (metadata reads of random documents); [OpenApiResponses.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiResponses.kt) (the check, run by every REST suite that serves documented routes) **Planned:** RestOpenApiConformance: validate positive/negative live responses for every operation.
+- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
+- **Gap/note:** The check covers the operations and statuses the suites reach, not every documented one. XML bodies are checked for their media type only. A `numberOfNodes` cap that falls inside a JSON object still yields a malformed metadata body (`{"metadata":{"nodeKey":1},"value":[{]}` for `{"k0":1}` with `withMetaData=nodeKey&numberOfNodes=1`), which contradicts the schema and is an open serializer defect. The release artifact is not yet claimed frozen.
 
 The release MUST publish its bundled openapi.yaml as the normative route, parameter and response-schema baseline. The final 1.0 schema MUST be identified by an immutable release revision and checked against live responses. Known contradictions listed here MUST be reconciled before claiming freeze conformance; prose MUST NOT silently declare a conflicting schema correct.
+
+The served `info.version` MUST equal the version of the build that serves it; the build MUST supply it, so that no release step can leave it behind.
+
+Every response a documented operation gives MUST be one the schema describes: a declared status, a declared media type, a JSON body valid under the declared schema, and `ETag` and `Sirix-*` response headers that are declared for that status and valid under their schema. Where the schema offers alternatives that depend on the request, the body MUST follow the one the request selected. The REST test suites MUST hold every response of a documented operation they receive against the bundled schema, and an undescribed response MUST fail the test that received it.
 
 ### REST-102 — Compatible REST evolution
 
@@ -148,11 +152,11 @@ History MUST return newest-first revision metadata in a history array with revis
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`handle`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java)
-- **Verified by:** [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity.
+- **Verified by:** [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) (XML refusal and its schema) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Handler rejects XML; current OpenAPI description still says literal null. Schema correction plus a live XML regression is required before freezing REST-101.
+- **Gap/note:** The OpenAPI description used to promise the literal `null` for an XML resource although the handler refuses it; the schema now states the 400 below. The planned conformance cases remain open.
 
-The REST diff route MUST operate on JSON revisions with 1 <= first-revision < second-revision, honoring subtree/depth/include-data selectors. XML diff requests MUST return 400, not the literal JSON null/string null. Type-changing JSON replacement semantics MUST agree with JAPI-301; sidecar and computed diff MUST represent the same change.
+The REST diff route MUST operate on JSON revisions with 1 <= first-revision < second-revision, honoring subtree/depth/include-data selectors. XML diff requests MUST return 400 with the REST-209 error object whose message says that only JSON resources can be diffed, not the literal JSON null/string null, and `openapi.yaml` MUST document that refusal. Type-changing JSON replacement semantics MUST agree with JAPI-301; sidecar and computed diff MUST represent the same change.
 
 **Subtree and depth selectors.** With `startNodeKey`, the diff MUST contain exactly the changes inside
 that node's subtree, and with a positive `maxDepth` only those at most `maxDepth` levels below the
@@ -361,11 +365,18 @@ the current token when the request identifies one surviving resource head.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`checkNodeHashPrecondition`, `MissingPreconditionException`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`checkHashCode`; [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt)
-- **Verified by:** [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt)
+- **Verified by:** [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [NodeHashFormTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/NodeHashFormTest.kt) and [NodeHashFormProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/NodeHashFormProperty.kt) (accepted form); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Interim contract for the node-hash mechanism that REST-204 retires. When the token replaces the hash, an absent `If-Match` becomes optional (428 only under `requirePreconditions`) and this requirement is retired with a record in [RETIRED](RETIRED.md). Until then the failure is a dedicated exception type, not an IllegalStateException, so no other IllegalStateException is reclassified as a client error (REST-209). The 428 of REST-204 and the current-token header of REST-211 are not part of this interim.
 
 Until REST-204's token replaces it, an update or delete of a non-root node on a resource that stores node hashes (`hashType` other than `NONE`) MUST carry the node hash in `If-Match` or the legacy request `ETag` header. A request that carries neither header or supplies a stale node hash MUST return 400 with the REST-209 error object. The message MUST name `If-Match` and distinguish a missing header from a hash mismatch. Neither refusal may commit a revision or change the resource. The failure MUST be raised by a type that identifies this one condition, so that no other internal failure is answered with a 4xx status. A resource without stored hashes, and a document-root target, keep accepting the request without the header.
+
+**Accepted form.** One 64-bit node hash is written in two encodings, and only the first is a precondition:
+
+- The `ETag` response header, like `sdb:hash`, carries it as a signed decimal integer. `If-Match` and the legacy request `ETag` header MUST accept exactly that value, bare or in double quotes.
+- `metadata.hash` of a JSON read carries it as 16 lowercase hexadecimal digits. The server MUST NOT read a precondition in that base: hexadecimal digits without a letter also form a decimal integer, so accepting both bases would make one header value name two hashes.
+
+A header value that is not a signed decimal 64-bit integer MUST return 400 without committing a revision. Every 400 of this requirement, whether the header is missing, malformed or stale, MUST state the accepted form and name the `ETag` response header as its source, because a letter-free `metadata.hash` is indistinguishable from a stale hash. `openapi.yaml` MUST declare both encodings.
 
 ### REST-219 — No result window on a mutating query
 
@@ -1548,7 +1559,6 @@ mechanism rather than the retired hash form:
   `If-Match: *`; a token-valued `If-Match` waits for the REST-204 token and is answered
   400 until then. The atomicity of the replacement itself (TXN-405) is implemented, its crash
   conformance suite is not.
-- XML diff schema says null; implementation/intended behavior is 400.
 - Mixed revision selectors and history selectors need explicit rejection coverage.
 - The bundled `openapi.yaml` describes the typed path summary of REST-501 to REST-503 ahead of the
   handler; REST-101 allows that only while the chapter records the contradiction, so the served
@@ -1570,7 +1580,7 @@ mechanism rather than the retired hash form:
 - Pruned-read HTTP mapping is deferred for routes other than revert and
   [path summary](#rest-503--empty-summaries-and-refusal). Document-root and query precondition scope is no longer
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
-- A response-validation filter, final schema version and immutable 1.0 baseline are planned.
+- Responses are validated where the REST suites reach them (REST-101); coverage of every operation and the immutable 1.0 baseline are planned.
 - REST-301 to REST-310: the diff-annotated read and all three sources are implemented. Count availability is the resource's `descendantCounts` setting (CONF-110), read through `hasDescendantCounts()`, so a hashless resource that stores counts reports exact sizes. Side-qualified ranges, retained-member renames, the independent-count cases and the count-reuse assertion run unconditionally; the large-subtree HTTP allocation prototype remains gated. REST-311 timing is unmeasured; the default of `diffAccumulationMaxOperations` remains 0.
 
 The approved 2026-12-05 staged merge kept hashless sizes as explicit lower bounds until the
@@ -1584,7 +1594,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 
 | Requirement | Existing or planned verification | Status |
 |---|---|---|
-| REST-101 | No existing test mapped. **Planned:** RestOpenApiConformance: parse bundled schema, serve /openapi.yaml, compare bytes, validate positive/negative live responses for every operation. | proposed |
+| REST-101 | [OpenApiContractTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiContractTest.kt); [OpenApiResponses.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiResponses.kt) in every REST suite **Planned:** RestOpenApiConformance: validate positive/negative live responses for every operation. | partial |
 | REST-102 | No existing test mapped. **Planned:** RestSchemaCompatibilityConformance: compare final 1.0 schema with candidate and replay retained request/response fixtures. | proposed |
 | REST-201 | [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt); [QueryMutationAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryMutationAuthorizationTest.kt); [StoreMutationBoundaryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/StoreMutationBoundaryTest.kt); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`viewRoleCannotRevert` | partial |
 | REST-202 | [PathValidationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/PathValidationTest.kt); [MultipartResourceUploadTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MultipartResourceUploadTest.kt):`anUnsafeUploadNameIsRefusedBeforeAnyWrite` **Planned:** RestPathConformance: encoded traversal, separators, symlink aliases and malformed names over actual HTTP routes, assert no out-of-root side effects. | designed |
@@ -1602,7 +1612,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-222 | See [REST-222 verification](#rest-222--node-revision-metadata). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
-| REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
+| REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
 | REST-209 | See the [REST-209 evidence inventory](#rest-209--error-status-and-safe-response). | partial |
 | REST-210 | See [REST-210 evidence](#rest-210--resource-creation-and-query-import-boundaries). | partial |
 | REST-214 | See [REST-214 verification](#rest-214--descendant-count-creation-parameter). | partial |
