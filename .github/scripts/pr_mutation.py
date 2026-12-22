@@ -1144,6 +1144,8 @@ def judge_entry(entry, context):
 def judge_entry_scope(entry, context, mutant, added):
     """Re-confirm changed methods before judging matched or unmatched PIT evidence."""
     censused = None if mutant else context['census'].get(identity_of(entry))
+    evidence = context['evidence'].get(entry['class'])
+    complete = evidence is not None and evidence.permits('staleness')
     if not added and (method_changed(context['compiled'].find(entry['class']), entry,
                                      context['changed_index'])
                       or (mutant and mutant['changed'])):
@@ -1151,13 +1153,12 @@ def judge_entry_scope(entry, context, mutant, added):
             f"this PR changes method {entry['method']}; re-review the argument"
             + (' and re-run the counterfactual' if entry['kind'] == 'killed-out-of-lane' else '')
             + ', then update the entry, at least `checked_at`'
-            + ('' if mutant or censused or context['evidence'].get(entry['class']) is None
+            + ('' if mutant or censused or not complete
                else '; no reported mutant matches it any more, so ' + REMAP_HINT))
     if mutant:
         return judge_matched_mutant(mutant, added)
     if censused:
-        evidence = context['evidence'].get(entry['class'])
-        if evidence is not None and not evidence.permits('staleness'):
+        if evidence is not None and not complete:
             return 'not judged', evidence.action
         # Generated and removed off the diff: the mutant exists, so the entry is neither stale nor
         # unconfirmed, but this run measured no status for it and cannot accept it (CONV-202).

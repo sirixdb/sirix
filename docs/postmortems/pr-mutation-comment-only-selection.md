@@ -12,17 +12,19 @@
   its classes and tests had joined the analysis, and coverage runs every selected test.
 - Fix: in the pull-request lane, a Java source with the same tokens at the merge base and in the
   working tree selects neither classes nor tests. It stays in the changed-line map, the summary
-  and `results.json`, its dispositions entries are judged as before, and an entry of a class the
-  lane no longer mutates is not told to remap or delete a mutant nothing measured. The scheduled
-  full-scope report (CONV-206) still mutates such a source, so its pre-existing debt stays visible.
+  and `results.json`, and its dispositions entries are judged as before. Only a class whose
+  generated set this run completed can now show a mutant absent, so neither a comment-only
+  source's entry nor one of a module that timed out is told to remap or delete a mutant nothing
+  measured (CONV-202 rule 5). The scheduled full-scope report (CONV-206) still mutates such a
+  source, so its pre-existing debt stays visible.
 - Why tests missed it: selection tests used edits that changed code, or treated a comment edit as an
   ordinary change; no requirement said what a comment edit selects.
 - Regression test: `test_pr_mutation_comment_only.py`, derived from CONV-205 and CONV-202.
-  17 of its 29 tests fail against the selector as it was: all 27 comment and white-space cases,
+  18 of its 30 tests fail against the selector as it was: all 27 comment and white-space cases,
   the generated re-commenting property, every lane-level scope test but the scheduled report's,
-  and the entry an unmutated class must not be told to remap. After the fix all pass. The edits
-  that must stay selected, the scheduled full-scope report and the censused entry of a changed
-  method pass before and after.
+  and the two entries - of an unmutated class and of a module its deadline killed - that must not
+  be told to remap. After the fix all pass. The edits that must stay selected, the scheduled
+  full-scope report and the censused entry of a changed method pass before and after.
 - Independent check: javac's own scanner and the selector's tokens agree on every Java file of the
   repository and on both versions of 6,784 past edits, 1,391 of them comment-only.
 - Lesson: decide what to analyse from a comparison of the program, not from the list of files. See

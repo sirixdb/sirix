@@ -1885,6 +1885,19 @@ class CensusVerdictTest(unittest.TestCase):
             self.assertIn('no status was measured', action)
             self.assertIn('Reported entries (not failing)', summary)
 
+    def test_an_unfinished_run_names_its_own_reason_instead_of_the_restrictions(self):
+        # CONV-202: rejected evidence keeps its named reasons in the entry's action. A deadline,
+        # not the restriction, is why this run measured no status, so the restriction's advice
+        # (rerun without the changed-line map) would send the author after the wrong cause.
+        with lane() as work:
+            code, results, _ = work.run([], report=False, timed_out=True, head=entry(**self.OTHER),
+                                        base=entry(**self.OTHER),
+                                        census=[census_record(21, **self.OTHER)])
+            action = results['dispositions']['entries'][0]['action']
+            self.assertEqual((code, states(results)), (1, ['not judged']))
+            self.assertIn('unfinished', action)
+            self.assertNotIn('removed off the diff', action)
+
     def test_a_new_entry_matching_only_the_census_is_not_judged_rather_than_unconfirmed(self):
         # CONV-202 rule 3: the mutant exists, which is what lets an author re-identify an entry
         # after a refactor without the lane running a single off-diff mutant.

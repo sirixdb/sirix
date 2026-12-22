@@ -464,15 +464,24 @@ examined. Review afterwards restored `full_scope` to its state on `main`, so the
 mutmut does not mutate the two lexer patterns. 54 hand-made variants of them were each killed by
 `test_pr_mutation_comment_only.py`.
 
-Second round, over the four lines review itself changed: `changed_sources`'s
-`exclude_comment_only` parameter and the branch it guards, the `select` command's call, and the
-remap condition of `judge_entry_scope`. Those are a keyword default and the operands of one
-conditional, so the 18 mutants they admit were written by hand, injected one at a time into a copy
-of the script and run against all four `test_pr_mutation*.py` files; the unmutated copy passes.
-17 were killed, 1 is equivalent and listed below. One mutant first survived - dropping
-`or censused` from the condition, which would tell an author to remap a mutant the restriction
-had only moved off the diff - and
-`test_a_censused_mutant_of_a_changed_method_is_not_reported_as_gone` was added to kill it.
+Second round, over the lines review itself changed: `changed_sources`'s
+`exclude_comment_only` parameter and the branch it guards, the `select` command's call, and
+`judge_entry_scope`'s class evidence, its `complete` decision and the two conditions that read
+it. Those are a keyword default, two boolean expressions and the operands of one conditional, so
+the 24 mutants they admit were written by hand - each operand dropped, each comparison negated,
+each boolean operator swapped, each lookup key and judgement name exchanged, and the conditional's
+branches swapped - injected one at a time into a copy of the script and run against all four
+`test_pr_mutation*.py` files; the unmutated copy passes. 22 were killed, 2 are equivalent and
+listed below.
+
+Two mutants first survived and are now killed by behaviour tests the round added. Dropping
+`or censused` would tell an author to remap a mutant the restriction had only moved off the diff
+(`test_a_censused_mutant_of_a_changed_method_is_not_reported_as_gone`). Reading the census guard
+as `evidence is None` would answer a censused entry of an unfinished module with the
+restriction's advice instead of the run's own rejected-evidence reasons
+(`test_an_unfinished_run_names_its_own_reason_instead_of_the_restrictions`). A third,
+`('' if ...)` to `('XX' if ...)`, is killed by asserting that a suppressed clause leaves the
+action ending at `checked_at`.
 
 ### equivalent (falsy default): 1
 
@@ -481,6 +490,14 @@ had only moved off the diff - and
 | Mutant | Line | Original | Mutated |
 |---|---|---|---|
 | `changed_sources default` | 270 | def changed_sources(root, base, head, exclude_comment_only=False): | def changed_sources(root, base, head, exclude_comment_only=None): |
+
+### equivalent (one completion decision): 1
+
+CONV-202 requires every completion-based judgement to share one named evidence decision, which `CompletionEvidence.permits` implements by answering from the rejection set alone; it only rejects a name outside `COMPLETION_JUDGEMENTS`. Naming another member of that set therefore cannot change the answer, and `CompletionEvidenceTest` crosses every fact with all six.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `judge_entry_scope completeness` | 1148 | complete = evidence is not None and evidence.permits('staleness') | complete = evidence is not None and evidence.permits('acceptance') |
 
 ### equivalent (wording): 7
 

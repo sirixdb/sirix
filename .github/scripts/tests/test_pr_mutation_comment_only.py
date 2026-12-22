@@ -654,6 +654,24 @@ class DispositionTest(unittest.TestCase):
         self.assertNotIn('no reported mutant matches', action)
         self.assertTrue(action.endswith('at least `checked_at`'), action)
 
+    def test_a_module_that_did_not_finish_is_not_read_as_a_missing_mutant(self):
+        """CONV-202 rule 5: absence judges nothing until the class's generated set is complete.
+
+        The class is a target, so the lane holds evidence for it, but its deadline killed the
+        analysis before any mutant or census record existed. That is the failure the lane's own
+        budget produces; it must not be reported as the mutant having disappeared.
+        """
+        with lane() as work:
+            code, results, _ = work.run([], report=False, timed_out=True, head=entry(),
+                                        base=entry(), changed=(11,))
+        self.assertEqual((results['modules'][0]['state'], states(results)),
+                         ('timed out', ['needs re-confirmation']))
+        action = results['dispositions']['entries'][0]['action']
+        self.assertEqual(code, 1)
+        self.assertNotIn(mutation.REMAP_HINT, action)
+        self.assertNotIn('no reported mutant matches', action)
+        self.assertTrue(action.endswith('at least `checked_at`'), action)
+
 
 if __name__ == '__main__':
     unittest.main()
