@@ -781,6 +781,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         || InMemoryResources.isRetiredResourceName(target)) {
       throw new SirixUsageException("Internal resources cannot be replaced", target);
     }
+    // A replacement writes the target: a request-scoped policy answers for it before anything is
+    // staged.
+    ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), target, true);
     // The hold spans staging, writing and the publish, so a concurrent store, replacement or
     // removal of the same name waits rather than racing the swap.
     final MutationGate.Handle gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), target);

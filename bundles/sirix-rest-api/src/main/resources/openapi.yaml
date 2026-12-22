@@ -135,7 +135,9 @@ paths:
 
         With a non-empty `query`: compiles and
         executes the JSONiq/XQuery expression against the whole store. The
-        response format follows the `Accept` header.
+        response format follows the `Accept` header. Preconditions are handled
+        as on `POST /`: `If-Match` is refused with 400, and a write to a
+        resource that requires preconditions with 428.
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
@@ -179,6 +181,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [server]
@@ -192,6 +195,13 @@ paths:
         This covers an updating query and a mutating function call such as
         `jn:store` or `sdb:commit`. Responses follow the selected output
         format, as described below.
+
+        Preconditions (REST-212): this route names no resource, so `If-Match`
+        (or a request `ETag`) is refused with 400; send a conditional query to
+        `/{database}/{resource}`. A query without a precondition may not write
+        to a resource configured with `requirePreconditions`: the write is
+        refused with 428 before it starts, and everything the query had not
+        yet committed is rolled back.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
@@ -271,6 +281,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [server]
@@ -594,7 +605,8 @@ paths:
         `revision-timestamp` the context item is pinned too). An empty `query`
         counts as absent and the stored document is serialized as above, except
         together with `diffAgainst`, which refuses `query` even when it is
-        empty.
+        empty. A query may be sent with `If-Match`; see the query notes of
+        `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
@@ -659,6 +671,10 @@ paths:
         - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
+        - name: If-Match
+          in: header
+          description: "With `query` only: the conditional-write token from a previous `ETag`, checked against the whole resource when the query first writes to it. Ignored when the resource is only serialized."
+          schema: { type: string }
       responses:
         '200':
           description: |
@@ -702,7 +718,10 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [resource]
@@ -850,8 +869,21 @@ paths:
         `If-Match` is optional unless the resource was configured with
         `requirePreconditions`, where a request without it is refused with
         428. A 412 or 428 carries the resource's current token in `ETag`. The
-        check does not depend on `hashType`. A query on this route does not
-        evaluate a precondition: `If-Match` on a query is refused with 400.
+        check does not depend on `hashType`.
+
+        Queries and preconditions (REST-212): a query sent here with
+        `If-Match` is conditional. The token is checked against this resource
+        as a whole, on the writer the query's first write to it is admitted
+        on: any commit to the resource after the token's revision refuses the
+        query with 412. A query that writes nothing to this resource is
+        answered without evaluating the token. A conditional query may change
+        only the content of this resource: a write to another resource, and
+        creating, replacing or removing any resource or database, is refused
+        with 409 naming the target. A query without `If-Match` may not write
+        to a resource configured with `requirePreconditions` (428; the `ETag`
+        is present only when that resource is this one). A refusal happens
+        before the refused write starts, and everything the query had not yet
+        committed is rolled back.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
@@ -869,7 +901,7 @@ paths:
         - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
-          description: "The conditional-write token from a previous `ETag`. Optional unless the resource requires preconditions. Quoted or bare; a comma-separated list succeeds when any member does; `*` succeeds when the target node exists; a weak (`W/`) tag never matches. A value without the `.` separator is the retired node-hash form and is rejected with 400. Updates only: on a query it is rejected with 400."
+          description: "The conditional-write token from a previous `ETag`. Optional unless the resource requires preconditions. Quoted or bare; a comma-separated list succeeds when any member does; `*` succeeds when the target node exists; a weak (`W/`) tag never matches. A value without the `.` separator is the retired node-hash form and is rejected with 400. On a query it is checked against the whole resource, and `*` always succeeds."
           schema: { type: string }
       requestBody:
         required: true
@@ -905,6 +937,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
@@ -1449,11 +1482,22 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    QueryScopeConflict:
+      description: |
+        A query sent with `If-Match` tried to change something other than the
+        content of the resource its path names: another resource, or the
+        creation, replacement or removal of a resource or a database. The
+        message names the target. The change was refused before it started.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     PreconditionRequired:
       description: |
-        The resource requires a precondition on every update and delete
-        (`requirePreconditions`) and the request carried no `If-Match`.
-        Nothing was written. `ETag` carries the resource's current token.
+        A resource requires a precondition on every write
+        (`requirePreconditions`) and the request carried no `If-Match`. The
+        write was refused before it started. `ETag` carries the resource's
+        current token when the request path names that resource; a query that
+        reached it from another path gets none.
       headers:
         ETag:
           $ref: '#/components/headers/ETag'

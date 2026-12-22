@@ -1532,6 +1532,25 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public W beginNodeTrx(final int maxNodeCount, final int maxTime, final TimeUnit timeUnit,
       final AfterCommitState afterCommitState) {
+    final W wtx = admitNodeTrx(maxNodeCount, maxTime, timeUnit, afterCommitState);
+    try {
+      // A request-scoped policy decides on the admitted writer, before the caller can change anything.
+      ResourceAccessScope.writerAdmitted(wtx);
+    } catch (final RuntimeException | Error refusal) {
+      try {
+        // The policy held the writer: discard whatever it did, so the close cannot be refused.
+        wtx.rollback();
+        wtx.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        refusal.addSuppressed(cleanupFailure);
+      }
+      throw refusal;
+    }
+    return wtx;
+  }
+
+  private W admitNodeTrx(final int maxNodeCount, final int maxTime, final TimeUnit timeUnit,
+      final AfterCommitState afterCommitState) {
     assertNotInCommitCallback();
     synchronized (this) {
       // Authorize before acquiring a writer or touching its intent log.

@@ -63,7 +63,8 @@
   [REST-205](REST-api.md#rest-205--conditional-write-token-output) and
   [REST-211](REST-api.md#rest-211--conditional-write-failure-response) move to partial with mapped tests.
   [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
-  updates without a node target and for the database-wide query route; its query scope is recorded as open.
+  updates without a node target and, for queries, at the engine's write boundary; one ordering of a
+  query that commits through a function before a refused step is recorded as open.
   Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
