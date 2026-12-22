@@ -55,7 +55,7 @@ its own managed heap and GC; JVM-free deployment does not mean GC-free execution
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeNoJvmConformance`
 - **Evidence class:** partial engine smoke and header evidence in §5; public-ABI runtime conformance unverified
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -70,7 +70,7 @@ programs link the same C ABI; Python loads it directly.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeRuntimeLifecycle`
 - **Evidence class:** partial engine smoke and header evidence in §5; public-ABI runtime conformance unverified
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -89,7 +89,7 @@ docs MUST say so.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeThreadOwnership`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -107,7 +107,7 @@ their execution or marshal calls to one owner thread.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeHandleStateMachine`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -126,7 +126,7 @@ get specific stable errors. This validation is at call/batch boundaries, never p
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeDatabaseContract`
 - **Evidence class:** partial engine smoke and header evidence in §5; public-ABI runtime conformance unverified
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -144,7 +144,7 @@ attempted read-only open: this is not a multi-process reader facility.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeRevisionOracle`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -160,7 +160,7 @@ implicit cross-resource snapshot is promised.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeRevisionOracle`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -178,7 +178,7 @@ a pruned selected revision. Use `getRevisionNumber(Instant,H)` to preserve the c
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeWriterAdmission`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -195,7 +195,7 @@ begin pins the latest revision at actual successful admission.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeTransactionModel`
 - **Evidence class:** partial engine smoke and header evidence in §5; public-ABI runtime conformance unverified
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -220,7 +220,7 @@ writer rolls it back. No async auto-commit variant is exposed initially.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeCommitFaults`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -240,7 +240,7 @@ native code may not discard recovery markers to manufacture a successful close.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeBitemporalDifferential`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -260,7 +260,7 @@ a streaming cursor, not a mutable transaction.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeQueryDifferential` and `NativeReadOnlyPolicy`
 - **Evidence class:** partial engine smoke and header evidence in §5; public-ABI runtime conformance unverified
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -280,7 +280,7 @@ against hostile native code in the same process.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeCursorFraming`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -299,7 +299,7 @@ or an explicit empty-item BEGIN|END record; it must not busy-loop with no progre
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeCursorLifetimeBudget`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -318,7 +318,7 @@ or preemptive kill during durable commit is promised.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeDiffDifferential` against the existing Java JSON/full XML diff and independent patch/replay or changed-node fixtures
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -336,7 +336,7 @@ pre-admitted bound. No new JSON Patch compatibility claim is made.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeHistoryPaging`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -355,7 +355,7 @@ history indexes, not a reinterpretation of resource history.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeBufferContract`, C ASan/UBSan wrapper tests
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -373,7 +373,7 @@ converted into a recoverable error. No zero-copy promise applies to UTF-8 export
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeHandleStateMachine`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -392,7 +392,7 @@ process runtime guard as specified in §3.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeErrorMapping`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -409,7 +409,7 @@ stacks. There is no global or thread-local “last error” dependency.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeAbiCompatibility` on each platform and old-client/new-library tests
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -427,7 +427,7 @@ symbols are `sirix_*`.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeAbiCompatibility`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -444,7 +444,7 @@ reported explicitly, not implemented by invoking REST.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeRuntimeLifecycle`
 - **Evidence class:** partial engine smoke and header evidence in §5; public-ABI runtime conformance unverified
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -462,7 +462,7 @@ process cleanup.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativeMemoryEnvelope`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -482,7 +482,7 @@ forbidden in supported packages.
 - **Level:** MUST
 - **Status:** proposed (required for 1.0; implementation pending)
 - **Since:** 1.0 / native ABI 1.0
-- **Code:** `include/sirix.h`; future `bundles/sirix-native/`
+- **Code:** `include/sirix.h`; `bundles/sirix-native/` (runtime pending)
 - **Verified by:** `NativePackageMatrix`
 - **Evidence class:** doc-only (unverified runtime); header evidence in §5
 - **Gap/note:** runtime implementation and conformance suites are follow-up work, not delivered by I1.
@@ -540,8 +540,9 @@ API, MCP, benchmark or example modules, and it MUST NOT contain a logging backen
 may depend on `:sirix-native`; the target MUST NOT change the options, classpath or reachability
 metadata of an existing native executable target. The reachability-metadata directories
 (`META-INF/native-image/<group>/<artifact>`, or the shallower directory a jar uses) the image
-consumes MUST equal the reviewed inventory `native-image-metadata.txt`; options that define the library live in the module-owned
-`io.sirix/sirix-native` directory, never in another module's metadata.
+consumes MUST equal the reviewed inventory `native-image-metadata.txt`; options that define the
+library live in the module-owned `io.sirix/sirix-native` directory, never in another module's
+metadata.
 
 #### NATIVE-503 — pinned toolchain, dependencies and CPU target
 
