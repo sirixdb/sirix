@@ -16,6 +16,11 @@ from test_release_smoke import CLI
 
 RELEASE = Path(__file__).resolve().parents[3] / 'tests/release'
 
+# break-artifact.sh keeps the first 4096 bytes of a program. A released binary is tens of
+# megabytes, so the break cuts its code away; this stand-in keeps its own code behind a literal
+# that reaches past that mark, so that what is left of it no longer starts either.
+PADDED = CLI.replace('\n', '\n_padding = """\n' + 'padding\n' * 600 + '"""\n', 1)
+
 # Answers `objdump -T FILE` for each file on its own, from the versions GLIBC gives it. A file the
 # map does not name is no dynamic executable, which is how objdump reports one.
 OBJDUMP = '#!' + sys.executable + r""" -I
@@ -269,14 +274,21 @@ class TrainTest(ScriptCase):
 
 
 class BreakTest(ScriptCase):
-    def archive(self, program=CLI):
+    root = 'sirix-cli-1.2.3-linux-x64'
+
+    def archive(self, program=PADDED):
         """A staged archive of the command-line tool, packed as the native job packs it."""
-        root = self.directory / 'sirix-cli-1.2.3-linux-x64'
-        self.tool(root / 'sirix-cli', program)
-        archive = self.directory / f'{root.name}.tar.gz'
+        folder = self.directory / self.root
+        self.tool(folder / 'sirix-cli', program)
+        archive = self.directory / f'{self.root}.tar.gz'
         with tarfile.open(archive, 'w:gz') as tar:
-            tar.add(root, arcname=root.name)
+            tar.add(folder, arcname=folder.name)
         return archive
+
+    def packed(self, archive):
+        """The program as the archive holds it now."""
+        with tarfile.open(archive) as tar:
+            return tar.extractfile(f'{self.root}/sirix-cli').read()
 
     def smoke(self, archive):
         return self.run_script('smoke.sh', archive, SMOKE_TIMEOUT='10', SMOKE_STOP_TIMEOUT='2')
@@ -292,6 +304,10 @@ class BreakTest(ScriptCase):
         self.assertNotEqual(before, archive.read_bytes())
         subprocess.run(['sha256sum', '--check', '--strict', f'{archive.name}.sha256'], cwd=self.directory, check=True,
                        capture_output=True)
+
+        cut = self.packed(archive)
+        self.assertLess(len(cut), len(PADDED.encode()), 'the break must shorten the program, not extend it')
+        self.assertEqual(PADDED.encode()[:len(cut)], cut)
 
         broken = self.smoke(archive)
         self.assertEqual(1, broken.returncode)

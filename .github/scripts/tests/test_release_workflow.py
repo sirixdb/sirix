@@ -695,7 +695,18 @@ class RehearsalTest(WorkflowCase):
             ('cli', 'cancelled', 'skipped', 1),
         ]:
             with self.subTest(broken=broken, smoke=smoke, publish=publish):
-                self.assertEqual(status, run_step(run, BREAK=broken, SMOKE=smoke, PUBLISH=publish)[0])
+                ended, _, printed = run_step(run, BREAK=broken, SMOKE=smoke, PUBLISH=publish)
+                self.assertEqual(status, ended)
+                if ended:
+                    for shown in [broken, smoke, publish]:
+                        self.assertIn(shown, printed)
+                elif broken:
+                    # The result of the matrix says that a smoke test failed, not which one.
+                    self.assertIn(f"'{broken}' broken on purpose", printed)
+                    self.assertIn('the promotion was skipped', printed)
+                    self.assertIn(f"only the '{broken}' smoke test is red", printed)
+                else:
+                    self.assertIn('Every artifact passed', printed)
 
 
 class TagTest(unittest.TestCase):

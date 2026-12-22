@@ -555,7 +555,10 @@ jobs:
         run: |
           case "$BREAK/$SMOKE/$PUBLISH" in
             /success/success)  verdict='Every artifact passed and the promotion job ran.' ;;
-            ?*/failure/skipped) verdict="The broken '$BREAK' artifact blocked the release." ;;
+            ?*/failure/skipped)
+              verdict="A smoke test failed with '$BREAK' broken on purpose, and the promotion was skipped."
+              verdict="$verdict Confirm in the run that only the '$BREAK' smoke test is red."
+              ;;
             *)
               echo "::error::rehearsal failed: broken='$BREAK' smoke=$SMOKE publish=$PUBLISH"
               exit 1

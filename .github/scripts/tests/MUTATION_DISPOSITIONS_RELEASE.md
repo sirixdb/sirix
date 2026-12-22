@@ -35,7 +35,7 @@ neutralised on its own and `test_release_scripts.py` was run against the result:
 Blobs: `package-native.sh` `dab625cc103ec2a3f0ec99cb3bee8269bc85bb3e`, `train-profile.sh`
 `2007ffe6e6b7aa1ec105677b189fdde6eb07a48e`, `break-artifact.sh`
 `cc02d7cb94fdbe88a575b89ffd386683b4c96c01`, `tests/test_release_scripts.py`
-`a7e21a9a619830cc3239c8658811fe6da0459784`, `tests/test_release_smoke.py`
+`47b6c601b9dbfe3951bb25c3f8d7e3a38067aad4`, `tests/test_release_smoke.py`
 `46c7773960178faff49d164a0f8eeca3f5fa481a`, whose working command-line tool the break test uses.
 
 The first round left 19 of 45, and tests derived from OPS-101, OPS-102, OPS-103 and OPS-106 killed
@@ -48,7 +48,9 @@ ends while the training waits for it, and a binary with no workload, were not te
 the archive the break test broke was a program that failed the smoke test before the break as
 well, so it could not show what the break did. That archive now holds the command-line tool of
 `test_release_smoke.py`, which passes the whole smoke test before the break and fails its first
-step after it.
+step after it. The tool carries padding past the 4096 bytes the break keeps, as a released binary
+does, so that the break cuts code away instead of padding a shorter program out to that mark, and
+the test reads the packed program back and asserts that it is a shorter prefix of the whole one.
 
 | Survivor | Change | Reason |
 |---|---|---|
