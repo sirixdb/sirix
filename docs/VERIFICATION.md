@@ -792,7 +792,11 @@ The report has four parts, in the job summary and in the `spec-trace` artifact:
 - **Touched requirements:** the full text of each requirement the changed files belong to, so that
   a review has the contract next to the diff.
 
-The report reads sources only. A test in a default lane is not proof that it passed.
+The report reads sources only. A test in a default lane is not proof that it passed. The reading
+of a lane is static: an `if` that is not about `github.event_name` - a job output such as
+`needs.Build.outputs.sonar-enabled`, an input, a repository variable - counts as unconditional, so
+a step or job it guards still reads as a default lane even though a pull request from a fork skips
+it ([CONV-403](../spec/CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test)).
 
 **Report-only, and the switch.** A failing check shows as a failed step and as annotations; the job
 stays green. The repository variable `SPEC_TRACE_BLOCKING=true` makes it blocking, and then every

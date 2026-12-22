@@ -1166,7 +1166,7 @@ only, not on the file system or the time.
 - **Code:** [spec_trace.py](tools/spec_trace.py) `read_lanes`, `read_build_script`, `classify_test`
 - **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
-- **Gap/note:** Added on 2026-12-22 (issue 1359). The classification is static. It does not see an assumption that is neither a system property nor an environment variable, one behind a helper method, a test that returns early instead of aborting (the bitemporal soak does), a test selection that a build script computes, or a workflow's path filter; whether a test ran and passed is CONV-102's result attribution.
+- **Gap/note:** Added on 2026-12-22 (issue 1359). The classification is static. It does not see an assumption that is neither a system property nor an environment variable, one behind a helper method, a test that returns early instead of aborting (the bitemporal soak does), a test selection that a build script computes, or a workflow's path filter. An `if` that reads anything but `github.event_name` — a job output, an input, a repository variable — counts as unconditional, so the step, job or called workflow it guards is read as a default lane although runs that the condition excludes, a pull request from a fork among them, never execute its tests. Whether a test ran and passed is CONV-102's result attribution.
 
 A mapped test is in exactly one class:
 
