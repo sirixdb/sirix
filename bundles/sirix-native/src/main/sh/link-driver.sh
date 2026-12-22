@@ -8,7 +8,7 @@
 # export the functions of include/sirix.h and nothing else. So the final link runs twice, from the
 # same object and the same static libraries:
 #
-#   probe    GraalVM's command with only the output replaced (SIRIX_NATIVE_PROBE, optional)
+#   probe    GraalVM's command with only the output replaced (SIRIX_NATIVE_PROBE)
 #   product  the same command with our export list, the C facade and the SONAME
 #
 # The preview facade calls nothing in the image yet, and the link collects unreferenced sections:
@@ -20,8 +20,8 @@
 #   SIRIX_NATIVE_EXPORTS  version script with the exported symbols
 #   SIRIX_NATIVE_FACADE   object file of the C facade
 #   SIRIX_NATIVE_SONAME   SONAME of the published binary
-#   SIRIX_NATIVE_PROBE    output of the probe link; empty or unset for none
-#   SIRIX_NATIVE_LINK_LOG file that receives both link commands; empty or unset for none
+#   SIRIX_NATIVE_PROBE    output of the probe link
+#   SIRIX_NATIVE_LINK_LOG file that receives both link commands
 set -eu
 
 fail() {
@@ -46,6 +46,8 @@ log=${SIRIX_NATIVE_LINK_LOG:-}
 [ -n "$exports" ] || fail 'SIRIX_NATIVE_EXPORTS is not set'
 [ -n "$facade" ] || fail 'SIRIX_NATIVE_FACADE is not set'
 [ -n "$soname" ] || fail 'SIRIX_NATIVE_SONAME is not set'
+[ -n "$probe" ] || fail 'SIRIX_NATIVE_PROBE is not set'
+[ -n "$log" ] || fail 'SIRIX_NATIVE_LINK_LOG is not set'
 [ -f "$exports" ] || fail "export list is not a file: $exports"
 [ -f "$facade" ] || fail "facade object is not a file: $facade"
 
@@ -77,7 +79,6 @@ roots=$(sed -n 's/^[[:space:]]*"\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)"\{0,1\};[[:spa
 [ -n "$roots" ] || fail "GraalVM's export list names no symbol: $graalvm_list"
 
 record() {
-  [ -n "$log" ] || return 0
   {
     echo "== $1"
     shift
@@ -118,6 +119,6 @@ link() {
   "$cc" "$@"
 }
 
-[ -z "$log" ] || : >"$log"
-[ -z "$probe" ] || link probe "$@"
+: >"$log"
+link probe "$@"
 link product "$@"

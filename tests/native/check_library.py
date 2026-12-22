@@ -606,8 +606,9 @@ def must_compile(source, output, flags, libraries):
 def traced(argv, trace, timeout=60):
     """Run with an empty environment under an exec/open trace; (status, stdout, stderr).
 
-    The empty environment hides PATH from the exec, so the helpers are resolved here; a missing
-    one is a tooling error, never a verdict about the artifact.
+    The empty environment hides PATH from the exec, so the helpers are resolved here. A helper
+    that is missing, or that is present but cannot trace, is a tooling error, never a verdict
+    about the artifact; the traced program's own status and output are one.
     """
     helpers = {}
     for name in ('timeout', 'strace'):
@@ -618,6 +619,10 @@ def traced(argv, trace, timeout=60):
                '--signal=KILL', str(timeout), helpers['strace'], '-f',
                '-e', 'trace=execve,execveat,open,openat', '-o', trace, *argv]
     result = run(command, env={})
+    diagnostics = [line for line in result.stderr.splitlines() if line.startswith('strace: ')]
+    if diagnostics or not Path(trace).is_file() or Path(trace).stat().st_size == 0:
+        raise CheckError(f'strace cannot trace {Path(argv[0]).name}: '
+                         + ('\n'.join(diagnostics) or 'no trace was written'))
     return result.returncode, result.stdout, result.stderr
 
 

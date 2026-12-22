@@ -208,7 +208,9 @@ class LinkDriverTest(Fixtures):
         environment = {'SIRIX_NATIVE_CC': str(compiler),
                        'SIRIX_NATIVE_EXPORTS': str(directory / 'exports.map'),
                        'SIRIX_NATIVE_FACADE': str(directory / 'sirix.o'),
-                       'SIRIX_NATIVE_SONAME': 'libsirix.so.0'}
+                       'SIRIX_NATIVE_SONAME': 'libsirix.so.0',
+                       'SIRIX_NATIVE_PROBE': str(directory / 'probe.so'),
+                       'SIRIX_NATIVE_LINK_LOG': str(directory / 'log')}
         return directory, record, environment
 
     def drive(self, environment, *arguments):
@@ -226,16 +228,16 @@ class LinkDriverTest(Fixtures):
         link = ['-z', 'noexecstack', self.script, '-o', 'out.so', 'image.o', 'libjava.a',
                 '-shared', '-lz']
         self.assertEqual(0, self.drive(environment, *link).returncode)
+        product = record.read_text().split('END\n')[1]
         self.assertEqual(
             ['-z', 'noexecstack', f'-Wl,--version-script,{directory / "exports.map"}', '-o',
              'out.so', 'image.o', 'libjava.a', '-shared', '-lz', *self.roots,
-             str(directory / 'sirix.o'), '-Wl,-soname,libsirix.so.0', 'END'],
-            record.read_text().splitlines())
+             str(directory / 'sirix.o'), '-Wl,-soname,libsirix.so.0'],
+            product.splitlines())
 
     def test_the_probe_link_is_graalvms_command_with_another_output(self):
         directory, record, environment = self.recorder()
         environment['SIRIX_NATIVE_PROBE'] = '/probe/libsirix_smoke.so'
-        environment['SIRIX_NATIVE_LINK_LOG'] = str(directory / 'log')
         script = self.script.replace('--version-script,', '--version-script=')
         link = [script, '-o', 'out.so', 'image.o', '-shared']
         self.assertEqual(0, self.drive(environment, *link).returncode)
@@ -246,6 +248,18 @@ class LinkDriverTest(Fixtures):
         self.assertEqual([], list(checker.probe_link_problems(
             (directory / 'log').read_text(),
             ['graal_create_isolate', 'IsolateEnterStub__A_0024B__c', 'sbom'])))
+
+    def test_a_shared_link_without_one_of_its_variables_is_refused(self):
+        """NATIVE-507 needs both links and the recorded commands of every shared build."""
+        for variable in ('SIRIX_NATIVE_CC', 'SIRIX_NATIVE_EXPORTS', 'SIRIX_NATIVE_FACADE',
+                         'SIRIX_NATIVE_SONAME', 'SIRIX_NATIVE_PROBE', 'SIRIX_NATIVE_LINK_LOG'):
+            with self.subTest(variable):
+                directory, record, environment = self.recorder()
+                del environment[variable]
+                result = self.drive(environment, self.script, '-o', 'out.so', 'image.o', '-shared')
+                self.assertEqual(1, result.returncode, result.stdout)
+                self.assertEqual(f'link-driver: {variable} is not set', result.stderr.strip())
+                self.assertFalse(record.exists())
 
     def test_a_link_the_driver_does_not_understand_is_refused_before_linking(self):
         directory, record, environment = self.recorder()
@@ -1264,6 +1278,38 @@ class CommandLineTest(DependencyFixtures):
                 self.assertIn(f'check_library: missing tool: {tool}', stderr)
                 self.assertEqual([], [line for line in stdout.splitlines()
                                       if line.startswith('FAIL')])
+                self.assertFalse((base / 'summary.md').exists())
+
+    def path_with_stand_in(self, tool, program):
+        """A PATH whose named tool is the given stand-in program."""
+        shim = Path(self.path_without(tool))
+        (shim / tool).write_text(program)
+        (shim / tool).chmod(0o755)
+        return str(shim)
+
+    # Like strace on a host without CAP_SYS_PTRACE or with kernel.yama.ptrace_scope=2: the
+    # output file is created, the diagnostic goes to stderr, nothing is traced.
+    DENIED_STRACE = ('#!/bin/sh\n'
+                     'while [ $# -gt 0 ]; do\n'
+                     '  if [ "$1" = -o ]; then : >"$2"; fi\n'
+                     '  shift\n'
+                     'done\n'
+                     '%s'
+                     'exit 1\n')
+
+    def test_a_trace_tool_that_cannot_trace_is_not_a_violation(self):
+        base, arguments = self.arrange(self.good)
+        cases = {
+            'Operation not permitted': self.DENIED_STRACE % (
+                'echo "strace: ptrace(PTRACE_SEIZE, 1, 0, 0x0): Operation not permitted" >&2\n'),
+            'no trace was written': self.DENIED_STRACE % '',
+        }
+        for reason, program in cases.items():
+            with self.subTest(reason):
+                status, stdout, stderr = self.run_checker(
+                    arguments, self.path_with_stand_in('strace', program))
+                self.assertCouldNotRun(status, stdout, stderr, reason)
+                self.assertIn('strace cannot trace', stderr)
                 self.assertFalse((base / 'summary.md').exists())
 
     def test_a_verify_without_the_probe_options_is_a_usage_error(self):

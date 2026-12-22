@@ -17,9 +17,13 @@
   `PASS: NativeLibraryArtifact` and exited 0.
   (d) A manifest section of the wrong JSON type, and a dependencies file that is not a list of
   records, ended in a traceback with exit 1, or later in exit 2 with a reason that named no input.
+  (e) A host whose `strace` is installed but cannot ptrace was reported as `FAIL NATIVE-504/507
+  loader clients: dlopen client exited 1: no verdict line` and `FAIL NATIVE-507 engine probe`: the
+  fix for (a) resolved the tools and so closed the absent tool, but the tool's own failure to trace
+  still reached the verdict as the run's exit status and an empty trace.
 - Trigger: respectively a `PATH` without the trace tools; `--needed` pointing at a missing file;
   omitting `--probe-directory`; a manifest holding `"toolchain": []` or `"dependencies": null`, and
-  a dependencies file holding `["x"]`.
+  a dependencies file holding `["x"]`; an unprivileged container or `kernel.yama.ptrace_scope=2`.
 - Root cause: the exit-status contract was written down in the module docstring and in LIBRARY.md,
   but never implemented as a contract. Each ending was decided at the site that happened to notice
   the problem — one helper resolved its tools through `env` and let the inner exec status become a
@@ -40,7 +44,9 @@
   `test_a_malformed_dependencies_file_cannot_be_verified` and
   `test_a_malformed_dependencies_file_writes_no_manifest` cover the dependencies file in both
   subcommands; `test_an_unexpected_internal_error_is_reported_as_could_not_run` covers the
-  last-resort ending. For (b)'s step output,
+  last-resort ending; `test_a_trace_tool_that_cannot_trace_is_not_a_violation` runs the check with
+  a stand-in `strace` that prints a `ptrace` diagnostic, exits 1 and writes no trace, and covers
+  (e). For (b)'s step output,
   `test_the_pin_command_writes_the_one_pin_as_a_step_output` and
   `test_a_pin_the_workflows_disagree_on_writes_no_step_output` run the command the workflow runs and
   read the file `setup-graalvm` would read. Each fails before its fix and passes after. Command:
