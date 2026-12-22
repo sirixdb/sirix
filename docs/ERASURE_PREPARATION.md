@@ -1,12 +1,47 @@
-# Erasure preparation: what node hashes remember
+# Erasure preparation: how to prepare a resource, and what node hashes remember
 
-Status: **notes**, kept with the code. They record one decision taken for 1.0 and the consequence a
-caller has to weigh. They are not legal advice.
+Status: **notes**, kept with the code. They say how to create a resource so that a later erasure
+feature can work on it, record one decision taken for 1.0 and the consequence a caller has to weigh.
+They are not legal advice.
 
 SirixDB keeps every revision. That is the point of it, and it is also why removing a value is not a
 matter of overwriting it in place: the value, or something derived from it, can survive in more than
-one structure. This page covers one of those structures — the optional per-node subtree hash — and
-states what is and is not settled.
+one structure. This page starts with the choices to make at creation, then covers one of those
+structures in detail — the optional per-node subtree hash — and states what is and is not settled.
+
+## Preparing a resource for a later erasure feature
+
+1.0 has no eraser. What it has is a format in which one can be added later, and a set of creation
+choices that decide whether a value can then be removed without leaving something behind. A
+resource cannot be re-created in place, so make these choices when you create it.
+
+| Choice at creation | Keep it at | Why |
+|---|---|---|
+| Node hashes (`hashKind`) | `NONE`, the default | A stored container hash lets a guessed value be confirmed after it is gone; see [the decision](#the-decision). |
+| Record-page salt (`saltRecordPages`) | `true`, the default | A page checksum in the parent is the same kind of oracle for anyone who can rebuild the page; the salt makes the page unreproducible, and an eraser destroys it with the data. Switch it off only for byte-reproducible test fixtures. |
+| String compression (`stringCompressionType`) | `NONE`, the default | FSST symbol tables hold substrings sampled from the stored strings, and the pages cannot be decoded without them. |
+| Path statistics (`buildPathStatistics`) | off, the builder's default; the query store turns them on unless `-DbuildPathStatistics=false` is given | They keep the raw smallest and largest value of a path, and a delete does not remove them. |
+
+Three more things are worth deciding before personal data goes in:
+
+* **Indexes copy values.** A CAS index stores the value as its key; a projection index, the change
+  log and temporal aggregates store columns and summaries of it. A first eraser will drop these
+  structures for old revisions and rebuild them for the current one, so analytical queries over old
+  revisions will be slower until they are rebuilt. Index only the fields you need.
+* **Commit messages and author names** are stored with every revision. Do not put personal data in
+  them.
+* **Copies outside the store** are yours to remove: backups, exports, logs, replicas.
+
+What a 1.0 resource already has, with nothing to configure: the identifiers, feature bits and
+page-extension tags an eraser will use are reserved
+([FMT-225](../spec/FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)),
+so the release that adds one needs no new format. A store that an eraser has worked on carries a
+feature bit, and a 1.0 engine refuses to open it with an error that names the bit, instead of
+reading redacted pages as if they were ordinary ones
+([FMT-403](../spec/FMT-disk-format.md#fmt-403--compatibility-after-10)). Plan to upgrade every
+reader of a store before you erase from it.
+
+The rest of this page explains the first row of the table and states what is not settled.
 
 ## The decision
 

@@ -1,6 +1,8 @@
 # REST API Compatibility
 
-This guide describes the current SirixDB REST surface and its caveats. The
+This guide describes the current SirixDB REST surface and its caveats, and, in
+[On-disk format: reader and writer guarantees](#on-disk-format-reader-and-writer-guarantees), what
+a reader and a writer promise for stored bytes. The
 [REST specification](../spec/REST-api.md#rest-101--one-rest-schema-baseline)
 owns the 1.0 release baseline and records unresolved schema contradictions;
 the current schema is not a frozen 1.0 conformance claim. The machine-readable contract is
@@ -131,6 +133,55 @@ JSON and XML readers follow
 [VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping);
 path-summary readers explicitly reject the operation with
 `UnsupportedOperationException`, as they do for the previous-revision accessor.
+
+## On-disk format: reader and writer guarantees
+
+The REST API and the Java API sit on stores, and an upgrade of either is also an upgrade of the
+engine that reads and writes them. These are the guarantees for the stored bytes, in the terms of
+the format guide ([DISK_FORMAT §6](DISK_FORMAT.md#6-compatibility-after-10)); the rules are owned
+by [FMT-403](../spec/FMT-disk-format.md#fmt-403--compatibility-after-10). *1.0* means any 1.0.x
+release and a *later release* any release after it that keeps format version 1.0. A store written
+before 1.0 is read by no release
+([FMT-401](../spec/FMT-disk-format.md#fmt-401--10-format-baseline)): move its data by export and
+import.
+
+**Reader guarantees.**
+
+* Every release from 1.0 on reads every store a 1.0 writer produced, in every revision, with no
+  conversion step.
+* A 1.0 reader reads a store that a later release wrote as long as the store carries no feature bit
+  it does not know. It skips what it is allowed to skip, an optional page-extension entry and the
+  settings `extensions` object, and nothing else.
+* A 1.0 reader never guesses. A store with an unknown `incompat` bit is refused when its resource
+  is opened; an unknown page kind, record kind, index type, page flag, required page-extension
+  entry, hash form, codec ID, settings member or format version is refused where it is read. A
+  refused feature bit raises `UnsupportedStoreFeatureException`, a refused format version (of a
+  file, a page or the settings) its subtype `UnsupportedFormatVersionException`, and another
+  refused value inside a page an `IllegalStateException`. Each names what was found, and for a
+  reserved value it says what the value is reserved for. A refused open changes no byte of the
+  store.
+* A store with an unknown `readOnlyCompat` bit opens for reading only: every revision reads, every
+  write is refused, including revert, truncate and index creation.
+
+**Writer guarantees.**
+
+* A 1.0 writer emits no reserved and no retired value
+  ([reserved values](DISK_FORMAT.md#2-pages)), and never changes the bytes of a committed revision.
+* A later release that writes to a 1.0 store leaves it readable and writable by 1.0 until the store
+  first uses a feature 1.0 does not have. It sets the feature bit for that feature in the commit
+  that first writes it, and never clears a bit.
+* A 1.0 writer refuses to write a store with an unknown `readOnlyCompat` or `incompat` bit, and it
+  keeps an unknown `compat` bit across its commits. A page it rewrites loses optional
+  page-extension entries it does not know; anything that has to survive such a rewrite is protected
+  by a `readOnlyCompat` bit instead.
+* Maintenance tools, backup and restore among them, refuse a store with any feature bit they do not
+  know, in any of the three words, and change nothing.
+
+**What this means for an upgrade.** Upgrading the engine does not change a store. A store becomes
+unreadable for an older engine only when a feature of the newer engine is first used on it, and
+from then on the older engine refuses it, or opens it read-only, with an error that names the bit.
+There is no downgrade conversion; to go back, restore a backup taken before the feature was used.
+The executable form of these guarantees is `io.sirix.format.FormatCompatibilityFixtureTest`.
 
 ## Recent wire-format changes (already in effect)
 

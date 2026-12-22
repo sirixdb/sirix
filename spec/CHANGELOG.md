@@ -8,6 +8,27 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers),
+  [FMT-225](FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)
+  and [FMT-226](FMT-disk-format.md#fmt-226--reserved-header-fields). Every reservation of the format
+  is a named constant that a golden test pins: the retired page-kind and record-kind IDs; page kind
+  20, record kinds 46 and 47, index type 14, revision-root reference slot 13, hash form 2, four
+  `incompat` bits, one `readOnlyCompat` bit, two `compat` bits and the page-extension tags `0x84`
+  and `0x04`, reserved for erasure, retention and ledger hashes; and the superblock spare bytes, the
+  tail-log reserved word and the feature bits that belong to extensions. A 1.0 writer emits none of
+  them, and a refusal names the reservation. No stored byte changes.
+  [FMT-203](FMT-disk-format.md#fmt-203--optional-page-extensions),
+  [FMT-204](FMT-disk-format.md#fmt-204--store-feature-access-matrix),
+  [FMT-222](FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption) and
+  [FMT-223](FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids)
+  point at the new reservations.
+- Add [FMT-403](FMT-disk-format.md#fmt-403--compatibility-after-10): what a later release promises,
+  what a 1.0 reader and writer accept and refuse, and which change needs which feature-word class,
+  with one fixture for each rule on a store checked in as bytes.
+- Add [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure): a reader decodes
+  exactly the forms a 1.0 writer emits. Three forms that no writer emits stop being read: the
+  value-dictionary header trailer without its rank-table key, a path-statistics record that ends
+  before its page-key bitmap length, and number-region encodings 0 and 1.
 
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's

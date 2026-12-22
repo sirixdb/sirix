@@ -12,9 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.lang.foreign.MemorySegment;
 
 /**
- * Correctness tests for {@link NumberRegionSimd}. Every kernel result must
- * match the scalar reference (count of values satisfying the predicate)
- * across a range of widths, sizes, and operators.
+ * Correctness tests for {@link NumberRegionSimd}. Every kernel result must match the scalar
+ * reference (count of values satisfying the predicate) across a range of widths, sizes, and
+ * operators.
  */
 class NumberRegionSimdTest {
 
@@ -31,11 +31,8 @@ class NumberRegionSimdTest {
     final MemorySegment seg = PaxTestSegments.of(payload);
 
     final long threshold = 0L;
-    for (VectorOperators.Comparison op :
-        new VectorOperators.Comparison[] {
-            VectorOperators.GT, VectorOperators.LT, VectorOperators.GE,
-            VectorOperators.LE, VectorOperators.EQ
-        }) {
+    for (VectorOperators.Comparison op : new VectorOperators.Comparison[] {VectorOperators.GT, VectorOperators.LT,
+        VectorOperators.GE, VectorOperators.LE, VectorOperators.EQ}) {
       final long expected = scalarCountPlain(values, op, threshold);
       final long actual = NumberRegionSimd.countPlainLong(seg, 0, 0, count, op, threshold);
       assertEquals(expected, actual, "PLAIN_LONG mismatch for op=" + op);
@@ -44,9 +41,11 @@ class NumberRegionSimdTest {
 
   @Test
   void bitPackedMatchesScalarAtVariousWidths() {
-    for (int bitWidth : new int[] { 1, 3, 7, 10, 13, 17, 24, 31, 40, 56 }) {
+    for (int bitWidth : new int[] {1, 3, 7, 10, 13, 17, 24, 31, 40, 56}) {
       final int count = 512;
-      final long mask = bitWidth == 64 ? ~0L : (1L << bitWidth) - 1L;
+      final long mask = bitWidth == 64
+          ? ~0L
+          : (1L << bitWidth) - 1L;
       final long base = 1_000_000L;
       final Random rng = new Random(bitWidth);
       final long[] unpacked = new long[count];
@@ -57,18 +56,15 @@ class NumberRegionSimdTest {
       final MemorySegment seg = PaxTestSegments.of(payload);
 
       final long threshold = base + mask / 2;
-      for (VectorOperators.Comparison op :
-          new VectorOperators.Comparison[] {
-              VectorOperators.GT, VectorOperators.LT, VectorOperators.EQ
-          }) {
+      for (VectorOperators.Comparison op : new VectorOperators.Comparison[] {VectorOperators.GT, VectorOperators.LT,
+          VectorOperators.EQ}) {
         long expected = 0;
         for (int i = 0; i < count; i++) {
-          if (eval(base + unpacked[i], op, threshold)) expected++;
+          if (eval(base + unpacked[i], op, threshold))
+            expected++;
         }
-        final long actual = NumberRegionSimd.countBitPacked(
-            seg, 0, base, bitWidth, 0, count, op, threshold);
-        assertEquals(expected, actual,
-            "BIT_PACKED mismatch at width=" + bitWidth + " op=" + op);
+        final long actual = NumberRegionSimd.countBitPacked(seg, 0, base, bitWidth, 0, count, op, threshold);
+        assertEquals(expected, actual, "BIT_PACKED mismatch at width=" + bitWidth + " op=" + op);
       }
     }
   }
@@ -78,7 +74,7 @@ class NumberRegionSimdTest {
     // Real serialized pages don't pad the bit-packed region — the region ends
     // at the last byte of the last value. A naive 8-byte read at the tail goes
     // out of bounds. Must match scalar across widths without padding.
-    for (final int bitWidth : new int[] { 3, 7, 13, 24, 40, 56 }) {
+    for (final int bitWidth : new int[] {3, 7, 13, 24, 40, 56}) {
       final int count = 31; // odd count so tail is small
       final long mask = (1L << bitWidth) - 1L;
       final long base = 42L;
@@ -93,13 +89,13 @@ class NumberRegionSimdTest {
       final long threshold = base + mask / 3;
       long expected = 0;
       for (int i = 0; i < count; i++) {
-        if (eval(base + unpacked[i], VectorOperators.GT, threshold)) expected++;
+        if (eval(base + unpacked[i], VectorOperators.GT, threshold))
+          expected++;
       }
-      final long actual = NumberRegionSimd.countBitPacked(
-          seg, 0, base, bitWidth, 0, count, VectorOperators.GT, threshold);
+      final long actual =
+          NumberRegionSimd.countBitPacked(seg, 0, base, bitWidth, 0, count, VectorOperators.GT, threshold);
       assertEquals(expected, actual,
-          "unpadded BIT_PACKED tail mismatch at width=" + bitWidth
-              + " payloadSize=" + payload.length);
+          "unpadded BIT_PACKED tail mismatch at width=" + bitWidth + " payloadSize=" + payload.length);
     }
   }
 
@@ -107,8 +103,7 @@ class NumberRegionSimdTest {
   void bitPackedRejectsUnsupportedWidths() {
     final byte[] payload = new byte[64];
     final MemorySegment seg = PaxTestSegments.of(payload);
-    final long result = NumberRegionSimd.countBitPacked(
-        seg, 0, 0L, 57, 0, 8, VectorOperators.GT, 0L);
+    final long result = NumberRegionSimd.countBitPacked(seg, 0, 0L, 57, 0, 8, VectorOperators.GT, 0L);
     assertEquals(-1L, result, "width 57 should return -1 (scalar fallback)");
   }
 
@@ -128,19 +123,20 @@ class NumberRegionSimdTest {
       writeLittleEndianLong(payload, i * 8, values[i]);
     }
     final NumberRegion.Header h = new NumberRegion.Header();
-    h.encodingKind = NumberRegion.ENC_PLAIN_LONG;
+    h.encodingKind = NumberRegion.ENC_PLAIN_LONG_ZM;
     h.valueBytesOffset = 0;
 
     long expectedSum = 0, expectedMin = Long.MAX_VALUE, expectedMax = Long.MIN_VALUE;
     for (final long v : values) {
       expectedSum += v;
-      if (v < expectedMin) expectedMin = v;
-      if (v > expectedMax) expectedMax = v;
+      if (v < expectedMin)
+        expectedMin = v;
+      if (v > expectedMax)
+        expectedMax = v;
     }
 
     final long[] out = new long[3];
-    final boolean ok = NumberRegionSimd.aggregateRange(
-        PaxTestSegments.of(payload), h, 0, count, out);
+    final boolean ok = NumberRegionSimd.aggregateRange(PaxTestSegments.of(payload), h, 0, count, out);
     assertEquals(true, ok);
     assertEquals(expectedSum, out[0], "sum mismatch");
     assertEquals(expectedMin, out[1], "min mismatch");
@@ -149,9 +145,11 @@ class NumberRegionSimdTest {
 
   @Test
   void aggregateRangeBitPackedMatchesScalar() {
-    for (int bitWidth : new int[] { 1, 7, 13, 31, 56 }) {
+    for (int bitWidth : new int[] {1, 7, 13, 31, 56}) {
       final int count = 257; // odd to exercise the scalar tail
-      final long mask = bitWidth == 64 ? ~0L : (1L << bitWidth) - 1L;
+      final long mask = bitWidth == 64
+          ? ~0L
+          : (1L << bitWidth) - 1L;
       final long base = 12345L;
       final Random rng = new Random(bitWidth * 31L);
       final long[] unpacked = new long[count];
@@ -160,7 +158,7 @@ class NumberRegionSimdTest {
       }
       final byte[] payload = packBitsTight(unpacked, bitWidth);
       final NumberRegion.Header h = new NumberRegion.Header();
-      h.encodingKind = NumberRegion.ENC_BIT_PACKED;
+      h.encodingKind = NumberRegion.ENC_BIT_PACKED_ZM;
       h.valueBytesOffset = 0;
       h.valueBase = base;
       h.valueBitWidth = (byte) bitWidth;
@@ -169,13 +167,14 @@ class NumberRegionSimdTest {
       for (final long u : unpacked) {
         final long v = base + u;
         expectedSum += v;
-        if (v < expectedMin) expectedMin = v;
-        if (v > expectedMax) expectedMax = v;
+        if (v < expectedMin)
+          expectedMin = v;
+        if (v > expectedMax)
+          expectedMax = v;
       }
 
       final long[] out = new long[3];
-      final boolean ok = NumberRegionSimd.aggregateRange(
-          PaxTestSegments.of(payload), h, 0, count, out);
+      final boolean ok = NumberRegionSimd.aggregateRange(PaxTestSegments.of(payload), h, 0, count, out);
       assertEquals(true, ok, "aggregateRange returned false at width=" + bitWidth);
       assertEquals(expectedSum, out[0], "sum mismatch at width=" + bitWidth);
       assertEquals(expectedMin, out[1], "min mismatch at width=" + bitWidth);
@@ -186,24 +185,22 @@ class NumberRegionSimdTest {
   @Test
   void aggregateRangeRejectsUnsupportedBitWidth() {
     final NumberRegion.Header h = new NumberRegion.Header();
-    h.encodingKind = NumberRegion.ENC_BIT_PACKED;
+    h.encodingKind = NumberRegion.ENC_BIT_PACKED_ZM;
     h.valueBytesOffset = 0;
     h.valueBase = 0L;
     h.valueBitWidth = (byte) 57; // unsupported
     final long[] out = new long[3];
-    final boolean ok = NumberRegionSimd.aggregateRange(
-        PaxTestSegments.of(new byte[64]), h, 0, 8, out);
+    final boolean ok = NumberRegionSimd.aggregateRange(PaxTestSegments.of(new byte[64]), h, 0, 8, out);
     assertEquals(false, ok, "width 57 should signal scalar fallback");
   }
 
   @Test
   void aggregateRangeEmptyReturnsIdentity() {
     final NumberRegion.Header h = new NumberRegion.Header();
-    h.encodingKind = NumberRegion.ENC_PLAIN_LONG;
+    h.encodingKind = NumberRegion.ENC_PLAIN_LONG_ZM;
     h.valueBytesOffset = 0;
-    final long[] out = new long[] { -1, -2, -3 }; // poison
-    final boolean ok = NumberRegionSimd.aggregateRange(
-        PaxTestSegments.of(new byte[0]), h, 5, 5, out);
+    final long[] out = new long[] {-1, -2, -3}; // poison
+    final boolean ok = NumberRegionSimd.aggregateRange(PaxTestSegments.of(new byte[0]), h, 5, 5, out);
     assertEquals(true, ok);
     assertEquals(0L, out[0], "empty sum must be 0");
     assertEquals(Long.MAX_VALUE, out[1], "empty min must be Long.MAX_VALUE");
@@ -220,28 +217,32 @@ class NumberRegionSimdTest {
     writeLittleEndianLong(payload, 16, 30L);
     final MemorySegment seg = PaxTestSegments.of(payload);
 
-    assertEquals(2L,
-        NumberRegionSimd.countPlainLong(seg, 0, 0, 3, VectorOperators.GT, 15L));
-    assertEquals(1L,
-        NumberRegionSimd.countPlainLong(seg, 0, 0, 3, VectorOperators.EQ, 20L));
+    assertEquals(2L, NumberRegionSimd.countPlainLong(seg, 0, 0, 3, VectorOperators.GT, 15L));
+    assertEquals(1L, NumberRegionSimd.countPlainLong(seg, 0, 0, 3, VectorOperators.EQ, 20L));
   }
 
-  private static long scalarCountPlain(final long[] values, final VectorOperators.Comparison op,
-      final long threshold) {
+  private static long scalarCountPlain(final long[] values, final VectorOperators.Comparison op, final long threshold) {
     long count = 0;
     for (final long v : values) {
-      if (eval(v, op, threshold)) count++;
+      if (eval(v, op, threshold))
+        count++;
     }
     return count;
   }
 
   private static boolean eval(final long v, final VectorOperators.Comparison op, final long t) {
-    if (op == VectorOperators.GT) return v > t;
-    if (op == VectorOperators.LT) return v < t;
-    if (op == VectorOperators.GE) return v >= t;
-    if (op == VectorOperators.LE) return v <= t;
-    if (op == VectorOperators.EQ) return v == t;
-    if (op == VectorOperators.NE) return v != t;
+    if (op == VectorOperators.GT)
+      return v > t;
+    if (op == VectorOperators.LT)
+      return v < t;
+    if (op == VectorOperators.GE)
+      return v >= t;
+    if (op == VectorOperators.LE)
+      return v <= t;
+    if (op == VectorOperators.EQ)
+      return v == t;
+    if (op == VectorOperators.NE)
+      return v != t;
     throw new IllegalArgumentException();
   }
 
@@ -256,7 +257,9 @@ class NumberRegionSimdTest {
     // Pad with 8 extra bytes so 64-bit unaligned reads at the last value are safe.
     final int byteLen = (int) (((long) values.length * bitWidth + 7L) / 8L) + 8;
     final byte[] out = new byte[byteLen];
-    final long mask = bitWidth == 64 ? ~0L : (1L << bitWidth) - 1L;
+    final long mask = bitWidth == 64
+        ? ~0L
+        : (1L << bitWidth) - 1L;
     long buf = 0L;
     int bits = 0;
     int pos = 0;
@@ -269,7 +272,8 @@ class NumberRegionSimdTest {
         bits -= 8;
       }
     }
-    if (bits > 0) out[pos] = (byte) buf;
+    if (bits > 0)
+      out[pos] = (byte) buf;
     return out;
   }
 
@@ -290,7 +294,8 @@ class NumberRegionSimdTest {
         bits -= 8;
       }
     }
-    if (bits > 0 && pos < out.length) out[pos] = (byte) buf;
+    if (bits > 0 && pos < out.length)
+      out[pos] = (byte) buf;
     return out;
   }
 

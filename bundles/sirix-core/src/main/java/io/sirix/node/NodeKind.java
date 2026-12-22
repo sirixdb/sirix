@@ -62,6 +62,7 @@ import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
+import io.sirix.page.FormatReservations;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -1662,37 +1663,27 @@ public enum NodeKind implements DeweyIdSerializer {
       final long forwardRootKey = source.readLong();
       final long reverseRootKey = source.readLong();
       final int generation = source.readInt();
-      // The ordering trailer is APPENDED and read DEFENSIVELY: the slot is exactly sized
+      // The ordering trailer is all or nothing (FMT-404). The slot is exactly sized
       // (PageLayout#allocateHeap allocates precisely `size`; getRecordOnlyLength returns the record's
-      // own byte length), so a header written without the trailer leaves remaining() == 0 here and
-      // every trailer field reads as its semantically correct zero -- a streaming mint's ids are in
-      // intern order, so its ordered prefix is genuinely empty, and no table, no separator array.
-      // The trailer has TWO shapes. The pair (orderedPrefixCount, blockIndexKey) is what every
-      // header before the segment lane's rank table carried (the 100M artefact db100m-ovf, whose
-      // rebuild is disk-blocked, holds only pairs); the triple appends the rank table key. A shape
-      // is recognised by its LENGTH, never by a zero value inside it, because reading fields one at a
-      // time would misparse a zero prefix count followed by a non-zero key -- that pairing has
-      // already earned itself once, declining loudly on the header invariant instead of reporting an
-      // intern-ordered dictionary as fully ordered.
+      // own byte length), so a header the writer left without a trailer has remaining() == 0 here
+      // and every trailer field reads as its semantically correct zero -- a streaming mint's ids are
+      // in intern order, so its ordered prefix is genuinely empty, and no table, no separator array.
+      // The shape is recognised by its LENGTH, never by a zero value inside it. Any other length is
+      // a torn or foreign record image, and reading it by prefix would return a header whose fields
+      // came from the wrong offsets -- refuse instead of interpreting.
       final long remaining = source.remaining();
-      // Exactly three lengths are legal: none, the pair, the triple. Anything else is a torn or
-      // foreign record image, and reading it by prefix would return a header whose fields came from
-      // the wrong offsets -- refuse instead of interpreting.
-      final boolean hasRankTrailer = remaining == ValueDictionaryHeaderNode.PAIR_TRAILER_BYTES
-          || remaining == ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES;
+      final boolean hasRankTrailer = remaining == ValueDictionaryHeaderNode.RANK_TRAILER_BYTES;
       if (remaining != 0L && !hasRankTrailer) {
         throw new IllegalStateException("value dictionary header " + recordID + " carries a trailer of " + remaining
-            + " bytes; legal lengths are 0, " + ValueDictionaryHeaderNode.PAIR_TRAILER_BYTES + " and "
-            + ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES);
+            + " bytes; legal lengths are 0 and " + ValueDictionaryHeaderNode.RANK_TRAILER_BYTES);
       }
-      final boolean hasRankTableKey = remaining == ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES;
       final int orderedPrefixCount = hasRankTrailer
           ? source.readInt()
           : 0;
       final long blockIndexKey = hasRankTrailer
           ? source.readLong()
           : 0L;
-      final long rankTableKey = hasRankTableKey
+      final long rankTableKey = hasRankTrailer
           ? source.readLong()
           : 0L;
       return new ValueDictionaryHeaderNode(recordID, version, entryCount, forwardRootKey, reverseRootKey, generation,
@@ -1713,10 +1704,9 @@ public enum NodeKind implements DeweyIdSerializer {
       sink.writeLong(node.getForwardRootKey());
       sink.writeLong(node.getReverseRootKey());
       sink.writeInt(node.getGeneration());
-      // The trailer is written as the TRIPLE whenever the dictionary has something to say and
-      // omitted entirely otherwise, so a header the rank pass and the segment lane never touched is
-      // byte-for-byte what this arm wrote before either existed. Old data is short and reads as 0
-      // (see the deserializer); this is the only reader.
+      // The trailer is written whole whenever the dictionary has something to say and omitted
+      // entirely otherwise, so a header the rank pass and the segment lane never touched carries
+      // no trailer and reads as 0 (see the deserializer); this is the only reader.
       if (node.getOrderedPrefixCount() != 0 || node.getBlockIndexKey() != 0L || node.getRankTableKey() != 0L) {
         sink.writeInt(node.getOrderedPrefixCount());
         sink.writeLong(node.getBlockIndexKey());
@@ -2433,6 +2423,11 @@ public enum NodeKind implements DeweyIdSerializer {
 
   static {
     for (final NodeKind node : values()) {
+      // FMT-224, FMT-225: a retired or reserved ID must never name a record kind.
+      if (FormatReservations.isReservedNodeKindId(node.id & 0xFF)) {
+        throw new ExceptionInInitializerError(
+            "NodeKind ID " + (node.id & 0xFF) + " of " + node + " is retired or reserved");
+      }
       INSTANCEFORID[node.id & 0xFF] = node;
     }
   }
@@ -2472,8 +2467,8 @@ public enum NodeKind implements DeweyIdSerializer {
   }
 
   private static IllegalStateException unknownKind(final byte id) {
-    return new IllegalStateException("Unknown NodeKind id: " + (id & 0xFF)
-        + " — record written by a newer version of the storage format, or corrupt data");
+    return new IllegalStateException(FormatReservations.refusedNodeKindMessage(id & 0xFF, "Unknown NodeKind id: "
+        + (id & 0xFF) + " — record written by a newer version of the storage format, or corrupt data"));
   }
 
   /**
