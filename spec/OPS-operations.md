@@ -1,7 +1,7 @@
 # OPS — Operations
 
 Spec target: **1.0.0**. Chapter status: **Draft; distribution scope only**. Code baseline:
-`f74cd3c2f` (22 December 2026).
+`f74cd3c2f440a21485e0b4defed8fc5c844f38cf` (22 December 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance.
 Existing test links are evidence inventories, not assertions that tests passed in this task.
 

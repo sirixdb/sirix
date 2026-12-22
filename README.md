@@ -266,6 +266,14 @@ tar -xzf sirix-cli-<version>-linux-x64.tar.gz
 sirix-cli-<version>-linux-x64/sirix-cli -h
 ```
 
+The server archive unpacks the same way. Its binary is the Vert.x launcher, so it takes the
+verticle as an argument and then the same configuration file as the fat jar; see the
+[REST quickstart](docs/QUICKSTART.md) for that file, the data directory and authentication:
+
+```bash
+sirix-rest-api-<version>-linux-x64/sirix-rest-api io.sirix.rest.SirixVerticle -conf sirix-dev-conf.json
+```
+
 For other platforms, and for `sirix-shell`, build them with the
 [GraalVM toolchain documented here](docs/NATIVE_IMAGE.md#toolchain):
 
