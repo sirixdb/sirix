@@ -37,7 +37,7 @@ class PortalCase(unittest.TestCase):
                     self.answer(401, 'bad token \xe9')
                 elif self.command == 'POST' and self.path == f'/status?id={ID}':
                     state = case.states.pop(0) if len(case.states) > 1 else case.states[0]
-                    self.answer(200, json.dumps({'deploymentId': ID, 'deploymentState': state, 'errors': {'a': ['b']}}))
+                    self.answer(200, json.dumps({'deploymentId': ID, 'deploymentState': state}))
                 else:
                     case.calls.append((self.command, self.path))
                     self.answer(204, '')
@@ -55,8 +55,7 @@ class PortalCase(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.waits = []
-        self.portal = maven_central.Portal('dG9rZW4=', f'http://127.0.0.1:{self.server.server_port}', self.waits.append)
+        self.portal = maven_central.Portal('dG9rZW4=', f'http://127.0.0.1:{self.server.server_port}')
 
     def refused(self, action, message):
         with self.assertRaisesRegex(maven_central.PortalError, message):
@@ -104,21 +103,6 @@ class DropTest(PortalCase):
         self.assertEqual([], self.calls)
 
 
-class AwaitTest(PortalCase):
-    def test_waits_through_validation(self):
-        self.states = ['PENDING', 'VALIDATING', 'VALIDATED']
-        self.portal.await_validated(ID, attempts=3, interval=7)
-        self.assertEqual([7, 7], self.waits)
-
-    def test_a_failed_validation_reports_the_errors(self):
-        self.states = ['VALIDATING', 'FAILED']
-        self.refused(lambda: self.portal.await_validated(ID), r'FAILED: \{"a": \["b"\]\}')
-
-    def test_gives_up(self):
-        self.states = ['PENDING']
-        self.refused(lambda: self.portal.await_validated(ID, attempts=2), 'still PENDING after 2 checks')
-
-
 class DeploymentIdTest(unittest.TestCase):
     def test_reads_the_uploaded_deployment(self):
         self.assertEqual(ID, maven_central.deployment_id('> Task\n' + UPLOAD.format(ID) + 'BUILD SUCCESSFUL\n'))
@@ -133,7 +117,7 @@ class DeploymentIdTest(unittest.TestCase):
 class CommandTest(PortalCase):
     def test_each_command_does_its_own_action(self):
         api = self.portal.api
-        for command, calls in [('await-validated', []), ('release', [('POST', f'/deployment/{ID}')]),
+        for command, calls in [('release', [('POST', f'/deployment/{ID}')]),
                                ('drop', [('DELETE', f'/deployment/{ID}')])]:
             with self.subTest(command), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.calls.clear()
@@ -142,12 +126,12 @@ class CommandTest(PortalCase):
                 self.assertEqual(calls, self.calls)
 
     def test_a_refusal_ends_with_status_1(self):
-        self.states = ['FAILED']
-        for command in ['await-validated', 'release']:
+        for command, state in [('release', 'FAILED'), ('drop', 'PUBLISHED')]:
             with self.subTest(command), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.states = [state]
                 self.assertEqual(1, maven_central.main([command, ID], {'MAVEN_CENTRAL_TOKEN': 'dG9rZW4='},
                                                        self.portal.api))
-                self.assertIn('FAILED', err.getvalue())
+                self.assertIn(state, err.getvalue())
 
 
 class CommandLineTest(unittest.TestCase):

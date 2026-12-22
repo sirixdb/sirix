@@ -8,10 +8,12 @@ not in the way the shell spells it. The rehearsal on GitHub is the end-to-end pr
 The build side of the same contract - which modules a release publishes, and that a staged
 deployment is not released automatically - needs Gradle and lives in release_build_contract.py.
 """
+import base64
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())
 JOBS = WORKFLOW['jobs']
 VERSION = re.search(r'(?m)^version=(.*)$', (ROOT / 'gradle.properties').read_text()).group(1)
-REHEARSAL_ONLY = "needs.plan.outputs.rehearsal == 'true'"
 ARTIFACTS = {'cli', 'rest', 'image', 'jars'}
 
 # What the staged artifacts are called below. A promotion must name exactly these.
@@ -43,22 +44,37 @@ ACTIONS = {'actions/checkout', 'actions/setup-java', 'actions/upload-artifact', 
 # Stands in for every tool a step can reach a service with: records the call, answers what the
 # step reads back, and carries out only what cannot publish anything.
 TOOL = '#!' + sys.executable + r''' -I
-import json, os, sys, zipfile
+import hashlib, json, os, sys, zipfile
 name = os.path.basename(sys.argv[0])
 arguments = sys.argv[1:]
+# What the smoke test is given is its artifact and its documented SMOKE_* environment.
+settings = sorted('%s=%s' % item for item in os.environ.items() if item[0].startswith('SMOKE_'))
 with open(os.environ['CALLS'], 'a') as log:
-    print(json.dumps([name, *arguments]), file=log)
+    print(json.dumps([name, *arguments, *(settings if name == 'smoke.sh' else [])]), file=log)
 
 def option(flag):
     return arguments[arguments.index(flag) + 1] if flag in arguments else None
 
-if name == 'python3':
+if name == 'gh':
+    # The assets of the draft release, and their bytes; ASSET is what the release staged.
+    asset, payload = os.environ.get('ASSET', ''), b'the bytes that were staged'
+    checksum = hashlib.sha256(payload).hexdigest().encode() + b'  ' + asset.encode() + b'\n'
+    path = next((a for a in arguments if a.startswith('repos/')), '')
+    if path.endswith('/assets'):
+        print('1 %s\n2 %s.sha256' % (asset, asset))
+    elif '/releases/assets/' in path:
+        sys.stdout.buffer.write(payload if path.endswith('/1') else checksum)
+elif name == 'objdump':
+    print('0000 g    DF *UND*  0000  (GLIBC_2.34) a_symbol')
+elif name == 'python3':
     # Only the calls to the portal are refused; every other one is the real interpreter.
     if arguments[:1] and arguments[0].endswith('maven_central.py') and arguments[1:2] != ['deployment-id']:
         sys.exit(0)
     os.execv(sys.executable, [sys.executable, '-I', *arguments])
 elif name == 'gradlew':
     print('Uploaded bundle to Central Portal as sirixdb, deployment id: ' + os.environ['DEPLOYMENT'])
+    # nativeCompile is not run here; the instrumented executable the training needs is laid out
+    # by the test, and a second compilation leaves it as it is.
     local = [a for a in arguments if a.startswith('-Dmaven.repo.local=')]
     if 'publishToMavenLocal' in arguments and local:
         version = os.environ['VERSION']
@@ -74,7 +90,15 @@ elif name == 'docker':
     if 'inspect' in arguments:
         print(os.environ['TAGGED_DIGEST'])
 '''
-TOOLS = ('gh', 'docker', 'python3', 'curl', 'gpg')
+TOOLS = ('gh', 'docker', 'python3', 'curl', 'gpg', 'objdump')
+
+# An instrumented binary writes the profile it is told to write; what it computes does not matter
+# to the workflow, only that the profile of this run reaches the second compilation.
+INSTRUMENTED = '#!' + sys.executable + r''' -I
+import sys
+option = '-XX:ProfilesDumpFile='
+open([a[len(option):] for a in sys.argv if a.startswith(option)][0], 'w').write('{}')
+'''
 
 
 def needs(job):
@@ -95,10 +119,6 @@ def upstream(job):
 
 def steps(job):
     return JOBS[job].get('steps', [])
-
-
-def text(step):
-    return yaml.safe_dump(step, width=10000)
 
 
 def script(job, name):
@@ -170,13 +190,15 @@ class Expression:
     def conjunction(self):
         value = self.comparison()
         while self.take('&&'):
-            value = bool(self.comparison()) and bool(value)
+            other = self.comparison()
+            value = other if value else value
         return value
 
     def disjunction(self):
         value = self.conjunction()
         while self.take('||'):
-            value = bool(self.conjunction()) or bool(value)
+            other = self.conjunction()
+            value = value if value else other
         return value
 
     def value(self):
@@ -195,8 +217,12 @@ def enabled(item, where):
 EXPRESSION = re.compile(r'\$\{\{(.+?)\}\}')
 
 
+def rendered(value):
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 def expand(value, where):
-    return EXPRESSION.sub(lambda found: str(resolve(found.group(1).strip(), where)), str(value))
+    return EXPRESSION.sub(lambda found: rendered(Expression(found.group(1), where).value()), str(value))
 
 
 def secrets_of(step):
@@ -260,8 +286,11 @@ class WorkflowCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
         self.workspace = self.directory / 'workspace'
-        self.workspace.mkdir()
-        for name in ['tests', '.github']:
+        self.release = self.workspace / 'tests/release'
+        self.release.mkdir(parents=True)
+        for entry in (ROOT / 'tests/release').iterdir():
+            (self.release / entry.name).symlink_to(entry)
+        for name in ['.github', 'LICENSE']:
             (self.workspace / name).symlink_to(ROOT / name)
         self.binaries = self.directory / 'bin'
         self.binaries.mkdir()
@@ -273,8 +302,26 @@ class WorkflowCase(unittest.TestCase):
         self.calls = self.directory / 'calls'
         self.tagged_digest = DIGEST
 
-    def run_job(self, job, where):
+    def stand_in(self, script):
+        """Record what the workflow asks this release script to do instead of doing it."""
+        path = self.release / script
+        path.unlink()
+        path.write_text(TOOL)
+        path.chmod(0o755)
+
+    def executable(self, path, program):
+        path = self.workspace / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(program)
+        path.chmod(0o755)
+
+    def run_job(self, job, where, staged=(), **extra):
         self.calls.write_text('')
+        shutil.rmtree(self.temp)
+        self.temp.mkdir()
+        for name, content in staged:
+            (self.temp / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.temp / name).write_text(content)
         where['runner'] = {'temp': str(self.temp)}
         where['steps'] = {}
         status, printed = 0, ''
@@ -288,7 +335,7 @@ class WorkflowCase(unittest.TestCase):
                            'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(self.directory / 'summary'),
                            'GITHUB_REPOSITORY': REPOSITORY, 'CALLS': str(self.calls),
                            'DEPLOYMENT': DEPLOYMENT, 'DIGEST': DIGEST, 'VERSION': VERSION,
-                           'TAGGED_DIGEST': self.tagged_digest}
+                           'TAGGED_DIGEST': self.tagged_digest, **extra}
             for source in [WORKFLOW.get('env', {}), JOBS[job].get('env', {}), step.get('env', {})]:
                 environment.update({name: expand(value, where) for name, value in source.items()})
             shell = ['bash', '-e'] + (['-o', 'pipefail'] if step.get('shell') == 'bash' else []) + ['-c']
@@ -325,14 +372,41 @@ class BlockingTest(WorkflowCase):
                     # Only an explicit bash gets pipefail from GitHub.
                     self.assertEqual('bash', step.get('shell'), step['name'])
 
-    def test_smoke_tests_start_from_what_was_staged(self):
+    def test_a_release_smoke_tests_exactly_what_was_staged(self):
         self.assertLessEqual({'stage-binaries', 'stage-jars', 'stage-image'}, needs('smoke'))
-        release_steps = [text(step) for step in steps('smoke') if REHEARSAL_ONLY not in str(step.get('if', ''))]
-        joined = '\n'.join(release_steps)
-        for source in ['releases/assets/$id', 'publisher/deployment/${DEPLOYMENT:?}/download/',
-                       'image:$IMAGE@${DIGEST:?}']:
-            self.assertIn(source, joined)
-        self.assertNotIn('download-artifact', joined)
+        self.stand_in('smoke.sh')
+        token = base64.b64encode(b'the-sonatype_username_token:the-sonatype_password_token').decode()
+        download = ['gh', 'api', '--header', 'Accept: application/octet-stream']
+        for artifact, binary in [('cli', 'sirix-cli'), ('rest', 'sirix-rest-api')]:
+            with self.subTest(artifact):
+                archive = f'{binary}-{VERSION}-linux-x64.tar.gz'
+                run = self.run_job('smoke', context(matrix={'artifact': artifact}), ASSET=archive)
+                self.assertEqual(0, run.status, run.printed)
+                self.assertEqual([['gh', 'api', '--paginate', f'repos/{REPOSITORY}/releases/{RELEASE_ID}/assets',
+                                   '--jq', '.[] | "\\(.id) \\(.name)"'],
+                                  [*download, f'repos/{REPOSITORY}/releases/assets/1'],
+                                  [*download, f'repos/{REPOSITORY}/releases/assets/2'],
+                                  ['smoke.sh', f'{self.temp}/staged/{archive}']], run.calls)
+
+        run = self.run_job('smoke', context(matrix={'artifact': 'image'}))
+        self.assertEqual(0, run.status, run.printed)
+        self.assertEqual([['smoke.sh', f'image:{REPOSITORY}@{DIGEST}']], run.calls)
+
+        run = self.run_job('smoke', context(matrix={'artifact': 'jars'}))
+        self.assertEqual(0, run.status, run.printed)
+        self.assertEqual([['smoke.sh', f'maven:{VERSION}',
+                           'SMOKE_REPOSITORY=https://central.sonatype.com/api/v1/publisher/deployment/'
+                           f'{DEPLOYMENT}/download/', f'SMOKE_REPOSITORY_TOKEN={token}']], run.calls)
+
+    def test_a_release_takes_no_artifact_from_the_workflow_run(self):
+        from_run = [step for step in steps('smoke') if step.get('uses', '').startswith('actions/download-artifact')]
+        for artifact in sorted(ARTIFACTS):
+            with self.subTest(artifact):
+                where = context(matrix={'artifact': artifact})
+                self.assertEqual([], [step['name'] for step in from_run if enabled(step, where)])
+                rehearsal = context(rehearsal='true', matrix={'artifact': artifact})
+                # A rehearsal has no staged artifact, so exactly one hand-over must match instead.
+                self.assertEqual(1, len([step for step in from_run if enabled(step, rehearsal)]))
 
     def test_only_known_actions_run_and_a_release_is_created_as_a_draft(self):
         used = {step['uses'].split('@')[0] for job in JOBS for step in steps(job) if 'uses' in step}
@@ -351,8 +425,7 @@ class BlockingTest(WorkflowCase):
                           ['gradlew', 'publishAllPublicationsToMavenCentralRepository',
                            '-PmavenCentralStaged=true', '--no-daemon'],
                           ['python3', '.github/scripts/maven_central.py', 'deployment-id',
-                           f'{self.temp}/publish.log'],
-                          ['python3', '.github/scripts/maven_central.py', 'await-validated', DEPLOYMENT]],
+                           f'{self.temp}/publish.log']],
                          run.calls)
         # What the release later promotes is the deployment that this upload reported.
         self.assertEqual({'deployment': DEPLOYMENT}, run.outputs)
@@ -396,7 +469,7 @@ class BlockingTest(WorkflowCase):
             self.assertFalse(enabled(JOBS['discard'], kept))
 
 
-class CoverageTest(unittest.TestCase):
+class CoverageTest(WorkflowCase):
     def test_every_kind_of_artifact_is_tested(self):
         self.assertEqual(ARTIFACTS, set(JOBS['smoke']['strategy']['matrix']['artifact']))
         self.assertEqual({('cli', 'sirix-cli'), ('rest', 'sirix-rest-api')},
@@ -406,7 +479,10 @@ class CoverageTest(unittest.TestCase):
             with self.subTest(name):
                 step = next(s for s in steps('smoke') if s['name'].endswith(name))
                 self.assertEqual(tested, {a for a in ARTIFACTS if enabled(step, context(matrix={'artifact': a}))})
-                self.assertIn('tests/release/smoke.sh', step['run'])
+
+    def test_the_published_binaries_are_built_on_a_pinned_image(self):
+        # The builder image decides the binary's glibc floor, which OPS-101 promises as 2.34.
+        self.assertRegex(JOBS['native']['runs-on'], r'^ubuntu-\d+\.\d+$')
 
     def test_the_staged_image_is_pulled_as_an_authenticated_client(self):
         login = next(step for step in steps('smoke') if step.get('uses', '').startswith('docker/login-action'))
@@ -415,19 +491,46 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual({'image'}, {a for a in ARTIFACTS if enabled(login, context(matrix={'artifact': a}))})
         self.assertFalse(enabled(login, context(rehearsal='true', matrix={'artifact': 'image'})))
 
-    def test_a_release_accepts_no_extra_repository(self):
-        for step in steps('smoke'):
-            if 'SMOKE_EXTRA_REPOSITORY' in step.get('run', ''):
-                self.assertFalse(enabled(step, context(matrix={'artifact': 'jars'})))
+    def test_only_a_rehearsal_adds_a_repository_for_a_snapshot(self):
+        self.stand_in('smoke.sh')
+        # What the hand-over of the rehearsal's jars puts into the runner's directory.
+        snapshot = [('staged/io/sirix/sirix-core/1.0.0-SNAPSHOT/sirix-core-1.0.0-SNAPSHOT.pom',
+                     '<project><version>1.0.0-SNAPSHOT</version></project>')]
+
+        rehearsal = self.run_job('smoke', context(rehearsal='true', matrix={'artifact': 'jars'}), staged=snapshot)
+        self.assertEqual(0, rehearsal.status, rehearsal.printed)
+        self.assertEqual([['smoke.sh', f'maven:{VERSION}',
+                           'SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/',
+                           f'SMOKE_REPOSITORY=file://{self.temp}/staged']], rehearsal.calls)
+
+        release = self.run_job('smoke', context(matrix={'artifact': 'jars'}), staged=snapshot)
+        self.assertEqual(0, release.status, release.printed)
+        self.assertEqual(1, len(release.calls))
+        self.assertEqual([], [given for given in release.calls[0] if given.startswith('SMOKE_EXTRA_REPOSITORY=')])
 
 
-class ProfileTest(unittest.TestCase):
-    def test_the_profile_comes_from_this_run(self):
-        runs = [step.get('run', '') for step in steps('native')]
-        order = [next(i for i, run in enumerate(runs) if part in run)
-                 for part in ['-Ppgo-instrument', 'train-profile.sh', '"-Ppgo=${PROFILES:?}"', 'package-native.sh']]
-        self.assertEqual(sorted(order), order)
-        self.assertIn('$RUNNER_TEMP/profile', runs[order[1]])
+class ProfileTest(WorkflowCase):
+    def test_the_binary_is_compiled_with_the_profile_this_run_collected(self):
+        self.executable('bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli', INSTRUMENTED)
+        where = context(matrix={'id': 'cli', 'module': 'sirix-kotlin-cli', 'binary': 'sirix-cli'})
+        run = self.run_job('native', where, TRAIN_RECORDS='20', TRAIN_ROUNDS='1')
+        self.assertEqual(0, run.status, run.printed)
+
+        collected = {str(path) for path in (self.temp / 'profile').glob('*.iprof')}
+        self.assertTrue(collected, 'the training wrote no profile')
+        compiled = [call[1:] for call in run.calls if call[0] == 'gradlew']
+        self.assertEqual([':sirix-kotlin-cli:nativeCompile', '-Ppgo-instrument', '-Pnative.builderXmx=10g'],
+                         compiled[0])
+        self.assertEqual(2, len(compiled), 'the release compiles once to measure and once to publish')
+        given = [argument for argument in compiled[1] if argument.startswith('-Ppgo=')]
+        self.assertEqual([':sirix-kotlin-cli:nativeCompile', '-Pnative.builderXmx=10g'],
+                         [argument for argument in compiled[1] if argument not in given])
+        self.assertEqual(1, len(given))
+        self.assertEqual(collected, set(given[0].removeprefix('-Ppgo=').split(',')))
+        # The archive the release attaches is packed from that build, in the same job.
+        self.assertTrue((self.temp / f'native/sirix-cli-{VERSION}-linux-x64.tar.gz').is_file())
+
+    def test_no_profile_reaches_the_build_from_outside_the_run(self):
         self.assertEqual({'plan'}, needs('native'))
         self.assertFalse([step for step in steps('native')
                           if re.search(r'actions/cache|download-artifact', step.get('uses', ''))])

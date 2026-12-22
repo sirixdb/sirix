@@ -111,7 +111,9 @@ jobs:
   native:
     name: Native ${{ matrix.binary }} (Linux x64, profile-guided)
     needs: plan
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the builder image decides the lowest glibc the binary runs on,
+    # and the platform table of OPS-101 promises 2.34. Moving this is a change to that promise.
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -262,19 +264,6 @@ jobs:
             | tee "$RUNNER_TEMP/publish.log"
           deployment="$(python3 .github/scripts/maven_central.py deployment-id "$RUNNER_TEMP/publish.log")"
           echo "deployment=${deployment}" >> "$GITHUB_OUTPUT"
-
-      - name: Wait until Maven Central has validated the deployment
-        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
-        shell: bash
-        env:
-          DEPLOYMENT: ${{ steps.upload.outputs.deployment }}
-          CENTRAL_USERNAME: ${{ secrets.SONATYPE_USERNAME_TOKEN }}
-          CENTRAL_PASSWORD: ${{ secrets.SONATYPE_PASSWORD_TOKEN }}
-        run: |
-          MAVEN_CENTRAL_TOKEN="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 --wrap=0)"
-          echo "::add-mask::$MAVEN_CENTRAL_TOKEN"
-          export MAVEN_CENTRAL_TOKEN
-          python3 .github/scripts/maven_central.py await-validated "$DEPLOYMENT"
 
       - name: Publish into a directory (rehearsal)
         if: ${{ needs.plan.outputs.rehearsal == 'true' }}

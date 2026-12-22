@@ -1,20 +1,19 @@
 """Release or drop a deployment that waits, validated, on the Central Portal (OPS-105).
 
   maven_central.py deployment-id LOG     print the id of the deployment a Gradle publish log names
-  maven_central.py await-validated ID    wait until the portal has validated the deployment
   maven_central.py release ID            make a validated deployment public
   maven_central.py drop ID               discard a deployment that is not public
 
-Gradle uploads the jars. The release then tests them from the portal's per-deployment repository
-and calls `release` only if they passed. The token is read from MAVEN_CENTRAL_TOKEN: the base64 of
-`username:password`, https://central.sonatype.org/publish/publish-portal-api/.
+Gradle uploads the jars and waits until the portal has validated the deployment. The release then
+tests them from the portal's per-deployment repository and calls `release` only if they passed.
+The token is read from MAVEN_CENTRAL_TOKEN: the base64 of `username:password`,
+https://central.sonatype.org/publish/publish-portal-api/.
 """
 import json
 import os
 from pathlib import Path
 import re
 import sys
-import time
 import urllib.error
 import urllib.request
 
@@ -22,7 +21,6 @@ import urllib.request
 API = 'https://central.sonatype.com/api/v1/publisher'
 UUID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 UPLOADED = re.compile(r'Uploaded bundle to Central Portal as .*, deployment id: (\S+)')
-WAITING = {'PENDING', 'VALIDATING'}
 
 
 class PortalError(Exception):
@@ -44,12 +42,11 @@ def deployment_id(log):
 
 
 class Portal:
-    def __init__(self, token, api=API, sleep=time.sleep):
+    def __init__(self, token, api=API):
         if not token:
             raise PortalError('MAVEN_CENTRAL_TOKEN is not set')
         self.token = token
         self.api = api
-        self.sleep = sleep
 
     def call(self, method, path):
         request = urllib.request.Request(f'{self.api}/{path}', method=method,
@@ -64,18 +61,6 @@ class Portal:
 
     def status(self, deployment):
         return json.loads(self.call('POST', f'status?id={deployment}'))
-
-    def await_validated(self, deployment, attempts=90, interval=20):
-        for attempt in range(attempts):
-            if attempt:
-                self.sleep(interval)
-            status = self.status(deployment)
-            state = status.get('deploymentState')
-            if state == 'VALIDATED':
-                return
-            if state not in WAITING:
-                raise PortalError(f'Deployment {deployment} is {state}: {json.dumps(status.get("errors"))}')
-        raise PortalError(f'Deployment {deployment} is still {state} after {attempts} checks')
 
     def release(self, deployment):
         """Publish what was tested. A deployment that is public already is left alone, so that a
@@ -95,7 +80,7 @@ class Portal:
 
 
 def main(arguments, environment, api=API):
-    if len(arguments) != 2 or arguments[0] not in ('deployment-id', 'await-validated', 'release', 'drop'):
+    if len(arguments) != 2 or arguments[0] not in ('deployment-id', 'release', 'drop'):
         print(__doc__, file=sys.stderr)
         return 2
     command, value = arguments
@@ -104,7 +89,7 @@ def main(arguments, environment, api=API):
             print(deployment_id(Path(value).read_text()))
             return 0
         portal = Portal(environment.get('MAVEN_CENTRAL_TOKEN'), api)
-        action = {'await-validated': portal.await_validated, 'release': portal.release, 'drop': portal.drop}[command]
+        action = {'release': portal.release, 'drop': portal.drop}[command]
         action(require_id(value))
         print(f'{command}: {value}')
         return 0
