@@ -2,7 +2,7 @@
 
 - Fix / issue: libsirix shared build ([#1438](https://github.com/sirixdb/sirix/issues/1438)),
   [NATIVE-502 to NATIVE-507](../../spec/NATIVE-embedded-c-api.md#25-shared-library-build-artifact).
-  Four instances, all found in review of the new checker before merge; nothing merged or released
+  Five instances, all found in review of the new checker before merge; nothing merged or released
   was affected.
 - Symptom: the checker has three endings — 0 every check passed, 1 a requirement is violated, 2 the
   check could not run — and each instance returned the wrong one.

@@ -7,7 +7,8 @@ Spec target: **SirixDB 1.0.0, stable native ABI 1.0**. Adopted design for
 [native library epic](https://github.com/sirixdb/sirix/issues/1435).
 The release target is approximately 23 December 2026; the approximately
 9 December disk-format freeze is unchanged. The binding introduces no disk format.
-This chapter is the oracle for implementation, not a claim that libsirix exists.
+This chapter is the oracle for implementation, not a claim that libsirix exists; what is built
+today is the ABI 0 preview of [section 2.5](#25-shared-library-build-artifact).
 `proposed` records the implementation gap, not an optional release requirement.
 
 Requirements follow RFC 2119/8174 uppercase keywords, stable non-reusable IDs,

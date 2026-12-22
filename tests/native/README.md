@@ -7,7 +7,7 @@ runtime test or evidence that any native platform package exists.
 The independent oracle is `abi-layout.json`: every public field's type and
 byte offset, struct size/alignment, numeric constant, function signature and
 initializer value from ABI 1.0. `symbols.txt` is the complete required symbol
-inventory for the later library export check. Changing either is a contract
+inventory for the library export check below. Changing either is a contract
 change requiring specification review, not a way to silence a failed test.
 
 Prerequisites on a 64-bit little-endian host:
