@@ -784,6 +784,8 @@ jobs:
       # project: both publish Keycloak on host port 8080 and must not overlap.
       - name: Test sirix-rest-api (Keycloak via Docker Compose)
         run: ./gradlew :sirix-rest-api:test --info --stacktrace
+      - name: Smoke-test the fat jar like a release does (OPS-104)
+        run: tests/release/smoke.sh "$(ls bundles/sirix-rest-api/build/libs/sirix-rest-api-*-fat.jar)"
       - name: Upload REST API test reports
         if: failure()
         uses: actions/upload-artifact@v4

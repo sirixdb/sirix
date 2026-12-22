@@ -1,0 +1,116 @@
+# OPS — Operations
+
+Spec target: **1.0.0**. Chapter status: **Draft; distribution scope only**. Code baseline:
+`f74cd3c2f` (22 December 2026).
+[Conventions](CONV-conventions.md) define requirement status, evidence and conformance.
+Existing test links are evidence inventories, not assertions that tests passed in this task.
+
+## Scope
+
+What a release publishes, on which platforms, and what must be true of a published artifact before anyone can download it (OPS-101 to OPS-106). The database lock and process ownership, backup and restore, and the command-line and shell contracts belong to this chapter too and are not written yet ([issue 1373](https://github.com/sirixdb/sirix/issues/1373)); until they are, the [operations guide](../docs/operations.md) and the [backup guide](../docs/BACKUP.md) describe them without normative force. The C library has its own chapter, [NATIVE](NATIVE-embedded-c-api.md).
+
+**Terms.** A *published artifact* is one of: a native archive attached to the GitHub release; the container image on Docker Hub; a jar on Maven Central. A *staged* artifact is the same bytes in a place the public is not pointed at: a draft GitHub release, an image pushed without a tag, a Maven Central deployment that is validated and not released. *Promotion* makes a staged artifact public without building, repacking or uploading it again.
+
+## Requirements
+
+### OPS-101 — Supported platforms
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [release.yml](../.github/workflows/release.yml); [package-native.sh](../tests/release/package-native.sh)
+- **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `PackageTest`; [gradle.yml](../.github/workflows/gradle.yml) `TestPlatforms`, `NativeImageTest`.
+- **Evidence class:** code+test
+- **Gap/note:** Linux x64 is the first native platform; macOS arm64 and Windows x64 binaries are later work. Nothing measures a build on the "built, not supported" row.
+
+Each published artifact MUST be listed here with the platforms it is supported on. *Supported* means that a release does not appear unless the artifact passed OPS-104 there, or, for the jars, that the module tests also gate every pull request there. *Built, not supported* means that the source builds and starts there today, nothing published is checked there, and it can break in any release. A platform in neither column is not claimed.
+
+| Artifact | Supported | Built, not supported |
+|---|---|---|
+| `sirix-cli` and `sirix-rest-api` native archives | Linux x64: glibc 2.34 or later, a processor with the x86-64-v3 instructions (AVX2; Intel Haswell, AMD Excavator or later) | Linux arm64, macOS arm64 and Windows x64, built from source with the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain); no binary is published |
+| Container image `sirixdb/sirix` | Linux x64 | Linux arm64, built from the [Dockerfile](../Dockerfile) |
+| Jars on Maven Central | JDK 25 on Linux x64 and arm64, macOS arm64 and Windows x64 (the REST server jars: Linux x64) | the REST server jars on the other platforms |
+
+The packaging step MUST refuse a native binary that needs a newer glibc than the table says.
+
+### OPS-102 — Native archives of a release
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [release.yml](../.github/workflows/release.yml) `native`, `stage`; [package-native.sh](../tests/release/package-native.sh)
+- **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `PackageTest`; the smoke test of the staged archives (OPS-104).
+- **Evidence class:** code+test (local execution); no release has run the workflow yet
+- **Gap/note:** The archives are not signed; the checksum protects against a damaged download, not against a replaced one.
+
+Every release MUST attach to its GitHub release, for the command-line tool and for the REST server, `<binary>-<version>-linux-x64.tar.gz` and `<archive>.sha256` in the format of `sha256sum`. An archive MUST hold one directory named like the archive, with the executable, every shared library the image build wrote beside it, and the licence. It MUST run without a JDK and from any directory.
+
+### OPS-103 — Profile-guided release binaries
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [release.yml](../.github/workflows/release.yml) `native`; [train-profile.sh](../tests/release/train-profile.sh)
+- **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `TrainTest`; [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `ProfileTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The profile's effect on latency is not claimed here; tuning it is [issue 1406](https://github.com/sirixdb/sirix/issues/1406).
+
+A published native binary MUST be compiled with a profile that the same workflow run collected from an instrumented build of the same commit. A profile MUST NOT be stored in the repository, a cache or an earlier run's artifact and reused. The training workload MUST be a script in the repository that generates its own input deterministically, and the [native image guide](../docs/NATIVE_IMAGE.md#release-binaries) MUST say what it exercises. A training step that fails, or that leaves no profile, MUST fail the build; there is no fallback to an unprofiled binary.
+
+### OPS-104 — Every published artifact is smoke-tested
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [smoke.sh](../tests/release/smoke.sh); [release.yml](../.github/workflows/release.yml) `smoke`
+- **Verified by:** [test_release_smoke.py](../.github/scripts/tests/test_release_smoke.py); [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `CoverageTest`; the smoke run itself.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** `sirix-benchmarks` and `sirix-example` have no entry point that stores data, so for them only the last paragraph applies. Pull requests run the test on the REST server's fat jar only.
+
+One script tests every artifact, given its path, image reference or Maven coordinates, and exits 0 only when every step below held. The release runs it against the staged artifact **as downloaded from where it is staged**, never against the build output it came from.
+
+1. **Start.** The artifact starts as its documentation says a user starts it. The server answers `GET /health` with `{"status":"UP"}`.
+2. **Store** a JSON resource as revision 1.
+3. **Query** it, and read one selected value back.
+4. **Change** it as revision 2, and **diff** revisions 1 and 2.
+5. **Revert** to revision 1, which appends revision 3; the head equals revision 1, and revision 2 still reads as it was committed.
+6. **Clean shutdown.** A command exits 0. A server that receives SIGTERM reports its graceful shutdown and ends with status 143 within 30 seconds. Started again on the same data, it returns the same three revisions and the same history.
+
+Each step's output MUST equal the expected text exactly. Only commit timestamps may vary: they MUST be ISO 8601 instants in UTC and increase strictly over the revisions. In the structured results of the MCP server the order of object members is unspecified and not compared. An unexpected status, extra output, a missing step or a hang (every step has a time limit) MUST fail the test and name the step, the expected and the actual output.
+
+For jars, every published module MUST also resolve from the staged repository together with its dependencies, from Maven Central and nowhere else, and every class in it MUST load with exactly the dependencies its metadata declares.
+
+### OPS-105 — A failing smoke test blocks the release
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [release.yml](../.github/workflows/release.yml) `stage`, `smoke`, `publish`; [maven_central.py](../.github/scripts/maven_central.py)
+- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `BlockingTest`; [test_maven_central.py](../.github/scripts/tests/test_maven_central.py); the rehearsal (OPS-106).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Promotion is three calls to three services and cannot be atomic. Maven Central goes first because it is the one that cannot be undone and the one that can still refuse.
+
+A release MUST pass the [durability gate](TXN-transactions-durability.md#txn-302--revision-record-commit-point-and-acknowledgement) before it signs or stages anything, MUST stage and smoke-test every artifact, and MUST promote only after every smoke test succeeded. A failed, cancelled, skipped or timed-out smoke test MUST leave nothing promoted: no public release or tag created by the workflow, no versioned image tag, nothing on Maven Central. Promotion MUST NOT rebuild: the image tag MUST have the digest that was tested, the draft release and the Maven Central deployment MUST be the ones that were tested. A promotion that failed after its first step MUST be completable by running it again, with the same artifacts.
+
+### OPS-106 — Rehearsal
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [release.yml](../.github/workflows/release.yml) input `rehearse`, `rehearsal`; [break-artifact.sh](../tests/release/break-artifact.sh)
+- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `RehearsalTest`; [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `BreakTest`.
+- **Evidence class:** code+test (local execution); the first rehearsal on GitHub is recorded in the release checklist
+- **Gap/note:** A rehearsal stages inside the workflow run, so it does not exercise the services' own staging.
+
+The release workflow MUST offer a manual rehearsal that runs the same build, smoke and promotion jobs, publishes nothing, and uses no publishing credential. It MUST be possible to break one chosen artifact on purpose after it is built, and the rehearsal MUST then report whether the promotion job was skipped; a rehearsal in which it ran is itself a failure.
+
+## Traceability
+
+| Requirement | Existing or planned verification | Status |
+|---|---|---|
+| OPS-101 | `PackageTest` glibc bound; `TestPlatforms` and `NativeImageTest` in `gradle.yml`. | partial |
+| OPS-102 | `PackageTest`; smoke test of the staged archives. | partial |
+| OPS-103 | `TrainTest`, `ProfileTest`. | partial |
+| OPS-104 | `test_release_smoke.py`; `CoverageTest`; the smoke run in each release. | partial |
+| OPS-105 | `BlockingTest`; `test_maven_central.py`; the rehearsal. | partial |
+| OPS-106 | `RehearsalTest`, `BreakTest`; the recorded rehearsal. | partial |

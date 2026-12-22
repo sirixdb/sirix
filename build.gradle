@@ -272,7 +272,9 @@ subprojects {
     mavenPublishing {
         // SonatypeHost was removed in gradle-maven-publish-plugin 0.34.0; the Central
         // Portal is the only supported host and automatic release is the boolean arg.
-        publishToMavenCentral(true)
+        // -PmavenCentralStaged=true uploads and leaves the deployment validated but not public: the
+        // release workflow smoke-tests it first and releases it afterwards (OPS-105).
+        publishToMavenCentral(!providers.gradleProperty('mavenCentralStaged').map { it.toBoolean() }.getOrElse(false))
         signAllPublications()
 
         pom {

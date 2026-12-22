@@ -178,8 +178,8 @@ graalvmNative {
 
             // Profile-Guided Optimization (PGO) support
             // Step 1: Build instrumented binary: ./gradlew :sirix-kotlin-cli:nativeCompile -Ppgo-instrument
-            // Step 2: Run workload to collect profile (generates default.iprof)
-            // Step 3: Build optimized binary: ./gradlew :sirix-kotlin-cli:nativeCompile -Ppgo=default.iprof
+            // Step 2: Run the release's training workload: tests/release/train-profile.sh (docs/NATIVE_IMAGE.md)
+            // Step 3: Build optimized binary: ./gradlew :sirix-kotlin-cli:nativeCompile -Ppgo=<its output>
             if (project.hasProperty('pgo-instrument')) {
                 buildArgs.add('--pgo-instrument')
             }
@@ -193,8 +193,10 @@ graalvmNative {
             // Enable verbose output for debugging
             verbose = true
             quickBuild = false
-            // Allocate more memory to the native-image compiler (use 80% of available RAM)
-            jvmArgs.add('-XX:MaxRAMPercentage=80')
+            // Allocate more memory to the native-image compiler (use 80% of available RAM);
+            // -Pnative.builderXmx=8g caps the builder heap when other builds share the box.
+            def builderXmx = project.findProperty('native.builderXmx')
+            jvmArgs.add(builderXmx ? "-Xmx${builderXmx}".toString() : '-XX:MaxRAMPercentage=80')
         }
     }
     toolchainDetection = false

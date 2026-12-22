@@ -48,6 +48,55 @@ minimum case counts. These tests remain opt-in in the normal test task and exerc
 recovery scenarios. The remaining coverage gaps are listed
 under [TXN-302 and TXN-303](../spec/TXN-transactions-durability.md#txn-302--revision-record-commit-point-and-acknowledgement).
 
+### Release artifacts checklist
+
+[release.yml](../.github/workflows/release.yml) builds every artifact, stages it where the public is
+not pointed at it, runs [`tests/release/smoke.sh`](../tests/release/smoke.sh) against what it
+downloads from there, and only then publishes
+([OPS-101 to OPS-106](../spec/OPS-operations.md)).
+
+- [ ] The build depends on no snapshot. Consumers resolve the jars from Maven Central alone, so a
+      snapshot dependency fails the jar smoke test and blocks the release.
+- [ ] Rehearse on the release commit: **Actions > Release > Run workflow**, `tag_name`
+      `sirix-<version>` as in `gradle.properties`, and `rehearse`:
+  - [ ] `pass`: the run is green, and **Publish what was tested** ran and published nothing.
+  - [ ] one of `break-cli`, `break-rest`, `break-image`, `break-jars`: that **Smoke test** is red
+        and the other three are green, **Publish what was tested** is skipped, and
+        **Rehearsal verdict** is green. The run as a whole is red; that is the proof.
+        Rehearse all four after a change to the workflow or to the smoke test.
+- [ ] Release: push the tag, or run the workflow with `rehearse` = `no`.
+
+A rehearsal publishes nothing and reads no publishing credential. `rehearse` defaults to `no`, so
+check the field before you start one.
+
+When a real release is blocked, the Maven Central deployment is dropped. The draft GitHub release
+and the untagged image stay for inspection and are not public; delete the draft, or let the next
+run for the same tag replace its files. When **Publish what was tested** itself fails half-way, use
+**Re-run failed jobs** on the same run: it completes the promotion of the same artifacts. Do not
+start a new run, because Maven Central has the version already and cannot be undone.
+
+The smoke test takes any artifact, local or published:
+
+```bash
+tests/release/smoke.sh sirix-cli-1.0.0-linux-x64.tar.gz
+tests/release/smoke.sh bundles/sirix-rest-api/build/libs/sirix-rest-api-*-fat.jar
+tests/release/smoke.sh image:sirixdb/sirix:1.0.0
+tests/release/smoke.sh maven:1.0.0
+```
+
+For jars that are not on Maven Central yet, publish them into a directory
+(`./gradlew publishToMavenLocal -Dmaven.repo.local=/tmp/jars`) and set
+`SMOKE_REPOSITORY=file:///tmp/jars`; while the build depends on a snapshot, also set
+`SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/`.
+
+The scripts have their own tests, with stand-in artifacts that each misbehave in one way:
+
+```bash
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_release_*.py'
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_maven_central.py'
+shellcheck -x tests/release/*.sh && actionlint .github/workflows/release.yml
+```
+
 ### Diff-annotated resource read
 
 The REST offline suite runs the byte-compatibility check and the available conformance cases.

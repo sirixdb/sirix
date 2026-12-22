@@ -1,4 +1,7 @@
-name: Release to Maven Central
+# Build and stage every artifact, smoke-test what was staged, then make it public (spec: OPS-101 to
+# OPS-106). Nothing outside the `publish` job makes anything public, and it runs only when every
+# smoke test passed. How to rehearse: docs/VERIFICATION.md, "Release artifacts checklist".
+name: Release
 
 on:
   push:
@@ -6,10 +9,10 @@ on:
       - 'sirix-*'
     # Release-branch fallback when a tag cannot be pushed directly: pushing a branch named
     # release/sirix-<version> releases that commit — the tag is derived from the branch name
-    # and created by the release action. Guarded by the tag/version validation step below.
+    # and created with the release. Guarded by the tag/version validation step below.
     branches:
       - 'release/sirix-*'
-  # Manual fallback: the release action creates the tag at the dispatched commit. Tags
+  # Manual fallback: publishing the release creates the tag at the dispatched commit. Tags
   # created with the workflow's GITHUB_TOKEN do not re-trigger this workflow, so each
   # fallback runs the release exactly once.
   workflow_dispatch:
@@ -18,26 +21,42 @@ on:
         description: "Release tag to create (must be sirix-<version> matching gradle.properties)"
         required: true
         type: string
+      rehearse:
+        description: "'no' releases. Everything else publishes nothing; break-* must end with 'publish' skipped"
+        required: true
+        default: 'no'
+        type: choice
+        options:
+          - 'no'
+          - pass
+          - break-cli
+          - break-rest
+          - break-image
+          - break-jars
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: sirixdb/sirix
+  REHEARSAL_IMAGE: sirix-rehearsal:latest
 
 jobs:
-  durability:
-    if: ${{ github.repository_owner == 'sirixdb' }}
-    uses: ./.github/workflows/durability.yml
-    permissions:
-      contents: read
-
-  release:
-    needs: durability
-    name: Publish to Maven Central
+  plan:
+    name: Resolve the release
     if: ${{ github.repository_owner == 'sirixdb' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      rehearsal: ${{ steps.mode.outputs.rehearsal }}
+      break: ${{ steps.mode.outputs.break }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Full history so Spotless can resolve the origin/main ratchet ref.
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Resolve release tag
         id: tag
@@ -57,6 +76,7 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Validate release tag against gradle.properties
+        id: version
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
@@ -65,6 +85,147 @@ jobs:
             echo "::error::release tag '${RELEASE_TAG}' does not match gradle.properties version 'sirix-${VERSION}'"
             exit 1
           fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REHEARSE: ${{ inputs.rehearse }}
+        run: |
+          case "$EVENT_NAME/$REHEARSE" in
+            push/ | workflow_dispatch/no) REHEARSAL=false BREAK= ;;
+            workflow_dispatch/pass)       REHEARSAL=true BREAK= ;;
+            workflow_dispatch/break-*)    REHEARSAL=true BREAK="${REHEARSE#break-}" ;;
+            *) echo "::error::unknown mode '${REHEARSE}'"; exit 1 ;;
+          esac
+          echo "rehearsal=${REHEARSAL}" >> "$GITHUB_OUTPUT"
+          echo "break=${BREAK}" >> "$GITHUB_OUTPUT"
+
+  durability:
+    needs: plan
+    uses: ./.github/workflows/durability.yml
+    permissions:
+      contents: read
+
+  native:
+    name: Native ${{ matrix.binary }} (Linux x64, profile-guided)
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: cli, module: sirix-kotlin-cli, binary: sirix-cli}
+          - {id: rest, module: sirix-rest-api, binary: sirix-rest-api}
+    env:
+      BUILD_DIR: bundles/${{ matrix.module }}/build/native/nativeCompile
+      BINARY: ${{ matrix.binary }}
+      MODULE: ${{ matrix.module }}
+      # The runner has 16 GB for the Gradle JVM and, with -Pnative.builderXmx, the image builder.
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx2g
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history so Spotless can resolve the origin/main ratchet ref.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install GraalVM
+        # The same pin as gradle.yml and native-library-smoke.yml.
+        uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+        with:
+          # Toolchain rationale and support policy: docs/NATIVE_IMAGE.md, "Toolchain".
+          version: '25.6.5.1'
+          java-version: '25'
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Build the instrumented binary
+        run: ./gradlew ":$MODULE:nativeCompile" -Ppgo-instrument -Pnative.builderXmx=10g
+      - name: Collect this release's profile
+        id: profile
+        run: |
+          profiles="$(tests/release/train-profile.sh "$BUILD_DIR/$BINARY" "$RUNNER_TEMP/profile")"
+          echo "profiles=${profiles}" >> "$GITHUB_OUTPUT"
+      - name: Build the binary with the profile
+        env:
+          PROFILES: ${{ steps.profile.outputs.profiles }}
+        run: ./gradlew ":$MODULE:nativeCompile" "-Ppgo=${PROFILES:?}" -Pnative.builderXmx=10g
+      - name: Pack the archive
+        id: pack
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          archive="$(tests/release/package-native.sh "$BUILD_DIR" "$BINARY" "$VERSION" "$RUNNER_TEMP/native")"
+          echo "archive=${archive}" >> "$GITHUB_OUTPUT"
+      - name: Break the archive (rehearsal)
+        if: ${{ needs.plan.outputs.rehearsal == 'true' && needs.plan.outputs.break == matrix.id }}
+        env:
+          ARCHIVE: ${{ steps.pack.outputs.archive }}
+        run: tests/release/break-artifact.sh "$ARCHIVE"
+      - name: Hand over the archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-${{ matrix.id }}
+          path: ${{ runner.temp }}/native/*
+          if-no-files-found: error
+          compression-level: 0
+
+  stage-binaries:
+    name: Stage the binaries in a draft release
+    needs: [plan, durability, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.draft.outputs.id }}
+    steps:
+      - name: Collect the archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: native
+      - name: Check that both archives arrived intact
+        working-directory: native
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          for binary in sirix-cli sirix-rest-api; do
+            sha256sum --check --strict "$binary-$VERSION-linux-x64.tar.gz.sha256"
+          done
+      - name: Create the draft release
+        id: draft
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          # On tag push this is the pushed tag; on the fallbacks the tag is created at the
+          # released commit when the draft is published.
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: native/*
+          fail_on_unmatched_files: true
+
+  stage-jars:
+    name: Stage the jars on Maven Central
+    needs: [plan, durability]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    outputs:
+      deployment: ${{ steps.upload.outputs.deployment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history so Spotless can resolve the origin/main ratchet ref.
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Install JDK
         uses: actions/setup-java@v4
@@ -81,38 +242,326 @@ jobs:
         run: ./gradlew classes testClasses :sirix-benchmarks:jmhClasses --no-daemon
 
       - name: Import GPG key
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
         uses: crazy-max/ghaction-import-gpg@v6
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
 
-      - name: Publish to Maven Central
+      - name: Upload to Maven Central without releasing
+        id: upload
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        shell: bash
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.SONATYPE_USERNAME_TOKEN }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.SONATYPE_PASSWORD_TOKEN }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_PRIVATE_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
-        run: ./gradlew publishAllPublicationsToMavenCentralRepository --no-daemon
+        run: |
+          ./gradlew publishAllPublicationsToMavenCentralRepository -PmavenCentralStaged=true --no-daemon \
+            | tee "$RUNNER_TEMP/publish.log"
+          deployment="$(python3 .github/scripts/maven_central.py deployment-id "$RUNNER_TEMP/publish.log")"
+          echo "deployment=${deployment}" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Wait until Maven Central has validated the deployment
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        shell: bash
+        env:
+          DEPLOYMENT: ${{ steps.upload.outputs.deployment }}
+          CENTRAL_USERNAME: ${{ secrets.SONATYPE_USERNAME_TOKEN }}
+          CENTRAL_PASSWORD: ${{ secrets.SONATYPE_PASSWORD_TOKEN }}
+        run: |
+          MAVEN_CENTRAL_TOKEN="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 --wrap=0)"
+          echo "::add-mask::$MAVEN_CENTRAL_TOKEN"
+          export MAVEN_CENTRAL_TOKEN
+          python3 .github/scripts/maven_central.py await-validated "$DEPLOYMENT"
+
+      - name: Publish into a directory (rehearsal)
+        if: ${{ needs.plan.outputs.rehearsal == 'true' }}
+        shell: bash
+        env:
+          BREAK: ${{ needs.plan.outputs.break }}
+        run: |
+          # A throwaway key: the rehearsal signs like a release and never sees the real key.
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          gpg --batch --passphrase '' --quick-generate-key 'Rehearsal <rehearsal@example.invalid>' default default 1d
+          ./gradlew publishToMavenLocal "-Dmaven.repo.local=$RUNNER_TEMP/jars" --no-daemon
+          if [ "$BREAK" = jars ]; then
+            tests/release/break-artifact.sh "maven:$RUNNER_TEMP/jars"
+          fi
+
+      - name: Hand over the jars (rehearsal)
+        if: ${{ needs.plan.outputs.rehearsal == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          generate_release_notes: true
-          # On tag push this is the pushed tag (unchanged behavior); on the fallbacks the
-          # action creates the tag at the released commit.
-          tag_name: ${{ steps.tag.outputs.tag }}
-          target_commitish: ${{ github.sha }}
+          name: jars
+          path: ${{ runner.temp }}/jars
+          if-no-files-found: error
+
+  stage-image:
+    name: Stage the container image without a tag
+    needs: [plan, durability]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history so Spotless can resolve the origin/main ratchet ref.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to Docker Hub
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push version-pinned Docker image
+      - name: Build and push the image by digest
+        id: push
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
         run: |
-          VERSION="$(grep '^version=' gradle.properties | cut -d= -f2)"
-          echo "Building and pushing sirixdb/sirix:${VERSION}"
-          docker compose build server
-          docker tag sirixdb/sirix:latest "sirixdb/sirix:${VERSION}"
-          docker push "sirixdb/sirix:${VERSION}"
+          docker buildx build --platform linux/amd64 --provenance=false --metadata-file "$RUNNER_TEMP/image.json" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" .
+          digest="$(jq --raw-output --exit-status '."containerimage.digest"' "$RUNNER_TEMP/image.json")"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image into a file (rehearsal)
+        if: ${{ needs.plan.outputs.rehearsal == 'true' }}
+        env:
+          BREAK: ${{ needs.plan.outputs.break }}
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false --load --tag "$REHEARSAL_IMAGE" .
+          if [ "$BREAK" = image ]; then
+            # The default builder sees the image that was just loaded.
+            BUILDX_BUILDER=default tests/release/break-artifact.sh "image:$REHEARSAL_IMAGE"
+          fi
+          docker save --output "$RUNNER_TEMP/image.tar" "$REHEARSAL_IMAGE"
+
+      - name: Hand over the image (rehearsal)
+        if: ${{ needs.plan.outputs.rehearsal == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke test (${{ matrix.artifact }})
+    needs: [plan, stage-binaries, stage-jars, stage-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # A draft release is visible only to tokens that may write.
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        artifact: [cli, rest, image, jars]
+    env:
+      REHEARSAL: ${{ needs.plan.outputs.rehearsal }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install JDK
+        if: ${{ matrix.artifact == 'jars' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Fetch the archive (rehearsal)
+        if: ${{ (matrix.artifact == 'cli' || matrix.artifact == 'rest') && needs.plan.outputs.rehearsal == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: native-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/staged
+      - name: Download the archive from the draft release
+        if: ${{ (matrix.artifact == 'cli' || matrix.artifact == 'rest') && needs.plan.outputs.rehearsal == 'false' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.stage-binaries.outputs.release-id }}
+        run: |
+          mkdir "$RUNNER_TEMP/staged"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/${RELEASE_ID:?}/assets" --jq '.[] | "\(.id) \(.name)"' |
+            while read -r id name; do
+              gh api --header 'Accept: application/octet-stream' \
+                "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/staged/$name"
+            done
+      - name: Smoke-test the native archive
+        if: ${{ matrix.artifact == 'cli' || matrix.artifact == 'rest' }}
+        env:
+          BINARY: ${{ matrix.artifact == 'cli' && 'sirix-cli' || 'sirix-rest-api' }}
+        run: |
+          archive="$BINARY-$VERSION-linux-x64.tar.gz"
+          (cd "$RUNNER_TEMP/staged" && sha256sum --check --strict "$archive.sha256")
+          tests/release/smoke.sh "$RUNNER_TEMP/staged/$archive"
+
+      - name: Fetch the image (rehearsal)
+        if: ${{ matrix.artifact == 'image' && needs.plan.outputs.rehearsal == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: image
+          path: ${{ runner.temp }}/staged
+      - name: Smoke-test the container image
+        if: ${{ matrix.artifact == 'image' }}
+        env:
+          DIGEST: ${{ needs.stage-image.outputs.digest }}
+        run: |
+          if [ "$REHEARSAL" = true ]; then
+            docker load --input "$RUNNER_TEMP/staged/image.tar"
+            tests/release/smoke.sh "image:$REHEARSAL_IMAGE"
+          else
+            tests/release/smoke.sh "image:$IMAGE@${DIGEST:?}"
+          fi
+
+      - name: Fetch the jars (rehearsal)
+        if: ${{ matrix.artifact == 'jars' && needs.plan.outputs.rehearsal == 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jars
+          path: ${{ runner.temp }}/staged
+      - name: Smoke-test the jars (rehearsal)
+        if: ${{ matrix.artifact == 'jars' && needs.plan.outputs.rehearsal == 'true' }}
+        run: |
+          export SMOKE_REPOSITORY="file://$RUNNER_TEMP/staged"
+          if grep -rq --include='*.pom' -- '-SNAPSHOT</version>' "$RUNNER_TEMP/staged/io/sirix"; then
+            echo "::warning::A released jar depends on a snapshot. The rehearsal tolerates it; a release is blocked."
+            export SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/
+          fi
+          tests/release/smoke.sh "maven:$VERSION"
+      - name: Smoke-test the jars of the Maven Central deployment
+        if: ${{ matrix.artifact == 'jars' && needs.plan.outputs.rehearsal == 'false' }}
+        env:
+          DEPLOYMENT: ${{ needs.stage-jars.outputs.deployment }}
+          CENTRAL_USERNAME: ${{ secrets.SONATYPE_USERNAME_TOKEN }}
+          CENTRAL_PASSWORD: ${{ secrets.SONATYPE_PASSWORD_TOKEN }}
+        run: |
+          SMOKE_REPOSITORY_TOKEN="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 --wrap=0)"
+          echo "::add-mask::$SMOKE_REPOSITORY_TOKEN"
+          export SMOKE_REPOSITORY_TOKEN
+          export SMOKE_REPOSITORY="https://central.sonatype.com/api/v1/publisher/deployment/${DEPLOYMENT:?}/download/"
+          tests/release/smoke.sh "maven:$VERSION"
+
+  # Promotion: no build, no upload. Maven Central goes first because it cannot be undone and is the
+  # one that can still refuse. Runs only if every job it needs succeeded; do not add a condition.
+  publish:
+    name: Publish what was tested
+    needs: [plan, durability, stage-binaries, stage-jars, stage-image, smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Publish nothing (rehearsal)
+        if: ${{ needs.plan.outputs.rehearsal == 'true' }}
+        run: echo "Rehearsal. Every smoke test passed; a release would now make $VERSION public."
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Release the Maven Central deployment
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        shell: bash
+        env:
+          DEPLOYMENT: ${{ needs.stage-jars.outputs.deployment }}
+          CENTRAL_USERNAME: ${{ secrets.SONATYPE_USERNAME_TOKEN }}
+          CENTRAL_PASSWORD: ${{ secrets.SONATYPE_PASSWORD_TOKEN }}
+        run: |
+          MAVEN_CENTRAL_TOKEN="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 --wrap=0)"
+          echo "::add-mask::$MAVEN_CENTRAL_TOKEN"
+          export MAVEN_CENTRAL_TOKEN
+          python3 .github/scripts/maven_central.py release "$DEPLOYMENT"
+
+      - name: Publish the draft release
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.stage-binaries.outputs.release-id }}
+        run: gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/${RELEASE_ID:?}" -F draft=false --jq .html_url
+
+      - name: Set up Buildx
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to Docker Hub
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Tag the tested image
+        if: ${{ needs.plan.outputs.rehearsal == 'false' }}
+        env:
+          DIGEST: ${{ needs.stage-image.outputs.digest }}
+        run: |
+          # --prefer-index=false copies the manifest as it is, so the tag has the tested digest.
+          docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$VERSION" "$IMAGE@${DIGEST:?}"
+          tagged="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')"
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$IMAGE:$VERSION is $tagged, not the tested $DIGEST"
+            exit 1
+          fi
+
+  # The draft release and the untagged image stay for inspection: neither is public. A validated
+  # deployment is one click away from Maven Central, so it goes.
+  discard:
+    name: Drop the untested or failed Maven Central deployment
+    needs: [plan, stage-jars, smoke, publish]
+    if: ${{ always() && needs.plan.outputs.rehearsal == 'false' && needs.stage-jars.outputs.deployment != '' && needs.publish.result == 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Drop the deployment
+        shell: bash
+        env:
+          DEPLOYMENT: ${{ needs.stage-jars.outputs.deployment }}
+          CENTRAL_USERNAME: ${{ secrets.SONATYPE_USERNAME_TOKEN }}
+          CENTRAL_PASSWORD: ${{ secrets.SONATYPE_PASSWORD_TOKEN }}
+        run: |
+          MAVEN_CENTRAL_TOKEN="$(printf '%s:%s' "$CENTRAL_USERNAME" "$CENTRAL_PASSWORD" | base64 --wrap=0)"
+          echo "::add-mask::$MAVEN_CENTRAL_TOKEN"
+          export MAVEN_CENTRAL_TOKEN
+          python3 .github/scripts/maven_central.py drop "$DEPLOYMENT"
+
+  rehearsal:
+    name: Rehearsal verdict
+    needs: [plan, smoke, publish]
+    if: ${{ always() && needs.plan.outputs.rehearsal == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Compare the outcome with the rehearsed one
+        env:
+          BREAK: ${{ needs.plan.outputs.break }}
+          SMOKE: ${{ needs.smoke.result }}
+          PUBLISH: ${{ needs.publish.result }}
+        run: |
+          case "$BREAK/$SMOKE/$PUBLISH" in
+            /success/success)  verdict='Every artifact passed and the promotion job ran.' ;;
+            ?*/failure/skipped) verdict="The broken '$BREAK' artifact blocked the release." ;;
+            *)
+              echo "::error::rehearsal failed: broken='$BREAK' smoke=$SMOKE publish=$PUBLISH"
+              exit 1
+              ;;
+          esac
+          echo "$verdict" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -241,20 +241,32 @@ by timestamp; each page read combines at most N fragments. The full strategy wal
 The fastest start is the Docker walkthrough in [Time travel in 60 seconds](#time-travel-in-60-seconds).
 
 > **Platform support:** Linux (x86-64 and arm64), macOS, and Windows are CI-tested on every pull request.
-> Linux x86-64 additionally gets published Docker images; native binaries you build yourself for
-> now. Known limitations are listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+> Linux x86-64 additionally gets published Docker images and, in releases after 1.0.0-beta7, native
+> binaries; what is supported where is specified in
+> [OPS-101](spec/OPS-operations.md#ops-101--supported-platforms), and known limitations are
+> listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ### Using the CLI (Native Binaries)
 
-SirixDB provides two CLI tools. Both can be built as instant-startup native binaries; there are no
-prebuilt downloads yet:
+SirixDB provides two CLI tools. Both can be built as instant-startup native binaries; releases up
+to 1.0.0-beta7 have no prebuilt downloads:
 
 | Binary | Module | Description |
 |--------|--------|-------------|
 | `sirix-cli` | sirix-kotlin-cli | Full-featured CLI for database operations |
 | `sirix-shell` | sirix-query | Interactive JSONiq/XQuery shell |
 
-Build native binaries with the [GraalVM toolchain documented here](docs/NATIVE_IMAGE.md#toolchain):
+Releases after 1.0.0-beta7 attach `sirix-cli`, and the REST server as `sirix-rest-api`, for
+Linux x86-64 to the [GitHub release](https://github.com/sirixdb/sirix/releases). They need no JDK:
+
+```bash
+sha256sum --check sirix-cli-<version>-linux-x64.tar.gz.sha256
+tar -xzf sirix-cli-<version>-linux-x64.tar.gz
+sirix-cli-<version>-linux-x64/sirix-cli -h
+```
+
+For other platforms, and for `sirix-shell`, build them with the
+[GraalVM toolchain documented here](docs/NATIVE_IMAGE.md#toolchain):
 
 ```bash
 # Build both CLIs as native binaries

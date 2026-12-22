@@ -149,6 +149,10 @@
   stated reason. Requirements such as TXN-904 and NATIVE-508 do specify log output; each is verified
   by its own check rather than by the mutation lane. The shape, the filter and the census are unchanged.
 
+- Add the [OPS](OPS-operations.md) chapter with its distribution scope, OPS-101 to OPS-106: supported platforms per
+  artifact, native archives, one profile per release, a smoke test of every staged artifact with exact expected output,
+  promotion of exactly what was tested, and a rehearsal that proves a broken artifact blocks the release.
+
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
   unseeded XXH3 function on 64-bit Linux, from a trusted absolute library path the operator
