@@ -139,15 +139,31 @@ def executable_stack(library):
     return True
 
 
+SYMBOL_TABLE_HEADER = re.compile(r"\s*Symbol table '.*' contains \d+ entries:\s*$")
+SYMBOL_COLUMNS = re.compile(r'\s*Num:\s+Value\s+Size\s+Type\s+Bind\s+Vis\s+Ndx\s+Name\s*$')
+SYMBOL_ROW = re.compile(r'\s*(\d+):\s+[0-9a-f]+\s+(?:0x)?[0-9a-f]+\s+(\w+)\s+(\w+)\s+(\w+)\s+(\S+)'
+                        r'(?:\s+(\S+))?(?:\s+\(\d+\))?\s*$', re.IGNORECASE)
+
+
 def dynamic_symbols(library):
-    """(defined, undefined) records of .dynsym: name, version, type, bind and visibility."""
+    """(defined, undefined) records of .dynsym: name, version, type, bind and visibility.
+
+    readelf prints the size column in decimal up to 99,999 and in hexadecimal above it. Only the
+    table's header lines and the unnamed entry 0 are passed over; any other row the parser cannot
+    read is a tooling error, never a silently dropped symbol.
+    """
     defined, undefined = [], []
-    pattern = re.compile(r'\s*\d+:\s+[0-9a-f]+\s+\d+\s+(\w+)\s+(\w+)\s+(\w+)\s+(\w+)\s+(\S+)')
     for line in tool_output(['readelf', '--dyn-syms', '-W', library]).splitlines():
-        match = pattern.match(line)
-        if not match:
+        if not line.strip() or SYMBOL_TABLE_HEADER.match(line) or SYMBOL_COLUMNS.match(line):
             continue
-        kind, bind, visibility, index, symbol = match.groups()
+        match = SYMBOL_ROW.match(line)
+        if not match:
+            raise CheckError(f'unreadable .dynsym row of {Path(library).name}: {line.strip()!r}')
+        number, kind, bind, visibility, index, symbol = match.groups()
+        if symbol is None:
+            if number != '0':
+                raise CheckError(f'unnamed .dynsym entry {number} of {Path(library).name}')
+            continue
         name, _, version = symbol.partition('@')
         record = {'name': name, 'version': version.lstrip('@'), 'type': kind, 'bind': bind,
                   'visibility': visibility}
@@ -895,7 +911,7 @@ def main(argv=None):
         if options.probe_directory and not options.link_log:
             raise CheckError('--probe-directory requires --link-log')
         return command_verify(options)
-    except CheckError as failure:
+    except (CheckError, OSError) as failure:
         print(f'check_library: {failure}', file=sys.stderr)
         return 2
 

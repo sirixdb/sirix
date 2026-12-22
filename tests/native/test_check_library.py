@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -372,6 +373,35 @@ class ExportsTest(Fixtures):
         library = self.synthetic(functions=INVENTORY[:-1], data=[INVENTORY[-1]])
         self.assertEqual([f'{INVENTORY[-1]} is OBJECT/GLOBAL/DEFAULT, required FUNC/GLOBAL/DEFAULT'],
                          list(checker.check_exports(library, INVENTORY)))
+
+    def test_an_export_too_large_for_the_decimal_size_column_is_rejected(self):
+        """readelf prints st_size in hexadecimal above 99,999; the row must still be read."""
+        library = self.synthetic(body='char oversized[200000] = {1};\n')
+        defined, _ = checker.dynamic_symbols(library)
+        self.assertEqual([('oversized', 'OBJECT')],
+                         [(record['name'], record['type']) for record in defined
+                          if record['name'] == 'oversized'])
+        self.assertEqual(['unexpected export: oversized'],
+                         list(checker.check_exports(library, INVENTORY)))
+        self.assertIn('oversized', checker.artifact_facts(library)['exports'])
+
+    def test_a_symbol_table_row_that_cannot_be_read_stops_the_check(self):
+        table = ("\nSymbol table '.dynsym' contains 3 entries:\n"
+                 '   Num:    Value          Size Type    Bind   Vis      Ndx Name\n'
+                 '     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT  UND \n'
+                 '     1: 00000000000010f9    15 FUNC    GLOBAL DEFAULT   10 sirix_abi_version\n'
+                 '     2: 0000000000004020 ??? OBJECT  GLOBAL DEFAULT   19 sbom\n')
+        with mock.patch.object(checker, 'tool_output', return_value=table):
+            with self.assertRaisesRegex(checker.CheckError, 'unreadable .dynsym row'):
+                checker.dynamic_symbols(self.good.library)
+
+    def test_an_unnamed_row_other_than_entry_zero_stops_the_check(self):
+        table = ("\nSymbol table '.dynsym' contains 2 entries:\n"
+                 '   Num:    Value          Size Type    Bind   Vis      Ndx Name\n'
+                 '     1: 0000000000004020 0x30d40 OBJECT  GLOBAL DEFAULT   19 \n')
+        with mock.patch.object(checker, 'tool_output', return_value=table):
+            with self.assertRaisesRegex(checker.CheckError, 'unnamed .dynsym entry 1'):
+                checker.dynamic_symbols(self.good.library)
 
     def test_a_weak_or_protected_inventory_function_is_rejected(self):
         for attribute, expected in (('weak', 'FUNC/WEAK/DEFAULT'),
@@ -1089,6 +1119,12 @@ class CommandLineTest(DependencyFixtures):
                                 capture_output=True, text=True, env=environment)
         return result.returncode, result.stdout, result.stderr
 
+    @staticmethod
+    def replacing(arguments, option, value):
+        replaced = list(arguments)
+        replaced[replaced.index(option) + 1] = value
+        return replaced
+
     def path_without(self, tool):
         """A PATH that holds every program of the real one but the named tool."""
         shim = self.directory()
@@ -1144,11 +1180,18 @@ class CommandLineTest(DependencyFixtures):
         without_log = [argument for argument in arguments]
         position = without_log.index('--link-log')
         del without_log[position:position + 2]
+        missing = str(base / 'absent.txt')
         cases = {
             'probe without link log': without_log,
             'unreadable manifest': [str(base / 'absent.json') if argument.endswith(
                 'libsirix-manifest.json') else argument for argument in arguments],
             'short host path': [*arguments, '--host-path', '/tmp'],
+            'unreadable symbol inventory': [*arguments, '--symbols', missing],
+            'unreadable needed list': [*arguments, '--needed', missing],
+            'unreadable metadata inventory': [*arguments, '--metadata-inventory', missing],
+            'unreadable classpath': self.replacing(arguments, '--classpath', missing),
+            'unreadable properties': [*arguments, '--properties', missing],
+            'unreadable link log': self.replacing(arguments, '--link-log', missing),
         }
         for name, mutated in cases.items():
             with self.subTest(name):

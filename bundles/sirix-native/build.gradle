@@ -197,8 +197,6 @@ def nativeSharedLibrary = tasks.register('nativeSharedLibrary', Exec) {
     inputs.files(exportList, facadeObject)
     inputs.files(sourceSets.main.runtimeClasspath)
     inputs.dir(probeClasses)
-    inputs.property('builderHeap', providers.gradleProperty('sirix.native.builderHeap').orElse('4g'))
-    inputs.property('builderThreads', providers.gradleProperty('sirix.native.builderThreads').orElse('2'))
     outputs.dir(imageDirectory)
     outputs.dir(probeDirectory)
     outputs.file(linkLog)
@@ -217,8 +215,8 @@ def nativeSharedLibrary = tasks.register('nativeSharedLibrary', Exec) {
             "-ESIRIX_NATIVE_SONAME=${soname}",
             "-ESIRIX_NATIVE_PROBE=${new File(probeDirectory.get().asFile, 'libsirix_smoke.so').absolutePath}",
             "-ESIRIX_NATIVE_LINK_LOG=${linkLog.get().asFile.absolutePath}",
-            "--parallelism=${inputs.properties.builderThreads}",
-            "-J-Xmx${inputs.properties.builderHeap}",
+            '--parallelism=2',
+            '-J-Xmx4g',
             '-H:+UnlockExperimentalVMOptions',
             "-H:TempDirectory=${scratchDirectory.get().asFile.absolutePath}",
             "-H:BuildOutputJSONFile=${new File(image, 'build-output.json').absolutePath}",
