@@ -90,7 +90,7 @@ class ConditionalWriteRouteTest {
         )
 
         @JvmStatic
-        fun queryRoutes(): Stream<Arguments> = Stream.of("resource-get", "resource-post", "global-get", "global-post")
+        fun queryRoutes(): Stream<Arguments> = Stream.of("global-get", "global-post")
             .flatMap { route -> Stream.of(Arguments.of(route, "If-Match"), Arguments.of(route, "ETag")) }
     }
 
@@ -242,7 +242,7 @@ class ConditionalWriteRouteTest {
 
     @ParameterizedTest(name = "{0} with {1}")
     @MethodSource("queryRoutes")
-    fun aPreconditionOnAQueryRouteIsRefusedWith400BeforeAnyEffect(route: String, header: String) = runBlocking {
+    fun aPreconditionOnTheDatabaseWideQueryRouteIsRefusedWith400BeforeAnyEffect(route: String, header: String) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             create(client, port, Format.JSON, "")
             val append = "append json 4 into jn:doc('$DB','$RESOURCE')"

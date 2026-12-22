@@ -324,7 +324,13 @@ class PreconditionFailureException(val statusCode: Int, message: String, val cur
  * requires a precondition and the request carries none; nothing is committed in either case
  */
 internal fun <W> checkWritePrecondition(request: HttpServerRequest, wtx: W, target: WriteTarget)
-    where W : NodeTrx, W : NodeCursor {
+    where W : NodeTrx, W : NodeCursor = checkWritePrecondition(request, wtx, wtx, target)
+
+/**
+ * The same check for a caller that holds the writer as a [NodeTrx] and its [cursor] separately; both
+ * are the one admitted writer.
+ */
+internal fun checkWritePrecondition(request: HttpServerRequest, wtx: NodeTrx, cursor: NodeCursor, target: WriteTarget) {
     val header = IfMatchHeader.of(request)
     val config = wtx.resourceSession.resourceConfig
     if (header == null) {
@@ -342,7 +348,7 @@ internal fun <W> checkWritePrecondition(request: HttpServerRequest, wtx: W, targ
     while (header.next()) {
         when (header.kind) {
             IfMatchHeader.Kind.ANY -> {
-                if (target.exists(wtx)) {
+                if (target.exists(cursor)) {
                     return
                 }
                 refusal = "If-Match: * requires the addressed target to exist, and it does not."

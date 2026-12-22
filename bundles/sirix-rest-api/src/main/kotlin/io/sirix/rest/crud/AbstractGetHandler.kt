@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
+import io.sirix.access.ResourceAccessScope
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
 import io.sirix.api.ResourceSession
@@ -71,8 +72,9 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         var body: Buffer?
 
         if (!query.isNullOrEmpty()) {
-            // Before any storage access: the refusal depends on the request alone.
-            requireNoQueryPrecondition(ctx)
+            // REST-212: a malformed precondition is refused from the request alone, before any storage
+            // access. A well-formed one is evaluated when the query first writes to this resource.
+            IfMatchHeader.of(ctx.request())
         }
         val snapshot = if (query.isNullOrEmpty()) null else snapshotOf(ctx, jsonBody)
         val databasePath = location.resolve(databaseName)
@@ -200,6 +202,8 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 commitMessage,
                 commitTimestamp
             )
+            // REST-212: the engine asks this policy before every write the query performs.
+            val writePolicy = QueryWritePolicy(routingContext.request(), manager)
             var body: Buffer? = null
             queryCtx.use {
                 if (manager != null && dbCollection != null && contextRevision != null) {
@@ -212,7 +216,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                             snapshot != null && contextRevisionImplicit && contextRevision[0] == 0
                         )
 
-                        body = openingPinned(snapshot) {
+                        body = evaluating(writePolicy, snapshot) {
                             executeQueryAndSerialize(
                                 routingContext,
                                 xmlDBStore,
@@ -228,7 +232,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                         }
                     }
                 } else {
-                    body = openingPinned(snapshot) {
+                    body = evaluating(writePolicy, snapshot) {
                         executeQueryAndSerialize(
                             routingContext,
                             xmlDBStore,
@@ -253,19 +257,25 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     }
 
     /**
-     * REST-212 binds a precondition on a query to the resource the request path names and refuses
-     * one on the database-wide route, which names none. The resource-scoped check is not evaluated
-     * yet, so a precondition is refused on both routes rather than silently ignored: a client must
-     * not believe it holds a protection the server did not give.
+     * REST-212 binds a precondition on a query to the resource the request path names. The
+     * database-wide route names none, so a precondition there is refused rather than silently bound
+     * to some resource: a client must not believe it holds a protection the server did not give.
      */
     fun requireNoQueryPrecondition(routingContext: RoutingContext) {
         val request = routingContext.request()
         require(request.getHeader(HttpHeaders.IF_MATCH) == null && request.getHeader(HttpHeaders.ETAG) == null) {
-            "If-Match (or the legacy ETag request header) is not accepted on a query: a database-wide query " +
-                "addresses no single resource, and a resource-scoped query does not evaluate it yet. Send the " +
-                "query without it, or use the update and delete routes for a conditional write."
+            "If-Match (or the legacy ETag request header) is not accepted on the database-wide query route, " +
+                "which addresses no single resource. Send the query to the resource the precondition is about, " +
+                "or send it without the header."
         }
     }
+
+    /**
+     * Evaluates and serializes a query under [policy]: the engine consults it before every write
+     * the query performs, on this thread (REST-212).
+     */
+    private fun <V> evaluating(policy: QueryWritePolicy, snapshot: QuerySnapshot?, evaluate: () -> V): V =
+        ResourceAccessScope.where(policy).call<V, RuntimeException> { openingPinned(snapshot, evaluate) }
 
     fun snapshotOf(routingContext: RoutingContext, jsonBody: JsonObject?): QuerySnapshot? {
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)

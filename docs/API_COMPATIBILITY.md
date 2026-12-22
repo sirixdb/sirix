@@ -101,9 +101,11 @@ additional compatibility exemptions.
   database listing — don't rely on it.
 * Empty and updating query response shapes: see the `executeQuery` responses
   in the [OpenAPI contract](../bundles/sirix-rest-api/src/main/resources/openapi.yaml).
-* Preconditions on query routes and a token-valued `If-Match` on resource PUT are not
-  evaluated yet and are answered 400; see
-  [REST-212](../spec/REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) and
+* Preconditions on the resource-scoped query routes are evaluated, with 409 and 428 for what a
+  query may not change, but what a refused query leaves behind after one of its functions already
+  committed is not settled; see
+  [REST-212](../spec/REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations).
+  A token-valued `If-Match` on resource PUT is not evaluated yet and is answered 400; see
   [REST-217](../spec/REST-api.md#rest-217--resource-create-or-replace-preconditions).
 * A diff of an XML resource is refused with 400; see
   [REST-208](../spec/REST-api.md#rest-208--json-only-diff).
