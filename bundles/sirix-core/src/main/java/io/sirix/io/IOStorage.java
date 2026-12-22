@@ -212,6 +212,13 @@ public interface IOStorage {
    */
   int REVISION_RECORD_TAIL_LOG_ENTRY_BYTES = 48;
 
+  /**
+   * Offset, inside a tail-log entry, of its reserved 32-bit word (FMT-226). The word carries no
+   * meaning: a writer stores zero and an entry with any other value is invalid. It is not an
+   * extension point.
+   */
+  int REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET = 4;
+
   /** Number of entries in the ring — the salvage window, in commits. */
   int REVISION_RECORD_TAIL_LOG_CAPACITY = 16;
 
@@ -261,7 +268,7 @@ public interface IOStorage {
       final long recordChecksum, final long pageHash) {
     final ByteBuffer scratch = TailLogScratch.BUFFER.get();
     scratch.putInt(0, revision);
-    scratch.putInt(4, 0);
+    scratch.putInt(REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET, 0);
     scratch.putLong(8, offset);
     scratch.putLong(16, timestampMicros);
     scratch.putLong(24, recordChecksum);
@@ -281,7 +288,7 @@ public interface IOStorage {
    */
   static boolean tailLogEntryValidAt(final ByteBuffer slot, final int base) {
     final int revision = slot.getInt(base);
-    if (revision < 0 || slot.getInt(base + Integer.BYTES) != 0) {
+    if (revision < 0 || slot.getInt(base + REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET) != 0) {
       return false;
     }
     final long offset = slot.getLong(base + 8);

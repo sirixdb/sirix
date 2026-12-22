@@ -68,8 +68,10 @@ readers dispatch with `instanceof SegmentDictionaryDirectoryNode` — "no segmen
   invariant `rankTableKey != 0 → orderedPrefixCount > 0`). `forwardRootKey` is always 0 — no
   FORWARD radix, ever; `reverseRootKey` keeps rooting the value blocks exactly as the ordered
   appender writes them today (the reverse radix is the value blocks' address space, not a cost the
-  lane adds). Written as a trailer after the `(orderedPrefixCount, blockIndexKey)` pair; read only
-  when the bytes are there, so `db100m-ovf`'s rank-pass headers stay readable.
+  lane adds). `rankTableKey` is the last field of the ordering trailer, which a header carries
+  whole or not at all: a trailer of any other length, the `(orderedPrefixCount, blockIndexKey)`
+  pair included, is refused
+  ([FMT-404](../spec/FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)).
 - Value buckets (`ValueDictionaryValueBlockNode`, `MAX_BLOCK_VALUES = 256`) in RANK order for
   `1..orderedPrefixCount`, front-coded (`ValueDictionaryValueBlockCodec`), then tail buckets in
   arrival order (§5). Bucket i holds ranks `256·i+1 .. 256·(i+1)`.

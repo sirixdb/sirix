@@ -9,6 +9,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.projection.RowGroupDescriptor;
+import io.sirix.io.IOStorage;
 import io.sirix.io.Superblock;
 import io.sirix.io.bytepipe.FFILz4Compressor;
 import io.sirix.io.bytepipe.JavaLz4BlockDecoder;
@@ -25,6 +26,8 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PathPage;
+import io.sirix.page.RevisionRootPage;
+import io.sirix.page.StoreFeatures;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.SerializationType;
 import io.sirix.page.UberPage;
@@ -123,7 +126,7 @@ public final class GoldenFormatTest {
   private static final String GOLDEN_PAGE_KIND_IDS =
       "KEYVALUELEAFPAGE=1,NAMEPAGE=2,UBERPAGE=3,INDIRECTPAGE=4,REVISIONROOTPAGE=5,PATHSUMMARYPAGE=6,"
           + "CASPAGE=8,OVERFLOWPAGE=9,PATHPAGE=10,DEWEYIDPAGE=11,HOT_LEAF_PAGE=12,HOT_INDIRECT_PAGE=13,"
-          // ID 14 is intentionally unassigned after removing the unreachable bitmap-chunk format.
+          // IDs 7 and 14 are retired (FMT-224) and ID 20 is reserved (FMT-225).
           + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19";
 
   private static final String GOLDEN_INDEX_TYPE_IDS =
@@ -272,6 +275,103 @@ public final class GoldenFormatTest {
     assertEquals(0x83, FormatReservations.RESERVED_PAGE_EXTENSION_RECORD_KEY_IDS);
   }
 
+  /**
+   * FMT-224 and FMT-225: every retired and every reserved identifier, written out here and not read
+   * back from the constants, so that changing one fails this test.
+   */
+  @Test
+  public void retiredAndReservedIdentifiersArePinned() {
+    assertEquals(7, FormatReservations.RETIRED_PAGE_KIND_ID_7);
+    assertEquals(14, FormatReservations.RETIRED_PAGE_KIND_ID_14);
+    assertEquals(17, FormatReservations.RETIRED_NODE_KIND_ID_17);
+    assertEquals(18, FormatReservations.RETIRED_NODE_KIND_ID_18);
+    assertEquals(19, FormatReservations.RETIRED_NODE_KIND_ID_19);
+    assertEquals(26, FormatReservations.RETIRED_NODE_KIND_ID_26);
+    assertEquals(55, FormatReservations.RETIRED_NODE_KIND_ID_55);
+
+    assertEquals(20, FormatReservations.RESERVED_PAGE_KIND_ID_REDIRECT);
+    assertEquals(46, FormatReservations.RESERVED_NODE_KIND_ID_TOMBSTONE);
+    assertEquals(47, FormatReservations.RESERVED_NODE_KIND_ID_PROTECTED_VALUE);
+    assertEquals(14, FormatReservations.RESERVED_INDEX_TYPE_ID_ERASURE_LOG);
+    assertEquals(13, FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
+    assertEquals(2, FormatReservations.RESERVED_HASH_FORM_DIGEST_256);
+    assertEquals(0x00000002, FormatReservations.RESERVED_INCOMPAT_FEATURE_REDACTIONS);
+    assertEquals(0x00000004, FormatReservations.RESERVED_INCOMPAT_FEATURE_PROTECTED_VALUES);
+    assertEquals(0x00000008, FormatReservations.RESERVED_INCOMPAT_FEATURE_LEDGER_HASHES);
+    assertEquals(0x00000010, FormatReservations.RESERVED_INCOMPAT_FEATURE_REDIRECT_PAGES);
+    assertEquals(0x00000002, FormatReservations.RESERVED_READ_ONLY_COMPAT_FEATURE_BLINDED_NODE_HASHES);
+    assertEquals(0x00000001, FormatReservations.RESERVED_COMPAT_FEATURE_RETENTION_HORIZON);
+    assertEquals(0x00000002, FormatReservations.RESERVED_COMPAT_FEATURE_PAGE_DIGESTS);
+    assertEquals(0x84, FormatReservations.RESERVED_PAGE_EXTENSION_REDACTION_RECORD);
+    assertEquals(0x04, FormatReservations.RESERVED_PAGE_EXTENSION_PAGE_DIGEST);
+
+    // The values the reservations sit beside: the hash forms 1.0 reads, the one feature bit it
+    // knows and the slot count the reserved slot follows.
+    assertEquals(0, SerializationType.HASH_FORM_NONE);
+    assertEquals(1, SerializationType.HASH_FORM_XXH3_64);
+    assertEquals(0x00000001, StoreFeatures.CONDITIONAL_WRITE_METADATA);
+    assertEquals(13, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
+  }
+
+  /** The retired and reserved IDs of each registry, written out from FMT-224 and FMT-225. */
+  private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20};
+  private static final int[] RESERVED_NODE_KIND_IDS = {17, 18, 19, 26, 46, 47, 55};
+  private static final int[] RESERVED_INDEX_TYPE_IDS = {14};
+
+  /**
+   * FMT-224 and FMT-225: reusing a retired or reserved ID for a new page kind, record kind or index
+   * type fails here, and each of them is refused where an identifier is looked up.
+   */
+  @Test
+  public void noAssignedIdentifierUsesARetiredOrReservedValue() {
+    for (final PageKind kind : PageKind.values()) {
+      final int id = kind.getID() & 0xFF;
+      assertTrue(kind + " uses the retired or reserved page-kind ID " + id,
+          Arrays.stream(RESERVED_PAGE_KIND_IDS).noneMatch(reserved -> reserved == id));
+    }
+    for (final NodeKind kind : NodeKind.values()) {
+      final int id = kind.getId() & 0xFF;
+      assertTrue(kind + " uses the retired or reserved record-kind ID " + id,
+          Arrays.stream(RESERVED_NODE_KIND_IDS).noneMatch(reserved -> reserved == id));
+    }
+    for (final IndexType type : IndexType.values()) {
+      final int id = type.getID();
+      assertTrue(type + " uses the reserved index-type ID " + id,
+          Arrays.stream(RESERVED_INDEX_TYPE_IDS).noneMatch(reserved -> reserved == id));
+    }
+    for (final int id : RESERVED_PAGE_KIND_IDS) {
+      assertThrows(IllegalStateException.class, () -> PageKind.getKind((byte) id));
+    }
+    for (final int id : RESERVED_NODE_KIND_IDS) {
+      assertThrows(IllegalStateException.class, () -> NodeKind.getKind((byte) id));
+    }
+    for (final int id : RESERVED_INDEX_TYPE_IDS) {
+      assertThrows(IllegalStateException.class, () -> IndexType.getType((byte) id));
+    }
+    // The reserved reference slot is the first one a 1.0 revision root does not have, and no
+    // feature bit the core knows or reserves lies in the range that belongs to extensions.
+    assertEquals(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT,
+        FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
+    final int coreBits = 0x01 | 0x02 | 0x04 | 0x08 | 0x10;
+    assertEquals(0, coreBits & StoreFeatures.EXTENSION_FEATURE_BITS);
+  }
+
+  /** FMT-226: the positions of the reserved header fields. */
+  @Test
+  public void reservedHeaderFieldsArePinned() {
+    assertEquals(13, Superblock.SPARE_BYTES_OFFSET);
+    assertEquals(3, Superblock.SPARE_BYTES_LENGTH);
+    assertEquals(4, IOStorage.REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET);
+    assertEquals(48, IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES);
+    assertEquals(0x00FFFFFF, StoreFeatures.CORE_FEATURE_BITS);
+    assertEquals(0xFF000000, StoreFeatures.EXTENSION_FEATURE_BITS);
+    // A superblock the writer builds holds zero in its spare bytes.
+    final byte[] superblock = Superblock.build(Superblock.ROLE_DATA, 1L, 2L).array();
+    for (int spare = 0; spare < 3; spare++) {
+      assertEquals(0, superblock[13 + spare]);
+    }
+  }
+
   private static final String GOLDEN_PATH_STATS_RECORD =
       "05000000000000000200000000000000feffffffffffffff0000000000000000"
           + "fdffffffffffffff4d00000000000000ffffffffffffffffffffffff0100000000000000e03f000100ffffffff";
@@ -353,8 +453,8 @@ public final class GoldenFormatTest {
 
   private static final String GOLDEN_NODE_KIND_IDS =
       "ELEMENT=1,ATTRIBUTE=2,NAMESPACE=13,TEXT=3,PROCESSING_INSTRUCTION=7,COMMENT=8,XML_DOCUMENT=9,"
-          // IDs 17, 18, 19 and 55 are intentionally unassigned after removing the inactive
-          // red-black-tree secondary-index format. Do not reuse persisted kind IDs accidentally.
+          // IDs 17, 18, 19, 26 and 55 are retired (FMT-224) and IDs 46 and 47 are reserved (FMT-225):
+          // see noAssignedIdentifierUsesARetiredOrReservedValue. Do not reuse them.
           + "WHITESPACE=4,DELETE=5,NULL=6,DUMB=20,ATOMIC=15,PATH=16,"
           + "DEWEYIDMAPPING=23,OBJECT=24,ARRAY=25,OBJECT_NAMED_BOOLEAN=48,"
           + "OBJECT_NAMED_NUMBER=49,OBJECT_NAMED_STRING=50,OBJECT_NAMED_NULL=51,OBJECT_NAMED_OBJECT=52,"

@@ -11,6 +11,7 @@ import java.util.SplittableRandom;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -139,6 +140,53 @@ final class NumberRegionTest {
     assertEquals(1_000_000, h.tagMin[tag2]);
     assertEquals(2_000_000, h.tagMax[tag2]);
     // A query for "tag1 > 100" can safely skip: global max says 2M but tag max is 20.
+  }
+
+  @Test
+  @DisplayName("a reused header keeps its per-tag bounds storage for an equally large dictionary and grows it for a larger one")
+  void reusedHeaderReadsPerTagBounds() {
+    // Pinned to the page-wide layouts, whose per-tag bounds the header parse itself reads.
+    NumberRegion.setPerTagWidthEnabled(false);
+    final NumberRegion.Header header = new NumberRegion.Header();
+
+    final long[] first = {10, 20, 300, 400, 5_000, 6_000, 70_000, 80_000};
+    final int[] fourTags = {1, 1, 2, 2, 3, 3, 4, 4};
+    header.parseInto(PaxTestSegments.of(NumberRegion.encode(first, fourTags, first.length)));
+    assertTrue(header.encodingKind <= NumberRegion.ENC_DELTA_ZM, "kind " + header.encodingKind);
+    assertPerTagBounds(header, first, fourTags);
+    final long[] minima = header.tagMin;
+    final long[] maxima = header.tagMax;
+
+    // The header is parse scratch: a region with as many tags must not allocate new bounds arrays.
+    final long[] second = {-7, -3, 11, 19, 123, 456, 9_000, 9_001};
+    header.parseInto(PaxTestSegments.of(NumberRegion.encode(second, fourTags, second.length)));
+    assertSame(minima, header.tagMin);
+    assertSame(maxima, header.tagMax);
+    assertPerTagBounds(header, second, fourTags);
+
+    // A region with more tags than the storage holds reads the bounds of every one of them.
+    final long[] third = {1, 2, 30, 40, 500, 600, 7_000, 8_000, 90_000, 90_001, 100_000, 100_005};
+    final int[] sixTags = {1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6};
+    header.parseInto(PaxTestSegments.of(NumberRegion.encode(third, sixTags, third.length)));
+    assertEquals(6, header.dictSize);
+    assertPerTagBounds(header, third, sixTags);
+  }
+
+  /** Every tag's stored bounds are the least and the greatest of the values given for it. */
+  private static void assertPerTagBounds(final NumberRegion.Header header, final long[] values, final int[] tags) {
+    for (int i = 0; i < values.length; i++) {
+      long least = Long.MAX_VALUE;
+      long greatest = Long.MIN_VALUE;
+      for (int j = 0; j < values.length; j++) {
+        if (tags[j] == tags[i]) {
+          least = Math.min(least, values[j]);
+          greatest = Math.max(greatest, values[j]);
+        }
+      }
+      final int tag = NumberRegion.lookupTag(header, tags[i]);
+      assertEquals(least, header.tagMin[tag], "minimum of tag " + tags[i]);
+      assertEquals(greatest, header.tagMax[tag], "maximum of tag " + tags[i]);
+    }
   }
 
   @Test

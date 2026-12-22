@@ -5,8 +5,8 @@ import io.sirix.exception.UnsupportedStoreFeatureException;
 /**
  * Active store requirements, published atomically with the uber beacon. Bits are unsigned u32
  * values. The only implemented bit is readOnlyCompat {@link #CONDITIONAL_WRITE_METADATA} (FMT-209);
- * reserving any other bit does not make it supported. Incompat bit 0 is reserved (FMT-222,
- * {@link FormatReservations#RESERVED_INCOMPAT_FEATURE_ACCESS_GROUP_ENCRYPTION}).
+ * reserving any other bit does not make it supported. The reserved bits of each word are constants
+ * of {@link FormatReservations} (FMT-222, FMT-225); a refusal names every reserved bit it meets.
  */
 public record StoreFeatures(int incompat, int readOnlyCompat, int compat) {
   public static final StoreFeatures NONE = new StoreFeatures(0, 0, 0);
@@ -20,6 +20,19 @@ public record StoreFeatures(int incompat, int readOnlyCompat, int compat) {
   /** Requirements of a store whose revision roots carry the FMT-209 last-revert entry. */
   public static final StoreFeatures CONDITIONAL_WRITE_METADATA_FEATURES =
       new StoreFeatures(0, CONDITIONAL_WRITE_METADATA, 0);
+
+  /**
+   * The bits of each feature word that the open-source core may assign (FMT-226). A 1.0 engine knows
+   * {@link #CONDITIONAL_WRITE_METADATA} alone; this mask says where the core allocates, not what is
+   * supported.
+   */
+  public static final int CORE_FEATURE_BITS = 0x00FFFFFF;
+
+  /**
+   * The bits of each feature word reserved for extensions outside the open-source core (FMT-226). The
+   * core never assigns one, so an extension can allocate a bit without a core release.
+   */
+  public static final int EXTENSION_FEATURE_BITS = ~CORE_FEATURE_BITS;
 
   /** readOnlyCompat bits this engine maintains. */
   private static final int KNOWN_READ_ONLY_COMPAT = CONDITIONAL_WRITE_METADATA;
@@ -50,18 +63,19 @@ public record StoreFeatures(int incompat, int readOnlyCompat, int compat) {
 
   public void requireWritable() {
     requireReadable();
-    requireKnown("readOnlyCompat", readOnlyCompat & ~KNOWN_READ_ONLY_COMPAT);
+    final int unknown = readOnlyCompat & ~KNOWN_READ_ONLY_COMPAT;
+    if (unknown != 0) {
+      throw new UnsupportedStoreFeatureException(
+          FormatReservations.refusedReadOnlyCompatFeaturesMessage(unknown, unknownBits("readOnlyCompat", unknown)));
+    }
   }
 
   /** Maintenance tools must understand even features safe for ordinary readers/writers to ignore. */
   public void requireToolCompatible() {
     requireWritable();
-    requireKnown("compat", compat);
-  }
-
-  private static void requireKnown(final String word, final int unknown) {
-    if (unknown != 0) {
-      throw new UnsupportedStoreFeatureException(unknownBits(word, unknown));
+    if (compat != 0) {
+      throw new UnsupportedStoreFeatureException(
+          FormatReservations.refusedCompatFeaturesMessage(compat, unknownBits("compat", compat)));
     }
   }
 

@@ -98,7 +98,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEnc
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -287,7 +287,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.
 
 [[association]]
 class = "io.sirix.io.IOStorage"
-tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.RevisionFilePreloadTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.io.ToolReaderOwnershipTest", "io.sirix.io.SparseRevisionHistoryTest"]
+tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.RevisionFilePreloadTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.io.ToolReaderOwnershipTest", "io.sirix.io.SparseRevisionHistoryTest", "io.sirix.io.ReservedHeaderFieldsPropertyTest"]
 
 [[association]]
 class = "io.sirix.io.InterruptedFirstCommitRecovery"
@@ -708,7 +708,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.node.NodeKind"
-tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.NumberTypeTagConformanceTest"]
+tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.format.GoldenFormatTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.node.ValueDictionaryHeaderLayoutTest", "io.sirix.format.SingleFormConformanceTest"]
 
 [[association]]
 class = "io.sirix.node.interfaces.CountedFlyweightNode"
@@ -1070,3 +1070,25 @@ tests = ["io.sirix.io.NativePageChecksumCompatibilityTest", "io.sirix.io.NativeP
 [[association]]
 class = "io.sirix.io.NativePageChecksum"
 tests = ["io.sirix.io.NativePageChecksumTest", "io.sirix.io.NativePageChecksumCompatibilityTest"]
+
+# FMT-224 to FMT-226 and FMT-404: the reservation and single-form contracts are named after the
+# requirement, not after the classes that refuse.
+[[association]]
+class = "io.sirix.index.IndexType"
+tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.SerializationType"
+tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.FlyweightNodeFactory"
+tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
+
+[[association]]
+class = "io.sirix.node.ValueDictionaryHeaderNode"
+tests = ["io.sirix.node.ValueDictionaryHeaderLayoutTest"]
+
+[[association]]
+class = "io.sirix.page.pax.NumberRegion"
+tests = ["io.sirix.format.SingleFormConformanceTest"]
