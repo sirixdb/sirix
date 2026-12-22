@@ -8,6 +8,10 @@
 # -Ppgo: the profiles written to OUTPUT_DIR, separated by commas. Any failing step fails the run.
 set -euo pipefail
 
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=tests/release/free-port.sh
+source "$here/free-port.sh"
+
 [[ $# -eq 2 ]] || { echo 'Usage: train-profile.sh EXECUTABLE OUTPUT_DIR' >&2; exit 2; }
 [[ -x "$1" ]] || { echo "Not executable: $1" >&2; exit 2; }
 executable=$(realpath "$1")
@@ -119,7 +123,7 @@ request() { # curl arguments
 
 train_rest() {
   local json='Content-Type: application/json' base port deadline status=0 round query
-  port=$((20000 + RANDOM % 12000))
+  port=$(free_port) || die 'no free port'
   base=http://127.0.0.1:$port
   printf '{"port":%s,"use.http":true,"auth.mode":"none"}' "$port" >"$work/conf.json"
   "$executable" "-XX:ProfilesDumpFile=$output/rest.iprof" "-Duser.home=$work" io.sirix.rest.SirixVerticle \

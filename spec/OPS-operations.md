@@ -63,7 +63,7 @@ A published native binary MUST be compiled with a profile that the same workflow
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [smoke.sh](../tests/release/smoke.sh); [release.yml](../.github/workflows/release.yml) `smoke`
-- **Verified by:** [test_release_smoke.py](../.github/scripts/tests/test_release_smoke.py); [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `CoverageTest`; the smoke run itself.
+- **Verified by:** [test_release_smoke.py](../.github/scripts/tests/test_release_smoke.py); [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `CoverageTest`; [release_build_contract.py](../.github/scripts/tests/release_build_contract.py), which compares the modules the smoke test resolves with the modules Gradle publishes; the smoke run itself.
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** `sirix-benchmarks` and `sirix-example` have no entry point that stores data, so for them only the last paragraph applies. Pull requests run the test on the REST server's fat jar only.
 
@@ -86,7 +86,7 @@ For jars, every published module MUST also resolve from the staged repository to
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [release.yml](../.github/workflows/release.yml) `stage`, `smoke`, `publish`; [maven_central.py](../.github/scripts/maven_central.py)
-- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `BlockingTest`; [test_maven_central.py](../.github/scripts/tests/test_maven_central.py); the rehearsal (OPS-106).
+- **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `BlockingTest`, which runs the staging and promotion steps against recording stand-ins; [release_build_contract.py](../.github/scripts/tests/release_build_contract.py) for the staged, unreleased deployment; [test_maven_central.py](../.github/scripts/tests/test_maven_central.py); the rehearsal (OPS-106).
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Promotion is three calls to three services and cannot be atomic. Maven Central goes first because it is the one that cannot be undone and the one that can still refuse.
 
@@ -111,6 +111,6 @@ The release workflow MUST offer a manual rehearsal that runs the same build, smo
 | OPS-101 | `PackageTest` glibc bound; `TestPlatforms` and `NativeImageTest` in `gradle.yml`. | partial |
 | OPS-102 | `PackageTest`; smoke test of the staged archives. | partial |
 | OPS-103 | `TrainTest`, `ProfileTest`. | partial |
-| OPS-104 | `test_release_smoke.py`; `CoverageTest`; the smoke run in each release. | partial |
-| OPS-105 | `BlockingTest`; `test_maven_central.py`; the rehearsal. | partial |
+| OPS-104 | `test_release_smoke.py`; `CoverageTest`; `release_build_contract.py`; the smoke run in each release. | partial |
+| OPS-105 | `BlockingTest`; `release_build_contract.py`; `test_maven_central.py`; the rehearsal. | partial |
 | OPS-106 | `RehearsalTest`, `BreakTest`; the recorded rehearsal. | partial |

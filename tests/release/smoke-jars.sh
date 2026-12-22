@@ -3,7 +3,7 @@
 # defines the helpers and variables used here (work, here, jvm, fail, passed, java_step, ...).
 # shellcheck disable=SC2154,SC2034
 
-# Every module the release publishes; test_release_workflow.py compares this list with the build.
+# Every module the release publishes; release_build_contract.py compares this list with the build.
 published_modules=(sirix-core sirix-query sirix-kotlin-api sirix-kotlin-cli sirix-rest-api sirix-mcp
   sirix-example sirix-benchmarks)
 

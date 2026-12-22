@@ -415,6 +415,14 @@ jobs:
         with:
           name: image
           path: ${{ runner.temp }}/staged
+      - name: Log in to Docker Hub
+        # Only this artifact pulls from Docker Hub, and only a release pulls from there at all:
+        # an anonymous pull shares the runner's rate limit with every other project.
+        if: ${{ matrix.artifact == 'image' && needs.plan.outputs.rehearsal == 'false' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Smoke-test the container image
         if: ${{ matrix.artifact == 'image' }}
         env:

@@ -25,7 +25,8 @@ Reproduce as described in the sibling record, with `source_paths = maven_central
 
 mutmut does not read shell. Each check of the command-line, server and container flows - every
 `fail`, every comparison, the time limit, the restart and the clean-up - was neutralised on its own
-and `test_release_smoke.py` was run against the result: 34 mutants, 32 killed, 2 survived.
+and `test_release_smoke.py` was run against the result: 34 mutants, 32 killed, 2 survived. The port
+search has since moved to `free-port.sh`, unchanged, so that `train-profile.sh` uses the same one.
 
 The first round left 6 of 35. A count of timestamps could never fail after the exact comparison
 before it and was removed; a server that hangs during a request, and the whole container flow, had

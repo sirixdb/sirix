@@ -89,12 +89,15 @@ For jars that are not on Maven Central yet, publish them into a directory
 `SMOKE_REPOSITORY=file:///tmp/jars`; while the build depends on a snapshot, also set
 `SMOKE_EXTRA_REPOSITORY=https://central.sonatype.com/repository/maven-snapshots/`.
 
-The scripts have their own tests, with stand-in artifacts that each misbehave in one way:
+The scripts have their own tests, with stand-in artifacts that each misbehave in one way, and the
+workflow's own steps are run against stand-in tools that record what they are asked to do:
 
 ```bash
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_release_*.py'
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_maven_central.py'
 shellcheck -x tests/release/*.sh && actionlint .github/workflows/release.yml
+# Needs a JDK and Gradle; the `Compile and package` job of gradle.yml runs it on every change.
+python3 -B .github/scripts/tests/release_build_contract.py
 ```
 
 ### Diff-annotated resource read

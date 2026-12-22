@@ -247,22 +247,12 @@ read_revisions() {
   expect_increasing_instants history "$work/body"
 }
 
-free_port() {
-  local port
-  for _ in $(seq 50); do
-    port=$((20000 + RANDOM % 12000))
-    # A refused connection means that nobody listens there.
-    (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || { echo "$port"; return; }
-  done
-  fail start 'no free port'
-}
-
 rest_round_trip() { # the command that runs the server; none for a container
   local -a server=("$@")
   local json='Content-Type: application/json' base='' started_at='' port
   local inserted='{"insert":{"nodeKey":10,"insertPositionNodeKey":6,"insertPosition":"asRightSibling","path":"/[2]","type":"jsonFragment"}}'
   if [[ -z "$image" ]]; then
-    port=$(free_port)
+    port=$(free_port) || fail start 'no free port'
     base=http://127.0.0.1:$port
     rm -rf "$work/rest"
     mkdir -p "$work/rest"
@@ -338,6 +328,8 @@ java_step() { # step, expected stdout, java arguments
   passed "$step"
 }
 
+# shellcheck source=tests/release/free-port.sh
+source "$here/free-port.sh"
 # shellcheck source=tests/release/smoke-jars.sh
 source "$here/smoke-jars.sh"
 
