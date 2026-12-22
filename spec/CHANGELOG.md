@@ -27,6 +27,10 @@
   A shipped native executable contains no path of the host that built it, and creating its logging
   context at run time changes neither its log output nor its standard output.
 
+- Clarify [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): the L1 exclusion's
+  stated reason. Requirements such as TXN-904 and NATIVE-508 do specify log output; each is verified
+  by its own check rather than by the mutation lane. The shape, the filter and the census are unchanged.
+
 - Clarify [FMT-202](FMT-disk-format.md#fmt-202--page-framing-and-checksum-scope).
   A reader may verify nonempty, direct, non-mapped FileChannel buffers with the system's
   unseeded XXH3 function on 64-bit Linux, from a trusted absolute library path the operator

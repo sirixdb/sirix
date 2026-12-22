@@ -26,5 +26,6 @@ listener. The CLI on the JVM has always printed these notes and is not changed h
 
 ## Not fixed here
 
-`sirix-rest-api` ([#1613](https://github.com/sirixdb/sirix/issues/1613)) and the `sirix-bench` image still
-initialize logback at build time.
+`sirix-rest-api` ([#1613](https://github.com/sirixdb/sirix/issues/1613)) and the `sirix-query` image still
+initialize logback at build time. That image is `sirix-bench` by default and `sirix-shell` when built as
+[README.md](../../README.md) describes, so the second shipped CLI has the same defect and no check.

@@ -500,11 +500,11 @@ release against an unrecorded moving SNAPSHOT.
 - **Code:** [`native-image.properties`](../bundles/sirix-kotlin-cli/src/main/resources/META-INF/native-image/io.sirix/kotlin-cli/native-image.properties) of `sirix-cli`; [`NativeLogging.kt`](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/NativeLogging.kt)
 - **Verified by:** `NativeExecutableArtifact`: [`check_executable.py`](../tests/native/check_executable.py) `check_host_paths`, `check_logging`; [`test_check_executable.py`](../tests/native/test_check_executable.py); [`NativeLoggingTest`](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/NativeLoggingTest.kt)
 - **Evidence class:** code+test (local execution; the CI step arrives with the same change and has not reported for this baseline)
-- **Gap/note:** Only `sirix-cli` meets this and is checked. `sirix-rest-api` still initializes logback at build time and is not checked. Paths that a bundled third-party library or the Java runtime carries from its own build are not paths of this build's host.
+- **Gap/note:** Only `sirix-cli` meets this and is checked. `sirix-rest-api` and the `sirix-query` image — `sirix-bench` by default, and the shipped `sirix-shell` CLI when built as [README.md](../README.md) describes — still initialize logback at build time and are not checked. Paths that a bundled third-party library or the Java runtime carries from its own build are not paths of this build's host.
 
 A native executable that a release publishes, and every shared library the image build writes
 beside it, MUST NOT contain a path of the host that built it: neither the repository root, the
-user's home, the Gradle user home nor the GraalVM home may occur in their bytes, as UTF-8 or
+user's home, the Gradle user home nor the GraalVM or Java home may occur in their bytes, as UTF-8 or
 UTF-16 text or inside an embedded gzip member. State that depends on where the builder's files
 are, such as a configured logging context, MUST therefore be created when the executable runs.
 

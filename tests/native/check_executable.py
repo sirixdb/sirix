@@ -4,8 +4,8 @@
 usage: check_executable.py EXECUTABLE
 
 Scans the executable and every shared library the image build wrote beside it for the repository,
-the user's home, the Gradle user home and the GraalVM home, then runs the executable against a
-store with two corrupt headers and compares its log output exactly.
+the user's home, the Gradle user home and the GraalVM and Java homes, then runs the executable
+against a store with two corrupt headers and compares its log output exactly.
 """
 
 import argparse
