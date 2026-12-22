@@ -127,13 +127,13 @@ paths:
       tags: [server]
       summary: List databases, or execute a query
       description: |
-        Without `query`: lists all databases visible to the caller (filtered by
-        the caller's `view`/`{database}-view` roles), optionally with their
-        resources (`withResources=true`).
+        Without `query`, or with an empty one: lists all databases visible to
+        the caller (filtered by the caller's `view`/`{database}-view` roles),
+        optionally with their resources (`withResources=true`).
 
-        With `query` (or a JSON body containing `query`): compiles and executes
-        the JSONiq/XQuery expression against the whole store. The response
-        format follows the `Accept` header.
+        With a non-empty `query` (or a JSON body carrying one): compiles and
+        executes the JSONiq/XQuery expression against the whole store. The
+        response format follows the `Accept` header.
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
@@ -152,7 +152,8 @@ paths:
       responses:
         '200':
           description: |
-            Database listing (no `query` given) or query result (`query` given).
+            Database listing (no `query`, or an empty one) or query result (a
+            non-empty `query`).
             With `plan=true` the JSON result is wrapped as
             `{"results": …, "plan": …}`, except on a windowed request, which
             answers the plain result envelope.
@@ -570,9 +571,9 @@ paths:
       tags: [resource]
       summary: Serialize a resource (or a subtree / revision range), or query it
       description: |
-        Without `query`: serializes the requested revision(s) of the resource,
-        optionally restricted to a subtree (`nodeId`) and bounded by the
-        pagination/limit parameters. Revision selection (mutually exclusive
+        Without `query`, or with an empty one: serializes the requested
+        revision(s) of the resource, optionally restricted to a subtree
+        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (mutually exclusive
         groups): `revision`, `revision-timestamp`,
         `start-revision`+`end-revision`,
         `start-revision-timestamp`+`end-revision-timestamp`; defaults to the
@@ -582,12 +583,13 @@ paths:
         XML: `<sdb:sirix xmlns:sdb="https://sirix.io/rest">` with
         `<sdb:sirix-item>` children).
 
-        With `query`: evaluates the expression with the resource (at the
-        selected single revision, positioned on `nodeId` if given) as the
+        With a non-empty `query`: evaluates the expression with the resource (at
+        the selected single revision, positioned on `nodeId` if given) as the
         initial context item; pagination via
         `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
         revisions with `snapshot` (see `POST /`; without `revision` or
-        `revision-timestamp` the context item is pinned too).
+        `revision-timestamp` the context item is pinned too). An empty `query`
+        counts as absent and the stored document is serialized as above.
 
         JSON-only serialization parameters: `maxChildren`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
@@ -856,14 +858,16 @@ paths:
         - name: If-Match
           in: header
           description: |
-            Required when the resource stores hashes: the current hash of the
-            node this update addresses — the one `nodeId` names, re-targeted to
-            the document root's first child when `nodeId` is omitted or names the
-            document root — exactly as a previous `ETag` response header carried
-            it, a signed decimal 64-bit integer, bare or in double quotes. The
-            hexadecimal `metadata.hash` of a JSON read is not accepted (400).
-            Only an update of an empty document root, or of a resource with
-            `hashType=NONE`, does not read the header at all.
+            Read only on this operation's update dispatch (`application/json` or
+            `application/xml`); the resource-scoped query dispatch never reads
+            it. Required there when the resource stores hashes: the current hash
+            of the node the update addresses — the one `nodeId` names,
+            re-targeted to the document root's first child when `nodeId` is
+            omitted or names the document root — exactly as a previous `ETag`
+            response header carried it, a signed decimal 64-bit integer, bare or
+            in double quotes. The hexadecimal `metadata.hash` of a JSON read is
+            not accepted (400). Only an update of an empty document root, or of
+            a resource with `hashType=NONE`, does not read the header at all.
           schema: { type: string }
       requestBody:
         required: true
@@ -1204,7 +1208,10 @@ components:
     query:
       name: query
       in: query
-      description: JSONiq / XQuery expression to evaluate.
+      description: |
+        JSONiq / XQuery expression to evaluate. An empty value (`?query=`, or a
+        valueless `?query`) counts as absent: the route answers its non-query
+        response instead.
       schema: { type: string }
     nodeIdentity:
       name: nodeIdentity
@@ -1507,7 +1514,9 @@ components:
       properties:
         query:
           type: string
-          description: The JSONiq / XQuery expression.
+          description: |
+            The JSONiq / XQuery expression. An empty string counts as absent:
+            the route answers its non-query response instead.
         nodeIdentity:
           type: boolean
           default: false
