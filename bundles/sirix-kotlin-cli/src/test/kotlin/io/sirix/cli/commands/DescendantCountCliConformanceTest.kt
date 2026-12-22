@@ -225,13 +225,13 @@ internal class DescendantCountCliConformanceTest {
     }
 
     @Test
-    @DisplayName("CONF-111: the usage text of both commands states the option, its default and what no hashes means")
-    fun usageStatesTheDefaultAndTheConsequence() {
+    @DisplayName("CONF-111: the usage text of both commands states the option, its domain and its default")
+    fun usageStatesTheDomainAndTheDefault() {
         for (command in listOf("create", "create-resource")) {
             val usage = cli(listOf(command, "--help")).output
             val option = usage.lines().single { it.trimStart().startsWith(HASH_TYPE_OPTION) }
-            assertTrue(option.contains("NONE (default)") && option.contains("ROLLING"), option)
-            assertTrue(option.contains("ETag") && option.contains("If-Match"), option)
+            assertTrue(option.contains("NONE") && option.contains("ROLLING"), option)
+            assertTrue(option.contains("default is NONE") && option.contains("sirix.hashType"), option)
         }
     }
 

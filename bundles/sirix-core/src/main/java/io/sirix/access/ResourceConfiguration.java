@@ -1574,9 +1574,10 @@ public final class ResourceConfiguration {
     }
 
     /**
-     * Set the hash type to use for the nodes. The default is {@link #DEFAULT_HASH_TYPE}
-     * ({@link HashType#NONE}): node hashing is opt-in. The choice is persisted with the resource
-     * settings when the resource is created and read back on every open.
+     * Set the hash type to use for the nodes. The default is {@link #DEFAULT_HASH_TYPE}:
+     * {@link HashType#NONE} unless {@code -Dsirix.hashType} names another type, so node hashing is
+     * opt-in. The choice is persisted with the resource settings when the resource is created and
+     * read back on every open.
      *
      * <p>
      * A resource without node hashes has no hash-based {@code ETag} on the REST API, and no

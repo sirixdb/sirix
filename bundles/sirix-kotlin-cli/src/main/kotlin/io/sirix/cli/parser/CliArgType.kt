@@ -16,9 +16,9 @@ internal const val DESCENDANT_COUNTS_DESCRIPTION =
 internal const val HASH_TYPE_OPTION = "hash-type"
 
 internal const val HASH_TYPE_DESCRIPTION =
-    "The node hashes the created resource(s) store: NONE (default) or ROLLING. " +
-        "Without node hashes there is no hash ETag and no hash-based If-Match on the REST API. " +
-        "Overrides the JVM property sirix.hashType; fixed at creation."
+    "The node hashes the created resource(s) store: NONE or ROLLING. " +
+        "The default is NONE unless the JVM property sirix.hashType names another type, " +
+        "which this option overrides; fixed at creation."
 
 abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(hasParameter) {
 
