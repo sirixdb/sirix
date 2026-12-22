@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Instant
 
+@Verifies("REST-405")
 @Tag("offline")
 @Timeout(120)
 class QueryNodeIdentityTest {

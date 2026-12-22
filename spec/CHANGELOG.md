@@ -56,6 +56,12 @@
   binary that carries no host path in any form it could take — UTF-8 or UTF-16 text, raw or inside
   an embedded gzip member — and no unreviewed dependency, the package manifest, and loadability with
   the engine probe. The runtime requirements NATIVE-101 to NATIVE-501 are unchanged.
+- Add [CONV-401](CONV-conventions.md#conv-401--requirement-references) to
+  [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection): the forms in which
+  tests and code cite a requirement, the traceability report of `spec_trace.py`, the class of the
+  CI lanes a mapped test runs in, `waivers.yml`, the report-only rollout with its switch, and the
+  requirement-derived tests of the PR mutation lane. Record QRY-205 as retired and give REST-405
+  the status and note its fields lacked.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging
@@ -634,7 +640,6 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
     carries `data` is refused and the computed diff served.
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
-- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
 - Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
   [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
   implemented, moving them from `proposed` to `partial` without changing requirement text: the

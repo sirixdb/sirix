@@ -8,7 +8,7 @@ or frozen release artifact is claimed by this documentation change.
 
 | Chapter | Contract | Status |
 |---|---|---|
-| [CONV](CONV-conventions.md) | normative language, IDs, evidence, traceability rollout, official work budgets, timed acceptance verdict, results ledger, nightly trend tier and the measurement of every exact-zero allocation budget | P0 draft |
+| [CONV](CONV-conventions.md) | normative language, IDs, evidence, the traceability tool with its waivers and rollout, official work budgets, timed acceptance verdict, results ledger, nightly trend tier and the measurement of every exact-zero allocation budget | P0 draft |
 | [FMT](FMT-disk-format.md) | persisted bytes, feature negotiation, strict readers, compatibility | P0 draft |
 | [TXN](TXN-transactions-durability.md) | isolation, durability, recovery, async commits, hooks and backup consistency | P0 draft |
 | [VER](VER-versioning-bitemporal.md) | revisions, timestamps, retention representation, versioning equivalence | P0 core draft |
@@ -21,15 +21,18 @@ or frozen release artifact is claimed by this documentation change.
 
 Requirement IDs are stable and never reused. Every numbered requirement has a test
 mapping or an explicitly planned conformance case. Source-backed mappings are not test
-pass claims; the trace tables are maintained manually until tooling lands. Follow
+pass claims. The trace tables are maintained by hand; [`spec_trace.py`](tools/spec_trace.py)
+checks them against the requirements and reports which MUSTs no test cites. Follow
 [CONTRIBUTING](../CONTRIBUTING.md) and [VERIFICATION](../docs/VERIFICATION.md) for validation.
 See [changes](CHANGELOG.md) and [retired IDs](RETIRED.md).
 
 The [durability workflow](../.github/workflows/durability.yml) runs the three core crash
-harnesses annotated with `@Verifies`. Repository-wide annotation migration, spec_trace.py,
-response validation beyond the operations the REST suites reach
-([REST-101](REST-api.md#rest-101--one-rest-schema-baseline)) and compiled API checking remain
-planned.
+harnesses annotated with `@Verifies`. The `Specification traceability` job reports unmapped
+MUSTs, dangling references and requirements that only an opt-in lane verifies; it is report-only
+until [CONV-405](CONV-conventions.md#conv-405--report-only-rollout-and-the-switch-to-blocking)'s
+conditions hold. Repository-wide annotation migration, response validation beyond the operations
+the REST suites reach ([REST-101](REST-api.md#rest-101--one-rest-schema-baseline)) and compiled
+API checking remain planned.
 Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY-query-execution.md#scope),
 and broader valid-time semantics remain P1;
 MCP/OPS and formal models remain later work. Required cross-cutting decisions already

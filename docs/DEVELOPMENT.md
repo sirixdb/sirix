@@ -85,7 +85,9 @@ SQLite's test suite is written against the documented requirements rather than a
 implementation, with evidence marks tying each requirement to the tests that check it. We take that
 model: **every requirement ID maps to the tests that verify it, and every test cites the requirement
 it checks.** Tracing both directions is what makes the suite auditable — an unmapped MUST is visible,
-and a test that cites nothing is visible too.
+and a citation that leads nowhere is visible too. A test cites its requirement with
+`@Verifies("TXN-307")`, and a CI job reports what is missing
+([Specification traceability](VERIFICATION.md#specification-traceability)).
 
 We do not require that a different person or agent write the tests. Independence here is bought by
 three other things: the bidirectional tracing above, review against the spec rather than against

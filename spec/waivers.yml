@@ -1,0 +1,18 @@
+# MUSTs that are known to have no mapped test (CONV-404 in CONV-conventions.md).
+#
+# This file may only shrink. Each entry names one requirement and the issue that will close it:
+#
+#   - id: FMT-101
+#     issue: https://github.com/sirixdb/sirix/issues/1360
+#
+# While `backlog` is `open`, entries may be added, so that the existing backlog can be entered
+# once. The change that enters the last of it sets `closed`; from then on `spec_trace.py check`
+# refuses a new entry and refuses `open`. A new requirement arrives with its test, not with a
+# waiver. The change that maps a waived requirement deletes its entry: a waiver for a requirement
+# that has a test is a defect, too. A waived requirement stays in the report as unmapped.
+#
+# A closed backlog is one of the conditions for making the check blocking (CONV-405).
+# List what is unmapped: python3 spec/tools/spec_trace.py check
+schema: 1
+backlog: open
+waivers: []

@@ -36,8 +36,8 @@ sonarqube {
         property "sonar.host.url", "https://sonarcloud.io"
         property "sonar.python.coverage.reportPaths", "${rootDir}/build/reports/python/python-coverage.xml"
         // Root-level Python tests need an explicit test scope; keep module Java/Kotlin tests too.
-        property "sonar.tests", "${rootDir}/.github/scripts/tests,${rootDir}/tests/release"
-        property "sonar.test.inclusions", ".github/scripts/tests/**,tests/release/**,**/src/test/**"
+        property "sonar.tests", "${rootDir}/.github/scripts/tests,${rootDir}/tests/release,${rootDir}/spec/tools/tests"
+        property "sonar.test.inclusions", ".github/scripts/tests/**,tests/release/**,spec/tools/tests/**,**/src/test/**"
     }
 }
 
