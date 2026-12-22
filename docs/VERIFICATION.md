@@ -386,7 +386,9 @@ Tests that verify the changed source's requirements join these candidates
 ([CONV-406](../spec/CONV-conventions.md#conv-406--requirement-derived-test-selection)): before the
 analysis, `spec_trace.py select` writes `requirement-tests.json` from the chapters' *Code* links,
 the `spec: <ID>` tags of the source and the `@Verifies` annotations of the module's tests. A
-regression test that cites its requirement therefore needs no association.
+regression test that cites its requirement therefore needs no association. The step is advisory:
+an input the tool refuses leaves the lane without the file, and the lane then derives nothing
+rather than stopping.
 
 To select an existing behaviour test that the name-based rules miss, add an association in
 [`.github/mutation-test-associations.toml`](../.github/mutation-test-associations.toml).
@@ -772,8 +774,9 @@ void aFailedCleanupIsNoFailedCommit() { ... }
 
 In Kotlin the form is the same. In a Python test it is the comment line `# @Verifies("CONV-402")`
 above the class or method; in code, `spec: TXN-307` inside any comment. The citation has to carry a
-test - a test method, or a type that declares, nests or inherits one - because nothing else ever
-runs; anywhere else it is reported as a malformed reference.
+test - a test method, or a type that declares or nests one, and for a Java or Kotlin type one it
+inherits - because nothing else ever runs; anywhere else it is reported as a malformed reference.
+A test annotation of this repository that carries `@Test` counts as one.
 
 The report has four parts, in the job summary and in the `spec-trace` artifact:
 

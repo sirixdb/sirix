@@ -303,6 +303,22 @@ class ReferenceTest(RepositoryTestCase):
             report['defects'])
         self.assertEqual('unmapped', report['requirements'][0]['coverage'])
 
+    def test_a_test_behind_an_annotation_of_the_repository_carries_a_reference(self):
+        self.write('bundles/demo/src/test/java/demo/SirixTest.java',
+                   'package demo;\n@Test\n@interface SirixTest {}\n')
+        self.assertEqual(({'FIX-101': ['demo.SampleTest#holds']}, []), self.references(java_test(
+            '  @SirixTest\n  @Verifies("FIX-101")\n  void holds() {}')))
+        self.assertEqual(({'FIX-101': ['demo.SampleTest']}, []), self.references(
+            java_test('  @SirixTest void holds() {}', annotations='@Verifies("FIX-101")')))
+
+    def test_a_cycle_of_annotations_ends_and_still_finds_the_test(self):
+        self.write('bundles/demo/src/test/java/demo/One.java',
+                   'package demo;\n@Two @Documented\n@interface One {}\n')
+        self.write('bundles/demo/src/test/java/demo/Two.java',
+                   'package demo;\n@One @Test\n@interface Two {}\n')
+        self.assertEqual(({'FIX-101': ['demo.SampleTest#holds']}, []), self.references(java_test(
+            '  @One\n  @Verifies("FIX-101")\n  void holds() {}')))
+
     def test_a_type_that_only_nests_or_inherits_tests_carries_a_reference(self):
         self.assertEqual(({'FIX-101': ['demo.SampleTest']}, []), self.references(java_test(
             '  @Nested class Inner {\n    @Test void a() {}\n  }',
@@ -1477,6 +1493,14 @@ class GateTest(RepositoryTestCase):
             self.assertEqual(expected, self.classify(
                 body, build=build.replace('VALUE', value), command='./gradlew :demo:otherTest')[0])
 
+    def test_a_set_up_method_behind_an_annotation_of_the_repository(self):
+        self.write('bundles/demo/src/test/java/demo/SirixSetUp.java',
+                   'package demo;\n@BeforeEach\n@interface SirixSetUp {}\n')
+        self.assertEqual(
+            ('not-run', 'needs system property demo.run'),
+            self.classify('  @SirixSetUp void prepare() '
+                          '{ assumeTrue(Boolean.getBoolean("demo.run")); }\n' + VERIFIED))
+
     def test_a_condition_a_static_reading_cannot_decide(self):
         reason = ('not-run', 'conditional on @EnabledIf')
         self.assertEqual(reason, self.classify(annotations='@EnabledIf("demo.Feature#ready")'))
@@ -2196,12 +2220,14 @@ class WorkflowTest(unittest.TestCase):
     def test_both_mutation_jobs_derive_tests_before_they_run_pit(self):
         for name in ('MutationTesting', 'MutationTestingRest'):
             with self.subTest(job=name):
-                runs = [step.get('run', '') for step in self.jobs[name]['steps']]
+                steps = self.jobs[name]['steps']
+                runs = [step.get('run', '') for step in steps]
                 analysis, = [index for index, run in enumerate(runs) if 'pr_mutation.py run' in run]
                 derive, = [index for index, run in enumerate(runs) if 'spec_trace.py select' in run]
                 self.assertLess(derive, analysis)
                 output = re.search(r'pr_mutation\.py run .*--output "([^"]+)"', runs[analysis], re.S)[1]
                 self.assertIn(f'--output "{output}/requirement-tests.json"', runs[derive])
+                self.assertEqual('true', steps[derive]['continue-on-error'])
 
 
 if __name__ == '__main__':

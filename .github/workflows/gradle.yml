@@ -394,7 +394,9 @@ jobs:
           python3 .github/scripts/pr_mutation.py select
           --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/pr-mutation"
       - name: Select the tests of the changed sources' requirements
-        # CONV-406: tests that carry @Verifies for a requirement of a changed source join the lane.
+        # CONV-406: tests that carry @Verifies for a requirement of a changed source join the
+        # lane, and a lane without the file derives nothing instead of stopping.
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -480,7 +482,9 @@ jobs:
           python3 .github/scripts/pr_mutation.py select
           --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/pr-mutation-rest"
       - name: Select the tests of the changed sources' requirements
-        # CONV-406: tests that carry @Verifies for a requirement of a changed source join the lane.
+        # CONV-406: tests that carry @Verifies for a requirement of a changed source join the
+        # lane, and a lane without the file derives nothing instead of stopping.
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |

@@ -25,10 +25,16 @@ now composes and `JvmSource.attach_annotations`, which searches with it; `scan_j
 `PythonSource.is_test`, which decide whether a mark carries a test; and `Classifier.classify`,
 whose branch for a mapping without a test became unreachable and was removed. In the tests,
 `RepositoryTest` is gone, `ReferenceTest` and `ReferencePropertyTest` have the cases of the carrier
-rule, and `GateTest` lost the two that asserted a lane class for a mark carrying no test. Two
-entries below sit in those functions and are not measured again until the next run:
-`xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts and `x_scan_references__mutmut_48`
-among the survivors that do not compile or do not occur. The rest of the record stands.
+rule, and `GateTest` lost the two that asserted a lane class for a mark carrying no test. A second
+round replaced `has_annotation` and `is_test_method` with `JvmSources.marked`, which the set-up
+selection of `JvmSources.tags_and_conditions` and all three branches of `JvmSources.tests_of` now
+ask, so that an annotation of the repository carrying `@Test` or `@BeforeEach` counts; `GateTest`
+and `ReferenceTest` have its cases, and `WorkflowTest` one more assertion. Three entries below sit
+in the changed functions and are not measured again until the next run:
+`xǁJvmSourceǁattach_annotations__mutmut_7` among the timeouts,
+`xǁJvmSourcesǁtags_and_conditions__mutmut_28` among the absent values, and
+`x_scan_references__mutmut_48` among the survivors that do not compile or do not occur. The rest of
+the record stands.
 
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 

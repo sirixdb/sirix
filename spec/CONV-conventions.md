@@ -1084,7 +1084,7 @@ anything else exits 2 naming the option and the value, before git runs.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Verifies.java](../bundles/sirix-core/src/test/java/io/sirix/spec/Verifies.java); [spec_trace.py](tools/spec_trace.py) `scan_references`, `scan_jvm_tests`, `scan_python_tests`, `tests_of`
+- **Code:** [Verifies.java](../bundles/sirix-core/src/test/java/io/sirix/spec/Verifies.java); [spec_trace.py](tools/spec_trace.py) `scan_references`, `scan_jvm_tests`, `scan_python_tests`, `tests_of`, `marked`
 - **Verified by:** [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
 - **Gap/note:** Added on 2026-12-22 (issue 1359). A handful of tests carry the annotation; annotating the rest of the suite is the backlog CONV-404 waives. The planned-test marks `@QryPlanned`, `@CountPlanned` and `@PlannedCoreDiffRead` name requirements too but are not references: a planned test is no evidence (CONV-102).
@@ -1105,7 +1105,8 @@ annotation names one requirement, as a string literal; a test of several require
 covers every test the type declares, its nested types and its supertypes included; on a method,
 that method. A reference MUST carry a test: an annotation on a method that is no test, or on a type
 that covers none, MUST be reported as malformed, because an element no lane ever executes is no
-evidence. Python inheritance is not resolved, so a Python class carries a reference through the
+evidence. What counts as a test is read as CONV-403 reads a condition, so an annotation of the
+repository that carries `@Test` marks a test. Python inheritance is not resolved, so a Python class carries a reference through the
 tests it declares or nests. An annotation in a comment or a string literal is not a reference. An
 annotation whose arguments are not in the form above MUST be reported as malformed, never skipped.
 
@@ -1199,7 +1200,8 @@ A lane runs a JUnit test only when all of the following hold; otherwise the reas
    a test that may be skipped is not evidence.
 
 Conditions are inherited from the enclosing types, the supertypes and the annotations that carry
-them. A Python test is run by the lane that discovers its file, unless a `skip` decorator covers it.
+them. A test annotation and a set-up annotation are read the same way: an annotation of the
+repository that carries `@Test` or `@BeforeEach` makes the element it marks one. A Python test is run by the lane that discovers its file, unless a `skip` decorator covers it.
 An annotation on a type is in the best class any of its tests is in.
 
 ### CONV-404 — Waivers for unmapped requirements
@@ -1272,7 +1274,9 @@ Derived tests join the source's candidates exactly as CONV-204's associations do
 the source's candidate limit, resolve a source no name-based rule matched, and remove no test. The
 selection MUST be written before the analysis as `requirement-tests.json` in the lane's output
 directory, an object from top-level main class to its sorted test classes, so the artifact shows
-what was derived. A lane without the file derives nothing; a file in another shape MUST fail the run.
+what was derived. A lane without the file derives nothing: the step that writes it MUST NOT fail or
+stop its lane, because the traceability check, not the mutation lane, owns the inputs it refuses
+(CONV-405). A file in another shape MUST fail the run.
 
 ## Status and terminology (CONV-101, CONV-102)
 

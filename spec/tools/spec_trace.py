@@ -1524,7 +1524,7 @@ class JvmSources:
                     tags.update(re.findall(STRING, annotation.arguments or ''))
                 conditions.append(self.condition_of(annotation, through, declared_in))
         set_up = [(owner, method) for owner, carrier in types for method in owner.methods
-                  if method.owner is carrier and has_annotation(method, SET_UP_ANNOTATIONS)]
+                  if method.owner is carrier and self.marked(owner, method, SET_UP_ANNOTATIONS)]
         for owner, method in methods + set_up:
             conditions.extend(assumption_conditions(owner, method))
         return tags, [condition for condition in conditions if condition]
@@ -1541,25 +1541,24 @@ class JvmSources:
                 return True
         return False
 
+    def marked(self, source, element, names):
+        """Whether `element` carries one of `names`, compositions resolved as for a condition."""
+        return any(annotation.name in names
+                   for annotation, _, _ in self.annotations(source, element))
+
     def tests_of(self, source, element):
         """`(source, method)` of the tests an annotated element covers, inherited ones included."""
         if element.kind == 'method':
-            return [(source, element)] if is_test_method(element) else []
-        found = [(source, method) for method in source.methods if is_test_method(method)
-                 and any(part is element for part in method.chain())]
+            return [(source, element)] if self.marked(source, element, TEST_ANNOTATIONS) else []
+        found = [(source, method) for method in source.methods
+                 if any(part is element for part in method.chain())
+                 and self.marked(source, method, TEST_ANNOTATIONS)]
         for owner, parent in self.lineage(source, element):
             if parent is not element and not any(parent is part for part in element.chain()):
                 found += [(owner, method) for method in owner.methods
-                          if is_test_method(method) and method.owner is parent]
+                          if method.owner is parent
+                          and self.marked(owner, method, TEST_ANNOTATIONS)]
         return found
-
-
-def has_annotation(method, names):
-    return any(annotation.name in names for annotation in method.annotations)
-
-
-def is_test_method(method):
-    return has_annotation(method, TEST_ANNOTATIONS)
 
 
 # --- classification --------------------------------------------------------------------------
