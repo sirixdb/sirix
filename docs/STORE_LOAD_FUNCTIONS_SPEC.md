@@ -85,6 +85,13 @@ The target database MUST be created when it is missing and MUST NOT be dropped,
 recreated or otherwise altered when it exists. Every resource of an existing database
 MUST keep its content, revisions, configuration and indexes.
 
+Whether the database exists MUST be decided together with its creation. A database that
+another caller creates while the call runs therefore exists for this call, which MUST add to
+it, or refuse the name if it is now taken, exactly as if that caller had finished first.
+Concurrent calls that all find the database missing MUST leave every added resource in place.
+This holds for the library stores and for the stores a REST query runs against, whatever
+permissions the caller holds: a DELETE permission MUST NOT turn an add into a replacement.
+
 A supplied `$res` that is already taken MUST be refused with `SIRIXDBF0006`
 (`err:SIRIXDBF0006` in the `jn`/`xml` namespace) before any database, resource or
 source content is written, and the refused call MUST leave the database exactly as it

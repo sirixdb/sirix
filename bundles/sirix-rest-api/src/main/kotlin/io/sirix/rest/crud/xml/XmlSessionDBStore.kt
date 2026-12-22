@@ -16,6 +16,7 @@ import io.vertx.ext.web.RoutingContext
 import io.sirix.rest.crud.QuerySnapshot
 import io.brackit.query.jdm.Stream
 import io.brackit.query.node.parser.NodeSubtreeParser
+import java.nio.file.Path
 import java.time.Instant
 
 /**
@@ -52,6 +53,13 @@ class XmlSessionDBStore(
      * its default - the most recent revision - unless the forwarding is written out.
      */
     override fun implicitRevisions(): ImplicitRevisionResolver = dbStore.implicitRevisions()
+
+    /**
+     * The wrapped store's directory, forwarded for the same reason. A store or load holds it while
+     * it decides whether the database exists and creates it. The `null` default skips that hold, so
+     * the call replaced a database that a concurrent request had just created (REST-210).
+     */
+    override fun databaseDirectory(name: String): Path? = dbStore.databaseDirectory(name)
 
     override fun lookup(name: String): XmlDBCollection? {
         Auth.checkIfAuthorized(user, name, AuthRole.VIEW, authz)
