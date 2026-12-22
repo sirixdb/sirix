@@ -131,7 +131,7 @@ paths:
         the caller (filtered by the caller's `view`/`{database}-view` roles),
         optionally with their resources (`withResources=true`).
 
-        With a non-empty `query` (or a JSON body carrying one): compiles and
+        With a non-empty `query`: compiles and
         executes the JSONiq/XQuery expression against the whole store. The
         response format follows the `Accept` header.
       operationId: listDatabasesOrQuery
@@ -1224,7 +1224,8 @@ components:
       in: query
       description: |
         Include database, resource and nodeKey in each stored node's JSON query result wrapper,
-        including in paged results. The first URL value takes precedence over the JSON body member.
+        including in paged results. On the `POST` routes, the only ones that read a request body,
+        the first URL value takes precedence over the JSON body member.
         Only true enables it (case-insensitive in the URL). XML ignores this option.
       schema: { type: boolean, default: false }
     revision:
@@ -1367,8 +1368,9 @@ components:
         enables it (case-insensitive). Ignored without `query`, where the route
         answers its ordinary database listing or resource body, and ignored
         together with `startResultSeqIndex` and on the XML output path, each of
-        which answers the plain result envelope. The first URL value wins over a
-        `plan` body member.
+        which answers the plain result envelope. On the `POST` routes, the only
+        ones that read a request body, the first URL value wins over a `plan`
+        body member.
       schema: { type: boolean, default: false }
     planStage:
       name: planStage
@@ -1381,7 +1383,7 @@ components:
     snapshot:
       name: snapshot
       in: query
-      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. Wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
+      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. On the `POST` routes, the only ones that read a request body, it wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
       schema: { type: string }
     commitMessage:
       name: commitMessage
