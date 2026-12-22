@@ -6,8 +6,9 @@ section: Fixed
   documented: decimal in the `ETag` response header and on `If-Match`, 16 hexadecimal digits in
   `metadata.hash`. Every 400 for a missing, malformed or stale `If-Match` now states the accepted
   form. `info.version` is the version of the build instead of `1.0.0-alpha22`. `POST /token` sends the
-  documented `Content-Type: application/json`. The REST test suites
-  check every response against the schema
+  documented `Content-Type: application/json`. The `withMetaData` schema declares the `all` and
+  `false` its own description always named and the server always served. The REST test suites check
+  every response against the schema
   ([REST-101](spec/REST-api.md#rest-101--one-rest-schema-baseline),
   [REST-208](spec/REST-api.md#rest-208--json-only-diff),
   [REST-218](spec/REST-api.md#rest-218--missing-node-hash-precondition)).

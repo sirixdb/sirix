@@ -100,17 +100,42 @@ internal object OpenApiResponses {
      * body. The request says which alternative it asked for; hold the body against that one.
      */
     private fun readSchema(uri: String): Map<*, *>? {
-        val parameters = uri.substringAfter('?', "").split('&').map { it.substringBefore('=').lowercase() }.toSet()
+        val parameters = LinkedHashMap<String, String>()
+        for (pair in uri.substringAfter('?', "").split('&')) {
+            // Like the handlers, the first occurrence of a repeated parameter wins.
+            if (pair.isEmpty()) continue
+            parameters.putIfAbsent(pair.substringBefore('=').lowercase(), pair.substringAfter('=', ""))
+        }
+        val revisions = revisionsSelected(parameters)
         val schema = when {
             "query" in parameters -> "QueryResult"
             "diffagainst" in parameters -> "DiffReadRecord"
-            parameters.any { it.startsWith("start-revision") || it.startsWith("end-revision") } -> return null
+            revisions == null -> return null
+            revisions > 1 -> "MultiRevisionEnvelope"
             "withmetadata" in parameters -> "MetadataWrappedNode"
             else -> return null
         }
         val requested = mapOf("\$ref" to "#/components/schemas/$schema")
         // REST-203: an empty document reads as null, with metadata too.
         return if (schema == "MetadataWrappedNode") mapOf("anyOf" to listOf(requested, mapOf("type" to "null"))) else requested
+    }
+
+    /**
+     * How many revisions the request serializes, or null when the URI does not say: the timestamp
+     * range form resolves its bounds against the stored commits, so only the server knows whether
+     * it covers one revision or several. Every other read selects exactly one revision, and a
+     * revision range the request spells out says how many it covers.
+     */
+    private fun revisionsSelected(parameters: Map<String, String>): Int? {
+        val start = parameters["start-revision"]
+        val end = parameters["end-revision"]
+        if (start != null && end != null) {
+            val first = start.toIntOrNull() ?: return null
+            val last = end.toIntOrNull() ?: return null
+            return last - first + 1
+        }
+        val timestamps = "start-revision-timestamp" in parameters && "end-revision-timestamp" in parameters
+        return if (timestamps) null else 1
     }
 
     private fun checkValue(name: String, schema: Map<*, *>, json: String) {

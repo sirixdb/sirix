@@ -77,6 +77,20 @@ class OpenApiContractTest {
         rejected("violates") { check("GET", "/db/res?withMetaData=all&diffAgainst=1", 200, "{}") }
     }
 
+    /** A range covering more than one revision answers the envelope; one revision stays unwrapped. */
+    @Test
+    fun aMultiRevisionReadIsHeldAgainstTheEnvelope() {
+        val envelope = """{"sirix":[{"revisionNumber":1,"revision":{"a":1}},{"revisionNumber":2,"revision":null}]}"""
+        check("GET", "/db/res?nodeId=0&start-revision=1&end-revision=2", 200, envelope)
+        check("GET", "/db/res?start-revision=1&end-revision=1&withMetaData=true", 200, PLAIN_METADATA)
+        rejected("violates") { check("GET", "/db/res?start-revision=1&end-revision=2", 200, """{"a":1}""") }
+        rejected("violates") { check("GET", "/db/res?start-revision=1&end-revision=2&withMetaData=true", 200, PLAIN_METADATA) }
+        rejected("violates") { check("GET", "/db/res?start-revision=1&end-revision=3", 200, """{"sirix":{}}""") }
+        // The timestamp range resolves against the stored commits, so the URI does not say how
+        // many revisions it covers (REST-101 gap note).
+        check("GET", "/db/res?start-revision-timestamp=2020-01-01&end-revision-timestamp=2020-01-02", 200, """{"a":1}""")
+    }
+
     @Test
     fun theClientFailsTheRequestThatReceivedAnUndescribedResponse() = runBlocking {
         val vertx = Vertx.vertx()
@@ -110,5 +124,6 @@ class OpenApiContractTest {
     private companion object {
         const val HOST = "127.0.0.1"
         const val ERROR = """{"statusCode":400,"message":"m"}"""
+        const val PLAIN_METADATA = """{"metadata":{"nodeKey":1},"value":1}"""
     }
 }

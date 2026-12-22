@@ -1280,7 +1280,8 @@ components:
         JSON: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
-        value (canonically `true`) → full metadata `{nodeKey, hash?, type,
+        value, `false` and `all` among them (canonically `true`) → full
+        metadata `{nodeKey, hash?, type,
         lastModifiedRevision, previousRevision, descendantCount?, childCount}`. `hash` on a container node — an object,
         an array, a fused named object or array, or the document root — is the
         stored subtree hash, and is present only when the resource stores
@@ -1296,7 +1297,7 @@ components:
         without counts.
       schema:
         type: string
-        enum: ['true', nodeKey, nodeKeyAndChildCount]
+        enum: ['true', 'false', all, nodeKey, nodeKeyAndChildCount]
     prettyPrint:
       name: prettyPrint
       in: query
