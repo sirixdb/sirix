@@ -41,8 +41,8 @@ The schema covers:
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,
-  `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
-  `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
+  `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`, `withMetaData`
+  (see the schema's parameter definition for its accepted values), `prettyPrint`).
 * The wire formats: the metadata-wrapped node
   (see the schema's `NodeMetadata` definition),
   the multi-revision envelope
