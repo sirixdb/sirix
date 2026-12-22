@@ -64,8 +64,10 @@ internal object OpenApiResponses {
         val name = "$method $template -> $status"
         val operation = (paths[template] as Map<*, *>)[method.lowercase()] as? Map<*, *>
             ?: throw AssertionError("openapi.yaml has no operation $method $template")
-        val response = resolve((operation["responses"] as Map<*, *>)[status.toString()]
-            ?: throw AssertionError("$name: undocumented status, body: $body"))
+        val response = DescendantCountRestSupport.resolve(
+            document, (operation["responses"] as Map<*, *>)[status.toString()]
+                ?: throw AssertionError("$name: undocumented status, body: $body")
+        )
 
         checkHeaders(name, response["headers"] as? Map<*, *> ?: emptyMap<Any, Any>(), headers)
         if (method == "HEAD") return
@@ -90,7 +92,8 @@ internal object OpenApiResponses {
         for ((header, value) in headers) {
             val definition = documented.entries.firstOrNull { (it.key as String).equals(header, ignoreCase = true) }?.value
             if (definition != null) {
-                checkValue("$name, header $header", resolve(definition)["schema"] as Map<*, *>, Json.encode(value))
+                val documentedHeader = DescendantCountRestSupport.resolve(document, definition)
+                checkValue("$name, header $header", documentedHeader["schema"] as Map<*, *>, Json.encode(value))
             } else if (header.equals("ETag", ignoreCase = true) || header.startsWith("Sirix-", ignoreCase = true)) {
                 throw AssertionError("$name: undocumented header $header: $value")
             }
@@ -168,10 +171,5 @@ internal object OpenApiResponses {
                 parts[it] == segments[it] || parts[it].startsWith('{') && segments[it].isNotEmpty()
             }
         }
-    }
-
-    private fun resolve(definition: Any): Map<*, *> {
-        val reference = (definition as Map<*, *>)["\$ref"] as? String ?: return definition
-        return DescendantCountRestSupport.objectAt(document, *reference.removePrefix("#/").split('/').toTypedArray())
     }
 }

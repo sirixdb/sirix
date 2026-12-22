@@ -49,16 +49,15 @@ class XmlDiffRefusalTest {
         val responses = DescendantCountRestSupport.objectAt(
             document, "paths", "/{database}/{resource}/diff", "get", "responses"
         )
-        val refusal = resolve(document, requireNotNull(responses["400"]) { "the diff GET declares no 400" })
+        val refusal = DescendantCountRestSupport.resolve(
+            document, requireNotNull(responses["400"]) { "the diff GET declares no 400" }
+        )
         val body = DescendantCountRestSupport.objectAt(refusal, "content", "application/json")
         assertEquals(
             DescendantCountRestSupport.objectAt(document, "components", "schemas", "Error"),
-            resolve(document, requireNotNull(body["schema"]) { "the 400 declares no JSON schema" })
+            DescendantCountRestSupport.resolve(
+                document, requireNotNull(body["schema"]) { "the 400 declares no JSON schema" }
+            )
         )
-    }
-
-    private fun resolve(document: Map<*, *>, node: Any): Map<*, *> {
-        val reference = (node as Map<*, *>)["\$ref"] as? String ?: return node
-        return DescendantCountRestSupport.objectAt(document, *reference.removePrefix("#/").split('/').toTypedArray())
     }
 }

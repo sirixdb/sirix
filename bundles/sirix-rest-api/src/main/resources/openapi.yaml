@@ -241,11 +241,13 @@ paths:
       responses:
         '200':
           description: |
-            Query result. With `plan=true` (JSON output only) the result is
-            wrapped as `{"results": …, "plan": …}`, except on a windowed
-            request: with `startResultSeqIndex` the plan parameters are ignored
-            and the response is the plain result envelope. See the referenced
-            result schemas for empty-result handling.
+            Query result, or the database listing when `query` is empty, as the
+            quirk in the description above says. With `plan=true` (JSON output
+            only) the result is wrapped as `{"results": …, "plan": …}`, except
+            on a windowed request: with `startResultSeqIndex` the plan
+            parameters are ignored and the response is the plain result
+            envelope. See the referenced result schemas for empty-result
+            handling.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -257,6 +259,7 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/QueryResult'
                   - $ref: '#/components/schemas/QueryResultWithPlan'
+                  - $ref: '#/components/schemas/DatabaseList'
             application/xml:
               schema:
                 type: string

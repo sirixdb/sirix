@@ -9,7 +9,8 @@ section: Fixed
   documented `Content-Type: application/json`. The `withMetaData` schema declares the `all` and
   `false` its own description always named and the server always served. `plan` and `planStage`,
   and the `{"results": …, "plan": …}` body they produce, are documented on the two GET query routes
-  that have always honoured them. The REST test suites check every response against the schema
+  that have always honoured them. `POST /` declares the database listing it has always answered for
+  an empty `query`. The REST test suites check every response against the schema
   ([REST-101](spec/REST-api.md#rest-101--one-rest-schema-baseline),
   [REST-208](spec/REST-api.md#rest-208--json-only-diff),
   [REST-218](spec/REST-api.md#rest-218--missing-node-hash-precondition)).

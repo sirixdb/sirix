@@ -173,6 +173,12 @@ object DescendantCountRestSupport {
         return current
     }
 
+    /** [node] itself, or the component it references through `$ref`. */
+    fun resolve(document: Map<*, *>, node: Any): Map<*, *> {
+        val reference = (node as Map<*, *>)["\$ref"] as? String ?: return node
+        return objectAt(document, *reference.removePrefix("#/").split('/').toTypedArray())
+    }
+
     fun componentParameter(document: String, name: String): Map<*, *> =
         objectAt(openApi(document), "components", "parameters", name)
 
