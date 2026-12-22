@@ -1087,7 +1087,7 @@ anything else exits 2 naming the option and the value, before git runs.
 - **Code:** [Verifies.java](../bundles/sirix-core/src/test/java/io/sirix/spec/Verifies.java); [spec_trace.py](tools/spec_trace.py) `scan_references`, `scan_jvm_tests`, `scan_python_tests`, `tests_of`, `marked`
 - **Verified by:** [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
-- **Gap/note:** Added on 2026-12-22 (issue 1359). A handful of tests carry the annotation; annotating the rest of the suite is the backlog CONV-404 waives. The planned-test marks `@QryPlanned`, `@CountPlanned` and `@PlannedCoreDiffRead` name requirements too but are not references: a planned test is no evidence (CONV-102).
+- **Gap/note:** Added on 2026-12-22 (issue 1359). A handful of tests carry the annotation; annotating the rest of the suite is the backlog CONV-404 waives. The planned-test marks `@MemPlanned`, `@CountPlanned`, `@QryPlanned`, `@PlannedCoreDiffRead` and the jqwik forms `@MemPlannedProperty` and `@QryPlannedProperty` name requirements too but are not references: a planned test is no evidence (CONV-102).
 
 A test names the requirements it verifies, and code names the requirements it implements, in these
 forms and no others:
