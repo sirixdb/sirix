@@ -1,0 +1,303 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// libsirix: the JVM-free shared library of the NATIVE chapter, Linux x64.
+//
+//   ./gradlew :sirix-native:verifyNativeLibrary
+//
+// builds build/libsirix/dist/libsirix.so.0 with its manifest and checks NATIVE-502 to NATIVE-507
+// on the built file. The artifact is an ABI 0 preview (NATIVE-504): a C facade for the functions
+// of include/sirix.h, linked over the core/query image by src/main/sh/link-driver.sh.
+//
+// Requirements: spec/NATIVE-embedded-c-api.md, section 2.5. Checks: tests/native/LIBRARY.md.
+// Toolchain: docs/NATIVE_IMAGE.md. No task here runs in `build` or `check` except the
+// dependency-graph check verifyNativeLibraryIsolation, and no other module depends on this one.
+// ═══════════════════════════════════════════════════════════════════════════
+
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.publish.maven.tasks.AbstractPublishToMaven
+import org.gradle.plugins.signing.Sign
+
+description = 'libsirix: the JVM-free shared library of the NATIVE chapter (ABI 0 preview).'
+
+dependencies {
+    runtimeOnly project(':sirix-query')
+    runtimeOnly implLibraries.slf4jNop
+}
+
+// NATIVE-502: an embedded library carries no logging backend. Core declares logback for the
+// executables; initialized at image build time it also records the builder's classpath locations
+// (docs/postmortems/2026-12-22-native-image-build-host-paths.md).
+configurations.runtimeClasspath {
+    exclude group: 'ch.qos.logback'
+}
+
+// Not a Maven artifact: the deliverable is the shared binary, not a jar.
+tasks.withType(AbstractPublishToMaven).configureEach {
+    enabled = false
+}
+tasks.withType(Sign).configureEach {
+    enabled = false
+}
+
+def soname = 'libsirix.so.0'
+def work = layout.buildDirectory.dir('libsirix')
+def facadeObject = work.map { it.file('obj/sirix.o') }
+def exportList = work.map { it.file('exports.map') }
+def probeClasses = work.map { it.dir('probe-classes') }
+def imageDirectory = work.map { it.dir('image') }
+def probeDirectory = work.map { it.dir('probe') }
+def distDirectory = work.map { it.dir('dist') }
+def classpathFile = work.map { it.file('classpath.txt') }
+def dependenciesFile = work.map { it.file('dependencies.json') }
+def linkLog = work.map { it.file('link-commands.txt') }
+// GraalVM's scratch directory, below the build directory so that NATIVE-505 can search for it.
+def scratchDirectory = work.map { it.dir('tmp') }
+def checker = rootProject.file('tests/native/check_library.py')
+def symbols = rootProject.file('tests/native/symbols.txt')
+def probeSources = rootProject.fileTree('tests/native/java') { include '**/*.java' }
+
+// The pinned GraalVM (docs/NATIVE_IMAGE.md): GRAALVM_HOME, else the JVM running Gradle, else JAVA_HOME.
+def graalvmTool = { String tool ->
+    def homes = [System.getenv('GRAALVM_HOME'), System.getProperty('java.home'), System.getenv('JAVA_HOME')]
+    def home = homes.find { it && new File(it, 'bin/native-image').canExecute() }
+    if (home == null) {
+        throw new GradleException('libsirix needs a GraalVM with native-image: set GRAALVM_HOME (docs/NATIVE_IMAGE.md, "Toolchain").')
+    }
+    new File(home, "bin/${tool}").absolutePath
+}
+def graalvmHome = { new File(graalvmTool('native-image')).parentFile.parentFile.absolutePath }
+// The link driver receives the real compiler as an absolute path: native-image clears PATH.
+def cCompiler = {
+    def name = System.getenv('CC') ?: 'cc'
+    if (new File(name).isAbsolute()) {
+        return name
+    }
+    def found = (System.getenv('PATH') ?: '').split(File.pathSeparator).collect { new File(it, name) }.find { it.canExecute() }
+    if (found == null) {
+        throw new GradleException("libsirix needs a C compiler: ${name} is not on PATH.")
+    }
+    found.absolutePath
+}
+def imageClasspath = { files(probeClasses, sourceSets.main.runtimeClasspath) }
+
+tasks.register('verifyNativeLibraryIsolation') {
+    group = 'verification'
+    description = 'NATIVE-502: libsirix holds core and query only, and no module depends on it.'
+    doLast {
+        def dependents = rootProject.subprojects.findAll { it != project }.collectMany { other ->
+            other.configurations.collectMany { configuration ->
+                configuration.dependencies.withType(ProjectDependency)
+                    .findAll { it.path == project.path }
+                    .collect { "${other.path} (${configuration.name})" }
+            }
+        }
+        if (!dependents.isEmpty()) {
+            throw new GradleException("NATIVE-502: no module may depend on ${project.path}: ${dependents}")
+        }
+        def allowed = [project.path, ':sirix-query', ':sirix-core'] as Set
+        def modules = configurations.runtimeClasspath.incoming.resolutionResult.allComponents
+            .collect { it.id }
+            .findAll { it instanceof ProjectComponentIdentifier }
+            .collect { it.projectPath } as Set
+        if (modules != allowed) {
+            throw new GradleException("NATIVE-502: the libsirix image holds ${modules.sort()}, required ${allowed.sort()}")
+        }
+        def backends = configurations.runtimeClasspath.incoming.resolutionResult.allComponents
+            .collect { it.id }
+            .findAll { it instanceof ModuleComponentIdentifier && it.group == 'ch.qos.logback' }
+        if (!backends.isEmpty()) {
+            throw new GradleException("NATIVE-502: the libsirix image holds a logging backend: ${backends}")
+        }
+    }
+}
+tasks.named('check') {
+    dependsOn 'verifyNativeLibraryIsolation'
+}
+
+def generateNativeLibraryExports = tasks.register('generateNativeLibraryExports') {
+    group = 'build'
+    description = 'NATIVE-504: the linker version script of the exported-symbol inventory.'
+    inputs.file(symbols)
+    outputs.file(exportList)
+    doLast {
+        def names = symbols.readLines().collect { it.trim() }.findAll { !it.isEmpty() }
+        def malformed = names.findAll { !(it ==~ /sirix_[a-z0-9_]+/) }
+        if (names.isEmpty() || !malformed.isEmpty() || names.toSet().size() != names.size()) {
+            throw new GradleException("NATIVE-504: ${symbols} must list unique sirix_* functions; malformed: ${malformed}")
+        }
+        exportList.get().asFile.text = "{\n  global:\n" + names.collect { "    ${it};\n" }.join() + "  local:\n    *;\n};\n"
+    }
+}
+
+def compileNativeFacade = tasks.register('compileNativeFacade', Exec) {
+    group = 'build'
+    description = 'Compiles the C facade of include/sirix.h.'
+    def source = file('src/main/c/sirix.c')
+    inputs.file(source)
+    inputs.dir(rootProject.file('include'))
+    outputs.file(facadeObject)
+    doFirst {
+        facadeObject.get().asFile.parentFile.mkdirs()
+        // No debug information and no __FILE__: the object carries no host path (NATIVE-505).
+        commandLine cCompiler(), '-std=c11', '-O2', '-fPIC', '-fvisibility=hidden',
+            '-Wall', '-Wextra', '-Werror', '-pedantic',
+            '-I', rootProject.file('include').absolutePath,
+            '-c', source.absolutePath, '-o', facadeObject.get().asFile.absolutePath
+    }
+}
+
+def compileNativeEngineProbe = tasks.register('compileNativeEngineProbe', Exec) {
+    group = 'build'
+    description = 'NATIVE-507: compiles the I2 engine-probe entry points against the image classpath.'
+    inputs.files(probeSources)
+    inputs.files(sourceSets.main.runtimeClasspath)
+    outputs.dir(probeClasses)
+    doFirst {
+        delete probeClasses
+        probeClasses.get().asFile.mkdirs()
+        commandLine([graalvmTool('javac'), '--enable-preview', '--source', '25', '--target', '25',
+            '--add-modules', 'org.graalvm.nativeimage,org.graalvm.word',
+            '-cp', sourceSets.main.runtimeClasspath.asPath,
+            '-d', probeClasses.get().asFile.absolutePath] + probeSources.files.collect { it.absolutePath }.sort())
+    }
+}
+
+def nativeLibraryDependencies = tasks.register('nativeLibraryDependencies') {
+    group = 'build'
+    description = 'NATIVE-503: records the image classpath and the coordinates of its artifacts.'
+    dependsOn compileNativeEngineProbe
+    inputs.files(sourceSets.main.runtimeClasspath)
+    outputs.files(classpathFile, dependenciesFile)
+    doLast {
+        def coordinates = [:]
+        configurations.runtimeClasspath.incoming.artifacts.artifacts.each { artifact ->
+            def id = artifact.id.componentIdentifier
+            if (id instanceof ModuleComponentIdentifier) {
+                coordinates[artifact.file] = "${id.group}:${id.module}:${id.version}".toString()
+            } else if (id instanceof ProjectComponentIdentifier) {
+                def owner = rootProject.project(id.projectPath)
+                coordinates[artifact.file] = "${owner.group}:${owner.name}:${owner.version}".toString()
+            }
+        }
+        def entries = imageClasspath().files.findAll { it.exists() }
+        classpathFile.get().asFile.text = entries.collect { it.absolutePath }.join('\n') + '\n'
+        dependenciesFile.get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(
+            entries.collect { [path: it.absolutePath, coordinates: coordinates[it]] })) + '\n'
+    }
+}
+
+def nativeSharedLibrary = tasks.register('nativeSharedLibrary', Exec) {
+    group = 'build'
+    description = 'NATIVE-502: builds the libsirix shared image and its probe link.'
+    dependsOn generateNativeLibraryExports, compileNativeFacade, compileNativeEngineProbe, nativeLibraryDependencies
+    def driver = file('src/main/sh/link-driver.sh')
+    inputs.file(driver)
+    inputs.files(exportList, facadeObject)
+    inputs.files(sourceSets.main.runtimeClasspath)
+    inputs.dir(probeClasses)
+    inputs.property('builderHeap', providers.gradleProperty('sirix.native.builderHeap').orElse('4g'))
+    inputs.property('builderThreads', providers.gradleProperty('sirix.native.builderThreads').orElse('2'))
+    outputs.dir(imageDirectory)
+    outputs.dir(probeDirectory)
+    outputs.file(linkLog)
+    doFirst {
+        delete imageDirectory, probeDirectory, linkLog, scratchDirectory
+        imageDirectory.get().asFile.mkdirs()
+        probeDirectory.get().asFile.mkdirs()
+        scratchDirectory.get().asFile.mkdirs()
+        def image = imageDirectory.get().asFile
+        // -E forwards a variable to the link driver; native-image clears the rest of the environment.
+        commandLine graalvmTool('native-image'),
+            "--native-compiler-path=${driver.absolutePath}",
+            "-ESIRIX_NATIVE_CC=${cCompiler()}",
+            "-ESIRIX_NATIVE_EXPORTS=${exportList.get().asFile.absolutePath}",
+            "-ESIRIX_NATIVE_FACADE=${facadeObject.get().asFile.absolutePath}",
+            "-ESIRIX_NATIVE_SONAME=${soname}",
+            "-ESIRIX_NATIVE_PROBE=${new File(probeDirectory.get().asFile, 'libsirix_smoke.so').absolutePath}",
+            "-ESIRIX_NATIVE_LINK_LOG=${linkLog.get().asFile.absolutePath}",
+            "--parallelism=${inputs.properties.builderThreads}",
+            "-J-Xmx${inputs.properties.builderHeap}",
+            '-H:+UnlockExperimentalVMOptions',
+            "-H:TempDirectory=${scratchDirectory.get().asFile.absolutePath}",
+            "-H:BuildOutputJSONFile=${new File(image, 'build-output.json').absolutePath}",
+            '-H:-UnlockExperimentalVMOptions',
+            '-cp', imageClasspath().asPath,
+            '-o', new File(image, 'libsirix').absolutePath
+    }
+    doLast {
+        // The headers GraalVM generates describe the probe entry points, never the public ABI.
+        copy {
+            from(imageDirectory) { include 'libsirix.h', 'graal_isolate.h' }
+            into probeDirectory
+            rename 'libsirix.h', 'libsirix_smoke.h'
+        }
+        // GraalVM keeps a scratch directory it was given; the image object in it is not an output.
+        delete scratchDirectory
+    }
+}
+
+def nativeLibraryManifest = tasks.register('nativeLibraryManifest', Exec) {
+    group = 'build'
+    description = 'NATIVE-506: publishes libsirix.so.0 with its header and manifest under build/libsirix/dist.'
+    dependsOn nativeSharedLibrary
+    inputs.file(checker)
+    inputs.file(rootProject.file('include/sirix.h'))
+    inputs.dir(imageDirectory)
+    inputs.files(dependenciesFile)
+    inputs.property('release', providers.gradleProperty('sirix.native.release').orElse('false'))
+    outputs.dir(distDirectory)
+    doFirst {
+        delete distDirectory
+        copy {
+            from(imageDirectory) { include 'libsirix.so' }
+            into distDirectory
+            rename 'libsirix.so', soname
+        }
+        copy {
+            from rootProject.file('include/sirix.h')
+            into distDirectory.map { it.dir('include') }
+        }
+        def arguments = ['python3', checker.absolutePath, 'manifest',
+            '--library', new File(distDirectory.get().asFile, soname).absolutePath,
+            '--build-output', new File(imageDirectory.get().asFile, 'build-output.json').absolutePath,
+            '--dependencies', dependenciesFile.get().asFile.absolutePath,
+            '--output', new File(distDirectory.get().asFile, 'libsirix-manifest.json').absolutePath]
+        // NATIVE-503: a release refuses a SNAPSHOT artifact.
+        if (inputs.properties.release.toString().toBoolean()) {
+            arguments << '--release'
+        }
+        commandLine arguments
+    }
+}
+
+tasks.register('verifyNativeLibrary', Exec) {
+    group = 'verification'
+    description = 'NativeLibraryArtifact: checks NATIVE-502 to NATIVE-507 on the built libsirix.'
+    dependsOn nativeLibraryManifest, 'verifyNativeLibraryIsolation'
+    def evidence = work.map { it.dir('verify') }
+    // Always rerun: the verdict is about files on disk, and the probe needs a fresh database.
+    outputs.upToDateWhen { false }
+    doFirst {
+        delete evidence
+        def dist = distDirectory.get().asFile
+        def arguments = ['python3', checker.absolutePath, 'verify',
+            '--library', new File(dist, soname).absolutePath,
+            '--manifest', new File(dist, 'libsirix-manifest.json').absolutePath,
+            '--classpath', classpathFile.get().asFile.absolutePath,
+            '--dependencies', dependenciesFile.get().asFile.absolutePath,
+            '--probe-directory', probeDirectory.get().asFile.absolutePath,
+            '--link-log', linkLog.get().asFile.absolutePath,
+            '--output-dir', evidence.get().asFile.absolutePath]
+        // NATIVE-505: locations of this host that the published files must not contain.
+        [rootDir.absolutePath, System.getProperty('user.home'), gradle.gradleUserHomeDir.absolutePath, graalvmHome()].each {
+            arguments << '--host-path' << it
+        }
+        def summary = System.getenv('GITHUB_STEP_SUMMARY')
+        if (summary) {
+            arguments << '--summary' << summary
+        }
+        commandLine arguments
+    }
+}

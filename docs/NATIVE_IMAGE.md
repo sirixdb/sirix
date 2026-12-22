@@ -7,7 +7,10 @@ The `:sirix-query:nativeCompile` task builds a Graal native image for
 
 The native build is pinned to **Oracle GraalVM 25.6 GA** (`GRAALVM_VERSION` 25.6.5.1,
 `JAVA_VERSION` 25.0.5.1) in `.github/workflows/gradle.yml` and
-`.github/workflows/native-library-smoke.yml`. It therefore follows the GraalVM **innovation**
+`.github/workflows/native-library-smoke.yml`. `.github/workflows/native-library.yml` names no
+version: it reads this pin with `tests/native/check_library.py pin`, which fails when the
+workflows disagree, and the libsirix check rejects a binary built by another version
+([NATIVE-503](../spec/NATIVE-embedded-c-api.md#native-503--pinned-toolchain-dependencies-and-cpu-target)). It therefore follows the GraalVM **innovation**
 line, not the 25.0.x LTS line: Native Image on the LTS line cannot build
 build-time-initialized, address-less FFM downcall handles
 ([oracle/graal#14860](https://github.com/oracle/graal/issues/14860)), which costs the io_uring
@@ -24,6 +27,14 @@ use another toolchain and fail with `linkToNative`.
 
 Standard I/O remains the 1.0 default, and io_uring remains experimental until it passes the
 latency bar.
+
+## libsirix shared library
+
+`./gradlew :sirix-native:verifyNativeLibrary` builds `libsirix.so.0`, the JVM-free shared library
+of the [NATIVE chapter](../spec/NATIVE-embedded-c-api.md#25-shared-library-build-artifact), and
+checks the built file. It is a separate target: its options live in the module's own
+`native-image.properties`, its CPU target is the portable `x86-64-v3`, and nothing below about
+`sirix-bench` applies to it. Build, outputs and checks: [tests/native/LIBRARY.md](../tests/native/LIBRARY.md).
 
 ## Build modes
 

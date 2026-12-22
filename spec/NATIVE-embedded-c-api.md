@@ -12,7 +12,7 @@ This chapter is the oracle for implementation, not a claim that libsirix exists.
 
 Requirements follow RFC 2119/8174 uppercase keywords, stable non-reusable IDs,
 and explicit Level, Status, Since, Code, Verified by, Evidence class and Gap fields.
-There are 25 requirements; NATIVE-508 is the only one that binds an executable
+There are 31 requirements; NATIVE-508 is the only one that binds an executable
 rather than the library. Sections 3 and 4 refine the requirements named in their
 headings; they do not create unnumbered obligations. The header is the normative
 numeric/signature manifest; this chapter owns semantics. Disagreement is a defect
@@ -514,6 +514,138 @@ user's own, the executable logs to standard error, in the format and at the leve
 standard output carries command results only.
 
 
+### 2.5 Shared-library build artifact
+
+NATIVE-502 to NATIVE-507 bind the Linux x64 build of the library itself. Until every requirement
+above passes its conformance suite the artifact is a **preview**: it carries the complete symbol
+inventory of the header, but identifies itself as ABI 0 and implements no capability
+(NATIVE-405, NATIVE-504).
+
+#### NATIVE-502 — independent build target
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0 / native ABI 1.0
+- **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`, `verifyNativeLibraryIsolation`; [`native-image-metadata.txt`](../bundles/sirix-native/native-image-metadata.txt); [`native-image.properties`](../bundles/sirix-native/src/main/resources/META-INF/native-image/io.sirix/sirix-native/native-image.properties)
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `check_inputs`; Gradle `verifyNativeLibraryIsolation`; [`test_check_library.py`](../tests/native/test_check_library.py) `InputsTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** Linux x64 only. macOS arm64 and Windows x64 targets are I9/I11.
+
+The shared binary MUST be produced by the `:sirix-native` module's own target, as a shared image
+that names no Java main class. Its image classpath MUST be the query module's runtime classpath
+(core, query and their third-party dependencies), the module's own resources and, while the
+artifact is a preview, the engine probe of NATIVE-507. It MUST NOT contain the REST, CLI, Kotlin
+API, MCP, benchmark or example modules, and it MUST NOT contain a logging backend. No other module
+may depend on `:sirix-native`; the target MUST NOT change the options, classpath or reachability
+metadata of an existing native executable target. The reachability-metadata directories
+(`META-INF/native-image/<group>/<artifact>`, or the shallower directory a jar uses) the image
+consumes MUST equal the reviewed inventory `native-image-metadata.txt`; options that define the library live in the module-owned
+`io.sirix/sirix-native` directory, never in another module's metadata.
+
+#### NATIVE-503 — pinned toolchain, dependencies and CPU target
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0 / native ABI 1.0
+- **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`, `nativeLibraryDependencies`; [`native-image.properties`](../bundles/sirix-native/src/main/resources/META-INF/native-image/io.sirix/sirix-native/native-image.properties); the toolchain pin of [NATIVE_IMAGE](../docs/NATIVE_IMAGE.md#toolchain)
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `toolchain_pin`, `check_toolchain`, `check_dependencies`; [`test_check_library.py`](../tests/native/test_check_library.py) `ToolchainTest`, `DependenciesTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** Dependency versions are pinned by `libraries.gradle`; Brackit is still consumed as a moving SNAPSHOT, which the manifest records and a release build refuses. Dependency hash locking against a reviewed lock file is NATIVE-501 release work (I9/I11).
+
+The image MUST be built by the single GraalVM release the repository pins for native builds: every
+`graalvm/setup-graalvm` step of the workflows names one version, and a build by another version
+MUST be rejected. The CPU target MUST be the explicit portable level `x86-64-v3`, never `native`
+and never the builder's default left implicit. The manifest (NATIVE-506) MUST record the SHA-256
+of every classpath artifact, with its coordinates when it has them, and MUST mark each artifact
+whose version ends in `-SNAPSHOT`. A release build MUST fail when one is present; a preview build
+records it.
+
+#### NATIVE-504 — exported symbols and preview identity
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0 / native ABI 1.0
+- **Code:** [`sirix.c`](../bundles/sirix-native/src/main/c/sirix.c); [`link-driver.sh`](../bundles/sirix-native/src/main/sh/link-driver.sh); [`tests/native/symbols.txt`](../tests/native/symbols.txt)
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `check_exports`, `check_identity`, `run_client`; [`library_client.c`](../tests/native/library_client.c); [`test_check_library.py`](../tests/native/test_check_library.py) `ExportsTest`, `PreviewContractTest`, `LinkDriverTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** The preview implements no runtime. I4 to I8 replace the preview bodies behind the same symbols; the artifact becomes ABI 1 only when NATIVE-501 holds.
+
+The dynamic symbol table MUST define exactly the functions of `tests/native/symbols.txt`, each a
+global function with default visibility, and nothing else: no Graal isolate function, no JNI
+invocation function, no isolate entry stub, no embedded-SBOM or VM data symbol and no probe entry
+point. A preview MUST carry the SONAME `libsirix.so.0`, MUST return ABI major 0 and minor 1 from
+`sirix_abi_version` (`0x00000001`) and MUST return `0` from `sirix_capabilities`; it MUST NOT
+carry `libsirix.so.1` or report major 1. Every other function of a preview MUST return
+`SIRIX_UNSUPPORTED`, MUST set each handle, revision and `needed` output to zero when its pointer
+is not null, and MUST NOT read an input buffer, write a destination buffer, a `sirix_chunk_t` or
+a `sirix_error_t`, or create an isolate, a thread, a file or a process.
+
+#### NATIVE-505 — self-contained binary
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0 / native ABI 1.0
+- **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`; [`needed-libraries.txt`](../bundles/sirix-native/needed-libraries.txt)
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `check_host_paths`, `check_dynamic`; [`test_check_library.py`](../tests/native/test_check_library.py) `HostPathTest`, `DynamicSectionTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** The oldest supported glibc is not declared yet (I9); the manifest reports the newest glibc symbol version the binary requires. Paths that a bundled third-party resource carries from its own build are not paths of this build's host.
+
+The binary and its manifest MUST NOT contain a path of the host that built them: neither the
+repository root, the user's home, the Gradle user home, the GraalVM home, the temporary directory
+nor the build output directory may occur in their bytes. The binary's `DT_NEEDED` entries MUST
+equal the reviewed list `needed-libraries.txt`; it MUST NOT depend on `libjvm` or any other
+JDK/JRE library, and it MUST NOT carry `DT_RPATH`, `DT_RUNPATH`, text relocations or an executable
+stack.
+
+#### NATIVE-506 — package manifest
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0 / native ABI 1.0
+- **Code:** [`check_library.py`](../tests/native/check_library.py) `write_manifest`; [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeLibraryManifest`; the `libsirix` job of [native-library.yml](../.github/workflows/native-library.yml)
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `check_manifest`; [`test_check_library.py`](../tests/native/test_check_library.py) `ManifestTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** Checksums, licences, provenance, pkg-config/CMake metadata and examples of the installable package remain NATIVE-501.
+
+The build MUST write `libsirix-manifest.json` (schema 1) beside the binary. It MUST state the
+binary's file name, size in bytes, SHA-256, SONAME, `DT_NEEDED` entries, exported symbols, the
+newest glibc symbol version it requires, the ABI version and capability mask it reports, the
+toolchain (GraalVM and Java version, C compiler, CPU target, optimization level, garbage
+collector), the image's code-area and image-heap sizes, the builder's wall time and peak resident
+memory, and the dependency records of NATIVE-503. Every value that describes the binary MUST be
+derived from the built file; verification recomputes them and MUST reject a manifest that
+differs. CI MUST publish the size, the dependencies and the builder's time and memory in the job
+summary and upload the manifest.
+
+#### NATIVE-507 — loadable binary and engine probe
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0 / native ABI 1.0
+- **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`, `verifyNativeLibrary`; [`link-driver.sh`](../bundles/sirix-native/src/main/sh/link-driver.sh); [`tests/native/java`](../tests/native/java)
+- **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `run_client`, `run_probe`, `probe_link_problems`, `image_problems`; [`library_client.c`](../tests/native/library_client.c); [`smoke.c`](../tests/native/smoke.c); [`test_check_library.py`](../tests/native/test_check_library.py) `LoaderTest`, `LinkDriverTest`, `ProbeEvidenceTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
+- **Gap/note:** The probe is preview scaffolding. I5 and I7 reach the same engine flows through public functions; the probe and its link are removed then, and the stable package MUST NOT contain a probe entry point.
+
+In a process with an empty environment and `PATH=/nonexistent`, `dlopen` of the binary with
+`RTLD_NOW` MUST succeed, `dlsym` MUST resolve every inventory symbol and MUST NOT resolve a Graal,
+JNI or probe name, and a C11 program compiled against `include/sirix.h` and linked to the binary
+MUST observe the same results. Loading and calling the preview MUST NOT map `libjvm`, start a
+thread or execute a program.
+
+While no public function reaches the engine, the image MUST contain the engine probe: the
+test-only entry points of the I2 smoke (JSON create, duplicate-create refusal, explicit commit,
+reopen and read of 42, missing-open refusal, the 16 cache shapes, the JSONiq read of 42, the
+snapshot-executor shutdown and the thread listing). CI MUST run those flows, in a process with an
+empty environment, against a **probe link**: the link GraalVM itself would have produced, from the
+same relocatable image object and the same static libraries as the published binary, differing
+from it only in the export list, the facade object, the SONAME and the output name. The flows MUST
+return 42 twice, shutdown status 0 and isolate teardown status 0, without mapping `libjvm` or
+executing a program. The published binary MUST NOT export a probe entry point, and it MUST hold
+the image the probe link holds: every symbol the probe link exports MUST be a required link root
+of the published binary, and no code, data or image-heap section of the published binary may be
+smaller than the probe link's. A facade alone is not the library.
+
 ## 3. ABI contract details
 
 ### 3.1 Representation, options and defaults (NATIVE-401, 404, 407)
@@ -809,6 +941,12 @@ processing instructions, constructed nodes and typed XQuery atomics.
 | NATIVE-406 | NativeRuntimeLifecycle | Repeated cycles, live-child BUSY, worker drain failure retains storage, terminal poison prevents recreate, no unload; reverse drain/free or omit poison |
 | NATIVE-407 | NativeMemoryEnvelope; NativeHeaderContract (default constants only) | Effective limits, no persisted override, quota/admission exhaustion, accounting baseline, overflow/options; remove charge/refund or use global arena |
 | NATIVE-501 | NativePackageMatrix | Native execution on each claimed platform, all four languages, frozen format round-trip with JVM oracle, reproducible pins/SBOM/metadata/examples; remove package component |
+| NATIVE-502 | NativeLibraryArtifact | Classpath without REST/CLI/Kotlin API/MCP/benchmark/example modules or a logging backend, metadata inventory equality, no dependent module, unchanged executable targets; add a forbidden module, a logging backend or an unlisted metadata directory |
+| NATIVE-503 | NativeLibraryArtifact | Builder version equals the single workflow pin, explicit `x86-64-v3`, hashed dependency records, SNAPSHOT marked and refused by a release build; disagreeing pins, another builder, `native` CPU target, altered hash, unmarked SNAPSHOT |
+| NATIVE-504 | NativeLibraryArtifact | Exact export set and symbol kinds, preview SONAME/version/capabilities, every preview function with canary buffers and records; add or drop an export, keep GraalVM's export list, stable SONAME or major, nonzero capability, return OK, leave an output, write a buffer, chunk or error record |
+| NATIVE-505 | NativeLibraryArtifact | Host prefixes absent from binary and manifest, `DT_NEEDED` equality, no RPATH/RUNPATH/TEXTREL/executable stack; plant a prefix, add a dependency or a run path |
+| NATIVE-506 | NativeLibraryArtifact | Manifest schema and every derived value recomputed from the file; alter size, hash, SONAME, dependency or export, drop a field |
+| NATIVE-507 | NativeLibraryArtifact | `dlopen`/`dlsym` and linked C11 client in an empty environment, no thread/exec/libjvm; probe link from the same object returns 42 twice with shutdown and teardown 0; link roots equal the probe's exports and no image section is smaller; missing symbol, resolvable Graal name, failed or absent probe observation, exec in the trace, a link without roots that publishes the facade alone |
 | NATIVE-508 | NativeExecutableArtifact (delivered for `sirix-cli`) | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; initialize logback at build time, drop the silent set-up, plant a path |
 
 Use fixed logged seeds for release regressions and explore generated JSON/XML,
@@ -847,6 +985,13 @@ exec traces, and isolate teardown. These are partial regression checks for
 NATIVE-101/102/201/205/301/406, not completion of their full conformance suites.
 C++/Rust/Python, XML parity, clean package installation and repeated runtime
 ownership remain required release work.
+
+I3 adds the [libsirix shared build](../tests/native/LIBRARY.md): the `:sirix-native` module
+links a C facade for the header's 30 functions over the core/query image and publishes
+`libsirix.so.0`, an ABI 0 preview, with its manifest. `NativeLibraryArtifact` checks NATIVE-502 to
+NATIVE-507 on the built file and runs the I2 engine flows against the probe link. It is evidence
+for the build artifact only: every function but the two identity functions returns
+`SIRIX_UNSUPPORTED`, so no runtime requirement above gains evidence from it.
 
 Open engineering questions (not optional release scope):
 

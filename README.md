@@ -770,6 +770,7 @@ bundles/
 ├── sirix-kotlin-cli/    # Command-line interface (sirix-cli)
 ├── sirix-kotlin-api/    # Kotlin coroutine-based API
 ├── sirix-mcp/           # Model Context Protocol server for AI agents
+├── sirix-native/        # libsirix, the JVM-free shared library (C ABI, preview)
 ├── sirix-examples/      # Runnable usage examples
 └── sirix-benchmarks/    # JMH and scale benchmarks
 ```

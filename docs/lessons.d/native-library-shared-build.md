@@ -1,0 +1,5 @@
+---
+kind: row
+---
+| Logback initialized at image build time kept its configuration-search status messages, with the builder's classpath URLs, in the image heap; no check read a built image's bytes. | Search a native artifact's bytes for the builder's own locations (repository, home, toolchain, dependency cache) before publishing it. Initialize at build time only code whose state says nothing about the builder, and give an embedded library no logging backend. | [Build host paths](postmortems/2026-12-22-native-image-build-host-paths.md), `HostPathTest`, NATIVE-505 |
+| Swapping the linker export list for the library's own symbols left nothing that reached the engine image, and section collection dropped it; the 14 KiB result passed every check of names, identity and dependencies. | When an artifact is defined by what it exposes, also assert what it contains: compare its sections with a reference link of the same object. Keep what must stay linked as an explicit linker root while it is not yet referenced. | [Facade-only link](postmortems/2026-12-22-native-library-facade-only-link.md), `LinkDriverTest`, NATIVE-507 |
