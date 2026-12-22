@@ -207,11 +207,11 @@ creating a database ([write-up](xml-store-resource-name.md), #1471). A failure w
   producers reading through the scope's transactions, before the release closes those readers.
 - Regression tests: `FailedQueryReaderReleaseTest` drives the interactive loop through seventeen
   failure classes. It checks the open-reader gauge at the prompt, a bound on the time to the prompt
-  and the next queries. On the revision before the fix the class had 16 cases and 10 of them fail,
-  for example `expected: <4> but was: <6>`. Reverting any one holder or task site fails its own
-  case. The five descendant-step cases were added later and guard the teardown order rather than
-  the release, so they do not fail on that revision: they assert that no producer is left at the
-  prompt and that every producer the failure ended was ended by an interruption.
+  and the next queries. Without the release 15 of its 22 cases fail on the open-reader count, for
+  example `expected: <4> but was: <6>`. Reverting any one holder or task site fails its own case.
+  The five descendant-step cases are among those 15 and additionally guard the teardown order:
+  they assert that no producer is left at the prompt and that every producer the failure ended was
+  ended by an interruption.
   `ReadTransactionScopeTest`, `ReadTransactionScopePropertyTest` and
   `ReadTransactionReleaseFailureTest` cover ownership, waiting and close failures in the engine.
   Command: `./gradlew :sirix-query:test --tests io.sirix.query.FailedQueryReaderReleaseTest`.
