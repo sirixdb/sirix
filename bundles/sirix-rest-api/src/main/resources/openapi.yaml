@@ -78,9 +78,11 @@ info:
     ## Errors
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
-    expressions (`err:` codes), stale node-hash update/delete preconditions and
+    expressions (`err:` codes), malformed `If-Match` tokens and
     a result window on a query that changes data or commits map to 400; failed
-    resource PUT existence preconditions map to 412;
+    update/delete preconditions (a stale token) and failed resource PUT
+    existence preconditions map to 412; a missing precondition on a resource
+    that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
@@ -544,12 +546,13 @@ paths:
       - $ref: '#/components/parameters/resource'
     head:
       tags: [resource]
-      summary: Fetch a node's hash as an ETag without a body
+      summary: Fetch the conditional-write token as an ETag without a body
       description: |
-        Returns the stable node hash of the document root's first child (or of
-        `nodeId` when given) in the `ETag` response header, for use as an
-        `If-Match` precondition on later updates/deletes. For resources built
-        with `hashType=NONE` the `ETag` is omitted. `Accept` selects the JSON or
+        Returns the conditional-write token of the revision served in the
+        `ETag` response header, for use as an `If-Match` precondition on later
+        updates/deletes. The token names the resource's history and that
+        revision; it is the same for every `nodeId` and independent of
+        `hashType`. `nodeId` is still validated. `Accept` selects the JSON or
         XML pipeline.
       operationId: headResource
       parameters:
@@ -558,7 +561,7 @@ paths:
         - $ref: '#/components/parameters/nodeId'
       responses:
         '200':
-          description: Node exists; ETag is present only when hashes are stored.
+          description: Node exists; the ETag is the token of the revision served.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -659,10 +662,10 @@ paths:
       responses:
         '200':
           description: |
-            Serialized resource data or query result. The `ETag` header
-            carries the selected context node's hash for queries with `nodeId`,
-            or the serialized node's hash for direct reads (resources with
-            `hashType=NONE`: no `ETag`). Diff-annotated reads never carry an ETag.
+            Serialized resource data or query result. A direct read of one
+            revision carries that revision's conditional-write token in `ETag`.
+            A read of several revisions, a query result and a diff-annotated
+            read carry no ETag.
           headers:
             Sirix-Diff-Source:
               description: Source of a successful diff-annotated read; absent otherwise.
@@ -769,7 +772,7 @@ paths:
         - name: If-Match
           in: header
           required: false
-          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is rejected with 400 until the server issues one. The legacy request `ETag` header is not a precondition on this route."
+          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is not evaluated on this route yet and is rejected with 400. The legacy request `ETag` header is not a precondition on this route."
           schema: { type: string, enum: ['*'] }
       requestBody:
         required: true
@@ -837,16 +840,18 @@ paths:
           `application/json` cannot be used for this — it would match the
           update route.
 
-        Updates commit a new revision. Optimistic concurrency: when the
-        resource stores hashes (`hashType` ≠ `NONE`) the request **must** carry
-        the current hash of the node it updates in `If-Match` (legacy: a request
-        `ETag` header), in the decimal form of the `ETag` response header. That
-        node is the one `nodeId` addresses, re-targeted to the document root's
-        first child when `nodeId` is omitted or addresses the document root, so
-        only an update of an empty document root is accepted without the header.
-        A missing, malformed or stale hash fails with 400 without committing a
-        revision. The error message names `If-Match`, says what is wrong with it
-        and states the accepted form.
+        Updates commit a new revision. Optimistic concurrency: send the token
+        of the revision you read in `If-Match` (legacy: a request `ETag`
+        header). The update is refused with 412, without committing a
+        revision, when the part of the resource it depends on changed after
+        that revision: the replaced subtree for `replace`, the insertion point
+        for the insert modes, the whole resource when the target is the
+        document root. Changes elsewhere in the resource do not refuse it.
+        `If-Match` is optional unless the resource was configured with
+        `requirePreconditions`, where a request without it is refused with
+        428. A 412 or 428 carries the resource's current token in `ETag`. The
+        check does not depend on `hashType`. A query on this route does not
+        evaluate a precondition: `If-Match` on a query is refused with 400.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
@@ -864,17 +869,7 @@ paths:
         - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
-          description: |
-            Read only on this operation's update dispatch (`application/json` or
-            `application/xml`); the resource-scoped query dispatch never reads
-            it. Required there when the resource stores hashes: the current hash
-            of the node the update addresses — the one `nodeId` names,
-            re-targeted to the document root's first child when `nodeId` is
-            omitted or names the document root — exactly as a previous `ETag`
-            response header carried it, a signed decimal 64-bit integer, bare or
-            in double quotes. The hexadecimal `metadata.hash` of a JSON read is
-            not accepted (400). Only an update of an empty document root, or of
-            a resource with `hashType=NONE`, does not read the header at all.
+          description: "The conditional-write token from a previous `ETag`. Optional unless the resource requires preconditions. Quoted or bare; a comma-separated list succeeds when any member does; `*` succeeds when the target node exists; a weak (`W/`) tag never matches. A value without the `.` separator is the retired node-hash form and is rejected with 400. Updates only: on a query it is rejected with 400."
           schema: { type: string }
       requestBody:
         required: true
@@ -891,9 +886,9 @@ paths:
         '200':
           description: |
             Update committed (small resources are echoed back serialized,
-            larger ones return an empty body with the new root hash in
-            `ETag`), query result, or — when `query` is empty — the serialized
-            resource, exactly as a `GET` without `query`.
+            larger ones return an empty body), or query result. An update
+            carries the token of the revision it published in `ETag`; a query
+            result carries no ETag.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -911,18 +906,20 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [resource]
       summary: Delete the resource, or a subtree of it
       description: |
         Without `nodeId`: removes the whole resource (history included). With
-        `nodeId`: removes that subtree in a new revision; subject to the
-        `If-Match` precondition of a non-root node on a resource with stored
-        hashes, which a delete reads for the node `nodeId` names and never
-        re-targets. In that case a missing, malformed or stale hash returns 400
-        with a message naming `If-Match` and its accepted form, and leaves the
-        subtree unchanged.
+        `nodeId`: removes that subtree in a new revision; subject to the same
+        `If-Match` precondition as a `replace` update. A stale token returns
+        412, and a missing one on a resource that requires preconditions
+        returns 428; both leave the subtree unchanged. A token whose node no
+        longer exists returns 412, while an unconditional delete of a missing
+        node keeps its 404.
         A `nodeId` that is not a 64-bit integer is a 400 and one that is not a
         node of the most recent revision is a 404; neither removes anything,
         and a malformed `nodeId` never falls back to removing the resource.
@@ -933,24 +930,22 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - name: If-Match
           in: header
-          description: |
-            Required for non-root node deletes when the resource stores hashes,
-            and read only on those requests: the target node's hash, exactly as a
-            previous `ETag` response header carried it, a signed decimal 64-bit
-            integer, bare or in double quotes. On them the hexadecimal
-            `metadata.hash` of a JSON read is not accepted (400). On a resource
-            with `hashType=NONE` the header is not read at all and any value is
-            accepted. A delete addressed at the document root does not read it
-            either, but is not a supported delete: it fails with 500 whatever
-            the header carries.
+          description: "The conditional-write token from a previous `ETag`, with `nodeId` only. Optional unless the resource requires preconditions. Same forms as on update."
           schema: { type: string }
       responses:
         '204':
-          description: Resource or subtree removed.
+          description: |
+            Resource or subtree removed. A subtree delete carries the token of
+            the revision it published in `ETag`; a resource delete carries none.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/revert:
@@ -1185,20 +1180,18 @@ components:
       schema: { type: string }
     ETag:
       description: |
-        The stable hash of the serialized node — pass it back via `If-Match`
-        for optimistic concurrency. Only present when the resource was created
-        with `hashType` ≠ `NONE`.
-
-        The value is a signed decimal 64-bit integer, sent without the quotes of
-        RFC 9110; `If-Match` accepts it bare or in double quotes. The
-        `metadata.hash` of a JSON read is the same 64-bit value in another
-        encoding, 16 lowercase hexadecimal digits, and is not accepted where the
-        precondition is read: an update of such a resource whose document has
-        content, or a delete of a non-root node of it. On any other update or
-        delete `If-Match` is not read at all. `PUT /{database}/{resource}` reads
-        it under its own rule, as a precondition on the resource that accepts
-        only `*`.
-      schema: { type: string, pattern: '^-?[0-9]+$' }
+        The conditional-write token `<incarnation-hex>.<revision>` as a strong,
+        quoted entity tag: 16 lowercase hexadecimal digits naming the
+        resource's history, a dot, and the decimal revision. Pass it back via
+        `If-Match` for optimistic concurrency. Independent of `hashType`.
+        Present on a HEAD or GET of one revision and on a successful create,
+        replace, update or subtree delete, where it names the revision just
+        published; absent on a read of several revisions, on a query result
+        and on a resource or database delete. On a 412 or 428 it is the
+        resource's current token.
+      schema:
+        type: string
+        pattern: '^"[0-9a-f]{16}\.[0-9]+"$'
 
   parameters:
     database:
@@ -1404,9 +1397,10 @@ components:
       name: hashType
       in: query
       description: |
-        Node-hash kind for the new resource(s). `ROLLING` enables the
-        `ETag`/`If-Match` optimistic-concurrency mechanism and `sdb:hash`
-        subtree change detection; `NONE` (default) disables both. For the
+        Node-hash kind for the new resource(s). `ROLLING` enables `sdb:hash`
+        subtree change detection; `NONE` (default) disables it. The
+        `ETag`/`If-Match` optimistic-concurrency mechanism does not depend on
+        this setting. For the
         privacy implications and remaining erasure limitations, see
         [erasure preparation](https://github.com/sirixdb/sirix/blob/main/docs/ERASURE_PREPARATION.md).
       schema:
@@ -1438,7 +1432,31 @@ components:
     BadRequest:
       description: |
         Malformed parameter, invalid query expression, unparsable body, or a
-        failed `If-Match` precondition.
+        malformed `If-Match` token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PreconditionFailed:
+      description: |
+        The `If-Match` precondition failed: the part of the resource the
+        request depends on changed after the token's revision, the addressed
+        node no longer exists, or the token belongs to another history of the
+        resource (the message then names the incarnation id). Nothing was
+        written. `ETag` carries the resource's current token.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PreconditionRequired:
+      description: |
+        The resource requires a precondition on every update and delete
+        (`requirePreconditions`) and the request carried no `If-Match`.
+        Nothing was written. `ETag` carries the resource's current token.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

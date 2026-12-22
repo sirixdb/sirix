@@ -9,6 +9,7 @@ import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayOutputStream
@@ -48,7 +49,9 @@ enum class XmlInsertionMode {
             wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?,
             commitTimestamp: Instant?
         ) {
+            // Unlike the subtree inserts, replaceNode stages the replacement and commits nothing.
             wtx.replaceNode(xmlReader)
+            wtx.commit(commitMessage, commitTimestamp)
         }
     };
 
@@ -85,8 +88,22 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
                     val commitTimestamp = getCommitTimestamp(ctx)
 
+                    // An unknown insertion mode is refused before the writer is admitted; none at
+                    // all replaces the addressed node.
+                    val mode = if (insertionMode == null) {
+                        XmlInsertionMode.REPLACE
+                    } else {
+                        XmlInsertionMode.getInsertionModeByName(insertionMode)
+                    }
                     val wtx = manager.beginNodeTrx()
-                    val (maxNodeKey, hash) = wtx.use {
+                    // The head this writer published: it appends at the head, so once it has
+                    // committed, the revision it is based on is the one it published.
+                    var revision = -1
+                    val maxNodeKey = wtx.use {
+                        // REST-204: after writer admission, before any mutation. A supplied
+                        // precondition is evaluated first, so a node that no longer exists answers
+                        // 412; without one the absent node keeps its 404.
+                        checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, mode.name))
                         if (nodeId != null) {
                             wtx.moveToOrNotFound(nodeId)
                         }
@@ -94,41 +111,25 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         if (wtx.isDocumentRoot && wtx.hasFirstChild())
                             wtx.moveToFirstChild()
 
-                        // Shared If-Match/legacy-ETag precondition from the base handler — the
-                        // previous inline copy only honored the legacy ETag request header.
-                        checkHashCode(ctx, wtx, manager.resourceConfig)
-
                         val xmlReader = XmlShredder.createStringReader(resFileToStore)
 
-                        if (insertionMode != null)
-                            XmlInsertionMode.getInsertionModeByName(insertionMode)
-                                .insert(wtx, xmlReader, commitMessage, commitTimestamp)
-                        else
-                            wtx.replaceNode(xmlReader)
+                        mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
 
-                        if (nodeId != null)
-                            wtx.moveTo(nodeId)
-
-                        if (wtx.isDocumentRoot && wtx.hasFirstChild())
-                            wtx.moveToFirstChild()
-
-                        Pair(wtx.maxNodeKey, wtx.hash)
+                        revision = wtx.revisionNumber - 1
+                        wtx.maxNodeKey
                     }
 
-                    if (maxNodeKey > 5000) {
-                        handleResponse(ctx, maxNodeKey, hash, manager.resourceConfig, null)
-                    } else {
+                    if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {
                         val out = ByteArrayOutputStream()
                         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out)
 
                         val serializer =
                             serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
 
-                        // The serializer reads the post-commit (most recent) revision.
-                        body = XmlSerializeHelper().serializeXml(
-                            serializer, out, ctx, manager, manager.mostRecentRevisionNumber, nodeId
-                        )
+                        // The serializer reads the revision this update published.
+                        body = XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, intArrayOf(revision))
                     }
+                    putPublishedToken(ctx, manager.resourceConfig, revision)
                 }
             }
             if (body != null) {

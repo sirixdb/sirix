@@ -133,6 +133,7 @@ class JsonCreate(
                         if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, ctx)
                         }
+                        putPublishedToken(ctx, manager)
                     }
                 }
             }
@@ -201,8 +202,7 @@ class JsonCreate(
             out,
             routingContext,
             manager,
-            intArrayOf(1),
-            null
+            intArrayOf(1)
         )
     }
 

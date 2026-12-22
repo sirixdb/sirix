@@ -56,6 +56,15 @@
   binary that carries no host path in any form it could take — UTF-8 or UTF-16 text, raw or inside
   an embedded gzip member — and no unreviewed dependency, the package manifest, and loadability with
   the engine probe. The runtime requirements NATIVE-101 to NATIVE-501 are unchanged.
+- Implement the conditional-write token: [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions),
+  [JAPI-111](JAPI-java-api.md#japi-111--conditional-write-precondition),
+  [CONF-109](CONF-configuration.md#conf-109--required-preconditions-setting),
+  [REST-204](REST-api.md#rest-204--conditional-write-token-preconditions),
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output) and
+  [REST-211](REST-api.md#rest-211--conditional-write-failure-response) move to partial with mapped tests.
+  [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
+  updates without a node target and for the database-wide query route; its query scope is recorded as open.
+  Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging
@@ -82,9 +91,9 @@
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
-- Clarify [REST-218](REST-api.md#rest-218--missing-node-hash-precondition): `If-Match` takes the decimal node hash of the
+- Clarify REST-218: `If-Match` takes the decimal node hash of the
   `ETag` response header and never the hexadecimal `metadata.hash`; every 400 states the accepted form.
-- Correct [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) on document-root targets. The sentence that such a
+- Correct REST-218 on document-root targets. The sentence that such a
   target keeps accepting the request without the header held only for deletes: an update re-targets a document root that has a
   child to that child and is checked against its hash, so only an update of an empty document root skips the check. A delete
   addressed at the document root reads no precondition and then fails with 500, recorded as an open server defect.

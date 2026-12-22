@@ -17,7 +17,12 @@
   empty object (`{}`, `[{}]`) were undocumented, and that `POST /token` sent no `Content-Type`.
 - Regression test: `./gradlew :sirix-rest-api:offlineTest --tests '*OpenApi*' --tests '*NodeHashForm*'
   --tests '*XmlDiffRefusalTest' --tests '*MissingNodePreconditionTest' --tests '*TokenJsonObjectBodyTest'`.
-  With the production code and schema from before the change 20 of the 35 cases fail; all 35 pass now.
+  With the production code and schema from before the change 20 of the 35 cases failed; all 35 passed.
+  The node-hash half of that set (`*NodeHashForm*`, `MissingNodePreconditionTest`) went with REST-218
+  when the revision token replaced the hash precondition; run what is left as
+  `./gradlew :sirix-rest-api:offlineTest --tests '*OpenApi*' --tests '*XmlDiffRefusalTest'
+  --tests '*TokenJsonObjectBodyTest'`, and the token's own form check as
+  `--tests io.sirix.rest.crud.ConditionalWriteGrammarTest`.
 - Lesson: validate real responses against the schema in the suites that already receive them, and
   let the build supply every value the build owns
   ([lessons](../LESSONS.md), `docs/lessons.d/rest-openapi-contract.md`).

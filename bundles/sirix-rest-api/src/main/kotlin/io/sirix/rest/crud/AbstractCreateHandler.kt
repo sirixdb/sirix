@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
@@ -27,6 +28,17 @@ import java.nio.file.Path
 abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     private val location: Path
 ) : Handler {
+    /**
+     * REST-205: a successful create or replace published exactly one surviving resource head, so the
+     * response carries that head's token, whether or not the resource is echoed back.
+     */
+    protected fun putPublishedToken(ctx: RoutingContext, manager: T) {
+        ctx.response().putHeader(
+            HttpHeaders.ETAG,
+            ConditionalToken.entityTag(manager.resourceConfig, manager.mostRecentRevisionNumber)
+        )
+    }
+
     companion object {
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
