@@ -9,6 +9,7 @@ The build side of the same contract - which modules a release publishes, and tha
 deployment is not released automatically - needs Gradle and lives in release_build_contract.py.
 """
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,12 @@ arguments = sys.argv[1:]
 settings = sorted('%s=%s' % item for item in os.environ.items() if item[0].startswith('SMOKE_'))
 with open(os.environ['CALLS'], 'a') as log:
     print(json.dumps([name, *arguments, *(settings if name == 'smoke.sh' else [])]), file=log)
+with open(os.environ['CALLS']) as log:
+    made = len(log.read().splitlines())
+# FAIL_CALL lets the n-th call of a job end the way a service that refuses it ends: a status and
+# nothing to read back.
+if made == int(os.environ.get('FAIL_CALL', '0')):
+    sys.exit(1)
 
 def option(flag):
     return arguments[arguments.index(flag) + 1] if flag in arguments else None
@@ -66,6 +73,12 @@ if name == 'gh':
         sys.stdout.buffer.write(payload if path.endswith('/1') else checksum)
 elif name == 'objdump':
     print('0000 g    DF *UND*  0000  (GLIBC_2.34) a_symbol')
+elif name == 'train-profile.sh':
+    # The training writes this release's profile into the directory it is given and names it.
+    os.makedirs(arguments[1], exist_ok=True)
+    profile = os.path.join(arguments[1], os.path.basename(arguments[0]) + '.iprof')
+    open(profile, 'w').write('{}')
+    print(profile)
 elif name == 'python3':
     # Only the calls to the portal are refused; every other one is the real interpreter.
     if arguments[:1] and arguments[0].endswith('maven_central.py') and arguments[1:2] != ['deployment-id']:
@@ -101,6 +114,22 @@ open([a[len(option):] for a in sys.argv if a.startswith(option)][0], 'w').write(
 '''
 
 
+# A status function in the condition of a gating step would let it run after a failure.
+STATUS_FUNCTIONS = {'always()', 'success()', 'failure()', 'cancelled()'}
+
+# Every job between the release and its promotion that reaches a tool, and the ones that reach
+# none: those are named with what proves their failures instead.
+RELEASE_JOBS = ('native', 'stage-jars', 'stage-image', 'smoke', 'publish')
+WITHOUT_TOOLS = {
+    'plan': 'only shell; TagTest and RehearsalTest.test_modes run its steps and read the status',
+    'durability': 'a workflow of its own, called with uses: and tested by test_durability.py',
+    'stage-binaries': 'only sha256sum; test_a_damaged_archive_never_reaches_the_release runs it',
+}
+
+# What the smoke test downloads for a native leg.
+BINARY = {'cli': 'sirix-cli', 'rest': 'sirix-rest-api'}
+
+
 def needs(job):
     value = JOBS[job].get('needs', [])
     return {value} if isinstance(value, str) else set(value)
@@ -119,6 +148,17 @@ def upstream(job):
 
 def steps(job):
     return JOBS[job].get('steps', [])
+
+
+def legs(job):
+    """One matrix leg per run GitHub would start for this job; a job without a matrix runs once."""
+    matrix = JOBS[job].get('strategy', {}).get('matrix')
+    if matrix is None:
+        return [{}]
+    if 'include' in matrix:
+        return list(matrix['include'])
+    (name, values), = matrix.items()
+    return [{name: value} for value in values]
 
 
 def script(job, name):
@@ -339,7 +379,8 @@ class WorkflowCase(unittest.TestCase):
             for source in [WORKFLOW.get('env', {}), JOBS[job].get('env', {}), step.get('env', {})]:
                 environment.update({name: expand(value, where) for name, value in source.items()})
             shell = ['bash', '-e'] + (['-o', 'pipefail'] if step.get('shell') == 'bash' else []) + ['-c']
-            done = subprocess.run([*shell, step['run']], cwd=self.workspace, env=environment,
+            working = self.workspace / expand(step.get('working-directory', ''), where)
+            done = subprocess.run([*shell, step['run']], cwd=working, env=environment,
                                   capture_output=True, text=True, check=False)
             written = dict(line.split('=', 1) for line in output.read_text().splitlines())
             if 'id' in step:
@@ -359,25 +400,57 @@ class BlockingTest(WorkflowCase):
         for job in upstream('publish') - {'plan'}:
             self.assertNotIn('if', JOBS[job], job)
 
-    def test_no_failure_is_swallowed(self):
+    def test_no_gate_is_opted_out_of(self):
         for name, job in JOBS.items():
             self.assertNotIn('continue-on-error', job, name)
             for step in job.get('steps', []):
                 self.assertNotIn('continue-on-error', step, f'{name}: {step["name"]}')
         for job in upstream('publish') | {'publish'}:
             for step in steps(job):
-                self.assertNotRegex(str(step.get('if', '')), r'always\(|failure\(|cancelled\(', step['name'])
-                self.assertNotRegex(step.get('run', ''), r'\|\| (true|:)|set \+e', step['name'])
-                if re.search(r'(?m)^[^#]*[^|]\|(?!\|)', step.get('run', '')) and 'tee' in step['run']:
-                    # Only an explicit bash gets pipefail from GitHub.
-                    self.assertEqual('bash', step.get('shell'), step['name'])
+                condition = Expression(str(step.get('if', '')), context())
+                self.assertEqual(set(), STATUS_FUNCTIONS & set(condition.tokens), f'{job}: {step["name"]}')
+
+    def test_every_tool_that_fails_stops_the_job(self):
+        for released in ['smoke.sh', 'train-profile.sh', 'package-native.sh']:
+            self.stand_in(released)
+        self.assertEqual(upstream('publish') | {'publish'}, set(RELEASE_JOBS) | set(WITHOUT_TOOLS))
+        for job in RELEASE_JOBS:
+            for leg in legs(job):
+                asset = BINARY.get(leg.get('artifact'))
+                extra = {'ASSET': f'{asset}-{VERSION}-linux-x64.tar.gz'} if asset else {}
+                with self.subTest(job=job, **leg):
+                    baseline = self.run_job(job, context(matrix=leg), **extra)
+                    self.assertEqual(0, baseline.status, baseline.printed)
+                    self.assertTrue(baseline.calls, f'{job} reached no tool to fail')
+                    for number, call in enumerate(baseline.calls, start=1):
+                        with self.subTest(call=' '.join(call[:2]), number=number):
+                            run = self.run_job(job, context(matrix=leg), FAIL_CALL=str(number), **extra)
+                            self.assertNotEqual(0, run.status, run.printed)
+                            # Nothing after the refused call ran, in that step or in a later one.
+                            self.assertEqual(baseline.calls[:number], run.calls)
+
+    def test_a_damaged_archive_never_reaches_the_release(self):
+        packed = self.workspace / 'native'
+        packed.mkdir()
+        for binary in BINARY.values():
+            archive = packed / f'{binary}-{VERSION}-linux-x64.tar.gz'
+            archive.write_bytes(b'the archive the native job packed')
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            archive.with_suffix('.gz.sha256').write_text(f'{digest}  {archive.name}\n')
+        intact = self.run_job('stage-binaries', context())
+        self.assertEqual(0, intact.status, intact.printed)
+
+        (packed / f'sirix-cli-{VERSION}-linux-x64.tar.gz').write_bytes(b'what a damaged download holds')
+        damaged = self.run_job('stage-binaries', context())
+        self.assertNotEqual(0, damaged.status, damaged.printed)
+        self.assertIn('FAILED', damaged.printed)
 
     def test_a_release_smoke_tests_exactly_what_was_staged(self):
         self.assertLessEqual({'stage-binaries', 'stage-jars', 'stage-image'}, needs('smoke'))
         self.stand_in('smoke.sh')
         token = base64.b64encode(b'the-sonatype_username_token:the-sonatype_password_token').decode()
         download = ['gh', 'api', '--header', 'Accept: application/octet-stream']
-        for artifact, binary in [('cli', 'sirix-cli'), ('rest', 'sirix-rest-api')]:
+        for artifact, binary in sorted(BINARY.items()):
             with self.subTest(artifact):
                 archive = f'{binary}-{VERSION}-linux-x64.tar.gz'
                 run = self.run_job('smoke', context(matrix={'artifact': artifact}), ASSET=archive)

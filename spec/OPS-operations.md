@@ -38,7 +38,7 @@ The packaging step MUST refuse a native binary that needs a newer glibc than the
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [release.yml](../.github/workflows/release.yml) `native`, `stage`; [package-native.sh](../tests/release/package-native.sh)
+- **Code:** [release.yml](../.github/workflows/release.yml) `native`, `stage-binaries`; [package-native.sh](../tests/release/package-native.sh)
 - **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `PackageTest`; the smoke test of the staged archives (OPS-104).
 - **Evidence class:** code+test (local execution); no release has run the workflow yet
 - **Gap/note:** The archives are not signed; the checksum protects against a damaged download, not against a replaced one.
@@ -85,7 +85,7 @@ For jars, every published module MUST also resolve from the staged repository to
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [release.yml](../.github/workflows/release.yml) `stage`, `smoke`, `publish`; [maven_central.py](../.github/scripts/maven_central.py)
+- **Code:** [release.yml](../.github/workflows/release.yml) `stage-binaries`, `stage-jars`, `stage-image`, `smoke`, `publish`, `discard`; [maven_central.py](../.github/scripts/maven_central.py)
 - **Verified by:** [test_release_workflow.py](../.github/scripts/tests/test_release_workflow.py) `BlockingTest`, which runs the staging and promotion steps against recording stand-ins; [release_build_contract.py](../.github/scripts/tests/release_build_contract.py) for the staged, unreleased deployment; [test_maven_central.py](../.github/scripts/tests/test_maven_central.py); the rehearsal (OPS-106).
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Promotion is three calls to three services and cannot be atomic. Maven Central goes first because it is the one that cannot be undone and the one that can still refuse.
