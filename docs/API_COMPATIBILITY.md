@@ -63,10 +63,10 @@ The schema covers:
   [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response) own it.
 * Node hashes are off by default: a resource created without `hashType` gets
   `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is
-  part of the persisted resource settings and is not changed by a later request.
-  `ETag` and `If-Match` do not depend on it: they carry the conditional-write
-  token on every resource, and a node hash is never a precondition
+  part of the persisted resource settings and is not changed by a later request
   ([REST-216](../spec/REST-api.md#rest-216--supported-hash-kind-creation-parameter)).
+  `ETag` and `If-Match` do not depend on it: they carry the conditional-write
+  token on every resource, and a node hash is never a precondition.
 * Content negotiation: a GET of a resource answers in the format it stores
   unless `Accept` names only the other one; a query without a resource answers
   in `application/json` by default and in `application/xml` via `Accept`.
