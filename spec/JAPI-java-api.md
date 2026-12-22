@@ -143,6 +143,26 @@ can throw after it changes the durable head. Compensation cannot retract earlier
 or notifications. This is local cleanup, with no distributed crash guarantee. The resource
 recovery API remains governed by JAPI-106 and TXN-705.
 
+`Transaction.rollback()` MUST attempt the rollback of every participant once, in enlistment
+order, and continue after a participant whose rollback fails. It MUST return the same transaction
+only when every participant rolled back. Otherwise it MUST throw an unchecked `SirixException`
+whose message names the zero-based index of the first failed participant and the operation, and
+whose cause is that participant's original exception; every later failure MUST be retained as a
+suppressed exception with its participant index and operation details. A fatal `Error` MUST
+propagate unwrapped, carrying the report of the first failed participant as a suppressed
+exception; no throwable may be suppressed onto itself. A participant that is already closed, or
+terminal under TXN-307, fails its own rollback and MUST NOT keep its siblings from being rolled
+back. The pending changes of a participant whose rollback failed remain with its resource owner.
+`Transaction.close()` MUST behave as `rollback()`.
+
+Once a rollback attempt starts, the facade MUST clear its participants and deregister, whether or
+not a participant fails. An aborted facade MUST NOT commit afterwards: neither a repeated `close()`
+nor `TransactionManager.close()`, including a retried one, may commit any of its participants or
+fail because of them, and no revision is published for them, not even the empty revision that an
+idle writer would publish under JAPI-107. Only a callback lifecycle refusal, which precedes the
+first participant rollback, leaves the facade pending. A closed participant takes part in no
+callback, so its closed state MUST NOT be reported as such a refusal.
+
 Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
 refusal before the first participant commit is attempted, including reading the pre-commit heads:
 no participant is committed, no writer's state changes, and the facade keeps both its participants
