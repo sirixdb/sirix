@@ -576,7 +576,7 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
   POSTORDER is removed from `HashType`, its parsers, the hash maintenance, the OpenAPI enum and the
   candidate manifest. Their tests are enabled (descendant-count step 1) and their statuses move
   from proposed to partial. No requirement text changes.
-- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
+- Add REST-218 (retired later in this release, see [RETIRED](RETIRED.md)) for the interim node-hash
   precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
   not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
 - Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON

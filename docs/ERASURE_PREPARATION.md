@@ -110,8 +110,9 @@ to erase. It buys:
 A resource with hashes also stores descendant counts. A container's own hash covers its count, so
 hashes cannot be kept without counts.
 
-For the current REST precondition mechanism and its planned replacement, see the
-[README](../README.md#bitemporal-queries).
+Turning hashes off costs no REST optimistic concurrency: `ETag`/`If-Match` carry the
+hash-independent conditional-write token, owned by
+[REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions).
 
 ## Descendant counts
 
