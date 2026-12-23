@@ -1,6 +1,6 @@
 # Bug: a rename that splits or merges path classes left the path summary inconsistent
 
-- Fix / issue: this change; requirement
+- Fix / issue: this change, [#1647](https://github.com/sirixdb/sirix/issues/1647); requirement
   [TXN-911](../../spec/TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
 - Symptom: in a resource with a path summary holding `<r><a x='1'/><a x='1'/></r>`, rename the
   attribute `x` of the first `a` to `y`, remove the first `a`, then insert a child, an attribute or

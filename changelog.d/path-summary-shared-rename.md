@@ -8,5 +8,5 @@ section: Fixed
   path failed with a `ClassCastException`, also after a commit and reopen. A rename of a shared
   element also misplaced the paths of its deeper descendants. Every rename that splits or merges
   path classes now re-attributes the renamed subtree as a move does
-  ([write-up](docs/postmortems/path-summary-shared-rename.md),
+  ([write-up](docs/postmortems/path-summary-shared-rename.md), #1647,
   [TXN-911](spec/TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)).
