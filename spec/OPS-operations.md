@@ -21,7 +21,7 @@ What a release publishes, on which platforms, and what must be true of a publish
 - **Code:** [release.yml](../.github/workflows/release.yml); [package-native.sh](../tests/release/package-native.sh)
 - **Verified by:** [test_release_scripts.py](../.github/scripts/tests/test_release_scripts.py) `PackageTest`; [gradle.yml](../.github/workflows/gradle.yml) `TestPlatforms`, `NativeImageTest`.
 - **Evidence class:** code+test
-- **Gap/note:** Linux x64 is the first native platform; macOS arm64 and Windows x64 binaries are later work. Nothing measures a build on the "built, not supported" row.
+- **Gap/note:** Linux x64 is the first native platform; macOS arm64 and Windows x64 binaries are later work. Nothing measures a build on the "built, not supported" row. The x86-64-v3 floor is the default CPU level of the [pinned GraalVM](../docs/NATIVE_IMAGE.md#toolchain) image builder: neither `sirix-kotlin-cli` nor `sirix-rest-api` passes `-march`, and no step checks the CPU level of the packed binary, so a toolchain update that moved that default would not be noticed.
 
 Each published artifact MUST be listed here with the platforms it is supported on. *Supported* means that a release does not appear unless the artifact passed OPS-104 there; a jar is also supported on a platform the release does not run on, but only for as long as that module's own tests gate every pull request there. *Built, not supported* means that the source builds and starts there today, nothing published is checked there, and it can break in any release. A platform in neither column is not claimed.
 
