@@ -616,9 +616,9 @@ The build MUST write `libsirix-manifest.json` (schema 1) beside the binary. It M
 binary's file name, size in bytes, SHA-256, SONAME, `DT_NEEDED` entries, exported symbols, the
 newest glibc symbol version it requires, the ABI version and capability mask it reports, the
 toolchain (GraalVM and Java version, C compiler, CPU target, optimization level, garbage
-collector), the image's code-area and image-heap sizes, the builder's wall time and peak resident
-memory, and the dependency records of NATIVE-503. Every value that describes the binary MUST be
-derived from the built file; verification recomputes them and MUST reject a manifest that
+collector), the image's code-area, image-heap and total sizes, the builder's wall time and peak
+resident memory, and the dependency records of NATIVE-503. Every value that describes the binary
+MUST be derived from the built file; verification recomputes them and MUST reject a manifest that
 differs. CI MUST publish the size, the dependencies and the builder's time and memory in the job
 summary and upload the manifest.
 
