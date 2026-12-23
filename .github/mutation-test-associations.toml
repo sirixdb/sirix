@@ -1180,7 +1180,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Req
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonSerializeHelper"
@@ -1197,3 +1197,7 @@ tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.Conditi
 [[association]]
 class = "io.sirix.rest.crud.QueryWritePolicy"
 tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.ResourceDeletePolicy"
+tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest"]

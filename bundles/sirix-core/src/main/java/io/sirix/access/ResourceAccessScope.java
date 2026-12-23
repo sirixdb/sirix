@@ -57,6 +57,25 @@ public final class ResourceAccessScope {
      * @throws RuntimeException if the admission is refused; the policy chooses the type
      */
     default void writerAdmitted(final NodeTrx writer) {}
+
+    /**
+     * Whether the policy decides on the removal of {@code resource} itself, on a writer the removal
+     * admits inside its own exclusion. The default answers no, and then a removal admits no writer and
+     * runs as it does for an unbound caller.
+     *
+     * <p>
+     * A policy that answers yes is asked through {@link #writerAdmitted(NodeTrx)} at a point where no
+     * session of the resource is open and none can be opened, so the head the writer is based on is the
+     * head the removal destroys.
+     * </p>
+     *
+     * @param database the database directory the resource belongs to
+     * @param resource the canonical name of the resource being removed
+     * @return whether the removal admits the resource's writer for this policy
+     */
+    default boolean checksRemoval(final Path database, final String resource) {
+      return false;
+    }
   }
 
   public static ScopedValue.Carrier where(final Policy policy) {
@@ -95,6 +114,18 @@ public final class ResourceAccessScope {
     if (POLICY.isBound()) {
       POLICY.get().writerAdmitted(writer);
     }
+  }
+
+  /**
+   * Whether the bound policy decides on the removal of {@code resource}; see
+   * {@link Policy#checksRemoval}. Unbound callers remove without admitting a writer.
+   *
+   * @param database the database directory the resource belongs to
+   * @param resource the canonical name of the resource being removed
+   * @return whether the removal admits the resource's writer for the bound policy
+   */
+  public static boolean checksRemoval(final Path database, final String resource) {
+    return POLICY.isBound() && POLICY.get().checksRemoval(database, resource);
   }
 
 }

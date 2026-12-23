@@ -1008,7 +1008,7 @@ paths:
       parameters:
         - name: If-Match
           in: header
-          description: "The conditional-write token from a previous `ETag`, evaluated as the resource-level check. Optional unless the resource requires preconditions and the request carries no expectedHead. Same forms as on update."
+          description: "The conditional-write token from a previous `ETag`, evaluated as the resource-level check. Optional unless the resource requires preconditions, which expectedHead does not satisfy. Same forms as on update."
           schema: { type: string }
       description: |
         Requires modify or {database}-modify. Restores the entire JSON or XML
@@ -1020,8 +1020,9 @@ paths:
         A revert addresses no single node, so a supplied `If-Match` (or the
         legacy request `ETag` header) is the resource-level conditional-write
         token: a revision committed after the token's returns 412 and restores
-        nothing. A resource that requires preconditions and a request carrying
-        neither `If-Match` nor expectedHead returns 428.
+        nothing. expectedHead is a separate expectation about the head and is
+        no precondition: a resource that requires preconditions and a request
+        carrying no `If-Match` returns 428 whether or not it carries one.
         No subtree/nodeId or query parameters are supported. A pruned target
         returns 410 without substituting another revision. On an ambiguous network
         failure, inspect history before retrying: this operation is not idempotent.

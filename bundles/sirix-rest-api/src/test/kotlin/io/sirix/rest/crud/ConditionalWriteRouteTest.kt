@@ -418,6 +418,31 @@ class ConditionalWriteRouteTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}, hashes {1}")
+    @MethodSource("formatsAndHashes")
+    fun aRevertOfAStrictResourceNeedsATokenAndNotOnlyAnExpectedHead(format: Format, hash: HashType) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, format, "?hashType=$hash")
+            createStrictResource(format, hash)
+
+            // CONF-109: expectedHead states an expectation about the head, not the token the
+            // resource requires, so it is no precondition and the revert is refused before it runs.
+            val bare = revert(client, port, 1, null, STRICT, expectedHead = 1)
+            assertRefused(bare, 428)
+            assertEquals(tokenOf(1, STRICT), bare.getHeader("ETag"), "REST-211: the token to send")
+            assertEquals(1, headRevision(format, STRICT), "the refused revert committed nothing")
+
+            // A stale token is still a precondition, and still refused; expectedHead keeps its 409.
+            assertRefused(revert(client, port, 1, tokenOf(1, STRICT), STRICT, expectedHead = 2), 409)
+            assertEquals(1, headRevision(format, STRICT))
+
+            val accepted = revert(client, port, 1, tokenOf(1, STRICT), STRICT, expectedHead = 1)
+            assertEquals(201, accepted.statusCode(), accepted.bodyAsString())
+            assertEquals(tokenOf(2, STRICT), accepted.getHeader("ETag"), "REST-205: the head the revert published")
+            assertEquals(2, headRevision(format, STRICT))
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
     // Fixture and helpers.
     // ------------------------------------------------------------------------------------------
@@ -533,8 +558,8 @@ class ConditionalWriteRouteTest {
         }
     }
 
-    private fun headRevision(format: Format): Int =
-        open(format).use { db -> db.beginResourceSession(RESOURCE).use { it.mostRecentRevisionNumber } }
+    private fun headRevision(format: Format, resource: String = RESOURCE): Int =
+        open(format).use { db -> db.beginResourceSession(resource).use { it.mostRecentRevisionNumber } }
 
     /** The token of [revision] of [resource], built from the stored incarnation id. */
     private fun tokenOf(revision: Int, resource: String = RESOURCE): String {
@@ -548,11 +573,14 @@ class ConditionalWriteRouteTest {
 
     /** A revert of the whole resource to [targetRevision]; a `null` [precondition] sends none. */
     private suspend fun revert(
-        client: WebClient, port: Int, targetRevision: Int, precondition: String?
+        client: WebClient, port: Int, targetRevision: Int, precondition: String?,
+        resource: String = RESOURCE, expectedHead: Int? = null
     ): HttpResponse<Buffer> {
-        val request = client.post(port, HOST, "/$DB/$RESOURCE/revert").putHeader("content-type", "application/json")
+        val request = client.post(port, HOST, "/$DB/$resource/revert").putHeader("content-type", "application/json")
         precondition?.let { request.putHeader("If-Match", it) }
-        return request.sendBuffer(Buffer.buffer(JsonObject().put("targetRevision", targetRevision).encode())).coAwait()
+        val body = JsonObject().put("targetRevision", targetRevision)
+        expectedHead?.let { body.put("expectedHead", it) }
+        return request.sendBuffer(Buffer.buffer(body.encode())).coAwait()
     }
 
     private fun exists(format: Format, resource: String): Boolean = open(format).use { it.existsResource(resource) }

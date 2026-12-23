@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import io.brackit.query.jdm.StructuredItemStore
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
+import io.sirix.access.ResourceAccessScope
 import io.sirix.access.User
 import io.sirix.api.Database
 import io.vertx.ext.web.Route
@@ -92,7 +93,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
             }
 
             if (nodeId == null) {
-                removeResource(context, database, resPathName, ctx)
+                removeResource(context, database, dbFile, resPathName, ctx)
             } else {
                 removeSubtree(database, resPathName, nodeId, context, ctx)
             }
@@ -111,21 +112,22 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
     }
 
     private suspend fun removeResource(
-        ctx: Context, database: Database<*>, resPathName: String,
+        ctx: Context, database: Database<*>, dbFile: Path, resPathName: String,
         routingCtx: RoutingContext
     ) {
+        // REST-204, REST-212: the whole resource is the target, so the precondition is the
+        // resource-level check of TXN-311, evaluated inside the removal itself. Only a delete a
+        // precondition is at stake for binds the policy; any other one admits no writer and
+        // removes the resource as it did before.
+        val conditional = hasPreconditionHeader(routingCtx.request()) || strictResourceConfig(dbFile, resPathName) != null
         ctx.executeBlocking {
-            // REST-204, REST-212: the whole resource is the target, so the precondition is the
-            // resource-level check of TXN-311, evaluated on the admitted writer of this resource
-            // before anything is removed. The writer is released again: a removal cannot run while
-            // a session is open on its resource.
-            database.beginResourceSession(resPathName).use { manager ->
-                manager.beginNodeTrx().use { wtx ->
-                    checkWritePrecondition(routingCtx.request(), wtx, WriteTarget.RESOURCE)
-                }
-            }
             // REST-205: a resource delete publishes no surviving head, so it returns no ETag.
-            database.removeResource(resPathName)
+            if (conditional) {
+                ResourceAccessScope.where(ResourceDeletePolicy(routingCtx.request(), resPathName))
+                    .call<Unit, RuntimeException> { database.removeResource(resPathName) }
+            } else {
+                database.removeResource(resPathName)
+            }
         }.coAwait()
     }
 

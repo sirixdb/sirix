@@ -60,11 +60,9 @@ class RevertHandler(private val location: Path, private val authz: Authorization
                     session.beginNodeTrx().use { wtx ->
                         // REST-204, REST-212: a revert addresses no single node, so a supplied
                         // precondition is the resource-level check of TXN-311, evaluated on the
-                        // admitted writer before any restoration. An expectedHead states the same
-                        // expectation in the body, so a request carrying one carries a precondition.
-                        if (expectedHead == null || hasPreconditionHeader(ctx.request())) {
-                            checkWritePrecondition(ctx.request(), wtx, WriteTarget.RESOURCE)
-                        }
+                        // admitted writer before any restoration. An expectedHead is a separate
+                        // expectation about the head and never stands in for the token.
+                        checkWritePrecondition(ctx.request(), wtx, WriteTarget.RESOURCE)
                         val newRevision = wtx.revisionNumber
                         val previousHead = newRevision - 1
                         if (expectedHead != null && expectedHead != previousHead) {

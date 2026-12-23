@@ -693,6 +693,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     // Check that no running resource sessions are opened.
     assertNoOpenResourceSessions(resourceFile);
 
+    // TXN-311: a policy that decides on this removal decides here, on the resource's own writer.
+    // This monitor keeps a session from being opened and the gate keeps a second removal out, so
+    // the head the writer is based on is the head the lines below destroy. A refusal leaves the
+    // resource as it is: the writer rolls back and nothing below has run.
+    if (ResourceAccessScope.checksRemoval(dbConfig.getDatabaseFile(), canonicalName)
+        && !hiddenInMemoryLeftovers.contains(canonicalName) && Files.exists(resourceFile)) {
+      beginResourceSession(canonicalName, null).session().beginNodeTrx().close();
+    }
+
     if (derivedMaintainer != null) {
       derivedMaintainer.remove(resourceFile);
     }
