@@ -1988,7 +1988,8 @@ final class XmlNodeTrxImpl extends
           }
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
-          // singleton to a different node via resetPathNodeKey → prepareRecordForModification.
+          // singleton to a different node, because the remap it delegates to prepares every
+          // re-attributed document record for modification.
           final NameNode node2 =
               (NameNode) storageEngineWriter.prepareRecordForModification(savedNodeKey, IndexType.DOCUMENT, -1);
 
