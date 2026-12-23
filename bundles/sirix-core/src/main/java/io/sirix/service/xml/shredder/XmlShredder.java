@@ -94,6 +94,12 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   private final boolean includePIs;
 
   /**
+   * Keeps text (white space included) exactly as it is in the stream; set for subtree copies,
+   * which must equal their source node by node.
+   */
+  private final boolean preserveContent;
+
+  /**
    * Builder to build an {@link XmlShredder} instance.
    */
   public static class Builder {
@@ -112,6 +118,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
     /** Determines if processing instructions should be included. */
     private boolean includePIs = true;
+
+    /** Determines if text is kept verbatim, white space included (subtree copies). */
+    private boolean preserveContent;
 
     /**
      * Determines if after shredding the transaction should be immediately commited.
@@ -154,6 +163,17 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     }
 
     /**
+     * Keep text white space verbatim instead of trimming it as a document import does (default: no).
+     * Used when copying a subtree.
+     *
+     * @return this builder instance
+     */
+    public Builder preserveContent() {
+      preserveContent = true;
+      return this;
+    }
+
+    /**
      * Commit afterwards.
      *
      * @return this builder instance
@@ -185,6 +205,7 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     insert = builder.insert;
     includeComments = builder.includeComments;
     includePIs = builder.includePIs;
+    preserveContent = builder.preserveContent;
     commit = builder.commit;
   }
 
@@ -251,7 +272,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
             sBuilder.append(event.asCharacters().getData());
             final int nextEventType = reader.peek().getEventType();
             if (nextEventType != XMLStreamConstants.CHARACTERS && nextEventType != XMLStreamConstants.CDATA) {
-              processText(sBuilder.toString().trim());
+              // A subtree copy keeps the run as it is; the document importer trims it.
+              processText(preserveContent ? sBuilder.toString() : sBuilder.toString().trim());
               sBuilder.setLength(0);
             }
             break;

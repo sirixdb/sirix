@@ -2379,7 +2379,8 @@ final class XmlNodeTrxImpl extends
         }
       }
       // $CASES-OMITTED$
-      default -> new XmlShredder.Builder(this, new StAXSerializer(rtx), insert).build().call();
+      // Copies keep white space, which the document importer would trim.
+      default -> new XmlShredder.Builder(this, new StAXSerializer(rtx), insert).preserveContent().build().call();
     }
   }
 

@@ -30,18 +30,26 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.axis.filter.FilterAxis;
 import io.sirix.axis.filter.xml.TextFilter;
 
+import javax.xml.namespace.NamespaceContext;
 import javax.xml.namespace.QName;
+import javax.xml.stream.Location;
 import javax.xml.stream.XMLEventFactory;
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.Attribute;
+import javax.xml.stream.events.Characters;
+import javax.xml.stream.events.EndElement;
 import javax.xml.stream.events.Namespace;
+import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
 import java.io.IOException;
+import java.io.Writer;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.List;
 import java.util.NoSuchElementException;
 
 import static java.util.Objects.requireNonNull;
@@ -172,8 +180,9 @@ public final class StAXSerializer implements XMLEventReader {
       case ELEMENT:
         final long key = rtx.getNodeKey();
         final QNm qName = rtx.getName();
-        mEvent = mFac.createStartElement(new QName(qName.getNamespaceURI(), qName.getLocalName(), qName.getPrefix()),
-            new AttributeIterator(rtx), new NamespaceIterator(rtx));
+        // Attributes are kept in document order: the JDK start element stores them in a hash map.
+        mEvent = new OrderedStartElement(new QName(qName.getNamespaceURI(), qName.getLocalName(), qName.getPrefix()),
+            drain(new AttributeIterator(rtx)), drain(new NamespaceIterator(rtx)));
         rtx.moveTo(key);
         break;
       case TEXT:
@@ -444,6 +453,194 @@ public final class StAXSerializer implements XMLEventReader {
       mKey = mAxis.next();
     }
     mCloseElements = true;
+  }
+
+  /**
+   * Copies the remaining items of an iterator into a list that keeps their order.
+   *
+   * @param iterator the iterator to drain
+   * @return the items in iteration order
+   */
+  private static <T> List<T> drain(final Iterator<T> iterator) {
+    final List<T> items = new ArrayList<>();
+    while (iterator.hasNext()) {
+      items.add(iterator.next());
+    }
+    return items;
+  }
+
+  /**
+   * Start element that reports its attributes and namespaces in document order. The JDK start
+   * element keeps attributes in a hash map, so a subtree copy built from it would reorder them.
+   */
+  private static final class OrderedStartElement implements StartElement {
+
+    /** Element name. */
+    private final QName mName;
+
+    /** Attributes in document order. */
+    private final List<Attribute> mAttributes;
+
+    /** Namespaces in document order. */
+    private final List<Namespace> mNamespaces;
+
+    /**
+     * Constructor.
+     *
+     * @param name element name
+     * @param attributes attributes in document order
+     * @param namespaces namespaces in document order
+     */
+    OrderedStartElement(final QName name, final List<Attribute> attributes, final List<Namespace> namespaces) {
+      mName = requireNonNull(name);
+      mAttributes = requireNonNull(attributes);
+      mNamespaces = requireNonNull(namespaces);
+    }
+
+    @Override
+    public QName getName() {
+      return mName;
+    }
+
+    @Override
+    public Attribute getAttributeByName(final QName name) {
+      for (final Attribute attribute : mAttributes) {
+        if (attribute.getName().equals(name)) {
+          return attribute;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    public Iterator<Attribute> getAttributes() {
+      return mAttributes.iterator();
+    }
+
+    @Override
+    public Iterator<Namespace> getNamespaces() {
+      return mNamespaces.iterator();
+    }
+
+    @Override
+    public String getNamespaceURI(final String prefix) {
+      for (final Namespace namespace : mNamespaces) {
+        if (namespace.getPrefix().equals(prefix)) {
+          return namespace.getNamespaceURI();
+        }
+      }
+      return null;
+    }
+
+    @Override
+    public NamespaceContext getNamespaceContext() {
+      return null;
+    }
+
+    @Override
+    public int getEventType() {
+      return XMLStreamConstants.START_ELEMENT;
+    }
+
+    @Override
+    public Location getLocation() {
+      return null;
+    }
+
+    @Override
+    public boolean isStartElement() {
+      return true;
+    }
+
+    @Override
+    public boolean isAttribute() {
+      return false;
+    }
+
+    @Override
+    public boolean isNamespace() {
+      return false;
+    }
+
+    @Override
+    public boolean isEndElement() {
+      return false;
+    }
+
+    @Override
+    public boolean isEntityReference() {
+      return false;
+    }
+
+    @Override
+    public boolean isProcessingInstruction() {
+      return false;
+    }
+
+    @Override
+    public boolean isCharacters() {
+      return false;
+    }
+
+    @Override
+    public boolean isStartDocument() {
+      return false;
+    }
+
+    @Override
+    public boolean isEndDocument() {
+      return false;
+    }
+
+    @Override
+    public StartElement asStartElement() {
+      return this;
+    }
+
+    @Override
+    public EndElement asEndElement() {
+      throw new ClassCastException("Not an end element");
+    }
+
+    @Override
+    public Characters asCharacters() {
+      throw new ClassCastException("Not characters");
+    }
+
+    @Override
+    public QName getSchemaType() {
+      return null;
+    }
+
+    @Override
+    public void writeAsEncodedUnicode(final Writer writer) throws XMLStreamException {
+      try {
+        writer.write('<');
+        writer.write(mName.getPrefix().isEmpty() ? mName.getLocalPart() : mName.getPrefix() + ":" + mName.getLocalPart());
+        for (final Namespace namespace : mNamespaces) {
+          writer.write(" xmlns" + (namespace.getPrefix().isEmpty() ? "" : ":" + namespace.getPrefix()) + "=\""
+              + escapeAttribute(namespace.getNamespaceURI()) + "\"");
+        }
+        for (final Attribute attribute : mAttributes) {
+          final QName attName = attribute.getName();
+          writer.write(" " + (attName.getPrefix().isEmpty() ? attName.getLocalPart()
+              : attName.getPrefix() + ":" + attName.getLocalPart()) + "=\"" + escapeAttribute(attribute.getValue()) + "\"");
+        }
+        writer.write('>');
+      } catch (final IOException e) {
+        throw new XMLStreamException(e);
+      }
+    }
+
+    /**
+     * Escapes the characters that are not allowed in a double-quoted attribute value.
+     *
+     * @param value unescaped value
+     * @return escaped value
+     */
+    private static String escapeAttribute(final String value) {
+      return value.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;");
+    }
   }
 
   /**
