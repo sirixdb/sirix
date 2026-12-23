@@ -1,4 +1,4 @@
-<p align="center"><img src="https://sirix.io/images/sirix-logo.svg" width="140" alt="SirixDB logo"/></p>
+<p align="center"><img src="images/sirix-logo.svg" width="140" alt="SirixDB logo"/></p>
 
 <h1 align="center">SirixDB: the open-source bitemporal database for JSON and XML</h1>
 <h3 align="center">Query current and historical revisions directly</h3>
@@ -17,6 +17,9 @@
 <p align="center"><i>Status: <b>1.0.0-beta</b> — usable today and actively developed. The on-disk format and public APIs are stabilizing toward a 1.0 release; feedback from real use is exactly what we're looking for.</i></p>
 
 ---
+
+<a id="quick-start"></a>
+<a id="using-docker-and-the-rest-api"></a>
 
 ## Time travel in 60 seconds
 
@@ -232,15 +235,13 @@ unchanged pages are referenced from the new revision, and the old revision remai
 by timestamp; each page read combines at most N fragments. The full strategy walkthrough is in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#mvcc--versioning).
 
-<a id="quick-start"></a>
-
 ## CLI, MCP Server and Embedded Library
 
 The fastest start is the Docker walkthrough in [Time travel in 60 seconds](#time-travel-in-60-seconds).
 
 > **Platform support:** Linux (x86-64 and arm64), macOS, and Windows are CI-tested on every pull request.
-> Linux x86-64 additionally gets the Docker images and native binaries, which you build yourself for
-> now; known limitations are listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+> Linux x86-64 additionally gets published Docker images; native binaries you build yourself for
+> now. Known limitations are listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ### Using the CLI (Native Binaries)
 
@@ -778,7 +779,7 @@ precisely and guarded by a test.
 | Query past state | Direct page access | Scan audit log | Checkout + parse | Replay events | Direct segment access |
 | Storage overhead | O(changes) | O(all writes) | O(file × revs) | O(all events) | O(changes) |
 | Granularity | Node-level | Row-level | File-level | Event-level | Fact-level |
-| Bitemporal | Built-in | Manual | No | Manual | Manual |
+| Bitemporal | Built-in | Manual | No | Manual | Transaction time only |
 | Embeddable | Yes | No | Yes | Varies | Yes (Datomic Local) |
 | Query language | JSONiq/XQuery | SQL | None | Varies | Datalog |
 
@@ -868,13 +869,13 @@ The project originated from Treetank, a university research project by Dr. Marc 
     <td align="center"><img src="https://avatars0.githubusercontent.com/u/11942950?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Bondar Dmytro</b></sub><br /><a href="https://github.com/sirixdb/sirix/commits?author=Loniks" title="Code">💻</a></td>
     <td align="center"><a href="https://github.com/santoshkumarkannur"><img src="https://avatars3.githubusercontent.com/u/56201023?v=4?s=100" width="100px;" alt=""/><br /><sub><b>santoshkumarkannur</b></sub></a><br /><a href="https://github.com/sirixdb/sirix/commits?author=santoshkumarkannur" title="Documentation">📖</a></td>
     <td align="center"><a href="https://github.com/LarsEckart"><img src="https://avatars1.githubusercontent.com/u/4414802?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Lars Eckart</b></sub></a><br /><a href="https://github.com/sirixdb/sirix/commits?author=LarsEckart" title="Code">💻</a></td>
-    <td align="center"><a href="http://www.hackingpalace.net"><img src="https://avatars1.githubusercontent.com/u/6793260?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Jayadeep K M</b></sub></a><br /><span title="Project Management">📆</span></td>
+    <td align="center"><a href="http://www.hackingpalace.net"><img src="https://avatars1.githubusercontent.com/u/6793260?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Jayadeep K M</b></sub></a><br /><a href="#projectManagement-kmjayadeep" title="Project Management">📆</a></td>
   </tr>
   <tr>
-    <td align="center"><img src="https://avatars0.githubusercontent.com/u/318225?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Keith Kim</b></sub><br /><span title="Design">🎨</span></td>
+    <td align="center"><img src="https://avatars0.githubusercontent.com/u/318225?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Keith Kim</b></sub><br /><a href="#design-karmakaze" title="Design">🎨</a></td>
     <td align="center"><a href="https://github.com/theodesp"><img src="https://avatars0.githubusercontent.com/u/328805?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Theofanis Despoudis</b></sub></a><br /><a href="https://github.com/sirixdb/sirix/commits?author=theodesp" title="Documentation">📖</a></td>
-    <td align="center"><a href="https://github.com/Mrexsp"><img src="https://avatars3.githubusercontent.com/u/23698645?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Mario Iglesias Alarcón</b></sub></a><br /><span title="Design">🎨</span></td>
-    <td align="center"><a href="https://twitter.com/_anmonteiro"><img src="https://avatars2.githubusercontent.com/u/661909?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Antonio Nuno Monteiro</b></sub></a><br /><span title="Project Management">📆</span></td>
+    <td align="center"><a href="https://github.com/Mrexsp"><img src="https://avatars3.githubusercontent.com/u/23698645?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Mario Iglesias Alarcón</b></sub></a><br /><a href="#design-Mrexsp" title="Design">🎨</a></td>
+    <td align="center"><a href="https://twitter.com/_anmonteiro"><img src="https://avatars2.githubusercontent.com/u/661909?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Antonio Nuno Monteiro</b></sub></a><br /><a href="#projectManagement-anmonteiro" title="Project Management">📆</a></td>
     <td align="center"><img src="https://avatars1.githubusercontent.com/u/50185337?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Fulton Browne</b></sub><br /><a href="https://github.com/sirixdb/sirix/commits?author=FultonBrowne" title="Documentation">📖</a></td>
     <td align="center"><a href="https://twitter.com/felixrabe"><img src="https://avatars3.githubusercontent.com/u/400795?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Felix Rabe</b></sub></a><br /><a href="https://github.com/sirixdb/sirix/commits?author=felixrabe" title="Documentation">📖</a></td>
     <td align="center"><a href="https://twitter.com/ELWillis10"><img src="https://avatars3.githubusercontent.com/u/182492?v=4?s=100" width="100px;" alt=""/><br /><sub><b>Ethan Willis</b></sub></a><br /><a href="https://github.com/sirixdb/sirix/commits?author=ethanwillis" title="Documentation">📖</a></td>
