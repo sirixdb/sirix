@@ -321,6 +321,27 @@ class ConditionalWriteRouteTest {
 
     @ParameterizedTest(name = "{0}, hashes {1}")
     @MethodSource("formatsAndHashes")
+    fun aRefusedWholeResourceDeleteDoesNotBreakTheNextOne(format: Format, hash: HashType) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, format, "?hashType=$hash")
+            // An open handle keeps the engine's state of the refused request alive across requests,
+            // as a second concurrent request would.
+            open(format).use {
+                val stale =
+                    client.delete(port, HOST, "/$DB/$RESOURCE").putHeader("If-Match", tokenOf(2)).send().coAwait()
+                assertRefused(stale, 412)
+                assertTrue(exists(format, RESOURCE), "the refused delete removed nothing")
+
+                val accepted =
+                    client.delete(port, HOST, "/$DB/$RESOURCE").putHeader("If-Match", tokenOf(1)).send().coAwait()
+                assertEquals(204, accepted.statusCode(), accepted.bodyAsString())
+            }
+            assertFalse(exists(format, RESOURCE))
+        }
+    }
+
+    @ParameterizedTest(name = "{0}, hashes {1}")
+    @MethodSource("formatsAndHashes")
     fun aDeleteThatRemovesAStrictResourceWithoutAPreconditionIs428(format: Format, hash: HashType) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             create(client, port, format, "?hashType=$hash")

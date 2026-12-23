@@ -294,12 +294,9 @@ final class ResourceAccessScopeWriteBoundaryTest {
     }
   }
 
-  @Test
-  @DisplayName("TXN-311: a refused removal destroys nothing, and the next removal still runs")
-  void aRefusedRemovalDestroysNothing() {
-    final Path database = createDatabase();
-    final Refusal refusal = new Refusal("the resource must not be removed");
-    final RecordingPolicy policy = new RecordingPolicy() {
+  /** Refuses every removal it is asked about, on the writer the removal admits. */
+  private static RecordingPolicy refusingRemoval(final Refusal refusal) {
+    return new RecordingPolicy() {
       @Override
       public boolean checksRemoval(final Path databasePath, final String resource) {
         return true;
@@ -310,14 +307,49 @@ final class ResourceAccessScopeWriteBoundaryTest {
         throw refusal;
       }
     };
+  }
+
+  @Test
+  @DisplayName("TXN-311: a refused removal destroys nothing and leaves the resource writable")
+  void aRefusedRemovalDestroysNothing() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
-      assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, () -> db.removeResource(RESOURCE))));
+      assertSame(refusal,
+          assertThrows(Refusal.class, () -> bound(refusingRemoval(refusal), () -> db.removeResource(RESOURCE))));
       assertTrue(db.existsResource(RESOURCE), "the refused removal removed nothing");
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
           final JsonNodeTrx wtx = session.beginNodeTrx()) {
         assertEquals(2, wtx.getRevisionNumber(), "no revision was appended and the write permit is free");
         wtx.moveToFirstChild();
         assertEquals(2, wtx.getChildCount(), "the content the token was about is untouched");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a refused removal leaves no session behind, so the next removal runs at once")
+  void aRefusedRemovalLeavesNoSessionBehind() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertSame(refusal,
+          assertThrows(Refusal.class, () -> bound(refusingRemoval(refusal), () -> db.removeResource(RESOURCE))));
+      // Nothing opens or closes a session in between: the refusal itself has to have left none.
+      db.removeResource(RESOURCE);
+      assertFalse(db.existsResource(RESOURCE));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a removal refused twice still leaves the resource removable")
+  void aRemovalRefusedTwiceLeavesTheResourceRemovable() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        assertSame(refusal,
+            assertThrows(Refusal.class, () -> bound(refusingRemoval(refusal), () -> db.removeResource(RESOURCE))));
       }
       db.removeResource(RESOURCE);
       assertFalse(db.existsResource(RESOURCE));

@@ -677,6 +677,31 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
   }
 
+  /**
+   * Admit the writer of {@code canonicalName} so that the bound policy decides on its removal, and
+   * release it again. A refused admission closes the session this opened, so a refusal leaves the
+   * resource exactly as open as it was; an accepted one leaves the session for the removal below to
+   * close.
+   *
+   * @param canonicalName the canonical name of the resource being removed
+   * @throws RuntimeException if the policy refuses the removal; the removal is abandoned
+   */
+  private void admitRemovalWriter(final String canonicalName) {
+    final OpenedSession<T> opened = beginResourceSession(canonicalName, null);
+    try {
+      opened.session().beginNodeTrx().close();
+    } catch (final RuntimeException | Error refusal) {
+      if (opened.newlyAcquired()) {
+        try {
+          opened.session().close();
+        } catch (final RuntimeException | Error cleanupFailure) {
+          refusal.addSuppressed(cleanupFailure);
+        }
+      }
+      throw refusal;
+    }
+  }
+
   private void assertNoOpenResourceSessions(final Path resourceFile) {
     if (resourceSessions.containsAnyEntry(resourceFile)) {
       throw new IllegalStateException("Open resource sessions found, must be closed first: " + resourceSessions);
@@ -699,7 +724,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     // resource as it is: the writer rolls back and nothing below has run.
     if (ResourceAccessScope.checksRemoval(dbConfig.getDatabaseFile(), canonicalName)
         && !hiddenInMemoryLeftovers.contains(canonicalName) && Files.exists(resourceFile)) {
-      beginResourceSession(canonicalName, null).session().beginNodeTrx().close();
+      admitRemovalWriter(canonicalName);
     }
 
     if (derivedMaintainer != null) {
