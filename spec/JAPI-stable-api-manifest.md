@@ -100,6 +100,9 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
 | `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
 | `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
+| `io.sirix.service.validtime.ValidTimeRange` | stable | [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java) | `c3cfd9f2b8084d8521742d5585848c7b352632d9314b7647953dd2f1e97f9513` |
+| `io.sirix.service.validtime.ValidTimeSplitError` | stable | [ValidTimeSplitError.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitError.java) | `febb7a1bcaf3aca247da2ba8300c357e17e9acb163cc6072f0f12acb969cd2b4` |
+| `io.sirix.service.validtime.ValidTimeSplitException` | stable | [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitException.java) | `138e5a605b06fca1de86750d4ac6f5bb19ff7e1cd1defbfecaa87a19fc644164` |
 | `io.sirix.diff.DiffFactory` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | `173fc5d09e19ee62bd252d478e1de518a08c24abc9df0b09504e389a44df35a7` |
 | `io.sirix.diff.DiffObserver` | stable | [DiffObserver.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffObserver.java) | `2bf91270d9b62a6d48bec6da12f8e3099ea1492e68fc2ef757a36cfe1f961375` |
 | `io.sirix.diff.DiffDepth` | stable | [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffDepth.java) | `8759ee1718d634721faabf4673c9547af3471f8979a818468936bf03e54279fe` |
@@ -1750,6 +1753,45 @@ Source: [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffD
 [stable] public int getOldDepth();
 ```
 
+### io.sirix.service.validtime.ValidTimeRange
+
+Source: [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java).
+
+```text
+[stable] public final class ValidTimeRange
+[stable] public static ValidTimeRange between(final Instant start, final Instant end);
+[stable] public static ValidTimeRange from(final Instant start);
+[stable] public static ValidTimeRange until(final Instant end);
+[stable] public static ValidTimeRange unbounded();
+[stable] public static ValidTimeRange parse(final @Nullable String start, final @Nullable String end);
+[stable] public String toString();
+```
+
+### io.sirix.service.validtime.ValidTimeSplitError
+
+Source: [ValidTimeSplitError.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitError.java).
+
+```text
+[stable] public enum ValidTimeSplitError
+[stable] enum VTP0001
+[stable] enum VTP0002
+[stable] enum VTP0003
+[stable] enum VTP0004
+[stable] enum VTP0005
+[stable] enum VTP0006
+[stable] enum VTP0007
+[stable] enum VTP0008
+```
+
+### io.sirix.service.validtime.ValidTimeSplitException
+
+Source: [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitException.java).
+
+```text
+[stable] public final class ValidTimeSplitException extends SirixRuntimeException
+[stable] public ValidTimeSplitError getCode();
+```
+
 ## Required API additions not present at this baseline
 
 JAPI-106 requires a normal revision-N success receipt, CommitOutcomeUnknownException
@@ -1766,6 +1808,8 @@ insertion-point or resource target kind, and a distinct
 precondition-failure exception carrying the token's incarnation id and revision, the current
 incarnation id and head revision, the target and the failing kind. The check belongs to the stable transaction core; neither the method nor the
 types exist at this baseline, so no `io.sirix.api.NodeTrx` entry above covers them yet.
+VTP-601 requires one stable service that splits records of a caller's writer, its compiled patch and its
+result type. Only the range, the error codes and the exception of that interface exist at this baseline.
 The new commit-outcome API belongs to the stable transaction core; listener registration
 and callback signatures belong to the labelled expert extension tier.
 

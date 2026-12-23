@@ -8,6 +8,12 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add the [VTP](VTP-valid-time-split.md) chapter: update and delete of a JSON or XML record for a part of
+  its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
+  and every remaining piece is a new one. The response maps originals to pieces; nothing about the
+  origin is stored, and no stored byte changes. The interface is stable from 1.0. The interval planner,
+  the range type, the strict reading and canonical writing of bounds and the error codes are
+  implemented; no surface performs a split yet.
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
