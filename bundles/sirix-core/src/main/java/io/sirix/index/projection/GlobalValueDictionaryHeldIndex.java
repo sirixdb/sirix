@@ -130,6 +130,10 @@ final class GlobalValueDictionaryHeldIndex {
     if (entries == null) {
       return;
     }
+    if (entries.entryCount() == 0) {
+      held = null;
+      return;
+    }
     indexed = addLookup(indexed.getNodeKey(), indexed.getForwardRootKey(), entries, indexed.getEntryCount(), writer);
     held = null;
   }

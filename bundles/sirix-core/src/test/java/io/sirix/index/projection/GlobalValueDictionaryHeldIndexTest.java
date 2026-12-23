@@ -26,6 +26,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -221,31 +222,8 @@ final class GlobalValueDictionaryHeldIndexTest {
     final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
     final ValueDictionaryHeaderNode stored =
         header(generation.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
-    // The highest id comes first, so every later one is compared with it.
-    final GlobalValueDictionaryRadix.LookupEntries equalHashes = new GlobalValueDictionaryRadix.LookupEntries() {
-      @Override
-      public int size() {
-        return values;
-      }
-
-      @Override
-      public long hashAt(final int index) {
-        return SameBucket.HASH;
-      }
-
-      @Override
-      public long secondaryHashAt(final int index) {
-        return SameBucket.HASH;
-      }
-
-      @Override
-      public int idAt(final int index) {
-        return values - index;
-      }
-    };
-
-    final long root = GlobalValueDictionaryRadix.appendLookup(0L, stored.getReverseRootKey(), values, equalHashes,
-        namePage, DatabaseType.JSON, writer, writer.getLog());
+    final long root = GlobalValueDictionaryRadix.appendLookup(0L, stored.getReverseRootKey(), values,
+        new EqualHashes(values), namePage, DatabaseType.JSON, writer, writer.getLog());
 
     for (int value = 0; value < values; value++) {
       assertEquals(value + 1, probeEqualHashes(root, stored, value("equal", value)));
@@ -258,6 +236,32 @@ final class GlobalValueDictionaryHeldIndexTest {
     return GlobalValueDictionaryRadix.probe(root, stored.getReverseRootKey(), stored.getEntryCount(), SameBucket.HASH,
         SameBucket.HASH, utf8, 0, utf8.length, writer.getNamePage(writer.getActualRevisionRootPage()),
         DatabaseType.JSON, writer).id();
+  }
+
+  /**
+   * Ids {@code count} down to 1, all with the same primary AND secondary hash, so only the stored
+   * bytes tell them apart. The highest id comes first, so every later one is compared with it.
+   */
+  private record EqualHashes(int count) implements GlobalValueDictionaryRadix.LookupEntries {
+    @Override
+    public int size() {
+      return count;
+    }
+
+    @Override
+    public long hashAt(final int index) {
+      return SameBucket.HASH;
+    }
+
+    @Override
+    public long secondaryHashAt(final int index) {
+      return SameBucket.HASH;
+    }
+
+    @Override
+    public int idAt(final int index) {
+      return count - index;
+    }
   }
 
   /** Entries {@code from + 1} to {@code to} of a generation, all with the same primary hash. */
@@ -295,6 +299,117 @@ final class GlobalValueDictionaryHeldIndexTest {
 
   private static long lastRecordKey(final NamePage namePage) {
     return namePage.getMaxNodeKey(NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
+  }
+
+  private NamePage namePage() {
+    return writer.getNamePage(writer.getActualRevisionRootPage());
+  }
+
+  /**
+   * Every dictionary record key reserved since {@code before} resolves to a stored record. The oracle
+   * is the store itself: a pass that over-estimates its plan would leave a reserved key with nothing
+   * behind it, and FMT-307 clause 2 lets no addressable key stay empty.
+   */
+  private void assertEveryKeySince(final long before) {
+    final NamePage namePage = namePage();
+    final long after = lastRecordKey(namePage);
+    assertTrue(after > before, "a pass that adds entries reserves keys");
+    for (long key = before + GlobalValueDictionary.PERSISTENT_RECORD_STRIDE; key <= after; key +=
+        GlobalValueDictionary.PERSISTENT_RECORD_STRIDE) {
+      assertNotNull(namePage.getProjectionValueDictionaryRecord(key, DatabaseType.JSON, writer),
+          "the pass reserved key " + key + " and wrote no record under it");
+    }
+  }
+
+  @Test
+  @DisplayName("FMT-308: every record key a lookup pass reserves holds a record, whatever shape it writes")
+  void everyKeyAPassReservesHoldsARecord() {
+    final NamePage namePage = namePage();
+
+    // A pass that extends an index which already has buckets and the nodes above them.
+    final ValueDictionaryHeaderNode stored = store("old", 300);
+    final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, stored, AMPLE);
+    append(held, "new", 0, 300);
+    final long beforeExtend = lastRecordKey(namePage);
+    held.complete(writer);
+    assertEveryKeySince(beforeExtend);
+    assertComplete(stored.getNodeKey(), "new", 300, 300);
+
+    // A bucket crowded past the 128 entries one record holds, which moves it into a secondary tree.
+    final int values = 300;
+    final GlobalValueDictionaryWriter crowd = new GlobalValueDictionaryWriter(0, AMPLE);
+    crowd.markDecodeOnly();
+    for (int value = 0; value < values; value++) {
+      intern(crowd, value("crowd", value));
+    }
+    final ValueDictionaryHeaderNode crowded = header(crowd.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
+    long root = 0L;
+    int added = 0;
+    for (final int until : new int[] {128, 228, values}) {
+      final long beforeSlice = lastRecordKey(namePage);
+      root = GlobalValueDictionaryRadix.appendLookup(root, crowded.getReverseRootKey(), values,
+          new SameBucket(crowd, added, until), namePage, DatabaseType.JSON, writer, writer.getLog());
+      assertEveryKeySince(beforeSlice);
+      added = until;
+    }
+    assertEquals(values, probeSameBucket(root, crowded, value("crowd", values - 1)));
+
+    // Values whose primary and secondary hash are equal, which the collision tree tells apart.
+    final long beforeEqual = lastRecordKey(namePage);
+    final long equalRoot = GlobalValueDictionaryRadix.appendLookup(0L, crowded.getReverseRootKey(), values,
+        new EqualHashes(values), namePage, DatabaseType.JSON, writer, writer.getLog());
+    assertEveryKeySince(beforeEqual);
+    assertEquals(1, probeEqualHashes(equalRoot, crowded, value("crowd", 0)));
+  }
+
+  @Test
+  @DisplayName("FMT-308: completing after a flush that was indexed at once runs no pass")
+  void completingAnEmptyFrontRunsNoPass() {
+    final ValueDictionaryHeaderNode stored = store("old", 100);
+    final long key = stored.getNodeKey();
+    final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, stored, 2 * MIB);
+    appendLarge(held, 0, 500, 4 * KIB);
+    assertEquals(0, held.heldEntries(), "the flush was indexed at once, so nothing is held");
+    final ValueDictionaryHeaderNode indexed = held.indexed();
+    final long before = lastRecordKey(namePage());
+
+    held.complete(writer);
+
+    assertSame(indexed, held.indexed(), "an empty front has no entry to add and no header to rewrite");
+    assertEquals(before, lastRecordKey(namePage()), "and reserves no record key");
+    assertEquals(0, held.heldEntries());
+
+    append(held, "later", 0, 10);
+    assertEquals(601, find(held, value("later", 0)), "the dropped front is replaced by the next flush");
+    held.complete(writer);
+    assertComplete(key, "later", 10, 600);
+  }
+
+  @Test
+  @DisplayName("FMT-308: a flush indexed at once is an early pass too, so the next one holds under the doubled budget")
+  void aFlushIndexedAtOnceDoublesTheBudget() {
+    final ValueDictionaryHeaderNode stored = store("old", 1);
+    final long key = stored.getNodeKey();
+    final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, stored, 96 * MIB);
+    assertEquals(16 * MIB, held.budgetBytes());
+
+    // 96 values of 128 KiB are 12 MiB: above what a 16 MiB front can hold beside its table, below
+    // what a 32 MiB one can.
+    appendLarge(held, 0, 96, 128 * KIB);
+    assertEquals(0, held.heldEntries(), "the first flush is indexed at once");
+    assertEquals(16 * MIB, held.budgetBytes(), "a pass that held nothing has not doubled it yet");
+
+    appendLarge(held, 1, 96, 128 * KIB);
+
+    assertEquals(32 * MIB, held.budgetBytes(), "the flush indexed at once was an early pass");
+    assertEquals(96, held.heldEntries(), "and the same size is held under the doubled budget");
+
+    held.complete(writer);
+    assertEquals(193, header(key).getEntryCount());
+    for (int batch = 0; batch < 2; batch++) {
+      assertEquals(2 + batch * 96, probe(key, large(batch, 0, 128 * KIB)));
+      assertEquals(1 + (batch + 1) * 96, probe(key, large(batch, 95, 128 * KIB)));
+    }
   }
 
   /** The dictionary with a lookup root that names its value index, as a damaged store would. */

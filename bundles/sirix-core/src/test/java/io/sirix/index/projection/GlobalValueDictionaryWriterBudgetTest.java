@@ -1,13 +1,22 @@
 package io.sirix.index.projection;
 
+import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.ValueDictionaryEntryNode;
+import io.sirix.node.ValueDictionaryHeaderNode;
+import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -260,6 +269,40 @@ final class GlobalValueDictionaryWriterBudgetTest {
     assertTrue(full.hasRoomFor(8));
     full.intern(value(0), 0, value(0).length);
     assertFalse(full.hasRoomFor(8), "a generation ends at its entry limit without any budget");
+  }
+
+  @Test
+  @DisplayName("FMT-308: the budget a generation reports room in is one its flush really completes in")
+  void theAdmittedGenerationFlushesWithinTheBudgetItReported(@TempDir final Path temporary) {
+    final int entries = 2_047;
+    final long needed = generationOf(entries, Long.MAX_VALUE).estimatedFlushPeakBytes();
+
+    final GlobalDictionaryBudgetExceededException refused =
+        assertThrows(GlobalDictionaryBudgetExceededException.class, () -> generationOf(entries, needed - 1),
+            "one byte below the reported need must refuse the value hasRoomFor declined");
+    assertEquals(entries - 1, refused.entryCount(), "the refusal lands on that value and not on an earlier one");
+
+    final Path path = temporary.resolve("db");
+    DictionaryFixture.create(path, VersioningType.SLIDING_SNAPSHOT);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession(DictionaryFixture.RESOURCE);
+        JsonNodeTrx transaction = session.beginNodeTrx()) {
+      transaction.insertArrayAsFirstChild();
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      final GlobalValueDictionaryWriter exact = generationOf(entries, needed);
+
+      final long headerKey = exact.flush(writer.getNamePage(writer.getActualRevisionRootPage()),
+          GlobalValueDictionary.databaseTypeOf(writer), writer, writer.getLog());
+
+      final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
+      assertNotNull(header, "the generation the budget admitted must reach the store");
+      assertEquals(entries, header.getEntryCount());
+      assertEquals(new String(value(entries), StandardCharsets.UTF_8),
+          GlobalValueDictionary.value(headerKey, entries, writer));
+      transaction.rollback();
+    } finally {
+      Databases.getGlobalBufferManager().clearAllCaches();
+    }
   }
 
   @Test

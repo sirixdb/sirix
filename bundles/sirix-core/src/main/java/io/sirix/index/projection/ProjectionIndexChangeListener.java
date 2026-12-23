@@ -4466,11 +4466,6 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
 
     MaintenanceGlobalDictionary(final int column, final long headerKey, final StorageEngineWriter storageEngineWriter,
-        final long budgetBytes) {
-      this(column, headerKey, storageEngineWriter, budgetBytes, null);
-    }
-
-    MaintenanceGlobalDictionary(final int column, final long headerKey, final StorageEngineWriter storageEngineWriter,
         final long budgetBytes, final @Nullable GlobalValueDictionaryHeldIndex heldIndex) {
       final ValueDictionaryHeaderNode header = readableHeader(column, headerKey, storageEngineWriter);
       this.column = column;

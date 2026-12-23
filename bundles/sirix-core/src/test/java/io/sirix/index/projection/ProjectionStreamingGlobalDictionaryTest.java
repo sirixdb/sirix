@@ -130,7 +130,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
         JsonNodeTrx wtx = session.beginNodeTrx()) {
       final ProjectionIndexChangeListener.MaintenanceGlobalDictionary maintenanceDictionary =
           new ProjectionIndexChangeListener.MaintenanceGlobalDictionary(0, headerKey, wtx.getStorageEngineWriter(),
-              Long.MAX_VALUE);
+              Long.MAX_VALUE, null);
       try {
         for (int repeat = 0; repeat < 256; repeat++) {
           assertEquals(1, maintenanceDictionary.intern("alpha"));
