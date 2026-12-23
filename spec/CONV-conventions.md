@@ -1103,12 +1103,13 @@ retained at run time, MUST be repeatable, and MUST apply to test types and metho
 annotation names one requirement, as a string literal; a test of several requirements repeats it.
 `kind` is the evidence kind, one lowercase word, `test` when absent. On a type, the annotation
 covers every test the type declares, its nested types and its supertypes included; on a method,
-that method. A reference MUST carry a test: an annotation on a method that is no test, or on a type
-that covers none, MUST be reported as malformed, because an element no lane ever executes is no
-evidence. What counts as a test is read as CONV-403 reads a condition, so an annotation of the
-repository that carries `@Test` marks a test. Python inheritance is not resolved, so a Python class carries a reference through the
-tests it declares or nests. An annotation in a comment or a string literal is not a reference. An
-annotation whose arguments are not in the form above MUST be reported as malformed, never skipped.
+that method. A reference MUST carry a test: an annotation on a method that is no test or that no
+type encloses, or on a type that covers none, MUST be reported as malformed, because an element no
+lane ever executes is no evidence. What counts as a test is read as CONV-403 reads a condition, so
+an annotation of the repository that carries `@Test` marks a test. Python inheritance is not
+resolved, so a Python class carries a reference through the tests it declares or nests. An
+annotation in a comment or a string literal is not a reference. An annotation whose arguments are
+not in the form above MUST be reported as malformed, never skipped.
 
 ### CONV-402 — Traceability report
 

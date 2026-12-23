@@ -68,8 +68,12 @@
   [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection): the forms in which
   tests and code cite a requirement, the traceability report of `spec_trace.py`, the class of the
   CI lanes a mapped test runs in, `waivers.yml`, the report-only rollout with its switch, and the
-  requirement-derived tests of the PR mutation lane. Record QRY-205 as retired and give REST-405
-  the status and note its fields lacked.
+  requirement-derived tests of the PR mutation lane.
+  [CONV-101](CONV-conventions.md#conv-101--normative-statements-and-stable-identity) and
+  [CONV-104](CONV-conventions.md#conv-104--traceability-rollout) move from `proposed` to `partial`,
+  their evidence now the tool and its tests, without changing requirement text. Record QRY-205 as
+  retired, correct REST-405's status from `implemented` to `partial` and give it the Gap/note its
+  fields lacked.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging
