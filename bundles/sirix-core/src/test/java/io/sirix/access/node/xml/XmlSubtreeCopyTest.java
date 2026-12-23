@@ -251,9 +251,9 @@ final class XmlSubtreeCopyTest {
   }
 
   /**
-   * The same empty source, into a destination that already has children: nothing is inserted, and
-   * the cursor stands on the node that was already at the insert position, or on the anchor when
-   * there is none.
+   * The same empty source, into a destination that already has children: nothing is inserted, and the
+   * cursor stands on the node that was already at the insert position, or on the anchor when there is
+   * none.
    */
   @ParameterizedTest
   @EnumSource(Position.class)

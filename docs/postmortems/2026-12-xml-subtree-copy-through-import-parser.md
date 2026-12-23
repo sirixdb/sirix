@@ -22,9 +22,7 @@
   was exact.
 - Fix: the copy walks the source and inserts each node through the update operations, with namespaces
   and attributes in stored order. It uses neither the serializer nor the importer, so no importer
-  rule can reach it, and the importer is unchanged. The walk keeps no state per level. The bytes
-  allocated per copied node fell from about 5,520 to 815 (one JVM per arm, 14,001 copied nodes
-  including attributes, rounds 9 to 12).
+  rule can reach it, and the importer is unchanged. The walk keeps no state per level.
 - Why tests missed it: the sources of the copy tests were imported documents, or values without
   surrounding white space (`oops1`, `foo`), and trimming a trimmed text changes nothing. The tests
   compared chosen values and keys, or only counts; the one test for special characters has a single
