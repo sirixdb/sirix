@@ -143,6 +143,11 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as first child of the current node. The copy equals its source node by
    * node, including all white space; nothing is trimmed as it is by an import.
+   * <p>
+   * A source that stands on the document node of an empty document copies nothing: no node is
+   * inserted and no error is raised. The cursor then stands on the current node's existing
+   * first child, or on the current node itself when it has none, so the key it reports is not
+   * the key of a copy.
    *
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
@@ -155,6 +160,11 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as left sibling of the current node. The copy equals its source node by
    * node, including all white space; nothing is trimmed as it is by an import.
+   * <p>
+   * A source that stands on the document node of an empty document copies nothing: no node is
+   * inserted and no error is raised. The cursor then stands on the current node's existing
+   * left sibling, or on the current node itself when it has none, so the key it reports is not
+   * the key of a copy.
    *
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
@@ -167,6 +177,11 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as right sibling of the current node. The copy equals its source node by
    * node, including all white space; nothing is trimmed as it is by an import.
+   * <p>
+   * A source that stands on the document node of an empty document copies nothing: no node is
+   * inserted and no error is raised. The cursor then stands on the current node's existing
+   * right sibling, or on the current node itself when it has none, so the key it reports is not
+   * the key of a copy.
    *
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance

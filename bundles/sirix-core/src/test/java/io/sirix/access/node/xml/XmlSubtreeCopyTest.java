@@ -250,6 +250,53 @@ final class XmlSubtreeCopyTest {
     }
   }
 
+  /**
+   * The same empty source, into a destination that already has children: nothing is inserted, and
+   * the cursor stands on the node that was already at the insert position, or on the anchor when
+   * there is none.
+   */
+  @ParameterizedTest
+  @EnumSource(Position.class)
+  void copyOfAnEmptyDocumentLeavesADestinationWithChildrenAlone(final Position position) {
+    try (final XmlResourceSession source = database.beginResourceSession(SOURCE);
+        final XmlResourceSession other = database.beginResourceSession(OTHER)) {
+      final long anchorKey;
+      final long lonelyKey;
+      try (final XmlNodeTrx writer = other.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        writer.insertElementAsFirstChild(new QNm("before"));
+        anchorKey = writer.insertElementAsRightSibling(new QNm("anchor")).getNodeKey();
+        writer.insertElementAsFirstChild(new QNm("existing"));
+        lonelyKey = writer.insertElementAsFirstChild(new QNm("lonely")).getNodeKey();
+        writer.moveTo(anchorKey);
+        writer.insertElementAsRightSibling(new QNm("after"));
+        writer.commit();
+      }
+      try (final XmlNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = other.beginNodeTrx()) {
+        assertEquals(NodeKind.XML_DOCUMENT, reader.getKind());
+        assertFalse(reader.hasFirstChild(), "the source document is empty");
+        final List<String> document = describe(writer, 0L);
+
+        assertTrue(writer.moveTo(anchorKey));
+        position.copy(writer, reader);
+        assertEquals(switch (position) {
+          case FIRST_CHILD -> "existing";
+          case LEFT_SIBLING -> "before";
+          case RIGHT_SIBLING -> "after";
+        }, writer.getName().getLocalName(), "the cursor stands on the node that was already there");
+        assertEquals(document, describe(writer, 0L), "the copy inserted nothing");
+
+        // The anchor has no first child, no left sibling and no right sibling.
+        assertTrue(writer.moveTo(lonelyKey));
+        position.copy(writer, reader);
+        assertEquals(lonelyKey, writer.getNodeKey(), "the cursor stays on the anchor");
+        assertEquals(document, describe(writer, 0L), "the copy inserted nothing");
+        writer.rollback();
+      }
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(value = Position.class, names = {"LEFT_SIBLING", "RIGHT_SIBLING"})
   void anElementIsNotCopiedBesideTheRootElementOrTheDocument(final Position position) {
