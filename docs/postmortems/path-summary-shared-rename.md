@@ -39,8 +39,8 @@
   JSON was not affected: its renames always rename a member, which the old branch handled, and a
   shared `OBJECT_NAMED_OBJECT` already went through the remap.
 - Regression test: `PathSummaryRenameRemoveTest` (the three inserts, the committed rename, the
-  reopened resource, the path index, each record kind and the merges) fails on main 3c491a8d4 in 16
-  of its 17 cases and passes with the fix; only the JSON case passes on both.
+  reopened resource, the path index, each record kind and the merges) fails on main 3c491a8d4 in all 16
+  XML cases and passes with the fix; its six JSON cases pass on both.
   `PathSummaryEditScriptPropertyTest` shrinks on main to a single rename of a shared attribute or
   processing instruction; with the fix, eight runs of 100 generated scripts of up to 16 steps per
   data model found no failure.
