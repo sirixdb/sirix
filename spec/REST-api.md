@@ -1542,7 +1542,7 @@ stays as the record of what the machine contract must state instead of the retir
 | `components.parameters.hashType` | remove the claim that `ROLLING` enables the `ETag`/`If-Match` mechanism; token semantics follow REST-205, and the required hash-kind enum and default follow REST-216 |
 | info description, `BadRequest` | move stale preconditions from 400 to 412; 400 keeps malformed tokens |
 | HEAD description | replace the hash-dependent ETag behavior in REST-203 with the hash-independent token of REST-205 |
-| `createResource` parameters | add `If-None-Match` (only `*` is meaningful: create-only) and `If-Match` (the REST-204 token), both optional. Applied |
+| `createResource` parameters | add `If-None-Match` (only `*` is meaningful: create-only) and `If-Match` (the REST-204 token), both optional |
 | `createResource` responses | add `201` for a creation and keep `200` for a replacement, both carrying the published head's `ETag`; add `412` for a failed precondition and `428` for a missing one on a resource that requires it (REST-217) |
 | `createResource` description | state that a replacement is atomic and starts a new history with a new incarnation id, instead of describing the resource as removed and re-created |
 
