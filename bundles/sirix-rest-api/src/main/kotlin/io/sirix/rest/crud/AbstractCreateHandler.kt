@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.access.MutationGate
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceConfiguration
@@ -20,6 +21,7 @@ import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.ResourceReplacement
 import io.sirix.api.ResourceSession
+import io.sirix.exception.SirixPreconditionFailedException
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import java.nio.file.Files
@@ -117,9 +119,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          *
          * The hold spans the check and the replacement it guards, as it already spans the
          * authorization check, so no concurrent store, replacement or removal of the same name can
-         * come between them. A replacement keeps the `requirePreconditions` policy of the resource
-         * it replaces (CONF-109): the setting protects a history, and the request that discards
-         * that history does not drop the protection of the next one.
+         * come between them. The hold does not order writers inside the resource, so a request that
+         * stated a token also requires the state it was decided against at the publish itself: a
+         * commit that lands while [block] imports the body is answered 412 and survives, instead of
+         * being discarded by the publish. A replacement keeps the `requirePreconditions` policy of
+         * the resource it replaces (CONF-109): the setting protects a history, and the request that
+         * discards that history does not drop the protection of the next one.
          */
         fun <R> createAndWriteResource(
             database: Database<*>,
@@ -144,8 +149,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                 // CONF-109: the persisted policy of the resource about to be replaced, read inside
                 // the hold, decides both the refusal below and what the replacement carries over.
                 val strict = exists && strictResourceConfig(database.databaseConfig.databaseFile, resPathName) != null
-                if (exists) {
+                val replaced = if (exists) {
                     preconditions.checkAgainstTheReplacedResource(database, resPathName, strict)
+                } else {
+                    null
                 }
                 onOutcome(!exists)
                 if (!exists) {
@@ -174,9 +181,32 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                         )
                     }
                     val result = runBlocking { block(staged) }
-                    replacement.publish()
+                    publish(replacement, replaced)
                     return result
                 }
+            }
+        }
+
+        /**
+         * Publish the staged content over the resource the request addressed. A request whose token
+         * was decided against [replaced] requires that resource to be at that state still, so a
+         * commit that landed on it while the body was imported is answered 412 with the head's
+         * current token, and that commit survives (REST-217). A request that stated no token, or
+         * stated `If-Match: *`, publishes as TXN-405 always did.
+         */
+        private fun publish(replacement: ResourceReplacement, replaced: ReplacedResourceState?) {
+            if (replaced == null) {
+                replacement.publish()
+                return
+            }
+            try {
+                replacement.publish(replaced.incarnationId, replaced.headRevision)
+            } catch (refused: SirixPreconditionFailedException) {
+                throw PreconditionFailureException(
+                    HttpResponseStatus.PRECONDITION_FAILED.code(),
+                    refused.message ?: "Precondition failed.",
+                    ConditionalToken.entityTag(refused.currentIncarnationId, refused.headRevision)
+                )
             }
         }
     }

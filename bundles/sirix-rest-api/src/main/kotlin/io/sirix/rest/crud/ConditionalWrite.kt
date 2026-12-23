@@ -101,6 +101,25 @@ internal class IfMatchHeader private constructor(private val value: String) {
     }
 
     /**
+     * Whether a member is `*`, which an existing target satisfies on its own: a caller that already
+     * knows the target exists can decide such a header without opening the resource at all, and
+     * reaches the same verdict the evaluation below would reach, since the loop is satisfied by the
+     * first member that holds. Every member was validated when the header was read, so re-walking
+     * it cannot fail. Leaves the cursor before the first member.
+     */
+    fun acceptsAnyExistingTarget(): Boolean {
+        var any = false
+        while (next()) {
+            if (kind == Kind.ANY) {
+                any = true
+                break
+            }
+        }
+        rewind()
+        return any
+    }
+
+    /**
      * Moves to the next member of the list.
      *
      * @return `false` when the list is exhausted
@@ -362,12 +381,7 @@ internal fun checkWritePrecondition(header: IfMatchHeader?, wtx: NodeTrx, cursor
     val config = wtx.resourceSession.resourceConfig
     if (header == null) {
         if (config.requiresPreconditions()) {
-            throw PreconditionFailureException(
-                HttpResponseStatus.PRECONDITION_REQUIRED.code(),
-                "This resource requires a precondition on every mutating request: send If-Match with the " +
-                    "token of the ETag response header.",
-                currentEntityTag(config, wtx)
-            )
+            throw missingPreconditionFailure(config, wtx.revisionNumber - 1)
         }
         return
     }
@@ -402,6 +416,30 @@ internal fun checkWritePrecondition(header: IfMatchHeader?, wtx: NodeTrx, cursor
 /** The token of the head [wtx] is based on: the writer appends at the head, so it writes head + 1. */
 private fun currentEntityTag(config: ResourceConfiguration, wtx: NodeTrx): String =
     ConditionalToken.entityTag(config, wtx.revisionNumber - 1)
+
+/**
+ * REST-211 and CONF-109: the 428 of a resource that persists `requirePreconditions` and was asked to
+ * mutate without one. [headRevision] is the head the refusal names, so the client re-reads exactly
+ * that revision and retries with its token.
+ *
+ * The one place this refusal is built, for a caller holding the resource's writer and for one that
+ * only read its settings and its head.
+ */
+internal fun missingPreconditionFailure(config: ResourceConfiguration, headRevision: Int) =
+    PreconditionFailureException(
+        HttpResponseStatus.PRECONDITION_REQUIRED.code(),
+        "This resource requires a precondition on every mutating request: send If-Match with the " +
+            "token of the ETag response header.",
+        ConditionalToken.entityTag(config, headRevision)
+    )
+
+/**
+ * The state a conditional replacement found on the resource it would destroy: the incarnation id and
+ * the head revision its token was evaluated against (REST-217). The publish requires both again, so
+ * a commit that lands on that resource while the new content is staged is refused rather than
+ * discarded (TXN-405).
+ */
+internal class ReplacedResourceState(val incarnationId: Long, val headRevision: Int)
 
 /** Whether the request states a precondition at all: `If-Match`, or the legacy request `ETag`. */
 internal fun hasPreconditionHeader(request: HttpServerRequest): Boolean =

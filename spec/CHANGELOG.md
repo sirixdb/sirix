@@ -73,7 +73,9 @@
   [REST-211](REST-api.md#rest-211--conditional-write-failure-response) and
   [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) move to partial with mapped tests.
   [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) now evaluates the token on
-  `PUT /{database}/{resource}` against the resource the replacement would destroy, answers 428 when that
+  `PUT /{database}/{resource}` against the resource the replacement would destroy, requires that state again
+  when the replacement is published so a commit that lands while the body is read is answered 412 and kept
+  ([TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement)), answers 428 when that
   resource persists `requirePreconditions` and the request carries none, carries the setting over to the
   published replacement, and refuses a multipart upload naming such a resource before any file is
   imported; the contradicting statement that a token-valued `If-Match` is answered 400 is gone.

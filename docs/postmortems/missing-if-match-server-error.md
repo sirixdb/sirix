@@ -1,6 +1,8 @@
 # Bug: a missing `If-Match` on a hashed resource answered 500
 
-- Fix / issue: this change; requirement [REST-218](../../spec/REST-api.md#rest-218--missing-node-hash-precondition).
+- Fix / issue: this change; the interim requirement REST-218, retired into
+  [RETIRED](../../spec/RETIRED.md) and replaced by
+  [REST-204](../../spec/REST-api.md#rest-204--conditional-write-token-preconditions).
   Found by the full-spec design review while reconciling the OpenAPI text with the handlers.
 - Symptom: `POST` (update of a node) or `DELETE ?nodeId=` on a resource created with a node hash
   and sent without `If-Match` or `ETag` returned `500 Internal server error`. The OpenAPI schema

@@ -20,15 +20,18 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
 import io.sirix.cache.BufferManager;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
 import io.sirix.io.DurableFiles;
+import io.sirix.io.InterruptedFirstCommitRecovery;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.page.StoreFeatures;
@@ -870,10 +873,20 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
     @Override
     public void publish() {
+      publishStaged(false, 0L, 0);
+    }
+
+    @Override
+    public void publish(final long expectedIncarnationId, final int expectedHeadRevision) {
+      publishStaged(true, expectedIncarnationId, expectedHeadRevision);
+    }
+
+    private void publishStaged(final boolean conditional, final long expectedIncarnationId,
+        final int expectedHeadRevision) {
       if (closed || published) {
         throw new SirixUsageException("The replacement of this resource is already finished", target);
       }
-      publishResourceReplacement(target, staged);
+      publishResourceReplacement(target, staged, conditional, expectedIncarnationId, expectedHeadRevision);
       published = true;
     }
 
@@ -900,8 +913,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * before the record leaves the replaced resource in place. A live relocation failure attempts
    * restoration before releasing the monitor; a crash leaves a recorded decision for the next open to
    * resolve (TXN-405).
+   *
+   * <p>
+   * A {@code conditional} publish compares the target's own durable state against the expectation
+   * first, inside this monitor and before the first step of the publish, so the comparison and the
+   * publish it guards cannot be separated by a commit (REST-217).
+   * </p>
    */
-  private void publishResourceReplacement(final String target, final String staged) {
+  private void publishResourceReplacement(final String target, final String staged, final boolean conditional,
+      final long expectedIncarnationId, final int expectedHeadRevision) {
     try (var retirement = notifications.retire()) {
       synchronized (this) {
         assertAcceptingResources();
@@ -910,6 +930,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           throw new SirixUsageException("No content was staged for the replacement of", target);
         }
         requireNoOpenResourceSessions(resourceDirectory(target), target);
+        if (conditional) {
+          requireUnchangedTarget(target, expectedIncarnationId, expectedHeadRevision);
+        }
         closeResourceFamily(stagedPath);
         requirePersistentStaging(stagedPath);
         closeResourceFamily(resourceDirectory(target));
@@ -918,6 +941,29 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         completeResourceReplacement(staged, target);
       }
     }
+  }
+
+  /**
+   * Refuse a conditional publish whose target moved on since the precondition was decided (REST-217).
+   * Both values are read from the target's own durable state — the incarnation id from its settings,
+   * the most recent revision from its uber-page beacon — which is what a session would report and
+   * what survives this process. The caller holds the monitor, so nothing can commit between the
+   * comparison and the publish; once per conditional publish, never per node.
+   */
+  private void requireUnchangedTarget(final String target, final long expectedIncarnationId,
+      final int expectedHeadRevision) {
+    final ResourceConfiguration config = ResourceConfiguration.deserialize(resourceDirectory(target));
+    final long incarnationId = config.getIncarnationId();
+    final int headRevision = InterruptedFirstCommitRecovery.probeUberPage(config).getRevisionNumber();
+    if (incarnationId == expectedIncarnationId && headRevision == expectedHeadRevision) {
+      return;
+    }
+    throw new SirixPreconditionFailedException(
+        WritePrecondition.resourceUnchanged(expectedIncarnationId, expectedHeadRevision),
+        incarnationId == expectedIncarnationId
+            ? SirixPreconditionFailedException.Failure.TARGET_CHANGED
+            : SirixPreconditionFailedException.Failure.INCARNATION_MISMATCH,
+        incarnationId, headRevision);
   }
 
   /**

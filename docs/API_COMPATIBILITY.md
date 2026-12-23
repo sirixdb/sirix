@@ -60,7 +60,9 @@ The schema covers:
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes, on the delete of a
   whole resource, on the revert route and on the create-or-replace `PUT`, with the conditional-write
   token: 412 for a stale token, 428 for a missing required one. On `PUT` the token is checked
-  against the resource the replacement would destroy, `If-Match: *` is the deliberate overwrite, and
+  against the resource the replacement would destroy and is required of it again when the replacement
+  is published, so a commit that lands while the body is read is answered 412 and survives;
+  `If-Match: *` is the deliberate overwrite, and
   a replacement keeps the `requirePreconditions` setting of the resource it replaced; the legacy
   request `ETag` header is no precondition on that route. A delete of a whole database, the
   server-wide delete and a multipart upload address

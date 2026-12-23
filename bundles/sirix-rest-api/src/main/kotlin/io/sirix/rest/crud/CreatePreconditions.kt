@@ -73,21 +73,45 @@ class CreatePreconditions private constructor(
      *
      * A resource that persists `requirePreconditions` is decided here too, so a replacement that
      * carries no token is refused with 428 rather than discarding the history the setting protects
-     * (CONF-109). Every other request admits no writer and replaces the resource as it did before.
+     * (CONF-109).
+     *
+     * Only a token has to be decided on the resource itself. `If-Match: *` asks whether the target
+     * exists, which [check] already established, and the 428 needs the current head rather than a
+     * writer, so neither admits one: admitting a writer would wait for another writer of the
+     * resource and then answer 500, and would refuse a resource the unconditional replacement below
+     * replaces fine.
      *
      * @param database the open database holding [resourceName]
      * @param resourceName the existing resource the request would replace
      * @param strict whether that resource persists `requirePreconditions`
+     * @return the state the token was decided against, which the publish requires again, or `null`
+     * when no token was decided and the replacement keeps the behaviour of TXN-405
      * @throws PreconditionFailureException 412 if the token does not hold, 428 if [strict] and the
      * request carries none
      */
-    fun checkAgainstTheReplacedResource(database: Database<*>, resourceName: String, strict: Boolean) {
-        if (ifMatch == null && !strict) {
-            return
+    internal fun checkAgainstTheReplacedResource(
+        database: Database<*>,
+        resourceName: String,
+        strict: Boolean
+    ): ReplacedResourceState? {
+        if (ifMatch == null) {
+            if (strict) {
+                throw database.beginResourceSession(resourceName).use { session ->
+                    missingPreconditionFailure(session.resourceConfig, session.mostRecentRevisionNumber)
+                }
+            }
+            return null
+        }
+        if (ifMatch.acceptsAnyExistingTarget()) {
+            return null
         }
         database.beginResourceSession(resourceName).use { session ->
             session.beginNodeTrx().use { writer ->
                 checkWritePrecondition(ifMatch, writer, writer as NodeCursor, WriteTarget.RESOURCE)
+                return ReplacedResourceState(
+                    writer.resourceSession.resourceConfig.incarnationId,
+                    writer.revisionNumber - 1
+                )
             }
         }
     }
