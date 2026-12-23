@@ -84,6 +84,10 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
    * make every value-byte allocation bounded and make the preflight delta exact.
    */
   static final int ARENA_CHUNK_BYTES = 1 << 16;
+  /**
+   * Where a generation ends without a budget: its values alone are less, so its arena can hold them.
+   */
+  private static final long MAX_GENERATION_BYTES = (long) MAX_ARENA_CHUNKS * ARENA_CHUNK_BYTES;
 
   private static final int INITIAL_ARENA_CHUNK_CAPACITY = 16;
 
@@ -379,20 +383,15 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     final int id = entryCount + 1;
     final long requiredArenaLength = Math.addExact(arenaLength, length);
     final int requiredChunks = requiredArenaChunks(requiredArenaLength);
-    if (requiredChunks > MAX_ARENA_CHUNKS) {
-      return false;
-    }
-    if (budgetBytes == Long.MAX_VALUE) {
-      return true;
-    }
     final int arenaChunkCapacity = arenaChunkCapacityFor(requiredChunks);
     final int idArrayCapacity = idArrayCapacityFor(id);
     final int tableCapacity = tableCapacityFor(id);
-    final long allocation = allocationBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity);
+    final long pending = saturatedAdd(retainedBytes(),
+        allocationBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity));
     final long retained = saturatedAdd(retainedBytes(),
         retainedGrowthBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity));
-    return saturatedAdd(retainedBytes(), allocation) <= budgetBytes
-        && flushPeakBytes(retained, id, requiredArenaLength, Math.max(maxValueLength, length)) <= budgetBytes;
+    final long flushPeak = flushPeakBytes(retained, id, requiredArenaLength, Math.max(maxValueLength, length));
+    return Math.max(pending, flushPeak) <= Math.min(budgetBytes, MAX_GENERATION_BYTES);
   }
 
   private int idArrayCapacityFor(final int id) {
@@ -938,16 +937,6 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
 
   long estimatedFlushPeakBytes() {
     return saturatedAdd(retainedBytes(), reservationBytesForFlush());
-  }
-
-  void ensureAppendWorkspaceFitsBudget(final long workspaceBytes) {
-    if (workspaceBytes < 0) {
-      throw new IllegalArgumentException("workspaceBytes must be non-negative");
-    }
-    final long retainedPlusWorkspace = saturatedAdd(retainedBytes(), workspaceBytes);
-    if (budgetBytes != Long.MAX_VALUE && retainedPlusWorkspace > budgetBytes) {
-      refuseBudget(retainedPlusWorkspace, "retained+append-workspace");
-    }
   }
 
   /**

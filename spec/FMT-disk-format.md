@@ -1304,7 +1304,7 @@ index (hash of the value to id).
 - **Code:** [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java):`StreamingGlobalDictionary`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`MaintenanceGlobalDictionary`; [GlobalValueDictionaryHeldIndex.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndex.java); [GlobalValueDictionaryProbeFront.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryProbeFront.java):`orderByHash`; [GlobalValueDictionaryRadix.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryRadix.java):`appendLookup`
 - **Verified by:** [GlobalValueDictionaryWriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/GlobalValueDictionaryWriteWorkBudgetTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryProbeFrontTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryProbeFrontTest.java); [ProjectionStreamingGlobalDictionaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStreamingGlobalDictionaryTest.java)
 - **Evidence class:** code+test (counted records and store bytes)
-- **Gap/note:** A published node can only be copied, so the cost of a commit that adds few values is dominated by the copied path (clause 4). That is copy-on-write and not repeated work.
+- **Gap/note:** A published node can only be copied, so the cost of a commit that adds few values is dominated by the copied path (clause 4). That is copy-on-write and not repeated work. A load writes its whole lookup index just before the commit. Measured on 2026-12-23 with 1,000,000 distinct values in heaps of 1,200 and 800 MB: the heap peak of the commit was 506 and 499 MiB, against 470 and 474 MiB when each flush wrote its part, and the resident set was 10 and 102 MB larger.
 
 What a transaction leaves on disk for a dictionary MUST depend on the values it adds and MUST NOT
 depend on how often the transaction flushed its log. This holds for a load and for the maintenance
@@ -1337,7 +1337,10 @@ Let a transaction add `n` values to a dictionary.
    transaction MUST hold at most 16 MiB per column before its first early pass. The budget doubles
    after each early pass, up to half of the column's dictionary budget, so that the number of times
    a node is copied grows with the logarithm of `n` and not with `n`, until that limit is reached.
-   The working memory of a pass MUST be bounded by its slice and by four bytes per held entry.
+   The planning memory of a pass MUST be bounded by its slice and by four bytes per held entry. The
+   records a pass writes stay in the transaction's intent log until the commit writes them, like the
+   records of any other write, so they are bounded by the number of held entries and with it by the
+   budget above.
 6. **Failure.** Held entries belong to their transaction. Rollback, an abandoned load and a crash
    discard them, and what they leave behind MUST satisfy FMT-307. A failed pass MUST make the
    transaction rollback-only.

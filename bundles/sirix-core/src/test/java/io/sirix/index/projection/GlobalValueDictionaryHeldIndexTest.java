@@ -3,6 +3,7 @@
  */
 package io.sirix.index.projection;
 
+import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
@@ -10,6 +11,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.ValueDictionaryHeaderNode;
+import io.sirix.page.NamePage;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +26,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -154,19 +157,99 @@ final class GlobalValueDictionaryHeldIndexTest {
   }
 
   @Test
-  @DisplayName("FMT-308: a released index holds nothing and leaves the stored dictionary as it was")
-  void releaseForgetsTheHeldEntries() {
-    final ValueDictionaryHeaderNode stored = store("old", 10);
-    final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, stored, AMPLE);
-    append(held, "new", 0, 5);
+  @DisplayName("FMT-308: a failed pass makes the transaction rollback-only")
+  void aFailedPassMakesTheTransactionRollbackOnly() {
+    final GlobalValueDictionaryHeldIndex held =
+        new GlobalValueDictionaryHeldIndex(0, withUnreadableLookup(store("old", 100)), AMPLE);
+    append(held, "new", 0, 50);
 
-    held.release();
+    assertThrows(RuntimeException.class, () -> held.complete(writer));
 
-    assertEquals(0, held.heldEntries());
-    assertEquals(0, find(held, value("new", 0)));
-    held.complete(writer);
-    assertFalse(header(stored.getNodeKey()).supportsValueProbe(), "complete() has nothing to add after a release");
-    held.release();
+    assertThrows(RuntimeException.class, transaction::commit);
+  }
+
+  @Test
+  @DisplayName("FMT-308: a failed pass of a flush above the budget makes the transaction rollback-only")
+  void aFailedImmediatePassMakesTheTransactionRollbackOnly() {
+    final GlobalValueDictionaryHeldIndex held =
+        new GlobalValueDictionaryHeldIndex(0, withUnreadableLookup(store("old", 100)), 2 * MIB);
+
+    assertThrows(RuntimeException.class, () -> appendLarge(held, 0, 500, 4 * KIB));
+
+    assertThrows(RuntimeException.class, transaction::commit);
+  }
+
+  @Test
+  @DisplayName("FMT-308: a bucket takes 128 values in one record, and passes that crowd it further lose none")
+  void aBucketIsWrittenOncePerPassUntilItIsFull() {
+    final int values = 300;
+    final GlobalValueDictionaryWriter generation = new GlobalValueDictionaryWriter(0, AMPLE);
+    generation.markDecodeOnly();
+    for (int value = 0; value < values; value++) {
+      intern(generation, value("crowd", value));
+    }
+    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
+    final ValueDictionaryHeaderNode stored =
+        header(generation.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
+    long root = 0L;
+    int added = 0;
+    for (final int until : new int[] {128, 228, values}) {
+      final long before = lastRecordKey(namePage);
+      root = GlobalValueDictionaryRadix.appendLookup(root, stored.getReverseRootKey(), values,
+          new SameBucket(generation, added, until), namePage, DatabaseType.JSON, writer, writer.getLog());
+      if (added == 0) {
+        assertEquals(4, lastRecordKey(namePage) - before, "one bucket and the three nodes above it");
+      }
+      added = until;
+      for (int value = 0; value < values; value++) {
+        assertEquals(value < added
+            ? value + 1
+            : GlobalValueDictionary.ID_ABSENT, probeSameBucket(root, stored, value("crowd", value)));
+      }
+    }
+  }
+
+  /** Entries {@code from + 1} to {@code to} of a generation, all with the same primary hash. */
+  private record SameBucket(GlobalValueDictionaryWriter generation, int from,
+      int to) implements GlobalValueDictionaryRadix.LookupEntries {
+    private static final long HASH = 0x0102_0304_0506_0708L;
+
+    @Override
+    public int size() {
+      return to - from;
+    }
+
+    @Override
+    public long hashAt(final int index) {
+      return HASH;
+    }
+
+    @Override
+    public long secondaryHashAt(final int index) {
+      return generation.secondaryHashAt(idAt(index));
+    }
+
+    @Override
+    public int idAt(final int index) {
+      return from + index + 1;
+    }
+  }
+
+  private int probeSameBucket(final long root, final ValueDictionaryHeaderNode stored, final String value) {
+    final byte[] utf8 = utf8(value);
+    return GlobalValueDictionaryRadix.probe(root, stored.getReverseRootKey(), stored.getEntryCount(), SameBucket.HASH,
+        GlobalValueDictionary.secondaryValueHash(utf8, 0, utf8.length), utf8, 0, utf8.length,
+        writer.getNamePage(writer.getActualRevisionRootPage()), DatabaseType.JSON, writer).id();
+  }
+
+  private static long lastRecordKey(final NamePage namePage) {
+    return namePage.getMaxNodeKey(NamePage.projectionValueDictionaryOffset(DatabaseType.JSON));
+  }
+
+  /** The dictionary with a lookup root that names its value index, as a damaged store would. */
+  private static ValueDictionaryHeaderNode withUnreadableLookup(final ValueDictionaryHeaderNode header) {
+    return new ValueDictionaryHeaderNode(header.getNodeKey(), header.getVersion(), header.getEntryCount(),
+        header.getReverseRootKey(), header.getReverseRootKey(), header.getGeneration(), header.getOrderedPrefixCount());
   }
 
   @Test
@@ -206,8 +289,12 @@ final class GlobalValueDictionaryHeldIndexTest {
   @DisplayName("FMT-308: a small column budget is the cap from the start")
   void aSmallColumnBudgetIsTheCap() {
     final ValueDictionaryHeaderNode stored = store("old", 1);
-    assertEquals(3 * MIB, new GlobalValueDictionaryHeldIndex(0, stored, 6 * MIB).budgetBytes());
-    assertEquals(16 * MIB, new GlobalValueDictionaryHeldIndex(0, stored, 32 * MIB).budgetBytes());
+    final GlobalValueDictionaryHeldIndex small = new GlobalValueDictionaryHeldIndex(0, stored, 6 * MIB);
+    assertEquals(3 * MIB, small.budgetBytes());
+    assertEquals(3 * MIB, small.generationBudgetBytes(), "held entries and new values share the column budget");
+    final GlobalValueDictionaryHeldIndex large = new GlobalValueDictionaryHeldIndex(0, stored, 40 * MIB);
+    assertEquals(16 * MIB, large.budgetBytes());
+    assertEquals(24 * MIB, large.generationBudgetBytes());
   }
 
   @Test

@@ -243,6 +243,51 @@ final class GlobalValueDictionaryWriterBudgetTest {
   }
 
   @Test
+  @DisplayName("FMT-308: a generation has room for a value exactly when it can take it, to the byte and to the entry")
+  void roomIsReportedExactly() {
+    for (final int entries : new int[] {1_500, 2_047, 4_000}) {
+      final long needed = generationOf(entries, Long.MAX_VALUE).estimatedFlushPeakBytes();
+      final GlobalValueDictionaryWriter exact = generationOf(entries - 1, needed);
+      assertTrue(exact.hasRoomFor(value(entries).length), entries + " values fit " + needed + " B");
+      exact.intern(value(entries), 0, value(entries).length);
+      assertFalse(exact.hasRoomFor(value(entries + 1).length));
+
+      final GlobalValueDictionaryWriter tight = generationOf(entries - 1, needed - 1);
+      assertFalse(tight.hasRoomFor(value(entries).length), entries + " values need " + needed + " B");
+    }
+    final GlobalValueDictionaryWriter full =
+        generationOf(GlobalValueDictionaryWriter.MAX_DISTINCT_ENTRIES_PER_APPEND - 1, Long.MAX_VALUE);
+    assertTrue(full.hasRoomFor(8));
+    full.intern(value(0), 0, value(0).length);
+    assertFalse(full.hasRoomFor(8), "a generation ends at its entry limit without any budget");
+  }
+
+  @Test
+  @DisplayName("A value chunk the directory has a place for costs the chunk alone")
+  void aChunkWithinTheDirectoryCostsNoDirectory() {
+    final GlobalValueDictionaryWriter writer = new GlobalValueDictionaryWriter();
+    final byte[] first = new byte[GlobalValueDictionaryWriter.ARENA_CHUNK_BYTES];
+    writer.intern(first, 0, first.length);
+    for (int chunk = 2; chunk <= 16; chunk++) {
+      final long before = writer.retainedBytes();
+      final byte[] next = new byte[GlobalValueDictionaryWriter.ARENA_CHUNK_BYTES];
+      next[0] = (byte) chunk;
+      writer.intern(next, 0, next.length);
+      assertEquals(GlobalValueDictionaryWriter.ARENA_CHUNK_BYTES, writer.retainedBytes() - before);
+    }
+  }
+
+  private static GlobalValueDictionaryWriter generationOf(final int entries, final long budget) {
+    final GlobalValueDictionaryWriter writer = new GlobalValueDictionaryWriter(0, budget);
+    writer.markDecodeOnly();
+    for (int entry = 1; entry <= entries; entry++) {
+      final byte[] value = value(entry);
+      writer.intern(value, 0, value.length);
+    }
+    return writer;
+  }
+
+  @Test
   @DisplayName("The budget includes persisted nodes and transaction pages retained during flush")
   void persistedOutputIsIncludedInThePeak() {
     final GlobalValueDictionaryWriter writer = new GlobalValueDictionaryWriter();

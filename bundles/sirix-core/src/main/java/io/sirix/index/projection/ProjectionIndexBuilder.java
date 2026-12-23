@@ -2188,7 +2188,7 @@ public final class ProjectionIndexBuilder {
         }
       }
       GlobalValueDictionaryWriter generation = additions;
-      if (generation != null && generation.entryCount() > 0 && !generation.hasRoomFor(length)) {
+      if (generation != null && !generation.hasRoomFor(length)) {
         writeGeneration(writer);
         generation = null;
       }
@@ -2251,18 +2251,15 @@ public final class ProjectionIndexBuilder {
     long finish() {
       final StorageEngineWriter writer = requireWriter();
       try {
-        if (additions != null && additions.entryCount() > 0) {
+        if (additions != null) {
           writeGeneration(writer);
         }
-        final ValueDictionaryHeaderNode header = baseHeader;
-        if (header == null) {
-          throw new IllegalStateException("global dictionary column " + column + " has no values or durable header");
-        }
+        final ValueDictionaryHeaderNode header = Objects.requireNonNull(baseHeader);
         if (header.getEntryCount() != residentFront.entryCount()) {
           throw new IllegalStateException("global dictionary column " + column + " holds " + residentFront.entryCount()
               + " lookup entries for " + header.getEntryCount() + " values");
         }
-        GlobalValueDictionaryHeldIndex.addLookup(header, 0L, residentFront, 0, writer);
+        GlobalValueDictionaryHeldIndex.addLookup(headerKey, 0L, residentFront, 0, writer);
         return headerKey;
       } finally {
         unbind();
@@ -2296,7 +2293,6 @@ public final class ProjectionIndexBuilder {
         }
         readBaseHeader(writer);
       } finally {
-        generation.release();
         additions = null;
       }
     }

@@ -22,13 +22,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * FMT-307: over generated histories of loads, appends, flushes, commits, rollbacks and reopens, the
- * dictionary of every revision answers exactly as a set of values kept beside it.
+ * rows and the dictionary of every revision answer exactly as a list of values kept beside them.
  */
 final class GlobalValueDictionaryHistoryPropertyTest {
 
@@ -61,9 +59,9 @@ final class GlobalValueDictionaryHistoryPropertyTest {
     final Path database = root.resolve("db");
     try {
       DictionaryFixture.create(database, versioning);
-      final Set<String> current = new HashSet<>(values(load));
+      final List<String> current = new ArrayList<>(values(load));
       DictionaryFixture.load(database, DictionaryFixture.array(FIELD, values(load)), load.epochNodes(), FIELD);
-      final List<Set<String>> model = new ArrayList<>(List.of(Set.of(), Set.copyOf(current)));
+      final List<List<String>> model = new ArrayList<>(List.of(List.of(), List.copyOf(current)));
       for (final Step step : steps) {
         try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
             final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE);
@@ -82,12 +80,12 @@ final class GlobalValueDictionaryHistoryPropertyTest {
           }
           if (step.end() != End.CLOSE_AFTER_ROLLBACK) {
             writer.commit();
-            model.add(Set.copyOf(current));
+            model.add(List.copyOf(current));
           }
         }
         Databases.clearGlobalCaches();
       }
-      GlobalValueDictionaryHistoryTest.assertHistory(database, 0, model);
+      GlobalValueDictionaryHistoryTest.assertHistory(database, model);
     } finally {
       DictionaryFixture.restoreMode(priorMode);
       Databases.removeDatabase(database);

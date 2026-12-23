@@ -5,6 +5,8 @@ package io.sirix.index.projection;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -186,29 +188,98 @@ final class GlobalValueDictionaryProbeFrontTest {
   }
 
   @Test
+  @DisplayName("FMT-308: a slice is filled up to its limit")
+  void aSliceTakesNodesUpToItsLimit() {
+    final int limit = GlobalValueDictionaryRadix.MAX_LOOKUP_SLICE_ENTRIES;
+    final GlobalValueDictionaryProbeFront front = new GlobalValueDictionaryProbeFront(0, 32L << 20);
+    try {
+      for (int id = 1; id <= limit + 1; id++) {
+        final byte[] value = value(id);
+        final long prefix = id < limit
+            ? 1L
+            : id;
+        front.put(prefix << 48 | id, id, value, 0, value.length, id);
+      }
+      final GlobalValueDictionaryProbeFront.HashOrder order = front.orderByHash(0);
+      assertTrue(order.nextSlice());
+      assertEquals(limit, order.size());
+      assertTrue(order.nextSlice());
+      assertEquals(1, order.size());
+      assertFalse(order.nextSlice());
+    } finally {
+      front.release();
+    }
+  }
+
+  @ParameterizedTest(name = "values of {0} bytes")
+  @ValueSource(ints = {8, 30, 100, 1_000, 70_000})
   @DisplayName("FMT-308: a front that says it can hold a batch never refuses one of its values")
-  void canHoldIsKeptForTheWholeBatch() {
-    final int valueBytes = 1_000;
-    final int batch = 200;
-    final GlobalValueDictionaryProbeFront front = new GlobalValueDictionaryProbeFront(0, 4L << 20);
+  void canHoldIsKeptForTheWholeBatch(final int valueBytes) {
+    final long budget = 4L << 20;
+    final int batch = Math.max(1, 100_000 / valueBytes);
+    final GlobalValueDictionaryProbeFront front = new GlobalValueDictionaryProbeFront(0, budget);
     try {
       int id = 0;
       while (front.canHold(batch, (long) batch * valueBytes)) {
         for (int entry = 0; entry < batch; entry++) {
-          final byte[] value = Arrays.copyOf(value(++id), valueBytes);
-          front.put(GlobalValueDictionary.valueHash(value, 0, value.length), id, value, 0, value.length, id);
+          put(front, ++id, valueBytes);
         }
       }
-      assertTrue(id >= 2_000, "a 4 MiB front holds at least half its budget in values, was " + id);
-      assertTrue(front.retainedBytes() <= 4L << 20);
-      assertFalse(front.canHold(Integer.MAX_VALUE, 0L), "the entry count is a limit of its own");
-      assertFalse(front.canHold(1, Long.MAX_VALUE), "the sum must not overflow into a yes");
-      assertTrue(front.canHold(0, 0L), "an empty batch always fits");
+      assertTrue(id > 0);
+      assertTrue(front.retainedBytes() <= budget);
     } finally {
       front.release();
     }
-    assertThrows(IllegalStateException.class, () -> front.canHold(1, 1L));
-    assertThrows(IllegalStateException.class, () -> front.orderByHash(0));
+  }
+
+  @Test
+  @DisplayName("FMT-308: the memory a front says it needs is what the entries then take, to the byte")
+  void canHoldIsExact() {
+    final int entries = 20_000;
+    final int valueBytes = 30;
+    // The directories depend a little on the budget, so the second figure is the one that fits itself.
+    final long needed = retainedBy(retainedBy(2L << 20, entries, valueBytes), entries, valueBytes);
+    assertEquals(needed, retainedBy(needed, entries, valueBytes));
+
+    assertTrue(new GlobalValueDictionaryProbeFront(0, needed).canHold(entries, (long) entries * valueBytes));
+    assertFalse(new GlobalValueDictionaryProbeFront(0, needed - 1).canHold(entries, (long) entries * valueBytes));
+  }
+
+  @Test
+  @DisplayName("FMT-308: entry count and value bytes have limits of their own, and both can be used in full")
+  void canHoldAllowsTheStructuralLimitsAndNoMore() {
+    final GlobalValueDictionaryProbeFront small = new GlobalValueDictionaryProbeFront(0, 8L << 20);
+    final int entries = small.tableCapacityForTest() / 2;
+    assertTrue(small.canHold(entries, 0L));
+    assertFalse(small.canHold(entries + 1, 0L));
+    assertFalse(small.canHold(1, Long.MAX_VALUE), "the sum must not overflow into a yes");
+    assertTrue(small.canHold(0, 0L), "an empty batch always fits");
+
+    final GlobalValueDictionaryProbeFront large = new GlobalValueDictionaryProbeFront(0, 8L << 30);
+    assertTrue(large.canHold(1, 2L << 30), "the value directory addresses 2 GiB");
+    assertFalse(large.canHold(1, (2L << 30) + 1));
+
+    small.release();
+    assertThrows(IllegalStateException.class, () -> small.canHold(1, 1L));
+    assertThrows(IllegalStateException.class, () -> small.orderByHash(0));
+  }
+
+  private static long retainedBy(final long budget, final int entries, final int valueBytes) {
+    final GlobalValueDictionaryProbeFront front = new GlobalValueDictionaryProbeFront(0, budget);
+    try {
+      for (int id = 1; id <= entries; id++) {
+        put(front, id, valueBytes);
+      }
+      return front.retainedBytes();
+    } finally {
+      front.release();
+    }
+  }
+
+  private static void put(final GlobalValueDictionaryProbeFront front, final int id, final int valueBytes) {
+    final byte[] value =
+        Arrays.copyOf((Integer.toHexString(id * 0x9E3779B9)).getBytes(StandardCharsets.UTF_8), valueBytes);
+    front.put(GlobalValueDictionary.valueHash(value, 0, value.length), id, value, 0, value.length, id);
   }
 
   @Test

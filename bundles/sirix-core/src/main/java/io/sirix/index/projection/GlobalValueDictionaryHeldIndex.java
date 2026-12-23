@@ -33,6 +33,7 @@ final class GlobalValueDictionaryHeldIndex {
   static final long INITIAL_BUDGET_BYTES = 16L << 20;
 
   private final int column;
+  private final long columnBudgetBytes;
   private final long maximumBudgetBytes;
   /** The dictionary as of its last complete lookup index. */
   private ValueDictionaryHeaderNode indexed;
@@ -48,6 +49,7 @@ final class GlobalValueDictionaryHeldIndex {
       final long columnBudgetBytes) {
     this.column = column;
     this.indexed = indexed;
+    this.columnBudgetBytes = columnBudgetBytes;
     maximumBudgetBytes = columnBudgetBytes / 2;
     budgetBytes = Math.min(INITIAL_BUDGET_BYTES, maximumBudgetBytes);
   }
@@ -57,8 +59,14 @@ final class GlobalValueDictionaryHeldIndex {
     return indexed;
   }
 
+  /** What the held entries may take now. */
   long budgetBytes() {
     return budgetBytes;
+  }
+
+  /** What is left of the column's budget for the generation that collects the next values. */
+  long generationBudgetBytes() {
+    return Math.max(GlobalValueDictionaryWriter.MINIMUM_BUDGET_BYTES, columnBudgetBytes - budgetBytes);
   }
 
   int heldEntries() {
@@ -83,9 +91,7 @@ final class GlobalValueDictionaryHeldIndex {
   void append(final GlobalValueDictionaryWriter generation, final StorageEngineWriter writer) {
     if (held != null && !held.canHold(generation.entryCount(), generation.valueBytes())) {
       complete(writer);
-      budgetBytes = budgetBytes > maximumBudgetBytes / 2
-          ? maximumBudgetBytes
-          : budgetBytes * 2;
+      budgetBytes = Math.min(maximumBudgetBytes, 2 * budgetBytes);
     }
     if (held == null) {
       held = new GlobalValueDictionaryProbeFront(column, budgetBytes);
@@ -93,7 +99,7 @@ final class GlobalValueDictionaryHeldIndex {
     final int heldBefore = held.entryCount();
     final ValueDictionaryHeaderNode base = heldBefore == 0
         ? withLookupRoot(indexed, 0L)
-        : readHeader(writer);
+        : readHeader(indexed.getNodeKey(), writer);
     final NamePage namePage = namePage(writer);
     final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
     generation.flushAppend(base, namePage, databaseType, writer, writer.getLog());
@@ -105,12 +111,11 @@ final class GlobalValueDictionaryHeldIndex {
       return;
     }
     // Values too large for an empty front: nothing is held here, so this generation is its own pass.
-    release();
-    final ValueDictionaryHeaderNode header = readHeader(writer);
     try {
+      final ValueDictionaryHeaderNode header = readHeader(indexed.getNodeKey(), writer);
       final long root = GlobalValueDictionaryRadix.appendLookup(indexed.getForwardRootKey(), header.getReverseRootKey(),
-          header.getEntryCount(), generation.lookupEntries(indexed.getEntryCount()), null, namePage, databaseType,
-          writer, writer.getLog());
+          header.getEntryCount(), generation.lookupEntries(indexed.getEntryCount()), namePage, databaseType, writer,
+          writer.getLog());
       indexed = putHeader(header, root, namePage, databaseType, writer);
     } catch (final RuntimeException | Error failure) {
       GlobalValueDictionaryWriter.poisonOwningTransaction(writer, failure);
@@ -124,21 +129,14 @@ final class GlobalValueDictionaryHeldIndex {
     if (entries == null) {
       return;
     }
-    indexed = addLookup(readHeader(writer), indexed.getForwardRootKey(), entries, indexed.getEntryCount(), writer);
-    release();
+    indexed = addLookup(indexed.getNodeKey(), indexed.getForwardRootKey(), entries, indexed.getEntryCount(), writer);
+    held = null;
   }
 
-  void release() {
-    if (held != null) {
-      held.release();
-      held = null;
-    }
-  }
-
-  private ValueDictionaryHeaderNode readHeader(final StorageEngineWriter writer) {
-    final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(indexed.getNodeKey(), writer);
+  private static ValueDictionaryHeaderNode readHeader(final long headerKey, final StorageEngineWriter writer) {
+    final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
     if (header == null) {
-      throw new IllegalStateException("global projection column " + column + " has an unreadable value dictionary");
+      throw new IllegalStateException("value dictionary " + headerKey + " has no header");
     }
     return header;
   }
@@ -147,20 +145,21 @@ final class GlobalValueDictionaryHeldIndex {
    * One lookup pass: add all of {@code entries} to the index below {@code forwardRoot} and store the
    * header that names the result.
    *
-   * @param header the stored header; its value index holds every entry
+   * @param headerKey key of the stored header; its value index holds every entry
    * @param idBase the id behind which the front's own ids count
    * @return the header that was stored
    */
-  static ValueDictionaryHeaderNode addLookup(final ValueDictionaryHeaderNode header, final long forwardRoot,
+  static ValueDictionaryHeaderNode addLookup(final long headerKey, final long forwardRoot,
       final GlobalValueDictionaryProbeFront entries, final int idBase, final StorageEngineWriter writer) {
     try {
+      final ValueDictionaryHeaderNode header = readHeader(headerKey, writer);
       final NamePage namePage = namePage(writer);
       final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
       final GlobalValueDictionaryProbeFront.HashOrder order = entries.orderByHash(idBase);
       long root = forwardRoot;
       while (order.nextSlice()) {
         root = GlobalValueDictionaryRadix.appendLookup(root, header.getReverseRootKey(), header.getEntryCount(), order,
-            null, namePage, databaseType, writer, writer.getLog());
+            namePage, databaseType, writer, writer.getLog());
       }
       return putHeader(header, root, namePage, databaseType, writer);
     } catch (final RuntimeException | Error failure) {

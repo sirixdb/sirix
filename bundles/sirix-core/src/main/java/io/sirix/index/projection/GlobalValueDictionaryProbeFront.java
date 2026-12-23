@@ -230,7 +230,7 @@ final class GlobalValueDictionaryProbeFront {
     if (finalEntries > Math.min(maxEntries, TEST_MAX_ENTRIES)) {
       return false;
     }
-    final long finalArenaChunks = 1L + saturatedAdd(arenaUsed, valueBytes) / ARENA_CHUNK_BYTES;
+    final long finalArenaChunks = 1L + (saturatedAdd(arenaUsed, valueBytes) - 1L) / ARENA_CHUNK_BYTES;
     if (finalArenaChunks > arenaChunks.length) {
       return false;
     }
@@ -271,10 +271,7 @@ final class GlobalValueDictionaryProbeFront {
     private HashOrder(final GlobalValueDictionaryProbeFront front, final int idBase) {
       this.front = front;
       this.idBase = idBase;
-      slots = new int[chunksFor(front.entryCount, ID_CHUNK_ENTRIES)][];
-      for (int chunk = 0; chunk < slots.length; chunk++) {
-        slots[chunk] = new int[Math.min(ID_CHUNK_ENTRIES, front.entryCount - (chunk << ID_CHUNK_SHIFT))];
-      }
+      slots = new int[chunksFor(front.entryCount, ID_CHUNK_ENTRIES)][ID_CHUNK_ENTRIES];
       for (int slot = 0; slot < front.tableCapacity; slot++) {
         if (front.tableId(slot) != 0) {
           prefixEnds[prefixOf(front.tableHash(slot))]++;

@@ -474,7 +474,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     } finally {
       // A cached controller can outlive the write transaction. Drop every potentially large,
       // transaction-owned memo/batch now rather than waiting for the controller itself to be evicted.
-      releaseHeldDictionaryIndexes();
+      heldDictionaryIndexes = null;
       dirtyRecordKeys = null;
       recordsToCaptureBeforeEpoch = null;
       capturedRowsByRecord = null;
@@ -2297,34 +2297,18 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
   }
 
-  /** Add the lookup entries that the flushes of this transaction held back (FMT-308). */
+  /**
+   * Add the lookup entries that the flushes of this transaction held back (FMT-308). A failed pass
+   * makes the transaction rollback-only itself.
+   */
   private void completeHeldDictionaryIndexes() {
     final GlobalValueDictionaryHeldIndex[] heldIndexes = heldDictionaryIndexes;
     if (heldIndexes == null) {
       return;
     }
-    try {
-      for (final GlobalValueDictionaryHeldIndex heldIndex : heldIndexes) {
-        if (heldIndex != null) {
-          heldIndex.complete(storageEngineWriter);
-        }
-      }
-    } catch (final RuntimeException | Error failure) {
-      failMaintenance(failure);
-      throw failure;
-    } finally {
-      releaseHeldDictionaryIndexes();
-    }
-  }
-
-  private void releaseHeldDictionaryIndexes() {
-    final GlobalValueDictionaryHeldIndex[] heldIndexes = heldDictionaryIndexes;
-    heldDictionaryIndexes = null;
-    if (heldIndexes != null) {
-      for (final GlobalValueDictionaryHeldIndex heldIndex : heldIndexes) {
-        if (heldIndex != null) {
-          heldIndex.release();
-        }
+    for (final GlobalValueDictionaryHeldIndex heldIndex : heldIndexes) {
+      if (heldIndex != null) {
+        heldIndex.complete(storageEngineWriter);
       }
     }
   }
@@ -4496,7 +4480,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       this.baseEntryCount = header.getEntryCount();
       this.budgetBytes = heldIndex == null
           ? budgetBytes
-          : Math.max(GlobalValueDictionaryWriter.MINIMUM_BUDGET_BYTES, budgetBytes - heldIndex.budgetBytes());
+          : heldIndex.generationBudgetBytes();
       this.heldIndex = heldIndex;
     }
 

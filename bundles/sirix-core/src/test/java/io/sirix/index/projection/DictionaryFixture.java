@@ -36,9 +36,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -192,14 +192,39 @@ public final class DictionaryFixture {
     return values;
   }
 
-  /** Check column {@code column} of one published revision against the values it must hold. */
-  static List<String> assertHolds(final JsonResourceSession session, final int revision, final int column,
-      final Set<String> expected) {
-    try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
-      final List<String> values = checkedValues(reader.getStorageEngineReader(), column);
-      assertEquals(expected, new HashSet<>(values), "values of revision " + revision);
-      return values;
+  /**
+   * Check column {@code column} of one published revision against the values of its rows in document
+   * order: each row leads to its value, and the ids follow the first occurrence of each value.
+   */
+  static void assertRows(final JsonResourceSession session, final int revision, final int column,
+      final List<String> rows) {
+    try (final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx(revision)) {
+      final StorageEngineReader reader = transaction.getStorageEngineReader();
+      final List<String> values = checkedValues(reader, column);
+      assertEquals(List.copyOf(new LinkedHashSet<>(rows)), values, "values of revision " + revision + " by id");
+      assertEquals(rows, rowValues(reader, column, values), "rows of revision " + revision);
     }
+  }
+
+  /**
+   * The value of every projected row, by record key, which is document order for appended records.
+   */
+  private static List<String> rowValues(final StorageEngineReader reader, final int column, final List<String> values) {
+    final ProjectionIndexMetadata metadata =
+        ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(reader, INDEX));
+    assertNotNull(metadata);
+    final Map<Long, String> rows = new TreeMap<>();
+    for (int slot = 1; slot <= metadata.rowGroupCount(); slot++) {
+      final byte[] bytes = ProjectionIndexHOTStorage.readRowGroupFromColumnSegmentSlots(reader, INDEX, slot);
+      assertNotNull(bytes, "row group " + slot);
+      final ProjectionIndexRowGroupPage page = ProjectionIndexRowGroupPage.deserialize(bytes);
+      final long[] recordKeys = page.recordKeys();
+      final long[] ids = page.numericColumn(column);
+      for (int row = 0; row < page.getRowCount(); row++) {
+        rows.put(recordKeys[row], values.get(Math.toIntExact(ids[row]) - 1));
+      }
+    }
+    return List.copyOf(rows.values());
   }
 
   /** Dictionary records the latest revision can address, reachable or not, counted by class name. */

@@ -89,6 +89,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
       dictionary.endEpoch();
       storage.asyncFlush();
       storage.awaitPendingAsyncFlush();
+      assertThrows(IllegalStateException.class, () -> dictionary.intern("outside an epoch"));
 
       dictionary.bind(storage);
       for (int repeat = 0; repeat < 256; repeat++) {
@@ -118,6 +119,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
       }
       assertEquals(0L, dictionary.persistentProbeCount());
       headerKey = dictionary.finish();
+      assertThrows(IllegalStateException.class, () -> dictionary.intern("after the load"));
       wtx.commit();
     } finally {
       dictionary.release();

@@ -27,13 +27,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -69,10 +65,10 @@ final class GlobalValueDictionaryHistoryTest {
   @DisplayName("FMT-307: several commits, each with several flushes, leave every revision its own dictionary")
   void everyRevisionKeepsItsDictionary(final VersioningType versioning) {
     final Path database = loaded("commits", versioning, values("load", 700));
-    final List<Set<String>> model = new ArrayList<>();
-    final Set<String> current = new TreeSet<>(values("load", 700));
-    model.add(Set.of());
-    model.add(Set.copyOf(current));
+    final List<List<String>> model = new ArrayList<>();
+    final List<String> current = new ArrayList<>(values("load", 700));
+    model.add(List.of());
+    model.add(List.copyOf(current));
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx(EPOCH_NODES, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
@@ -80,16 +76,19 @@ final class GlobalValueDictionaryHistoryTest {
         final int flushesBefore = StorageEpochTestSupport.rotatedEpochs(writer);
         final List<String> added = values("commit-" + commit, 400);
         appendAll(writer, added);
-        appendAll(writer, List.of(DictionaryFixture.value("load", 1), added.get(0)));
+        // Both are known by now: one is in the published index, the other is still held.
+        final List<String> repeated = List.of(DictionaryFixture.value("load", 1), added.get(0));
+        appendAll(writer, repeated);
         assertTrue(StorageEpochTestSupport.rotatedEpochs(writer) - flushesBefore >= 2,
             "each commit must cover several flushes");
         writer.commit();
         current.addAll(added);
-        model.add(Set.copyOf(current));
+        current.addAll(repeated);
+        model.add(List.copyOf(current));
       }
     }
     Databases.clearGlobalCaches();
-    assertHistory(database, 0, model);
+    assertHistory(database, model);
   }
 
   @Test
@@ -112,14 +111,16 @@ final class GlobalValueDictionaryHistoryTest {
       }
       writer.commit();
     }
-    final Set<String> left = numbered("left-", 1_300);
-    final Set<String> right = numbered("right-", 50);
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE)) {
-      DictionaryFixture.assertHolds(session, 1, 0, numbered("left-", 900));
-      DictionaryFixture.assertHolds(session, 1, 1, right);
-      DictionaryFixture.assertHolds(session, 2, 0, left);
-      DictionaryFixture.assertHolds(session, 2, 1, numbered("right-", 60));
+      final List<String> right = numbered("right-", 900, 50);
+      DictionaryFixture.assertRows(session, 1, 0, numbered("left-", 900, 900));
+      DictionaryFixture.assertRows(session, 1, 1, right);
+      for (int record = 900; record < 1_300; record++) {
+        right.add("right-" + record % 60);
+      }
+      DictionaryFixture.assertRows(session, 2, 0, numbered("left-", 1_300, 1_300));
+      DictionaryFixture.assertRows(session, 2, 1, right);
     }
   }
 
@@ -128,7 +129,6 @@ final class GlobalValueDictionaryHistoryTest {
   void rollbackDropsWhatTheFlushesHeld() {
     final List<String> loaded = values("load", 300);
     final Path database = loaded("rollback", VersioningType.SLIDING_SNAPSHOT, loaded);
-    final Set<String> kept = new HashSet<>(loaded);
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE);
         final JsonNodeTrx writer = session.beginNodeTrx(EPOCH_NODES, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
@@ -138,9 +138,8 @@ final class GlobalValueDictionaryHistoryTest {
       appendAll(writer, values("kept", 600));
       writer.commit();
     }
-    kept.addAll(values("kept", 600));
     Databases.clearGlobalCaches();
-    assertHistory(database, 0, List.of(Set.of(), Set.copyOf(loaded), kept));
+    assertHistory(database, List.of(List.of(), loaded, concat(loaded, values("kept", 600))));
   }
 
   @Test
@@ -165,7 +164,7 @@ final class GlobalValueDictionaryHistoryTest {
         assertTrue(found == id || found == GlobalValueDictionary.ID_UNKNOWN, value + " answered " + found);
       }
       writer.commit();
-      DictionaryFixture.assertHolds(session, 2, 0, union(values("load", 300), values("added", 400)));
+      DictionaryFixture.assertRows(session, 2, 0, concat(values("load", 300), values("added", 400)));
     }
   }
 
@@ -185,7 +184,7 @@ final class GlobalValueDictionaryHistoryTest {
     }
     DictionaryFixture.load(database, DictionaryFixture.array(FIELD, values("second", 900)), EPOCH_NODES, FIELD);
     Databases.clearGlobalCaches();
-    assertHistory(database, 0, List.of(Set.of(), new HashSet<>(values("second", 900))));
+    assertHistory(database, List.of(List.of(), values("second", 900)));
   }
 
   @Test
@@ -212,7 +211,7 @@ final class GlobalValueDictionaryHistoryTest {
       appendAll(writer, values("after", 600));
       writer.commit();
     }
-    assertHistory(crashed, 0, List.of(Set.of(), Set.copyOf(loaded), union(loaded, values("after", 600))));
+    assertHistory(crashed, List.of(List.of(), loaded, concat(loaded, values("after", 600))));
   }
 
   @Test
@@ -220,37 +219,39 @@ final class GlobalValueDictionaryHistoryTest {
   void intermediateCommitOfALoadPublishesNoUnfinishedDictionary() {
     final Path database = temporary.resolve("auto-commit");
     DictionaryFixture.create(database, VersioningType.SLIDING_SNAPSHOT);
-    final List<String> values = values("load", 900);
+    // More than the 32,768 records after which a load chooses its dictionaries, so that the later
+    // commits happen while a dictionary holds values.
+    final List<String> values = new ArrayList<>();
+    for (int record = 0; record < 36_000; record++) {
+      values.add(DictionaryFixture.value("load", record / 4));
+    }
     final int last;
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE)) {
-      try (final JsonNodeTrx writer = session.beginNodeTrx(EPOCH_NODES, AfterCommitState.KEEP_OPEN)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx(6_000, AfterCommitState.KEEP_OPEN)) {
         DictionaryFixture.arm(session, writer, FIELD);
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(DictionaryFixture.array(FIELD, values)),
             JsonNodeTrx.Commit.NO);
         writer.commit();
       }
       last = session.getMostRecentRevisionNumber();
-      assertTrue(last > 3, "the load must commit in between, last revision " + last);
+      assertTrue(last > 10, "the load must commit in between, last revision " + last);
       for (int revision = 1; revision < last; revision++) {
         try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
           assertNull(DictionaryFixture.headerKeys(reader.getStorageEngineReader()), "revision " + revision);
         }
       }
-      DictionaryFixture.assertHolds(session, last, 0, new HashSet<>(values));
+      DictionaryFixture.assertRows(session, last, 0, values);
     }
   }
 
-  /** Check every revision, and that no id changed its value from one revision to the next. */
-  static void assertHistory(final Path database, final int column, final List<Set<String>> model) {
+  /** Check every revision against the values of its rows; the first entry stands for revision 0. */
+  static void assertHistory(final Path database, final List<List<String>> model) {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE)) {
       assertEquals(model.size() - 1, session.getMostRecentRevisionNumber());
-      List<String> previous = List.of();
       for (int revision = 1; revision < model.size(); revision++) {
-        final List<String> values = DictionaryFixture.assertHolds(session, revision, column, model.get(revision));
-        assertEquals(previous, values.subList(0, previous.size()), "ids keep their values in revision " + revision);
-        previous = values;
+        DictionaryFixture.assertRows(session, revision, 0, model.get(revision));
       }
     }
   }
@@ -272,17 +273,16 @@ final class GlobalValueDictionaryHistoryTest {
     return "{\"left\":\"" + left + "\",\"right\":\"" + right + "\"}";
   }
 
-  private static Set<String> union(final List<String> left, final List<String> right) {
-    final Set<String> union = new HashSet<>(left);
-    union.addAll(right);
-    assertFalse(union.isEmpty());
-    return union;
+  private static List<String> concat(final List<String> first, final List<String> second) {
+    final List<String> both = new ArrayList<>(first);
+    both.addAll(second);
+    return both;
   }
 
-  private static Set<String> numbered(final String prefix, final int count) {
-    final Set<String> values = new HashSet<>();
+  private static List<String> numbered(final String prefix, final int count, final int distinct) {
+    final List<String> values = new ArrayList<>(count);
     for (int value = 0; value < count; value++) {
-      values.add(prefix + value);
+      values.add(prefix + value % distinct);
     }
     return values;
   }
