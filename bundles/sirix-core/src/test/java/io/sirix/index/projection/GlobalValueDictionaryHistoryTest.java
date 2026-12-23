@@ -248,8 +248,7 @@ final class GlobalValueDictionaryHistoryTest {
       assertEquals(model.size() - 1, session.getMostRecentRevisionNumber());
       List<String> previous = List.of();
       for (int revision = 1; revision < model.size(); revision++) {
-        final List<String> values =
-            DictionaryFixture.assertHolds(session, revision, column, model.get(revision));
+        final List<String> values = DictionaryFixture.assertHolds(session, revision, column, model.get(revision));
         assertEquals(previous, values.subList(0, previous.size()), "ids keep their values in revision " + revision);
         previous = values;
       }

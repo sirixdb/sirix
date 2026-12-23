@@ -27,21 +27,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-308: what a transaction writes for a global value dictionary depends on the values it adds and
- * not on how often it flushed its log.
+ * FMT-308: what a transaction writes for a global value dictionary depends on the values it adds
+ * and not on how often it flushed its log.
  *
  * <p>
- * The counted work is the dictionary records a transaction leaves in the store, whether a reader can
- * still reach them or not, and the bytes it appends to the data file. The same records go in twice,
- * with many flushes and with few. The flush counts are asserted, so that a change which stops
- * flushing cannot turn this into a comparison of two equal runs.
+ * The counted work is the dictionary records a transaction leaves in the store, whether a reader
+ * can still reach them or not, and the bytes it appends to the data file. The same records go in
+ * twice, with many flushes and with few. The flush counts are asserted, so that a change which
+ * stops flushing cannot turn this into a comparison of two equal runs.
  */
 @Isolated
 final class GlobalValueDictionaryWriteWorkBudgetTest {
 
   private static final int FEW_FLUSHES = 1 << 20;
   private static final int MANY_FLUSHES = 2_048;
-  /** Records in a row with the same value: the first 32,768 records then stay below one generation. */
+  /**
+   * Records in a row with the same value: the first 32,768 records then stay below one generation.
+   */
   private static final int RUN = 3;
   private static final String FIELD = "code";
 
@@ -70,7 +72,8 @@ final class GlobalValueDictionaryWriteWorkBudgetTest {
     final int fewest = DictionaryFixture.load(seldom, json, FEW_FLUSHES, FIELD);
     final Path often = created("often");
     final int most = DictionaryFixture.load(often, json, MANY_FLUSHES, FIELD);
-    assertTrue(2 * fewest <= most && most >= 40, "the two loads must differ in their flushes: " + fewest + " and " + most);
+    assertTrue(2 * fewest <= most && most >= 40,
+        "the two loads must differ in their flushes: " + fewest + " and " + most);
 
     final Map<String, Integer> records = DictionaryFixture.writtenRecords(often);
     assertLookupRecordsWithin(values, records);
@@ -87,8 +90,8 @@ final class GlobalValueDictionaryWriteWorkBudgetTest {
   void largeLoadStaysWithinTheBound() throws Exception {
     final int values = 40_000;
     final Path store = created("large");
-    final int flushes = DictionaryFixture.load(store, DictionaryFixture.array(FIELD, values(0, values, RUN)), MANY_FLUSHES,
-        FIELD);
+    final int flushes =
+        DictionaryFixture.load(store, DictionaryFixture.array(FIELD, values(0, values, RUN)), MANY_FLUSHES, FIELD);
     assertTrue(flushes >= 80, "the load must flush often: " + flushes);
 
     final Map<String, Integer> records = DictionaryFixture.writtenRecords(store);

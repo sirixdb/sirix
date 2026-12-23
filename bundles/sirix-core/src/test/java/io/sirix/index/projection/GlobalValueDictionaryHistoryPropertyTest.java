@@ -49,14 +49,13 @@ final class GlobalValueDictionaryHistoryPropertyTest {
   @Provide
   Arbitrary<Step> steps() {
     return Combinators.combine(Arbitraries.integers().between(0, 400), Arbitraries.integers().between(1, 250),
-        Arbitraries.of(64, 200, 1_000_000), Arbitraries.of(End.COMMIT, End.COMMIT, End.ROLLBACK, End.CLOSE_AFTER_ROLLBACK))
-                      .as(Step::new);
+        Arbitraries.of(64, 200, 1_000_000),
+        Arbitraries.of(End.COMMIT, End.COMMIT, End.ROLLBACK, End.CLOSE_AFTER_ROLLBACK)).as(Step::new);
   }
 
   @Property(tries = 40, shrinking = ShrinkingMode.BOUNDED)
-  void everyRevisionAnswersLikeTheModel(@ForAll final VersioningType versioning,
-      @ForAll("steps") final Step load, @ForAll @Size(max = 6) final List<@net.jqwik.api.From("steps") Step> steps)
-      throws IOException {
+  void everyRevisionAnswersLikeTheModel(@ForAll final VersioningType versioning, @ForAll("steps") final Step load,
+      @ForAll @Size(max = 6) final List<@net.jqwik.api.From("steps") Step> steps) throws IOException {
     final String priorMode = DictionaryFixture.forceGlobalDictionaries();
     final Path root = Files.createTempDirectory("sirix-dictionary-history-");
     final Path database = root.resolve("db");

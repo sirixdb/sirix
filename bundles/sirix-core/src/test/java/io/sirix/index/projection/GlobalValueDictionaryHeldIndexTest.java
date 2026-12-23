@@ -102,6 +102,33 @@ final class GlobalValueDictionaryHeldIndexTest {
   }
 
   @Test
+  @DisplayName("FMT-307: values stored in value order stay provable while later ones are held, the others are unknown")
+  void anOrderedDictionaryKeepsAnsweringForItsOwnValues() {
+    final GlobalValueDictionaryWriter ordered = new GlobalValueDictionaryWriter(0, AMPLE);
+    ordered.markRankOrdered();
+    for (int value = 0; value < 300; value++) {
+      intern(ordered, "ordered-" + (1_000 + value));
+    }
+    final long key = ordered.flush(writer.getNamePage(writer.getActualRevisionRootPage()),
+        GlobalValueDictionary.databaseTypeOf(writer), writer, writer.getLog());
+    final GlobalValueDictionaryHeldIndex held = new GlobalValueDictionaryHeldIndex(0, header(key), AMPLE);
+
+    append(held, "new", 0, 50);
+
+    assertEquals(8, probe(key, "ordered-1007"));
+    assertEquals(GlobalValueDictionary.ID_UNKNOWN, probe(key, value("new", 0)));
+    assertEquals(GlobalValueDictionary.ID_UNKNOWN, probe(key, "nowhere"));
+    assertEquals(GlobalValueDictionary.ID_ABSENT, probeIndexed(held, value("new", 0)));
+
+    held.complete(writer);
+
+    assertEquals(300, header(key).getOrderedPrefixCount());
+    assertEquals(1, probe(key, "ordered-1000"));
+    assertEquals(300, probe(key, "ordered-1299"));
+    assertComplete(key, "new", 50, 300);
+  }
+
+  @Test
   @DisplayName("FMT-308: completing adds every held entry, and the next flush starts from the new index")
   void completingAddsEveryHeldEntry() {
     final ValueDictionaryHeaderNode stored = store("old", 100);

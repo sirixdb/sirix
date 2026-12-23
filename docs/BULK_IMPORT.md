@@ -167,15 +167,16 @@ from 67 s to 3 s in the same change).
 A resource-wide value dictionary is appended in generations, and one generation admits at most
 16,384 distinct entries. The post-pass build appends the whole corpus as a SINGLE generation, so any
 elected string column with more distinct values than that kills the build outright — the standing
-workaround being `-Dsirix.projection.globalDict=never`. A load-time build flushes a generation per
-storage epoch, so generations rotate with the load. Measured on one corpus of 147,456 records with
+workaround being `-Dsirix.projection.globalDict=never`. A load-time build closes a
+generation when it is full and opens the next, so generations rotate with the load; its lookup index
+is written once, at the end (FMT-308). Measured on one corpus of 147,456 records with
 36,864 distinct values in the elected column: the one-pass parallel load publishes a live
 `STRING_GLOBAL` column over 144 row groups, while the post-pass build on the same data dies with
 `append entry 16,385 exceeds the safe per-append limit of 16,384`.
 
-This raises the ceiling from "the whole corpus" to "one storage epoch"; it does not remove it. A
-column that is ~100% distinct still saturates a generation inside the dictionary's own 16-leaf
-sample window, whatever the epoch size.
+This raises the ceiling from "the whole corpus" to "the first storage epoch after the election"; it
+does not remove it. A column that is ~100% distinct still saturates a generation inside the
+dictionary's own leading sample window, whatever the epoch size.
 
 ### Verification guarantees
 

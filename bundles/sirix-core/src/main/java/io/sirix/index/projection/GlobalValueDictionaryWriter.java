@@ -368,8 +368,8 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
   }
 
   /**
-   * Whether one more distinct value of {@code length} bytes fits this generation. A caller that keeps a
-   * generation open over several storage epochs asks before it interns a new value, and writes the
+   * Whether one more distinct value of {@code length} bytes fits this generation. A caller that keeps
+   * a generation open over several storage epochs asks before it interns a new value, and writes the
    * generation out when the answer is no.
    */
   boolean hasRoomFor(final int length) {

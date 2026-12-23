@@ -182,6 +182,10 @@ public final class ValueDictionaryHeaderNode implements DataRecord {
     // GlobalValueDictionaryRadix.append), so a dictionary sealed per segment pays it again per
     // segment while nothing ever probes it (SegmentScopedReadDictionaries.idOf returns ID_ABSENT).
     //
+    // A write transaction stores the same state between its flushes: it holds the lookup entries of
+    // new values back and writes them in one pass at its commit (FMT-308). No published revision of a
+    // live projection has such a header.
+    //
     // What is NOT relaxed: the reverse root. It is what turns an id back into bytes, the
     // biconditional above still demands it, and it is the positive witness that this header
     // describes a readable dictionary rather than a truncated one. A caller that needs the encode

@@ -173,8 +173,8 @@ final class GlobalValueDictionaryRadix {
    * A rank-ordered dictionary does not need a lookup index: "which id holds this value" is a binary
    * search over the reverse index, which is already sorted by value because ids were minted in
    * collation order. The caller is responsible for the ordering claim. A dictionary that is not fully
-   * ordered and gets no lookup root answers a lookup with "unknown" (FMT-307), so a wrong claim cannot
-   * turn into a wrong answer.
+   * ordered and gets no lookup root answers a lookup with "unknown" (FMT-307), so a wrong claim
+   * cannot turn into a wrong answer.
    * </p>
    *
    * @param withLookup {@code false} for a rank-ordered build and for a caller that holds the lookup
@@ -186,7 +186,8 @@ final class GlobalValueDictionaryRadix {
     if (additions.entryCount() == 0) {
       return new Roots(oldForwardRoot, oldReverseRoot);
     }
-    final long reverseRoot = appendValues(oldReverseRoot, oldEntryCount, additions, namePage, databaseType, writer, log);
+    final long reverseRoot =
+        appendValues(oldReverseRoot, oldEntryCount, additions, namePage, databaseType, writer, log);
     final long forwardRoot = withLookup
         ? appendLookup(oldForwardRoot, reverseRoot, Math.addExact(oldEntryCount, additions.entryCount()),
             additions.lookupEntries(oldEntryCount), additions, namePage, databaseType, writer, log)

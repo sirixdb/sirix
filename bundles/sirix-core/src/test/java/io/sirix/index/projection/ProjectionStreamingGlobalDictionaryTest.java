@@ -184,8 +184,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
       assertEquals(1, header.getGeneration(), "one append followed the first generation");
       for (final int value : new int[] {0, limit - 1, limit, entries - 1}) {
         final String text = DictionaryFixture.value("full", value);
-        assertEquals(value + 1,
-            GlobalValueDictionary.probe(headerKey, text.getBytes(StandardCharsets.UTF_8), storage));
+        assertEquals(value + 1, GlobalValueDictionary.probe(headerKey, text.getBytes(StandardCharsets.UTF_8), storage));
         assertEquals(text, GlobalValueDictionary.value(headerKey, value + 1, storage));
       }
       wtx.rollback();
@@ -207,8 +206,8 @@ final class ProjectionStreamingGlobalDictionaryTest {
   }
 
   private static GlobalValueDictionaryWriter initialGeneration(final long budgetBytes) {
-    final GlobalValueDictionaryWriter generation = new GlobalValueDictionaryWriter(0, budgetBytes,
-        GlobalValueDictionaryWriter.AdmissionPolicy.FAIL_CLOSED);
+    final GlobalValueDictionaryWriter generation =
+        new GlobalValueDictionaryWriter(0, budgetBytes, GlobalValueDictionaryWriter.AdmissionPolicy.FAIL_CLOSED);
     generation.markDecodeOnly();
     return generation;
   }

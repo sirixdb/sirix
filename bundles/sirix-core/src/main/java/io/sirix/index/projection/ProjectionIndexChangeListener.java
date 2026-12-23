@@ -342,7 +342,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    */
   private long maintenanceEpoch;
 
-  /** Whether the running maintenance pass belongs to a flush inside the transaction, not to a commit. */
+  /**
+   * Whether the running maintenance pass belongs to a flush inside the transaction, not to a commit.
+   */
   private boolean flushingEpoch;
 
   /** Lookup entries the flushes of this transaction still owe, by column; completed at the commit. */
@@ -2327,7 +2329,9 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
   }
 
-  /** The column's held entries. A flush starts to hold them; a commit only goes on with what is held. */
+  /**
+   * The column's held entries. A flush starts to hold them; a commit only goes on with what is held.
+   */
   private @Nullable GlobalValueDictionaryHeldIndex heldDictionaryIndex(final int column, final int columnCount,
       final long headerKey, final long columnBudget) {
     GlobalValueDictionaryHeldIndex[] heldIndexes = heldDictionaryIndexes;

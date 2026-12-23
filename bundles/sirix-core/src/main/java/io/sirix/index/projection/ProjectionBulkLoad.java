@@ -607,8 +607,8 @@ public final class ProjectionBulkLoad {
    * {@link #observeRecord}/{@link #drain} pair: the row's values come from the batch instead of a
    * record re-read, and its order label from the in-order append lane instead of an ancestry walk, so
    * nothing here reads the document. Storage and a dictionary generation are bound lazily per storage
-   * epoch and unbound by the rotation drain. The dictionaries keep their open generation across epochs
-   * and write it when it is full, exactly as they do for the notification-fed load.
+   * epoch and unbound by the rotation drain. The dictionaries keep their open generation across
+   * epochs and write it when it is full, exactly as they do for the notification-fed load.
    */
   public void appendCoordinatorRow(final StorageEngineWriter storageEngineWriter, final ProjectionChunkRowBatch batch,
       final int row, final long recordKey, final long containerKey, final long documentRootKey) {

@@ -47,9 +47,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A resource with an array of records and a projection over its string fields, each kept in a global
- * value dictionary. The tests of FMT-307 and FMT-308 load it, change it and ask any revision for its
- * dictionaries.
+ * A resource with an array of records and a projection over its string fields, each kept in a
+ * global value dictionary. The tests of FMT-307 and FMT-308 load it, change it and ask any revision
+ * for its dictionaries.
  */
 public final class DictionaryFixture {
 

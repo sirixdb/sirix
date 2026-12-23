@@ -2075,10 +2075,10 @@ public final class ProjectionIndexBuilder {
      * reachable from {@link #headerKey} is present in {@link #residentFront}. Holds by construction
      * today — (i) with {@code headerKey == 0} there are no durable generations; (ii) the constructor
      * seeds the election writer's entries; (iii) every mint and every probe-resolved id is put into the
-     * front before it is returned; (iv) writing a generation moves additions to durable without changing
-     * the value set; and {@code headerKey} only ever becomes non-zero through our OWN write. While it
-     * holds, a front miss PROVES a value is new, so minting without consulting the persistent radix
-     * cannot double-assign an id. Any future path that adopts a durable header this front did not
+     * front before it is returned; (iv) writing a generation moves additions to durable without
+     * changing the value set; and {@code headerKey} only ever becomes non-zero through our OWN write.
+     * While it holds, a front miss PROVES a value is new, so minting without consulting the persistent
+     * radix cannot double-assign an id. Any future path that adopts a durable header this front did not
      * witness (resume-into-existing-dictionary) must clear this flag, which re-arms the guarded probe
      * below.
      */
