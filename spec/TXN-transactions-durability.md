@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, and the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
+Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), and the consistency of the path summary after every write (TXN-911). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
 
 ## Requirements
 
@@ -1509,6 +1509,38 @@ cover (TXN-909). On a ROLLING resource:
    stores. A record renamed back to a former name then holds the fields it held under that name:
    when nothing else changed, its hash and the hash of each ancestor are the ones from before.
 
+### TXN-911 — Path summary consistency after every write
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`adaptPathForChangedNode`, `adaptPathForMovedSubtree`, `remapMovedPath`, `getPathNodeKey`, `remove`, `removePathSummaryNode`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`, `removeName`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`
+- **Verified by:** [PathSummaryRenameRemoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryRenameRemoveTest.java):`insertBelowTheOtherElementAfterRenameAndRemoval`, `insertAfterACommittedRename` (the reported crash: an insert of a child, an attribute and a namespace below an element whose path class a removal released after a rename), `renameOfASharedAttributeSplitsItsPathClass`, `renameThatSplitsOrMergesThenRemovalAndInsert` (clause 3 for an attribute, a namespace, a processing instruction, an element with a deep subtree, an element with processing instructions and attributes below it, and elements merging into an existing class), `reopenedResourceAfterRenameAndRemovalIsConsistent` (clause 4), `pathIndexAfterTheRenameOfASharedAttribute` (a path index lists each record under the class of its path), `jsonRenameAndRemovalOfASharedMember`; [PathSummaryEditScriptPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryEditScriptPropertyTest.java):`xmlStepsKeepThePathSummaryEqualToAFreshBuild`, `jsonStepsKeepThePathSummaryEqualToAFreshBuild` (clauses 1 to 4 on generated documents and generated scripts of inserts, renames, moves, removals, commits and reopens; the oracle is [PathSummaryOracle.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryOracle.java), which builds the summary afresh in a scratch resource and follows every stored link); [PathSummaryMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryMoveTest.java) (moves and renames followed by moves against a fresh build).
+- **Evidence class:** code+test (source inspection and focused execution); writers outside the ordinary transaction are not covered
+- **Gap/note:** Found on 2026-12-23 while working on `xn:diff` ([write-up](../docs/postmortems/path-summary-shared-rename.md)). A rename of a record whose path class other records shared created a new class only for an element or a JSON member. For an attribute, a namespace or a processing instruction it created none, and the renamed record was given its parent's path node, so a path index listed the attribute under the element's path. When the record's element was removed afterwards, that path node lost one reference too many and was deleted while other elements still named it, and the next insert below one of them failed with a `ClassCastException`; a commit in between persisted the dangling link. The same branch also attached the path classes of a renamed element's grandchildren to the wrong parent and skipped its processing instructions, and a rename into an existing class merged descendants by level rather than by parent. Every rename that splits or merges classes now re-attributes the subtree as a move does. JSON was not affected: a JSON rename always renames a member, which that branch handled. The property covers the ordinary transaction's operations; the bulk page assembler, the parallel importer and diff-driven writers are not covered by it.
+
+A path summary holds one path class per distinct path of the document's named records, with its
+kind, its name, its level and the number of records that have this path. Every write of a node
+transaction (insert, rename, move, remove, a value change and a subtree import) and every commit
+keep it so:
+
+1. Every link a path node stores MUST name a path node of the same revision that exists: its
+   parent, its first child and its left and right siblings. Each MUST name it back: a child names
+   its parent, a right sibling names its left sibling and the reverse, and a first child has no left
+   sibling. A child is one level below its parent. Where the resource stores child counts, a path
+   node's count is the number of its children.
+2. Every record with a path (an element, an attribute, a namespace, a processing instruction, a JSON
+   member or array) MUST name a path node that exists, has the record's kind and name, and is a
+   child of the path node of the record's closest ancestor with a path, or of the document root.
+3. A path node's reference count MUST equal the number of records that name it, and no path node
+   with a reference count of zero may remain. After each write the path summary MUST equal the one
+   that an import of the same document into an empty resource builds: the same paths, kinds, levels,
+   reference counts and child counts, and every record assigned the same path. A rename of a record
+   whose class other records share therefore gives the renamed subtree classes of its own, and a
+   rename to a path that exists moves the subtree's records into the existing classes.
+4. A commit MUST persist only a path summary that meets clauses 1 to 3, so that a reopened resource
+   and every reader of the revision see the same classes as the writer did.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
@@ -1694,3 +1726,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-908 | See [TXN-908 verification](#txn-908--write-path-timed-acceptance). | proposed |
 | TXN-909 | See [TXN-909 verification](#txn-909--what-a-nodes-hash-covers). | partial |
 | TXN-910 | See [TXN-910 verification](#txn-910--hash-maintenance-of-moves-and-renames). | partial |
+| TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |

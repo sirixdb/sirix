@@ -1,6 +1,5 @@
 package io.sirix.index.path.summary;
 
-import io.sirix.access.Utils;
 import io.sirix.access.trx.node.DescendantCountMaintenance;
 import io.sirix.access.trx.node.NodeFactory;
 import io.sirix.api.Axis;
@@ -9,28 +8,20 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
-import io.sirix.axis.ChildAxis;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
-import io.sirix.axis.LevelOrderAxis;
 import io.sirix.axis.PostOrderAxis;
-import io.sirix.axis.filter.FilterAxis;
-import io.sirix.axis.filter.PathKindFilter;
-import io.sirix.axis.filter.PathNameFilter;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
-import io.sirix.node.immutable.xml.ImmutableElement;
 import io.sirix.node.interfaces.DataRecord;
 import org.jspecify.annotations.Nullable;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNameNode;
-import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -668,12 +659,14 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   }
 
   /**
-   * Re-attribute a moved subtree under its new structural ancestry. Resolve parents before their
-   * children, and acquire every destination reference before releasing old references in reverse
-   * order. The destination may be an old path class (same-parent or shared-path moves), so deleting
-   * old records first would invalidate records still needed by the move.
+   * Re-attribute a moved or renamed subtree under its new structural ancestry and names. Resolve
+   * parents before their children, and acquire every destination reference before releasing old
+   * references in reverse order. The destination may be an old path class (same-parent or shared-path
+   * moves), so deleting old records first would invalidate records still needed by the move. The root
+   * may be an attribute or a namespace, which only a rename re-attributes.
    *
-   * @param rootNodeKey document key of the moved subtree, after pointer surgery
+   * @param rootNodeKey document key of the moved subtree, after pointer surgery, or of the renamed
+   *        record, after its name keys are set
    */
   public void adaptPathForMovedSubtree(final long rootNodeKey) {
     // The path nodes this creates and removes report their count deltas together (TXN-901).
@@ -704,6 +697,44 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final LongArrayList oldPaths = new LongArrayList();
     final Long2IntOpenHashMap oldReferences = new Long2IntOpenHashMap();
+    final NodeKind rootKind = nodeRtx.getKind();
+    if (rootKind == NodeKind.ATTRIBUTE || rootKind == NodeKind.NAMESPACE) {
+      // A renamed attribute or namespace is a subtree of its own, which the structural walk never
+      // visits.
+      remapMovedPath(oldPaths, oldReferences);
+    } else {
+      remapStructuralSubtree(oldPaths, oldReferences);
+    }
+    for (int i = oldPaths.size() - 1; i >= 0; i--) {
+      final long oldPath = oldPaths.getLong(i);
+      if (!pathSummaryReader.moveTo(oldPath)) {
+        throw new IllegalStateException("Old path class disappeared during move: " + oldPath);
+      }
+      final int removedReferences = oldReferences.get(oldPath);
+      final int references = pathSummaryReader.getReferences();
+      if (references < removedReferences) {
+        throw new IllegalStateException("Insufficient references for old path class: " + oldPath);
+      }
+      if (references == removedReferences) {
+        removePathSummaryNode(RemoveSubtreePath.NO);
+      } else {
+        final PathNode pathNode = storageEngineWriter.prepareRecordForModification(oldPath, IndexType.PATH_SUMMARY, 0);
+        pathNode.setReferenceCount(references - removedReferences);
+        persistPathSummaryRecord(pathNode);
+        pathSummaryReader.putMapping(oldPath, pathNode);
+      }
+    }
+    nodeRtx.moveTo(rootNodeKey);
+    if (nodeRtx.getPathNodeKey() >= 0) {
+      pathSummaryReader.moveTo(nodeRtx.getPathNodeKey());
+    }
+  }
+
+  /**
+   * Remap every record with a path in the subtree of the cursor's record, parents before children,
+   * namespaces and attributes right after their element.
+   */
+  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2IntOpenHashMap oldReferences) {
     final DescendantAxis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES);
     while (descendants.hasNext()) {
       descendants.nextLong();
@@ -728,29 +759,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
           xml.moveTo(nodeKey);
         }
       }
-    }
-    for (int i = oldPaths.size() - 1; i >= 0; i--) {
-      final long oldPath = oldPaths.getLong(i);
-      if (!pathSummaryReader.moveTo(oldPath)) {
-        throw new IllegalStateException("Old path class disappeared during move: " + oldPath);
-      }
-      final int removedReferences = oldReferences.get(oldPath);
-      final int references = pathSummaryReader.getReferences();
-      if (references < removedReferences) {
-        throw new IllegalStateException("Insufficient references for old path class: " + oldPath);
-      }
-      if (references == removedReferences) {
-        removePathSummaryNode(RemoveSubtreePath.NO);
-      } else {
-        final PathNode pathNode = storageEngineWriter.prepareRecordForModification(oldPath, IndexType.PATH_SUMMARY, 0);
-        pathNode.setReferenceCount(references - removedReferences);
-        persistPathSummaryRecord(pathNode);
-        pathSummaryReader.putMapping(oldPath, pathNode);
-      }
-    }
-    nodeRtx.moveTo(rootNodeKey);
-    if (nodeRtx.getPathNodeKey() >= 0) {
-      pathSummaryReader.moveTo(nodeRtx.getPathNodeKey());
     }
   }
 
@@ -813,6 +821,12 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
   /**
    * Adapt the path summary for a rename or delegate a move to {@link #adaptPathForMovedSubtree}.
    *
+   * <p>
+   * A rename of a path class that only the renamed record holds, to a path no class has, renames the
+   * class in place. Any other rename splits a shared class or merges into an existing one, and every
+   * record of the renamed subtree is re-attributed as for a move (TXN-911). Afterwards the cursor of
+   * the path summary stands on the renamed record's path node.
+   *
    * @param node the node for which the path node needs to be adapted
    * @param name the new name for a rename; ignored for moves
    * @param uriKey namespace URI key for a rename; ignored for moves
@@ -840,397 +854,26 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       return;
     }
     final PathSummaryReader pathSummaryReader = getPathSummary();
-    // Possibly either reset a path node or decrement its reference counter
-    // and search for the new path node or insert it.
     movePathSummary();
-
+    // Fused OBJECT_NAMED_* records are represented as OBJECT_KEY entries in the path summary, so the
+    // lookup needs the logical path kind, not the physical record kind.
+    final NodeKind pathKind = node.getKind().isFusedAnyNamed()
+        ? NodeKind.OBJECT_NAMED_OBJECT
+        : node.getKind();
     final long oldPathNodeKey = pathSummaryReader.getNodeKey();
-    if (node.getKind() == NodeKind.OBJECT_NAMED_OBJECT && (pathSummaryReader.getReferences() > 1
-        || pathSummaryReader.findChild(pathSummaryReader.getParentKey(), name, NodeKind.OBJECT_NAMED_OBJECT) >= 0)) {
-      adaptPathForMovedSubtree(node.getNodeKey());
+    if (pathSummaryReader.getReferences() == 1
+        && pathSummaryReader.findChild(pathSummaryReader.getParentKey(), name, pathKind) < 0) {
+      // An exclusively referenced path class with no destination class is renamed in place: every
+      // path class below it is referenced only from the renamed record's subtree, too.
+      final PathNode pathNode =
+          storageEngineWriter.prepareRecordForModification(oldPathNodeKey, IndexType.PATH_SUMMARY, 0);
+      renamePathNode(pathNode, name, uriKey, prefixKey, localNameKey);
       return;
     }
-
-    // An exclusively referenced path class can be renamed in place if no destination class exists.
-    // Fused OBJECT_NAMED_* records are represented as OBJECT_KEY entries in the path summary, so
-    // the filter needs the logical path kind, not the physical record kind.
-    final NodeKind nodeKind = node.getKind();
-    final NodeKind pathFilterKind = nodeKind.isFusedAnyNamed()
-        ? NodeKind.OBJECT_NAMED_OBJECT
-        : nodeKind;
-    if (pathSummaryReader.getReferences() == 1) {
-      moveSummaryGetLevel(node);
-      // Search for new path entry.
-      final Axis axis = new FilterAxis<>(new ChildAxis(pathSummaryReader),
-          new PathNameFilter(pathSummaryReader, Utils.buildName(name)),
-          new PathKindFilter(pathSummaryReader, pathFilterKind));
-      if (axis.hasNext()) {
-        axis.nextLong();
-
-        long nodeKey = decrementReferenceCountOrRemove(node);
-
-        pathSummaryReader.moveTo(nodeKey);
-
-        // Found node.
-        processFoundPathNode(oldPathNodeKey, pathSummaryReader.getNodeKey(), node.getNodeKey(), name, uriKey, prefixKey,
-            localNameKey);
-      } else {
-        /* The path summary just needs to be updated for the new renamed node. */
-        pathSummaryReader.moveTo(oldPathNodeKey);
-        final PathNode pathNode =
-            storageEngineWriter.prepareRecordForModification(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
-        renamePathNode(pathNode, name, uriKey, prefixKey, localNameKey);
-      }
-    } else {
-      int level = moveSummaryGetLevel(node);
-      // TODO: Johannes: Optimize? (either use this or use the name-mapping,
-      // depending on the number of child nodes or nodes with a certain name).
-
-      // Search for new path entry.
-      final Axis axis = new FilterAxis<>(new ChildAxis(pathSummaryReader),
-          new PathNameFilter(pathSummaryReader, Utils.buildName(name)),
-          new PathKindFilter(pathSummaryReader, pathFilterKind));
-      if (axis.hasNext()) {
-        axis.nextLong();
-        if (pathSummaryReader.getNodeKey() == oldPathNodeKey) {
-          // Removing the final reference would delete the same path class we need to retain.
-          return;
-        }
-
-        long nodeKey = decrementReferenceCountOrRemove(node);
-
-        pathSummaryReader.moveTo(nodeKey);
-
-        // Found node.
-        processFoundPathNode(oldPathNodeKey, pathSummaryReader.getNodeKey(), node.getNodeKey(), name, uriKey, prefixKey,
-            localNameKey);
-      } else {
-        long nodeKey = decrementReferenceCountOrRemove(node);
-
-        pathSummaryReader.moveTo(nodeKey);
-
-        // Not found => create new path nodes for the whole subtree.
-        boolean firstRun = true;
-        for (final Axis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES); descendants.hasNext();) {
-          descendants.nextLong();
-          final NodeKind rtxKind = nodeRtx.getKind();
-          if (rtxKind == NodeKind.ELEMENT || rtxKind.playsObjectKeyRole()) {
-            // Fused OBJECT_NAMED_* play the OBJECT_KEY role in the path-summary.
-            final NodeKind pathKind = rtxKind == NodeKind.ELEMENT
-                ? NodeKind.ELEMENT
-                : NodeKind.OBJECT_NAMED_OBJECT;
-            // Path Summary : New mapping.
-            if (firstRun) {
-              insertPathAsFirstChild(name, pathKind, ++level);
-              nodeKey = pathSummaryReader.getNodeKey();
-            } else {
-              insertPathAsFirstChild(nodeRtx.getName(), pathKind, ++level);
-            }
-            resetPathNodeKey(nodeRtx.getNodeKey());
-
-            if (nodeRtx instanceof XmlNodeReadOnlyTrx rtx) {
-              // Namespaces.
-              for (int i = 0, nsps = rtx.getNamespaceCount(); i < nsps; i++) {
-                rtx.moveToNamespace(i);
-                // Path Summary : New mapping.
-                insertPathAsFirstChild(rtx.getName(), NodeKind.NAMESPACE, level + 1);
-                resetPathNodeKey(rtx.getNodeKey());
-                rtx.moveToParent();
-                pathSummaryReader.moveToParent();
-              }
-
-              // Attributes.
-              for (int i = 0, atts = rtx.getAttributeCount(); i < atts; i++) {
-                rtx.moveToAttribute(i);
-                // Path Summary : New mapping.
-                insertPathAsFirstChild(rtx.getName(), NodeKind.ATTRIBUTE, level + 1);
-                resetPathNodeKey(rtx.getNodeKey());
-                rtx.moveToParent();
-                pathSummaryReader.moveToParent();
-              }
-            }
-
-            if (firstRun) {
-              firstRun = false;
-            } else {
-              pathSummaryReader.moveToParent();
-              level--;
-            }
-          }
-        }
-
-        pathSummaryReader.moveTo(nodeKey);
-      }
-    }
-  }
-
-  // Decrement reference count or remove path summary node.
-  private long decrementReferenceCountOrRemove(final ImmutableNameNode node) {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    long nodeKey = pathSummaryReader.getNodeKey();
-    nodeRtx.moveTo(node.getNodeKey());
-
-    for (final Axis descendants = new PostOrderAxis(nodeRtx, IncludeSelf.YES); descendants.hasNext();) {
-      descendants.nextLong();
-
-      if (nodeRtx.getKind() == NodeKind.ELEMENT) {
-        final XmlNodeReadOnlyTrx rtx = (XmlNodeReadOnlyTrx) nodeRtx;
-        final ImmutableElement element = (ImmutableElement) rtx.getNode();
-
-        // Namespaces.
-        for (int i = 0, nsps = element.getNamespaceCount(); i < nsps; i++) {
-          rtx.moveToNamespace(i);
-          deleteOrDecrement();
-          rtx.moveToParent();
-        }
-
-        // Attributes.
-        for (int i = 0, atts = element.getAttributeCount(); i < atts; i++) {
-          rtx.moveToAttribute(i);
-          deleteOrDecrement();
-          rtx.moveToParent();
-        }
-      }
-
-      deleteOrDecrement();
-    }
-
-    return nodeKey;
-  }
-
-  /**
-   * Process a found path node.
-   *
-   * @param oldPathNodeKey key of old path node
-   * @param newPathNodeKey key of new path node
-   * @param oldNodeKey key of old node
-   * @param uriKey key of URI
-   * @param prefixKey key of prefix
-   * @param localNameKey key of local name
-   * @throws SirixException if Sirix fails to do so
-   */
-  private void processFoundPathNode(final long oldPathNodeKey, final long newPathNodeKey, final long oldNodeKey,
-      final QNm name, final int uriKey, final int prefixKey, final int localNameKey) {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    nodeRtx.moveTo(oldNodeKey);
-
-    // Set new reference count of the root.
-    final PathNode currNode =
-        storageEngineWriter.prepareRecordForModification(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
-    currNode.setReferenceCount(currNode.getReferences() + 1);
-    renamePathNode(currNode, name, uriKey, prefixKey, localNameKey);
-
-    final long pathNodeKey = currNode.getNodeKey();
-
-    processElementNonStructuralNodes(pathNodeKey, 0);
-
-    // For all old path nodes: Merge paths and adapt reference counts.
-    final boolean movedNodeCursorToFirstChild = nodeRtx.moveToFirstChild();
-    final boolean movedPathSummaryToFirstChild = pathSummaryReader.moveToFirstChild();
-
-    if (movedNodeCursorToFirstChild && movedPathSummaryToFirstChild) {
-      final long pathRootNodeKey = pathSummaryReader.getNodeKey();
-
-      for (final LevelOrderAxis levelOrderAxis =
-          new LevelOrderAxis.Builder(nodeRtx).includeSelf().build(); levelOrderAxis.hasNext();) {
-        levelOrderAxis.nextLong();
-
-        if (nodeRtx.getNode() instanceof ImmutableNameNode) {
-          adaptPathSummary(levelOrderAxis.getCurrentLevel(), pathRootNodeKey);
-
-          processElementNonStructuralNodes(pathRootNodeKey, levelOrderAxis.getCurrentLevel());
-        }
-      }
-    } else if (movedNodeCursorToFirstChild) {
-      for (final LevelOrderAxis levelOrderAxis =
-          new LevelOrderAxis.Builder(nodeRtx).includeSelf().build(); levelOrderAxis.hasNext();) {
-        levelOrderAxis.nextLong();
-
-        if (nodeRtx.getNode() instanceof ImmutableNameNode) {
-          adaptForNewPathNode();
-
-          processElementNonStructuralNodes(pathSummaryReader.getNodeKey(), levelOrderAxis.getCurrentLevel());
-        }
-      }
-    } else if (movedPathSummaryToFirstChild) {
-      // Only move back.
-      pathSummaryReader.moveToParent();
-    }
-
-    pathSummaryReader.moveTo(pathNodeKey);
-
-    // The moved/renamed node itself must now point at the FOUND path node — the descendant
-    // walk above only adapts child NameNodes, and the create-new branch resets the root via
-    // resetPathNodeKey. Without this the root keeps its OLD pathNodeKey, so path-scoped
-    // consumers (path-filtered scans, path indexes) keep attributing it to the old path.
-    // Runs AFTER the descendant walk: the walk's parent-path positioning
-    // (moveToPathNodeOfParentNode) reads the root's pathNodeKey and must observe the
-    // PRE-move value to merge existing children correctly.
-    resetPathNodeKey(oldNodeKey);
-  }
-
-  private void processElementNonStructuralNodes(final long pathRootNodeKey, final int level) {
-    if (nodeRtx.getNode().getKind() == NodeKind.ELEMENT) {
-      final XmlNodeReadOnlyTrx rtx = (XmlNodeReadOnlyTrx) nodeRtx;
-      final ImmutableElement element = (ImmutableElement) rtx.getNode();
-
-      for (int i = 0, nspCount = element.getNamespaceCount(); i < nspCount; i++) {
-        rtx.moveToNamespace(i);
-        adaptPathSummary(level, pathRootNodeKey);
-        rtx.moveToParent();
-      }
-      for (int i = 0, attCount = element.getAttributeCount(); i < attCount; i++) {
-        rtx.moveToAttribute(i);
-        adaptPathSummary(level, pathRootNodeKey);
-        rtx.moveToParent();
-      }
-    }
-  }
-
-  private void adaptPathSummary(int level, long newPathNodeKey) {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    // Fused OBJECT_NAMED_* records live in the path summary under the OBJECT_KEY pathKind, so
-    // normalise the physical record kind to the logical path kind for filtering.
-    final NodeKind rtxKind = nodeRtx.getKind();
-    final NodeKind pathFilterKind = rtxKind.isFusedAnyNamed()
-        ? NodeKind.OBJECT_NAMED_OBJECT
-        : rtxKind;
-    // Search for new path entry.
-    final Axis axis =
-        new FilterAxis<>(new LevelOrderAxis.Builder(pathSummaryReader).filterLevel(level).includeSelf().build(),
-            new PathNameFilter(pathSummaryReader, Utils.buildName(nodeRtx.getName())),
-            new PathKindFilter(pathSummaryReader, pathFilterKind));
-    if (axis.hasNext()) {
-      axis.nextLong();
-
-      adaptForFoundPathNode();
-    } else {
-      adaptForNewPathNode();
-    }
-
-    pathSummaryReader.moveTo(newPathNodeKey);
-  }
-
-  private void adaptForNewPathNode() {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    // Move to parent path node.
-    moveToPathNodeOfParentNode();
-
-    // Insert new node. Fused OBJECT_NAMED_* records share the OBJECT_KEY pathKind slot.
-    final NodeKind rtxKind = nodeRtx.getKind();
-    final NodeKind pathKind = rtxKind.isFusedAnyNamed()
-        ? NodeKind.OBJECT_NAMED_OBJECT
-        : rtxKind;
-    insertPathAsFirstChild(nodeRtx.getName(), pathKind, pathSummaryReader.getLevel() + 1);
-
-    // Set reference count to one.
-    setReferenceCountToOne();
-
-    // Set new path node key.
-    setNewPathNodeKey();
-  }
-
-  private void moveToPathNodeOfParentNode() {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    final long nodeKey = nodeRtx.getNodeKey();
-
-    final long pathNodeKey;
-
-    if (nodeRtx instanceof XmlNodeReadOnlyTrx xmlNodeReadOnlyTrx) {
-      xmlNodeReadOnlyTrx.moveToParent();
-      pathNodeKey = xmlNodeReadOnlyTrx.getPathNodeKey();
-    } else if (nodeRtx instanceof JsonNodeReadOnlyTrx jsonNodeReadOnlyTrx) {
-      jsonNodeReadOnlyTrx.moveToParent();
-      pathNodeKey = jsonNodeReadOnlyTrx.getPathNodeKey();
-    } else {
-      throw new IllegalStateException("Node transaction kind not known.");
-    }
-
-    pathSummaryReader.moveTo(pathNodeKey);
-    nodeRtx.moveTo(nodeKey);
-  }
-
-  private void adaptForFoundPathNode() {
-    // Increase reference count.
-    increaseReferenceCount();
-
-    // Set new path node.
-    resetPathNodeKey(nodeRtx.getNodeKey());
-  }
-
-  private void setNewPathNodeKey() {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    final NameNode node =
-        storageEngineWriter.prepareRecordForModification(nodeRtx.getNodeKey(), IndexType.DOCUMENT, -1);
-    node.setPathNodeKey(pathSummaryReader.getNodeKey());
-    persistDocumentRecord(node);
-  }
-
-  private void setReferenceCountToOne() {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    final PathNode currNode =
-        storageEngineWriter.prepareRecordForModification(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
-    currNode.setReferenceCount(1);
-    persistPathSummaryRecord(currNode);
-    pathSummaryReader.putMapping(currNode.getNodeKey(), currNode);
-  }
-
-  private void increaseReferenceCount() {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    // Set new reference count.
-    final PathNode currNode =
-        storageEngineWriter.prepareRecordForModification(pathSummaryReader.getNodeKey(), IndexType.PATH_SUMMARY, 0);
-    currNode.setReferenceCount(currNode.getReferences() + 1);
-    persistPathSummaryRecord(currNode);
-    pathSummaryReader.putMapping(currNode.getNodeKey(), currNode);
-  }
-
-  /**
-   * Move path summary to the associated {@code parent} {@link PathNode} and get the level of the
-   * node.
-   *
-   * @param node the node to lookup for it's {@link PathNode}
-   * @return level of the path node
-   */
-  private int moveSummaryGetLevel(final ImmutableNode node) {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    assert node != null;
-    // Get parent path node and level.
-    nodeRtx.moveToParent();
-    if (nodeRtx.getKind() == NodeKind.OBJECT)
-      nodeRtx.moveToParent();
-
-    int level = 0;
-    if (nodeRtx.getKind() == NodeKind.XML_DOCUMENT || nodeRtx.getKind() == NodeKind.JSON_DOCUMENT) {
-      pathSummaryReader.moveToDocumentRoot();
-    } else {
-      movePathSummary();
-      level = pathSummaryReader.getLevel();
-    }
-    nodeRtx.moveTo(node.getNodeKey());
-    return level;
-  }
-
-  /**
-   * Reset a path node key on a document record.
-   *
-   * <p>
-   * Applies to every record that implements {@link NameNode}: XML {@code ELEMENT/ATTRIBUTE/
-   * NAMESPACE}, JSON legacy {@code OBJECT_KEY}, and the iter#30 fused {@code OBJECT_NAMED_*} kinds.
-   * Each of those types stores its own {@code pathNodeKey}; the narrow {@code NameNode} interface
-   * exposes the setter uniformly. A previous implementation cast the else branch to
-   * {@code ObjectKeyNode}, which blew up with a {@code ClassCastException} as soon as
-   * {@code sirix.json.fuseNamedPrimitives=true} moved a primitive-valued field.
-   *
-   * @param nodeKey the nodeKey of the node to adapt
-   * @throws SirixException if anything fails
-   */
-  @SuppressWarnings("unused")
-  private void resetPathNodeKey(final long nodeKey) {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    final NameNode currNode = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-    currNode.setPathNodeKey(pathSummaryReader.getNodeKey());
-    persistDocumentRecord(currNode);
+    // A shared class splits and a destination class merges. Either way every record of the renamed
+    // subtree, the renamed record itself included, takes the class its new path names before the old
+    // classes are released (TXN-911). Only the move remap does this for every record kind.
+    adaptPathForMovedSubtree(node.getNodeKey());
   }
 
   /**
@@ -1333,18 +976,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     // }
   }
 
-  private void deleteOrDecrement() {
-    final PathSummaryReader pathSummaryReader = getPathSummary();
-    if (nodeRtx.getNode() instanceof ImmutableNameNode) {
-      movePathSummary();
-      if (pathSummaryReader.getReferences() == 1) {
-        removePathSummaryNode(RemoveSubtreePath.NO);
-      } else if (pathSummaryReader.getReferences() > 1) {
-        decrementAndPersist(pathSummaryReader.getNodeKey());
-      }
-    }
-  }
-
   /**
    * Decrements the reference-counter of the node or removes the path node if the reference-counter
    * would be zero otherwise.
@@ -1369,11 +1000,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     pathNode.decrementReferenceCount();
     persistPathSummaryRecord(pathNode);
     pathSummaryReader.putMapping(pathNode.getNodeKey(), pathNode);
-  }
-
-  private void persistDocumentRecord(final DataRecord record) {
-    // No-op: records are mutated in-place via prepareRecordForModification()
-    // and serialized at commit time via processEntries(). No slot sync needed.
   }
 
   private void persistPathSummaryRecord(final DataRecord record) {
