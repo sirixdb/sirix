@@ -44,7 +44,9 @@ import io.sirix.api.ResourceReplacement
  *
  * Preconditions are built from request headers here, as the route builds them, so the parsing and
  * the decision are checked together. The token a supplied `If-Match` states is decided on the
- * resource's own writer and is covered over the routes by [PutConditionalReplaceTest].
+ * resource's own writer and is covered over the routes by [PutConditionalReplaceTest]; what that
+ * token still requires when the replacement is published is decided here, where a commit can be
+ * placed inside the staged import.
  */
 @Tag("offline")
 class CreateOrReplacePreconditionTest {
@@ -206,6 +208,71 @@ class CreateOrReplacePreconditionTest {
     }
 
     /**
+     * REST-217: with no commit in between, the current token publishes the replacement, reported as
+     * a replacement (200).
+     */
+    @Test
+    fun aMatchingTokenPublishesTheReplacement() {
+        withDatabase { database ->
+            val outcomes = mutableListOf<Boolean>()
+            AbstractCreateHandler.createAndWriteResource(
+                database, ::config, "doc", userWith("create|modify|delete"), "auth",
+                preconditions(ifMatch = tokenOf(database, "doc")), outcomes::add
+            ) { target -> writeValue(database, target, 9) }
+            assertEquals(listOf(false), outcomes, "a replacement must be reported as one (200)")
+            assertEquals(setOf("doc"), resources(database))
+            assertEquals(1, revisions(database, "doc"), "the replaced history is discarded")
+            assertEquals(9, value(database, "doc"))
+        }
+    }
+
+    /**
+     * REST-217: the hold orders operations on the name, not writers inside the resource, so a commit
+     * can land on the replaced resource while the body is imported. The publish requires the state
+     * the token was decided against, so that commit is answered 412 with the head's current token
+     * and survives, instead of being discarded by the replacement (TXN-405).
+     */
+    @Test
+    fun aCommitDuringTheStagedImportIsRefusedByThePublish() {
+        withDatabase { database ->
+            val refused = assertThrows(PreconditionFailureException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, "doc", userWith("create|modify|delete"), "auth",
+                    preconditions(ifMatch = tokenOf(database, "doc"))
+                ) { target ->
+                    commitValue(database, "doc", 5)
+                    writeValue(database, target, 9)
+                }
+            }
+            assertEquals(412, refused.statusCode)
+            assertEquals(tokenOf(database, "doc"), refused.currentEntityTag, "the refusal names the head to re-read")
+            assertEquals(setOf("doc"), resources(database), "no staging resource may be left behind")
+            assertEquals(3, revisions(database, "doc"), "the commit the publish refused to discard survives")
+            assertEquals(5, value(database, "doc"), "the replaced resource keeps the committed content")
+        }
+    }
+
+    /**
+     * REST-217: `If-Match: *` asks whether the target exists, which the hold already established, so
+     * the check opens nothing on the resource. Admitting a writer to decide it would wait for
+     * another writer of the resource and then answer 500, and would refuse a resource that the same
+     * request without the header replaces.
+     */
+    @Test
+    fun aWildcardPreconditionOpensNoSessionOnTheReplacedResource() {
+        withDatabase { database ->
+            val boundary = Mockito.mock(Database::class.java, AdditionalAnswers.delegatesTo<Database<*>>(database))
+            AbstractCreateHandler.createAndWriteResource(
+                boundary, ::config, "doc", userWith("create|modify|delete"), "auth",
+                preconditions(ifMatch = "*")
+            ) { target -> writeValue(database, target, 9) }
+            Mockito.verify(boundary, Mockito.never()).beginResourceSession("doc")
+            assertEquals(1, revisions(database, "doc"))
+            assertEquals(9, value(database, "doc"))
+        }
+    }
+
+    /**
      * Authorization decides before the precondition: a caller who may not replace the resource is
      * answered 403 even when `If-None-Match: *` would also have failed, so a 412 never reveals a
      * resource the caller may not touch (REST-217).
@@ -304,6 +371,26 @@ class CreateOrReplacePreconditionTest {
         val ctx = Mockito.mock(RoutingContext::class.java)
         Mockito.`when`(ctx.request()).thenReturn(request)
         return ctx
+    }
+
+    /** The token of the resource's current head, as a response `ETag` carries it. */
+    private fun tokenOf(database: Database<JsonResourceSession>, name: String): String =
+        database.beginResourceSession(name).use { session ->
+            ConditionalToken.entityTag(session.resourceConfig, session.mostRecentRevisionNumber)
+        }
+
+    /** Commit one more revision of an existing resource, as a concurrent node write would. */
+    private fun commitValue(database: Database<JsonResourceSession>, name: String, value: Int) {
+        database.beginResourceSession(name).use { session ->
+            session.beginNodeTrx().use { writer ->
+                writer.moveToDocumentRoot()
+                writer.moveToFirstChild()
+                writer.moveToFirstChild()
+                writer.moveToFirstChild()
+                writer.setNumberValue(value)
+                writer.commit()
+            }
+        }
     }
 
     private fun writeValue(database: Database<*>, name: String, value: Int) {

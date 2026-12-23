@@ -760,7 +760,10 @@ paths:
 
         `If-None-Match: *` makes the request create-only and answers 412 when
         the resource already exists; `If-Match: *` makes it replace-only and
-        answers 412 when it does not. A refused precondition changes nothing.
+        answers 412 when it does not. An `If-Match` token must still describe
+        the resource when the replacement is published, so a revision committed
+        to it while the body was read answers 412 and survives. A refused
+        precondition changes nothing.
 
         JSON bodies are shredded streamingly. For creation, `maxNodes`
         (EXPERIMENTAL) bounds the per-auto-commit node count. Replacement ignores
@@ -809,7 +812,7 @@ paths:
         - name: If-Match
           in: header
           required: false
-          description: "The conditional-write token from a previous `ETag`, checked against the resource this request would replace. Optional unless the resource requires preconditions, in which case a request without it is answered 428. Same forms as on update: quoted or bare, a comma-separated list succeeding when any member does, `*` succeeding when the resource exists (the deliberate overwrite) and a weak (`W/`) tag never matching. A value without the `.` separator is the retired node-hash form and is rejected with 400. On an absent resource every form is answered 412. The legacy request `ETag` header is not a precondition on this route."
+          description: "The conditional-write token from a previous `ETag`, checked against the resource this request would replace. Optional unless the resource requires preconditions, in which case a request without it is answered 428. Same forms as on update: quoted or bare, a comma-separated list succeeding when any member does, `*` succeeding when the resource exists (the deliberate overwrite) and a weak (`W/`) tag never matching. A value without the `.` separator is the retired node-hash form and is rejected with 400. On an absent resource every form is answered 412. A token must still describe the resource when the replacement is published, so a revision committed to it while the body was read answers 412 and is kept; `*` publishes as an unconditional replacement does. The legacy request `ETag` header is not a precondition on this route."
           schema: { type: string }
       requestBody:
         required: true
@@ -850,9 +853,11 @@ paths:
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
             `If-Match` on an absent one, or an `If-Match` token that no longer
-            describes the resource this request would replace. Nothing was
-            written. `ETag` carries the resource's current token when the
-            request addressed one that exists.
+            describes the resource this request would replace — either when the
+            request arrived or by the time the replacement would be published,
+            so a revision committed while the body was read is kept rather than
+            discarded. Nothing was written. `ETag` carries the resource's
+            current token when the request addressed one that exists.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
