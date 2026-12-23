@@ -480,7 +480,7 @@ tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.KeyVa
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractHeadHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadHandler"

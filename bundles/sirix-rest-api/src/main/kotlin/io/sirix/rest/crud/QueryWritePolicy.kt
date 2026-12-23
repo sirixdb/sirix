@@ -1,17 +1,14 @@
 package io.sirix.rest.crud
 
 import io.netty.handler.codec.http.HttpResponseStatus
-import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceAccessScope
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.NodeCursor
 import io.sirix.api.NodeTrx
 import io.sirix.api.ResourceSession
 import io.sirix.index.aggregate.DerivedIndexMaintainer
-import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerRequest
 import io.vertx.ext.web.handler.HttpException
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -50,8 +47,7 @@ internal class QueryWritePolicy(
     /** The head the addressed resource had when the query started: the token a 428 names. */
     private val ownHead = addressed?.mostRecentRevisionNumber ?: -1
 
-    private val conditional = own != null &&
-        (request.getHeader(HttpHeaders.IF_MATCH) != null || request.getHeader(HttpHeaders.ETAG) != null)
+    private val conditional = own != null && hasPreconditionHeader(request)
 
     /** The token is evaluated once: after this request's own commit the head is past it. */
     private var evaluated = false
@@ -63,14 +59,8 @@ internal class QueryWritePolicy(
         if (conditional) {
             throw conflict("database '${database.fileName}'")
         }
-        // Removing a database removes every resource in it. One that is being created has no
-        // resource directory yet, and then there is nothing to list.
-        val resources = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.file).toFile().list() ?: return
-        for (resource in resources) {
-            if (!DerivedIndexMaintainer.isDerivedResourceName(resource)) {
-                requireNoPolicy(database, resource)
-            }
-        }
+        // Removing a database removes every resource in it.
+        strictResourceOfDatabase(database)?.let { throw required(it) }
     }
 
     override fun checkResource(database: Path, resource: String, write: Boolean) {
@@ -114,15 +104,7 @@ internal class QueryWritePolicy(
 
     /** 428 when the persisted settings of [resource] require a precondition this request does not carry. */
     private fun requireNoPolicy(database: Path, resource: String) {
-        val directory = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.file).resolve(resource)
-        if (!Files.exists(directory.resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.path))) {
-            // Not a resource yet: a name about to be created has no persisted policy.
-            return
-        }
-        val config = ResourceConfiguration.deserialize(directory)
-        if (config.requiresPreconditions()) {
-            throw required(config)
-        }
+        strictResourceConfig(database, resource)?.let { throw required(it) }
     }
 
     private fun required(config: ResourceConfiguration): PreconditionFailureException {

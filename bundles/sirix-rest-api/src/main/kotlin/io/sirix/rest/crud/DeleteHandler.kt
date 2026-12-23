@@ -17,14 +17,13 @@ class DeleteHandler(private val location: Path, private val authz: Authorization
     suspend fun handle(ctx: RoutingContext): Route {
         // Validate before any destructive work: a bad nodeId must delete nothing.
         requireSubtreeNodeId(ctx)
+        if (ctx.pathParam("resource") == null) {
+            // REST-212: the token of one resource says nothing about a whole database, and a request
+            // that removes one names no resource to bind it to.
+            requireNoPreconditionHeader(ctx.request(), "a delete of a whole database")
+        }
 
         if (ctx.pathParam("database") == null && ctx.pathParam("resource") == null) {
-            val openDatabases = DatabasesInternals.getOpenDatabases()
-
-            if (openDatabases.isNotEmpty()) {
-                openDatabases.values.flatten().forEach { it.close() }
-            }
-
             val databases = withContext(Dispatchers.IO) {
                 Files.list(location)
             }
@@ -34,6 +33,16 @@ class DeleteHandler(private val location: Path, private val authz: Authorization
                     it.toFile().name
                 }.toList()
             }
+            // Every database is judged before the first one is removed, and before the open handles
+            // are force-closed: the refusal of one of them must leave all of them as they were.
+            databaseNames.forEach { requireNoStrictResource(location.resolve(it)) }
+
+            val openDatabases = DatabasesInternals.getOpenDatabases()
+
+            if (openDatabases.isNotEmpty()) {
+                openDatabases.values.flatten().forEach { it.close() }
+            }
+
             databaseNames.forEach { databaseName ->
                 ctx.put("databaseName", databaseName)
                 removeDatabase(databaseName, ctx)

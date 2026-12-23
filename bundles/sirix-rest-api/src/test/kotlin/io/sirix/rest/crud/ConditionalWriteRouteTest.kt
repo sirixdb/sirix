@@ -10,6 +10,7 @@ import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.NodeTrx
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
+import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.client.HttpResponse
@@ -28,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URLEncoder
 import java.nio.file.Path
 import java.util.stream.Stream
@@ -58,6 +60,9 @@ class ConditionalWriteRouteTest {
         private const val HOST = "127.0.0.1"
         private const val DB = "conditional"
         private const val RESOURCE = "doc"
+
+        /** A second resource of [DB] whose persisted settings require a precondition (CONF-109). */
+        private const val STRICT = "strict"
 
         /** More nodes than an update or a create echoes back (max node key above 5000). */
         private const val LARGE = 5001
@@ -92,6 +97,10 @@ class ConditionalWriteRouteTest {
         @JvmStatic
         fun queryRoutes(): Stream<Arguments> = Stream.of("global-get", "global-post")
             .flatMap { route -> Stream.of(Arguments.of(route, "If-Match"), Arguments.of(route, "ETag")) }
+
+        @JvmStatic
+        fun formatsAndHashes(): Stream<Arguments> = Stream.of(HashType.NONE, HashType.ROLLING)
+            .flatMap { hash -> Stream.of(Arguments.of(Format.JSON, hash), Arguments.of(Format.XML, hash)) }
     }
 
     @ParameterizedTest(name = "{0}, hashes {1}, insert={2}")
@@ -279,6 +288,136 @@ class ConditionalWriteRouteTest {
         }
     }
 
+    @ParameterizedTest(name = "{0}, hashes {1}")
+    @MethodSource("formatsAndHashes")
+    fun aWholeResourceDeleteEvaluatesTheTokenAgainstTheWholeResource(format: Format, hash: HashType) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val read = create(client, port, format, "?hashType=$hash").getHeader("ETag")
+            assertEquals(tokenOf(1), read, "REST-205: a create returns the head it published")
+            val keys = keys(format)
+
+            // REST-212: a delete with no nodeId addresses no single node, so any revision committed
+            // after the token's refuses it, wherever in the resource it landed.
+            foreign(format) { trx ->
+                val cursor = trx as NodeCursor
+                cursor.moveTo(keys.inside)
+                if (trx is XmlNodeTrx) trx.setName(QNm("y")) else (trx as JsonNodeTrx).setNumberValue(9)
+            }
+            assertEquals(2, headRevision(format))
+
+            val stale = client.delete(port, HOST, "/$DB/$RESOURCE").putHeader("If-Match", read).send().coAwait()
+            assertRefused(stale, 412)
+            assertEquals(tokenOf(2), stale.getHeader("ETag"), "REST-211: the current token")
+            assertTrue(exists(format, RESOURCE), "the refused delete removed nothing")
+            assertEquals(2, headRevision(format), "the refused delete committed nothing")
+
+            val accepted =
+                client.delete(port, HOST, "/$DB/$RESOURCE").putHeader("If-Match", tokenOf(2)).send().coAwait()
+            assertEquals(204, accepted.statusCode(), accepted.bodyAsString())
+            assertNull(accepted.getHeader("ETag"), "REST-205: a resource delete publishes no surviving head")
+            assertFalse(exists(format, RESOURCE))
+        }
+    }
+
+    @ParameterizedTest(name = "{0}, hashes {1}")
+    @MethodSource("formatsAndHashes")
+    fun aDeleteThatRemovesAStrictResourceWithoutAPreconditionIs428(format: Format, hash: HashType) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, format, "?hashType=$hash")
+            createStrictResource(format, hash)
+
+            val resource = client.delete(port, HOST, "/$DB/$STRICT").send().coAwait()
+            assertRefused(resource, 428)
+            assertEquals(tokenOf(1, STRICT), resource.getHeader("ETag"), "REST-211: the token to send")
+            assertTrue(exists(format, STRICT), "the refused delete removed nothing")
+
+            // Neither a database delete nor the server-wide delete names a resource a token could be
+            // about, so both are refused before anything is removed.
+            for (path in listOf("/$DB", "/")) {
+                val database = client.delete(port, HOST, path).send().coAwait()
+                assertRefused(database, 428)
+                assertNull(database.getHeader("ETag"), "REST-211: no single surviving head to name")
+                assertTrue(exists(format, STRICT), "DELETE $path removed nothing")
+                assertTrue(exists(format, RESOURCE), "DELETE $path removed nothing")
+            }
+
+            val conditional =
+                client.delete(port, HOST, "/$DB/$STRICT").putHeader("If-Match", tokenOf(1, STRICT)).send().coAwait()
+            assertEquals(204, conditional.statusCode(), conditional.bodyAsString())
+            assertFalse(exists(format, STRICT))
+            // With the strict resource gone the database delete carries nothing it has to state.
+            val database = client.delete(port, HOST, "/$DB").send().coAwait()
+            assertEquals(204, database.statusCode(), database.bodyAsString())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["If-Match", "ETag"])
+    fun aPreconditionOnADatabaseDeleteIsRefusedWith400BeforeAnyEffect(header: String) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, Format.JSON, "")
+            val token = tokenOf(1)
+
+            for (path in listOf("/$DB", "/")) {
+                val refused = client.delete(port, HOST, path).putHeader(header, token).send().coAwait()
+                assertEquals(400, refused.statusCode(), "DELETE $path: ${refused.bodyAsString()}")
+                assertTrue(
+                    refused.bodyAsJsonObject()!!.getString("message").contains("If-Match"), refused.bodyAsString()
+                )
+                assertNull(refused.getHeader("ETag"))
+                assertTrue(exists(Format.JSON, RESOURCE), "DELETE $path removed nothing")
+            }
+
+            // Control: without the header the same request is the ordinary database delete.
+            val accepted = client.delete(port, HOST, "/$DB").send().coAwait()
+            assertEquals(204, accepted.statusCode(), accepted.bodyAsString())
+        }
+    }
+
+    @ParameterizedTest(name = "{0}, hashes {1}")
+    @MethodSource("formatsAndHashes")
+    fun headRefusesARevisionOutsideTheHistoryAsGetDoes(format: Format, hash: HashType) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, format, "?hashType=$hash")
+            assertEquals(1, headRevision(format), "the fixture's premise")
+
+            val served = head(client, port, format, "?revision=1")
+            assertEquals(200, served.statusCode())
+            assertEquals(tokenOf(1), served.getHeader("ETag"), "REST-205: the token of the revision served")
+
+            for (revision in listOf("2", "0", "-1")) {
+                val refused = head(client, port, format, "?revision=$revision")
+                assertEquals(400, refused.statusCode(), "HEAD ?revision=$revision")
+                assertNull(refused.getHeader("ETag"), "no token for a revision that was never served: $revision")
+                // The oracle: GET validates the same parameter, and HEAD must agree with it.
+                val get = client.get(port, HOST, "/$DB/$RESOURCE?revision=$revision")
+                    .putHeader("accept", format.contentType).send().coAwait()
+                assertEquals(400, get.statusCode(), "GET ?revision=$revision: ${get.bodyAsString()}")
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Format::class)
+    fun aRevertEvaluatesTheTokenAndReturnsTheHeadItPublished(format: Format) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, format, "")
+            val updated = update(client, port, format, keys(format).target, "asFirstChild", null)
+            assertEquals(200, updated.statusCode(), updated.bodyAsString())
+            assertEquals(2, headRevision(format))
+
+            val stale = revert(client, port, 1, tokenOf(1))
+            assertRefused(stale, 412)
+            assertEquals(tokenOf(2), stale.getHeader("ETag"), "REST-211: the current token")
+            assertEquals(2, headRevision(format), "the refused revert committed nothing")
+
+            val accepted = revert(client, port, 1, tokenOf(2))
+            assertEquals(201, accepted.statusCode(), accepted.bodyAsString())
+            assertEquals(tokenOf(3), accepted.getHeader("ETag"), "REST-205: the head the revert published")
+            assertEquals(3, headRevision(format))
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
     // Fixture and helpers.
     // ------------------------------------------------------------------------------------------
@@ -402,6 +541,40 @@ class ConditionalWriteRouteTest {
         val incarnationId = ResourceConfiguration
             .deserialize(directory.resolve("sirix-data").resolve(DB).resolve("resources").resolve(resource)).incarnationId
         return "\"${ResourceConfiguration.formatIncarnationId(incarnationId)}.$revision\""
+    }
+
+    private suspend fun head(client: WebClient, port: Int, format: Format, parameters: String): HttpResponse<Buffer> =
+        client.head(port, HOST, "/$DB/$RESOURCE$parameters").putHeader("accept", format.contentType).send().coAwait()
+
+    /** A revert of the whole resource to [targetRevision]; a `null` [precondition] sends none. */
+    private suspend fun revert(
+        client: WebClient, port: Int, targetRevision: Int, precondition: String?
+    ): HttpResponse<Buffer> {
+        val request = client.post(port, HOST, "/$DB/$RESOURCE/revert").putHeader("content-type", "application/json")
+        precondition?.let { request.putHeader("If-Match", it) }
+        return request.sendBuffer(Buffer.buffer(JsonObject().put("targetRevision", targetRevision).encode())).coAwait()
+    }
+
+    private fun exists(format: Format, resource: String): Boolean = open(format).use { it.existsResource(resource) }
+
+    /** Commits one revision of [STRICT], whose settings require a precondition on every mutation. */
+    private fun createStrictResource(format: Format, hash: HashType) = open(format).use { db ->
+        db.createResource(
+            ResourceConfiguration.newBuilder(STRICT).hashType(hash).requirePreconditions(true).build()
+        )
+        db.beginResourceSession(STRICT).use { session ->
+            session.beginNodeTrx().use { trx ->
+                if (trx is XmlNodeTrx) {
+                    trx.insertElementAsFirstChild(QNm("r"))
+                } else {
+                    (trx as JsonNodeTrx).insertSubtreeAsFirstChild(
+                        JsonShredder.createStringReader("""[{"a":1}]"""),
+                        JsonNodeTrx.Commit.NO, JsonNodeTrx.CheckParentNode.YES, JsonNodeTrx.SkipRootToken.NO
+                    )
+                }
+                trx.commit()
+            }
+        }
     }
 
     private fun open(format: Format): Database<*> {

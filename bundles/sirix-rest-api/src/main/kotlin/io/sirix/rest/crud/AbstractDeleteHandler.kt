@@ -50,10 +50,12 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
             val databases = Files.list(location)
 
             databases.use {
-                databases.filter { Files.isDirectory(it) && Databases.getDatabaseType(it) == dbType }
-                    .forEach {
-                        dbStore.drop(it.fileName.toString())
-                    }
+                val targets = databases.filter { Files.isDirectory(it) && Databases.getDatabaseType(it) == dbType }
+                    .toList()
+                // Every database is judged before the first one is removed: the refusal of one of
+                // them must leave all of them as they were.
+                targets.forEach { requireNoStrictResource(it) }
+                targets.forEach { dbStore.drop(it.fileName.toString()) }
             }
         }.coAwait()
     }
@@ -72,6 +74,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
                     IllegalStateException("Database not found.")
                 )
             }
+            requireNoStrictResource(dbFile)
             removeDatabase(dbFile, dispatcher)
             return
         }
@@ -89,7 +92,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
             }
 
             if (nodeId == null) {
-                removeResource(dispatcher, database, resPathName)
+                removeResource(context, database, resPathName, ctx)
             } else {
                 removeSubtree(database, resPathName, nodeId, context, ctx)
             }
@@ -108,12 +111,22 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
     }
 
     private suspend fun removeResource(
-        dispatcher: CoroutineDispatcher, database: Database<*>,
-        resPathName: String?
+        ctx: Context, database: Database<*>, resPathName: String,
+        routingCtx: RoutingContext
     ) {
-        withContext(dispatcher) {
+        ctx.executeBlocking {
+            // REST-204, REST-212: the whole resource is the target, so the precondition is the
+            // resource-level check of TXN-311, evaluated on the admitted writer of this resource
+            // before anything is removed. The writer is released again: a removal cannot run while
+            // a session is open on its resource.
+            database.beginResourceSession(resPathName).use { manager ->
+                manager.beginNodeTrx().use { wtx ->
+                    checkWritePrecondition(routingCtx.request(), wtx, WriteTarget.RESOURCE)
+                }
+            }
+            // REST-205: a resource delete publishes no surviving head, so it returns no ETag.
             database.removeResource(resPathName)
-        }
+        }.coAwait()
     }
 
     private suspend fun removeSubtree(
