@@ -40,6 +40,10 @@
   exactly the forms a 1.0 writer emits. Three forms that no writer emits stop being read: the
   value-dictionary header trailer without its rank-table key, a path-statistics record that ends
   before its page-key bitmap length, and number-region encodings 0 and 1.
+- Add [QRY-802](QRY-query-execution.md#qry-802--a-failed-query-releases-the-read-transactions-it-opened).
+  A failed query in a session that outlives it releases the read transactions it opened, waits for
+  its own running revision reads first, and leaves cross-query holders and earlier queries'
+  transactions alone. The lifetime after a successful query is unchanged.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging

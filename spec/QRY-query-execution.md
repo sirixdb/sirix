@@ -5,7 +5,8 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 `master` `e6515a9ffa0a9565db7baa024b1a9a9c42ec63c0` (28 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
-descendant-count step 2, and QRY-801, which is `partial` since the implicit-revision resolver.
+descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver, and
+QRY-802, which is `partial` since the failed-query release.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
@@ -39,8 +40,11 @@ The chapter also covers the two query-side readers of stored descendant counts: 
 `sdb:descendant-count` (QRY-701) and the planner's size estimates (QRY-702). Their storage and
 maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 
-Last, it covers how every read path resolves a revision that a query does not name (QRY-801), the
+It also covers how every read path resolves a revision that a query does not name (QRY-801), the
 engine side of the REST snapshot (REST-403).
+
+Last, it covers what a failed query releases in a session that outlives it, and what survives the
+failure for the next query (QRY-802).
 
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
 giving it a membership column (a separate specification, decision D3), group-by, order-by, string or numeric literals
@@ -618,6 +622,49 @@ while the serving expression resolves and acquires the explicitly selected revis
 A rewrite planned against the resolved revision is evaluated against that revision; an index route
 whose index is missing there falls back to the generic pipeline, as at any other revision.
 
+## Requirements — failed queries
+
+### QRY-802 — A failed query releases the read transactions it opened
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [ReadTransactionScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ReadTransactionScope.java); `beginNodeReadOnlyTrx` and `closeReadOnlyTrxs` of [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java); `executeInteractively` of [Main.java](../bundles/sirix-query/src/main/java/io/sirix/query/Main.java); the holders and hand-over sites named below
+- **Verified by:** [FailedQueryReaderReleaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedQueryReaderReleaseTest.java); [ReadTransactionScopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ReadTransactionScopeTest.java); [ReadTransactionScopePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ReadTransactionScopePropertyTest.java); [ReadTransactionReleaseFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ReadTransactionReleaseFailureTest.java)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Limited to the failure path. Read transactions opened by a query that succeeds keep the lifetime they had: they stay open until their session closes, and changing that is a separate follow-up. The boundary is applied by `sirix-shell`, whose session outlives its queries. REST and MCP close the store of each request, which releases every reader of a failed query with it. An embedder that reuses a context decides its own boundary. Query pipelines run by brackit's own workers (`SirixCompileChain.createParallel`), which the shell does not use, read through the session's per-thread readers, a cross-query holder below.
+
+A session that runs several queries over the same stores MUST give each query a failure boundary. A
+query *fails* when a runtime exception ends its compilation, evaluation, update application or
+serialization. When a query fails, before the failure is reported and before the session accepts the
+next query:
+
+- every node read transaction the query opened and still holds MUST be closed, whichever of its
+  items, sequences or temporal navigations holds it, and on whichever resource session it was
+  opened. This includes a transaction that a task the query started opened for it: the parallel
+  revision reads of `sdb:item-history` and the look-ahead of the temporal functions;
+- a transaction MUST NOT be closed while such a task may still use it: the release waits for the
+  query's running tasks. The producers of a concurrent axis are not such tasks: the failing
+  pipeline closes its iterators, which ends them, before the release begins. A task that has not
+  started when the release begins MUST NOT open a transaction. The wait is bounded by the revision
+  reads already in flight; it MUST NOT wait for work the query has not started;
+- a failure to close one transaction MUST NOT keep another open, and MUST NOT replace the query's
+  failure as the one reported: it is suppressed on it.
+
+The release MUST NOT touch a transaction the query did not open, such as the context item's or one
+an earlier query left open, and MUST NOT close a resource session or a database: the next query
+reuses them. Read-only state that is deliberately held across queries MUST survive the failure, even
+when the failed query was the one that filled it. These holders are:
+
+- the vectorized executor's per-thread record cursor;
+- the query context's derived-aggregate readers (`DerivedAggregateReaders`), which are page-level
+  readers and not node transactions;
+- a collection's cached XML documents, selected by an explicit revision or an instant;
+- a session's per-thread shared readers;
+- a pooled worker's own transactions (record prefetch, projection warm-up), which the worker closes.
+
+A query that succeeds is outside this requirement: the release MUST NOT run for it.
+
+The prompt MUST return after a failure without waiting for a store, database or session to close.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -664,6 +711,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-701 | See [QRY-701 verification](#qry-701--sdbdescendant-count-answers-or-refuses). | partial |
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
+| QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

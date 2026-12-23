@@ -220,7 +220,9 @@ sirix-cli -l /tmp/mydb resource-history myresource
 `sirix-shell` is a JSONiq/XQuery REPL over the same data (`jn:store(...)`, `jn:doc(...)` —
 multi-line queries, an empty line executes accumulated input, Control-D or Control-C exits).
 An empty submission keeps the session open. A runtime query failure reports an error,
-discards that query's pending updates and returns to the prompt.
+discards that query's pending updates and closes the read transactions that query opened,
+then returns to the prompt. Read transactions kept for later queries, and those of queries
+that succeeded, stay open.
 Its terminal presentation adds syntax highlighting, formatted results and a revision
 indicator. See the [shell presentation reference](docs/shell-presentation.md) for colour
 controls, error reporting, plain-output compatibility and the supported revision/diff inference forms.

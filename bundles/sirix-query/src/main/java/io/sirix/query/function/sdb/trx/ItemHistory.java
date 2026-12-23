@@ -9,6 +9,7 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.sequence.ItemSequence;
 import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -118,7 +119,7 @@ public final class ItemHistory extends AbstractFunction {
         for (int i = 0; i < revisions.length; i++) {
           final int idx = i;
           final int revision = revisions[i];
-          futures.add(executor.submit(() -> {
+          futures.add(executor.submit(ReadTransactionScope.carry(() -> {
             final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
             if (rtxInRevision.moveTo(nodeKey)) {
               if (isJson) {
@@ -130,7 +131,7 @@ public final class ItemHistory extends AbstractFunction {
             } else {
               rtxInRevision.close();
             }
-          }));
+          })));
         }
         for (final Future<?> future : futures) {
           future.get();

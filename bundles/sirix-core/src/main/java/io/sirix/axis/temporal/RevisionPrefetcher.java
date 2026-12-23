@@ -1,5 +1,6 @@
 package io.sirix.axis.temporal;
 
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -148,7 +149,7 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
     if (rev < 0) {
       return false;
     }
-    queue.offer(CompletableFuture.supplyAsync(() -> {
+    queue.offer(CompletableFuture.supplyAsync(ReadTransactionScope.carry(() -> {
       // Cooperative cancellation point #1: skip the trx-open entirely if close() has
       // already been called. No rtx allocated → nothing to leak.
       // (CompletableFuture.cancel(true) does NOT interrupt this body — Java contract
@@ -170,7 +171,7 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
           rtx.close();
         }
       }
-    }, VIRTUAL_THREAD_EXECUTOR));
+    }), VIRTUAL_THREAD_EXECUTOR));
     return true;
   }
 

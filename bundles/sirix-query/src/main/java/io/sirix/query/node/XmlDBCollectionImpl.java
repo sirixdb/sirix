@@ -10,6 +10,7 @@ import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
 import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
@@ -169,7 +170,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         unused -> {
           XmlNodeReadOnlyTrx trx = null;
           try {
-            trx = resource.beginNodeReadOnlyTrx(pointInTime);
+            // Cached for later queries, so no single query owns it.
+            trx = ReadTransactionScope.outside(() -> resource.beginNodeReadOnlyTrx(pointInTime));
 
             if (trx.getRevisionNumber() == 0) {
               // Revision 0 is the internal empty state, before the first committed document.
@@ -203,7 +205,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
     final XmlResourceSession resource = database.beginResourceSession(resName);
     return documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resource.getResourceConfig().getName(), revision),
-        unused -> createXmlDBNode(revision, resource));
+        unused -> ReadTransactionScope.outside(() -> createXmlDBNode(revision, resource)));
   }
 
   @Override

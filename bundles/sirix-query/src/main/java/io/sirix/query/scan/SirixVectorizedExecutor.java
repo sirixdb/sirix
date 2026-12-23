@@ -9,6 +9,7 @@ package io.sirix.query.scan;
 import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
@@ -513,7 +514,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
         if (cursor == null || cursor.isClosed() || cursorSession != session || cursorRevision != revision) {
           closeCursor();
-          cursor = session.beginNodeReadOnlyTrx(revision);
+          // Later queries on this thread reuse the cursor, whatever becomes of the one that opened it.
+          cursor = ReadTransactionScope.outside(() -> session.beginNodeReadOnlyTrx(revision));
           cursorSession = session;
           cursorRevision = revision;
         }
