@@ -503,7 +503,7 @@ public final class StAXSerializer implements XMLEventReader {
       final QNm qName = mRtx.getName();
       // Attribute values are emitted VERBATIM: the StAX contract is that Attribute#getValue()
       // carries the UNESCAPED (normalized) value — XMLEventWriters escape on serialization.
-      // Escaping here corrupted subtree copies (XmlShredder stores getValue() as-is).
+      // Escaping here double-escaped consumers that store getValue() as-is, as XmlShredder does.
       final String value = mRtx.getValue();
       mRtx.moveTo(mNodeKey);
       return mFac.createAttribute(new QName(qName.getNamespaceURI(), qName.getLocalName(), qName.getPrefix()), value);
