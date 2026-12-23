@@ -25,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -268,6 +269,29 @@ final class PathSummaryRenameRemoveTest {
       writer.insertAttribute(new QNm("w"), "1");
       assertXmlConsistent(database, writer, "after the inserts below the other a");
     });
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"1", "\"s\"", "true", "null", "{\"z\":1}"})
+  @DisplayName("TXN-911: a JSON member whose path class only it holds, renamed to a path that exists, joins that class")
+  void jsonRenameIntoAnExistingPathClass(final String value) throws Exception {
+    final Path path = directory.resolve("json-merge");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).buildPathSummary(true).build());
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        // [ {x:value} , {y:value} ]: array=1, object=2, x=3; the second object follows x's subtree.
+        writer.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[{\"x\":" + value + "},{\"y\":" + value + "}]"), JsonNodeTrx.Commit.NO);
+        assertTrue(writer.moveTo(3));
+        assertEquals(new QNm("x"), writer.getName());
+        writer.setObjectKeyName("y");
+        PathSummaryOracle.assertConsistent(writer, writer.getPathSummary(), true, "after the rename");
+        PathSummaryOracle.assertJsonMatchesFresh(database, writer, "after the rename");
+        writer.commit();
+      }
+    }
   }
 
   private static void renameFirstXAndRemoveFirstA(final XmlNodeTrx writer) {

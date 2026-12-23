@@ -690,6 +690,38 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     }
   }
 
+  /**
+   * Remap every record with a path in the subtree of the cursor's record, parents before children,
+   * namespaces and attributes right after their element.
+   */
+  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2IntOpenHashMap oldReferences) {
+    final DescendantAxis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES);
+    while (descendants.hasNext()) {
+      descendants.nextLong();
+      final long nodeKey = nodeRtx.getNodeKey();
+      final NodeKind kind = nodeRtx.getKind();
+      if (kind == NodeKind.ELEMENT || kind == NodeKind.PROCESSING_INSTRUCTION || kind.playsObjectKeyRole()
+          || kind == NodeKind.ARRAY) {
+        remapMovedPath(oldPaths, oldReferences);
+      }
+      if (kind == NodeKind.ELEMENT) {
+        final XmlNodeReadOnlyTrx xml = (XmlNodeReadOnlyTrx) nodeRtx;
+        final int namespaces = xml.getNamespaceCount();
+        final int attributes = xml.getAttributeCount();
+        for (int i = 0; i < namespaces; i++) {
+          xml.moveToNamespace(i);
+          remapMovedPath(oldPaths, oldReferences);
+          xml.moveTo(nodeKey);
+        }
+        for (int i = 0; i < attributes; i++) {
+          xml.moveToAttribute(i);
+          remapMovedPath(oldPaths, oldReferences);
+          xml.moveTo(nodeKey);
+        }
+      }
+    }
+  }
+
   private void remapMovedSubtree(final long rootNodeKey) {
     if (!nodeRtx.moveTo(rootNodeKey)) {
       throw new IllegalArgumentException("Moved subtree does not exist: " + rootNodeKey);
@@ -727,38 +759,6 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     nodeRtx.moveTo(rootNodeKey);
     if (nodeRtx.getPathNodeKey() >= 0) {
       pathSummaryReader.moveTo(nodeRtx.getPathNodeKey());
-    }
-  }
-
-  /**
-   * Remap every record with a path in the subtree of the cursor's record, parents before children,
-   * namespaces and attributes right after their element.
-   */
-  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2IntOpenHashMap oldReferences) {
-    final DescendantAxis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES);
-    while (descendants.hasNext()) {
-      descendants.nextLong();
-      final long nodeKey = nodeRtx.getNodeKey();
-      final NodeKind kind = nodeRtx.getKind();
-      if (kind == NodeKind.ELEMENT || kind == NodeKind.PROCESSING_INSTRUCTION || kind.playsObjectKeyRole()
-          || kind == NodeKind.ARRAY) {
-        remapMovedPath(oldPaths, oldReferences);
-      }
-      if (kind == NodeKind.ELEMENT) {
-        final XmlNodeReadOnlyTrx xml = (XmlNodeReadOnlyTrx) nodeRtx;
-        final int namespaces = xml.getNamespaceCount();
-        final int attributes = xml.getAttributeCount();
-        for (int i = 0; i < namespaces; i++) {
-          xml.moveToNamespace(i);
-          remapMovedPath(oldPaths, oldReferences);
-          xml.moveTo(nodeKey);
-        }
-        for (int i = 0; i < attributes; i++) {
-          xml.moveToAttribute(i);
-          remapMovedPath(oldPaths, oldReferences);
-          xml.moveTo(nodeKey);
-        }
-      }
     }
   }
 
