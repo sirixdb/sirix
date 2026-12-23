@@ -17,7 +17,7 @@
   empty object (`{}`, `[{}]`) were undocumented, and that `POST /token` sent no `Content-Type`.
 - Regression test: `./gradlew :sirix-rest-api:offlineTest --tests '*OpenApi*' --tests '*NodeHashForm*'
   --tests '*XmlDiffRefusalTest' --tests '*MissingNodePreconditionTest' --tests '*TokenJsonObjectBodyTest'`.
-  With the production code and schema from before the change 21 of the 29 cases fail; all pass now.
+  With the production code and schema from before the change 20 of the 35 cases fail; all 35 pass now.
 - Lesson: validate real responses against the schema in the suites that already receive them, and
   let the build supply every value the build owns
   ([lessons](../LESSONS.md), `docs/lessons.d/rest-openapi-contract.md`).
