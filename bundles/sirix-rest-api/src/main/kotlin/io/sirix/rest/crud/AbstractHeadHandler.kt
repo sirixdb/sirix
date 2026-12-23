@@ -69,35 +69,15 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
      * A `nodeId` selects no other token, but it must exist in that revision, as for GET.
      */
     private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String {
-        val revisionNumber = getRevisionNumber(revision, revisionTimestamp, manager)
+        // The SAME resolver as the GET path: a revision outside [1, most recent] and a timestamp in
+        // another zone must resolve, or be refused, identically on both, or HEAD hands out the token
+        // of a revision GET never serves.
+        val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)[0]
         if (nodeId != null) {
             manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
         }
         return ConditionalToken.entityTag(manager.resourceConfig, revisionNumber)
     }
 
-    private fun getRevisionNumber(rev: String?, revTimestamp: String?, manager: T): Int {
-        return if (rev != null) {
-            requireIntParam("revision", rev)
-        } else if (revTimestamp != null) {
-            var revision = getRevisionNumber(manager, revTimestamp)
-            if (revision == 0) {
-                ++revision
-            } else {
-                revision
-            }
-        } else {
-            manager.mostRecentRevisionNumber
-        }
-    }
-
-    private fun getRevisionNumber(manager: T, revision: String): Int {
-        // Use the SAME parser as the GET path (Revisions.parseRevisionTimestamp): this handler
-        // previously parsed bare timestamps in the SERVER-LOCAL zone (vs GET's UTC) and rejected
-        // offset-bearing forms GET accepts — so HEAD could resolve a DIFFERENT revision than the
-        // matching GET and hand out the wrong revision's ETag.
-        val zdt = Revisions.parseRevisionTimestamp(revision)
-        return manager.getRevisionNumber(zdt.toInstant())
-    }
     abstract fun openDatabase(dbFile: Path): Database<T>
 }

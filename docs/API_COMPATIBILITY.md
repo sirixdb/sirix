@@ -57,8 +57,11 @@ The schema covers:
   `Sirix-Diff-Source` response header and the aggregated-tree records — see the
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
-* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes with the
-  conditional-write token: 412 for a stale token, 428 for a missing required one.
+* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes, on the delete of a
+  whole resource and on the revert route, with the conditional-write token: 412 for a stale token,
+  428 for a missing required one. A delete of a whole database, and the server-wide delete, address
+  no resource the token could be about: a supplied precondition answers 400 there, and a database
+  holding a resource that requires preconditions answers 428 before any database is removed.
   [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions) and
   [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response) own it.
 * Node hashes are off by default: a resource created without `hashType` gets

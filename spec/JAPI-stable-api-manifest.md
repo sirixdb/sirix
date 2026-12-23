@@ -65,7 +65,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.StorageEngineWriter` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | `59877fcd868ca33437d72e01e19a1e5b64c0fd9a395e053e1132a040251ebec3` |
 | `io.sirix.api.Transaction` | internal | [Transaction.java](../bundles/sirix-core/src/main/java/io/sirix/api/Transaction.java) | `087b01babaddf7444d2cc38eb4e515362d47e884dd47e1e96b86934063496478` |
 | `io.sirix.api.TransactionManager` | internal | [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/api/TransactionManager.java) | `f57a11b05cd671e7f1485db5f20015a5378cde37c127d57fbf0bdf099e65b429` |
-| `io.sirix.api.WritePrecondition` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | `9c43fa41fd609f4bb4390f296a1e15e355037101349861066cd0425971e3565b` |
+| `io.sirix.api.WritePrecondition` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | `766aff9047137ffa0c1d7180857f945867eb02c24e7dd92487a20522c49d67fa` |
 | `io.sirix.api.json.JsonNodeReadOnlyTrx` | stable | [JsonNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeReadOnlyTrx.java) | `d4c8c67a6147f1a90611208c97ab9d6932bb730fac253c4f9b43779e0b155951` |
 | `io.sirix.api.json.JsonNodeTrx` | stable | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | `f8f7a449f11d93a466b5d909582cec09e2bc0432113b0107762a9c6e23f41879` |
 | `io.sirix.api.json.JsonResourceSession` | stable | [JsonResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonResourceSession.java) | `0c596e4c622441b058924f1f73b09682aef8ec167ad1db992bfe72bf4ccf2fcf` |
@@ -607,7 +607,7 @@ Source: [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/a
 Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
 
 ```text
-[stable] public final class WritePrecondition implements Serializable
+[stable] public final class WritePrecondition
 [stable] public static WritePrecondition subtreeUnchanged(final long incarnationId, final int revision, final long nodeKey);
 [stable] public static WritePrecondition insertionPointUnchanged(final long incarnationId, final int revision, final long parentKey, final long anchorKey, final InsertionSide side);
 [stable] public static WritePrecondition resourceUnchanged(final long incarnationId, final int revision);

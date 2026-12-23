@@ -3,8 +3,6 @@ package io.sirix.api;
 import io.sirix.access.ResourceConfiguration;
 import org.jspecify.annotations.Nullable;
 
-import java.io.Serializable;
-
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -37,9 +35,7 @@ import static java.util.Objects.requireNonNull;
  * evaluates one.
  * </p>
  */
-public final class WritePrecondition implements Serializable {
-
-  private static final long serialVersionUID = 1L;
+public final class WritePrecondition {
 
   /** What must be unchanged since the token's revision. */
   public enum TargetKind {

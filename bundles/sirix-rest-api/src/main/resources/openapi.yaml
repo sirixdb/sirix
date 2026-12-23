@@ -290,6 +290,11 @@ paths:
         Closes every open database and removes **all** databases under the
         server's storage location. Requires the global `delete` role.
         A `nodeId` query parameter is rejected with 400 and nothing is removed.
+        This request addresses no single resource, so it can carry no
+        conditional-write token: a supplied `If-Match` (or the legacy request
+        `ETag` header) is rejected with 400. A database holding a resource that
+        requires preconditions is refused with 428; every database is judged
+        before the first one is removed.
       operationId: deleteAllDatabases
       responses:
         '204':
@@ -297,6 +302,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /token:
@@ -541,6 +547,11 @@ paths:
       summary: Delete a database
       description: |
         A `nodeId` query parameter is rejected with 400 and nothing is removed.
+        This request addresses no single resource, so it can carry no
+        conditional-write token: a supplied `If-Match` (or the legacy request
+        `ETag` header) is rejected with 400. A database holding a resource that
+        requires preconditions is refused with 428 before anything is removed;
+        delete that resource with its own `If-Match` first.
       operationId: deleteDatabase
       responses:
         '204':
@@ -549,6 +560,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}:
@@ -947,11 +959,14 @@ paths:
       tags: [resource]
       summary: Delete the resource, or a subtree of it
       description: |
-        Without `nodeId`: removes the whole resource (history included). With
+        Without `nodeId`: removes the whole resource (history included),
+        subject to the resource-level `If-Match` precondition — the whole
+        resource is the target, so any revision committed after the token's
+        returns 412 and removes nothing. With
         `nodeId`: removes that subtree in a new revision; subject to the same
         `If-Match` precondition as a `replace` update. A stale token returns
         412, and a missing one on a resource that requires preconditions
-        returns 428; both leave the subtree unchanged. A token whose node no
+        returns 428; both leave the resource unchanged. A token whose node no
         longer exists returns 412, while an unconditional delete of a missing
         node keeps its 404.
         A `nodeId` that is not a 64-bit integer is a 400 and one that is not a
@@ -964,7 +979,7 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - name: If-Match
           in: header
-          description: "The conditional-write token from a previous `ETag`, with `nodeId` only. Optional unless the resource requires preconditions. Same forms as on update."
+          description: "The conditional-write token from a previous `ETag`. With `nodeId` it is the subtree check of that node; without one it is the resource-level check, so any revision committed after the token's refuses the delete. Optional unless the resource requires preconditions. Same forms as on update."
           schema: { type: string }
       responses:
         '204':
@@ -990,6 +1005,11 @@ paths:
       tags: [versioning]
       summary: Append a revision restoring a whole resource
       operationId: revertResource
+      parameters:
+        - name: If-Match
+          in: header
+          description: "The conditional-write token from a previous `ETag`, evaluated as the resource-level check. Optional unless the resource requires preconditions and the request carries no expectedHead. Same forms as on update."
+          schema: { type: string }
       description: |
         Requires modify or {database}-modify. Restores the entire JSON or XML
         resource from targetRevision using revertTo + commit. Existing revisions
@@ -997,6 +1017,11 @@ paths:
         The optional expectedHead is checked while holding the resource writer
         lock, before any restoration. A mismatch returns 409 without a commit.
         Omit expectedHead only when intentionally accepting the current head.
+        A revert addresses no single node, so a supplied `If-Match` (or the
+        legacy request `ETag` header) is the resource-level conditional-write
+        token: a revision committed after the token's returns 412 and restores
+        nothing. A resource that requires preconditions and a request carrying
+        neither `If-Match` nor expectedHead returns 428.
         No subtree/nodeId or query parameters are supported. A pruned target
         returns 410 without substituting another revision. On an ambiguous network
         failure, inspect history before retrying: this operation is not idempotent.
@@ -1026,6 +1051,9 @@ paths:
       responses:
         '201':
           description: Restoration committed as a new revision.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -1049,6 +1077,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/history:

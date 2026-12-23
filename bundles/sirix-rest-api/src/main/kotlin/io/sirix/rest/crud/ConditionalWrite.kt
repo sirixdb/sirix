@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.NodeCursor
 import io.sirix.api.NodeTrx
@@ -8,9 +9,12 @@ import io.sirix.api.WritePrecondition
 import io.sirix.api.WritePrecondition.InsertionSide
 import io.sirix.api.WritePrecondition.TargetKind
 import io.sirix.exception.SirixPreconditionFailedException
+import io.sirix.index.aggregate.DerivedIndexMaintainer
 import io.sirix.settings.Fixed
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerRequest
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * The conditional-write token of REST-204/205 and the one place the REST handlers evaluate it.
@@ -375,3 +379,78 @@ internal fun checkWritePrecondition(request: HttpServerRequest, wtx: NodeTrx, cu
 /** The token of the head [wtx] is based on: the writer appends at the head, so it writes head + 1. */
 private fun currentEntityTag(config: ResourceConfiguration, wtx: NodeTrx): String =
     ConditionalToken.entityTag(config, wtx.revisionNumber - 1)
+
+/** Whether the request states a precondition at all: `If-Match`, or the legacy request `ETag`. */
+internal fun hasPreconditionHeader(request: HttpServerRequest): Boolean =
+    request.getHeader(HttpHeaders.IF_MATCH) != null || request.getHeader(HttpHeaders.ETAG) != null
+
+/**
+ * REST-212: a request that addresses no single resource can bind a precondition to none, so a
+ * supplied one is a malformed request (400) rather than a header that is read and then ignored —
+ * the treatment the database-wide query route already gives it.
+ *
+ * @throws IllegalArgumentException (400) if the request carries `If-Match` or the legacy `ETag`
+ */
+internal fun requireNoPreconditionHeader(request: HttpServerRequest, target: String) {
+    if (hasPreconditionHeader(request)) {
+        throw IllegalArgumentException(
+            "If-Match (or the legacy ETag request header) states a precondition about one resource, and " +
+                "$target addresses none. Send it on a request that names the resource it is about."
+        )
+    }
+}
+
+/**
+ * The persisted settings of [resource] of the database at [database] when they require a
+ * precondition on every mutating request (CONF-109), and `null` otherwise.
+ *
+ * Read from the settings file rather than from a session, so it also holds for a resource no
+ * session is open on: a name about to be created has no persisted policy yet.
+ */
+internal fun strictResourceConfig(database: Path, resource: String): ResourceConfiguration? {
+    val directory = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.file).resolve(resource)
+    if (!Files.exists(directory.resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.path))) {
+        return null
+    }
+    val config = ResourceConfiguration.deserialize(directory)
+    return if (config.requiresPreconditions()) config else null
+}
+
+/**
+ * The first resource of the database at [database] whose persisted settings require a precondition
+ * on every mutating request, and `null` when none does. Hidden derived-index resources are the
+ * engine's own maintenance and carry no token (CONF-109).
+ */
+internal fun strictResourceOfDatabase(database: Path): ResourceConfiguration? {
+    // A database being created has no resource directory yet, and then there is nothing to list.
+    val resources = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.file).toFile().list() ?: return null
+    for (resource in resources) {
+        if (DerivedIndexMaintainer.isDerivedResourceName(resource)) {
+            continue
+        }
+        val config = strictResourceConfig(database, resource)
+        if (config != null) {
+            return config
+        }
+    }
+    return null
+}
+
+/**
+ * REST-204 and CONF-109: refuse, before any effect, a request that removes the database at
+ * [database] while one of its resources requires a precondition on every mutating request. Such a
+ * request addresses no single resource, so it can carry no token and the refusal names none
+ * (REST-211); the resource has to be deleted with its own token first.
+ *
+ * @throws PreconditionFailureException 428, leaving every database untouched
+ */
+internal fun requireNoStrictResource(database: Path) {
+    val config = strictResourceOfDatabase(database) ?: return
+    throw PreconditionFailureException(
+        HttpResponseStatus.PRECONDITION_REQUIRED.code(),
+        "Resource '${config.name}' of database '${database.fileName}' requires a precondition on every " +
+            "mutating request, and this request carries none. A delete of the whole database addresses no " +
+            "single resource, so it cannot carry one: delete that resource with If-Match first.",
+        null
+    )
+}
