@@ -22,7 +22,8 @@
 - Regression test: `MissingNodePreconditionTest` (JSON and XML, update and delete) failed before
   the fix with `{"statusCode":500,"message":"Internal server error"}` instead of 400, and passes
   after. Its two control tests, a resource without hashes and a supplied hash, pass on both sides.
-  `RequestFailureHandlingTest.missingPreconditionIs400WhileIllegalStateStays500` pins that a plain
+  `RequestFailureHandlingTest.preconditionFailureKeepsStatusAndTokenWhileIllegalStateStays500`
+  (then named `missingPreconditionIs400WhileIllegalStateStays500`) pins that a plain
   `IllegalStateException` stays a 500. Run with `:sirix-rest-api:offlineTest --tests <class>`.
 - Lesson: a client error needs its own exception type and a mapping test; do not reuse a type the
   failure mapping treats as a server error, and do not widen the mapping to the shared base type.
