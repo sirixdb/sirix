@@ -121,7 +121,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
                     if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {
                         val out = ByteArrayOutputStream()
-                        val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out)
+                        val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
 
                         val serializer =
                             serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()

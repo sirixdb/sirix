@@ -194,7 +194,8 @@ class JsonCreate(
         routingContext: RoutingContext
     ): Buffer {
         val out = ByteArrayOutputStream()
-        val serializerBuilder = JsonSerializer.newBuilder(manager, out)
+        val revision = manager.mostRecentRevisionNumber
+        val serializerBuilder = JsonSerializer.newBuilder(manager, out, revision)
         val serializer = serializerBuilder.build()
 
         return JsonSerializeHelper().serialize(
@@ -202,7 +203,7 @@ class JsonCreate(
             out,
             routingContext,
             manager,
-            intArrayOf(1)
+            intArrayOf(revision)
         )
     }
 

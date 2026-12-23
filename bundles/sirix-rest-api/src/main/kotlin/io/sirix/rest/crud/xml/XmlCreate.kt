@@ -117,12 +117,13 @@ class XmlCreate(
         routingContext: RoutingContext
     ): Buffer {
         val out = ByteArrayOutputStream()
-        val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out)
+        // Serializes the just-created revision — the most recent one at this point.
+        val revision = manager.mostRecentRevisionNumber
+        val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
         val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
 
-        // Serializes the just-created revision — the most recent one at this point.
         return XmlSerializeHelper().serializeXml(
-            serializer, out, routingContext, manager, intArrayOf(manager.mostRecentRevisionNumber)
+            serializer, out, routingContext, manager, intArrayOf(revision)
         )
     }
 
