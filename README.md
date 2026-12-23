@@ -39,8 +39,8 @@ docker run --rm --name sirix-first-run \
   sirixdb/sirix@sha256:76cb3ec3f8c1efa2d62b526962ff5fed1f7b3f7436bb34db4685abc7320ad33a
 ```
 
-**2. Store a document.** This is revision 1. If `curl` cannot connect, the server is still
-starting: try again after a few seconds.
+**2. Store a document.** This is revision 1. If `curl` cannot connect, the first terminal is still
+downloading the image or starting the server: try again when it has finished.
 
 ```bash
 curl -X PUT localhost:9443/shop/doc \
