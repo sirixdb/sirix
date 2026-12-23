@@ -179,6 +179,35 @@ reason this change leaves alone. `Module.defaults` and `Condition.holds` have no
 own, and the measurement of `BuildScript.block` and `BuildScript.guard` in the round before this
 one stands, because neither of them changed.
 
+A form of task configuration that this repository's own build uses was read as none at all.
+`find_configurations` looked for a bare word before the brace, so nothing inside a
+`tasks.withType(Test).configureEach` block was read, and the properties it supplies — the root
+script's `sirix.counts.workDiag` for every module, `sirix.projectVersion` in `sirix-rest-api` —
+were missing rather than undecided, which is how a property nobody sets looks, so a condition
+that wants one of them absent held. `CONFIGURATION` now matches a `configureEach` on `tasks` too,
+and the new `BuildScript.configure_each` reads a `withType(Test)` one like a `test` block, for
+every test task of the script; any other chain that can reach a test task is beyond the reading,
+so what it supplies is undecided and a selection filter in it sets `TestTask.selection_undecided`,
+which `Module.selects` refuses. A `configureEach` of another task type or of another container
+configures no test, as `configurations.matching { … }.configureEach` in `sirix-query` does not.
+`GateTest.test_every_test_task_takes_a_configure_each_of_its_type`,
+`test_a_configure_each_the_tool_cannot_resolve` and
+`test_a_configure_each_that_reaches_no_test_task` have its cases.
+
+That change was then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`c0a98c88b47f5ff9ba6dba54338a1bd21ee8db9f`) with `tests/test_spec_trace.py` (blob
+`114222743c6881006588f6b890920e7660fd194d`), restricted by mutant name to
+`BuildScript.find_configurations`, `BuildScript.configure`, `BuildScript.configure_each`,
+`BuildScript.apply`, `Module.defaults` and `Module.selects`, made **234 mutants, 233 killed,
+0 timeouts, 1 survived**. The survivor is `xǁBuildScriptǁapply__mutmut_6`, the entry listed below,
+whose line, number and reason this change leaves alone; the other five functions have no survivor
+of their own. An earlier run of the same scope left three more, all of the one line that reads the
+selection of a block beyond the reading: two asked what it makes of an `include`, an `exclude` and
+an `includeTags`, where only two of the five filters were asserted, and
+`test_a_configure_each_the_tool_cannot_resolve` now asserts every one of them with a filter that
+selects the test where it is read; the third took the accumulating `|=` of the flag for a plain
+assignment, and the line is now an `if` that sets it, which no second block can take back.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini

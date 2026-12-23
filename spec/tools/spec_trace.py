@@ -871,6 +871,10 @@ NAMED = re.compile(r'\btasks\.named\s*\(\s*')
 QUOTED = re.compile(r'\'([^\'\n]*)\'|"([^"\n]*)"')
 HAS_PROPERTY = re.compile(r'\bif\s*\(\s*(?:project\.)?hasProperty\s*\(')
 BRANCH = re.compile(r'\b(?:if\s*\(|else\b)')
+CONFIGURATION = re.compile(r'''(?<![\w.'"])(\w+)(?:\.configure)?\s*\{'''
+                           r'''|\btasks\b([^;\n{]*(?:\{[^{}]*\})?[^;\n{]*)\.configureEach\s*\{''')
+WITH_TYPE = re.compile(r'\.\s*withType\s*\(\s*(\w+)')
+WITH_TYPE_TEST = re.compile(r'\s*\.\s*withType\s*\(\s*Test\s*\)\s*')
 IMPLIED = {'check': {'test'}, 'build': {'check'}}
 UNDECIDED = object()
 
@@ -886,6 +890,7 @@ class TestTask:
     properties: dict = field(default_factory=dict)
     depends: set = field(default_factory=set)
     is_test: bool = False
+    selection_undecided: bool = False
 
 
 def quoted(text):
@@ -960,9 +965,13 @@ class BuildScript:
         return found
 
     def find_configurations(self):
-        for match in re.finditer(r'(?<![\w.\'"])(\w+)(?:\.configure)?\s*\{', self.code):
-            targets = self.variables.get(match[1], ['test'] if match[1] == 'test' else [])
-            self.configure(targets, (match.end(), self.closing[match.end() - 1]))
+        for match in CONFIGURATION.finditer(self.code):
+            span = (match.end(), self.closing[match.end() - 1])
+            if match[2] is None:
+                targets = self.variables.get(match[1], ['test'] if match[1] == 'test' else [])
+                self.configure(targets, span)
+            else:
+                self.configure_each(match[2], span)
         for offset, name, _ in self.find_tasks(NAMED):
             self.configure([name], self.block_after(self.closing[self.code.find('(', offset)] + 1))
         for match in re.finditer(r'(?<![\w.])(\w+)\.dependsOn\b', self.code):
@@ -974,6 +983,27 @@ class BuildScript:
     def configure(self, targets, span):
         for target in targets:
             self.apply(self.tasks[target], *span)
+
+    def configure_each(self, chain, span):
+        """A `tasks...configureEach` block, which configures every task the chain selects.
+
+        `withType(Test)` names them all and is read like a `test` block; any other chain that can
+        reach a test task is beyond the reading, so what it would supply is undecided instead.
+        """
+        types = WITH_TYPE.findall(chain)
+        if types and 'Test' not in types:
+            return
+        task = self.tasks['*']
+        if WITH_TYPE_TEST.fullmatch(chain):
+            self.apply(task, *span)
+            return
+        beyond = TestTask()
+        self.apply(beyond, *span)
+        for name in beyond.properties:
+            task.properties[name] = UNDECIDED
+        if (beyond.includes or beyond.include_paths or beyond.exclude_paths
+                or beyond.include_tags or beyond.exclude_tags):
+            task.selection_undecided = True
 
     def apply(self, task, start, end):
         def calls(name):
@@ -1061,7 +1091,8 @@ class Module:
         paths = [pattern for task in tasks for pattern in task.include_paths]
         required = {tag for task in tasks for tag in task.include_tags}
         file = candidate.top_level.replace('.', '/') + '.class'
-        return ((not includes or any(candidate.matches(pattern) for pattern in includes))
+        return (not any(task.selection_undecided for task in tasks)
+                and (not includes or any(candidate.matches(pattern) for pattern in includes))
                 and (not paths or any(ant_match(pattern, file) for pattern in paths))
                 and not any(ant_match(pattern, file)
                             for task in tasks for pattern in task.exclude_paths)

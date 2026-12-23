@@ -1709,6 +1709,68 @@ class GateTest(RepositoryTestCase):
             self.assertEqual(expected, self.classify(
                 body, build=build.replace('VALUE', value), command='./gradlew :demo:otherTest')[0])
 
+    def test_every_test_task_takes_a_configure_each_of_its_type(self):
+        """Gradle applies `tasks.withType(Test).configureEach` to every Test task of the project."""
+        needs = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                 '    assumeTrue(Boolean.getBoolean("demo.run"));\n  }')
+        absent = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                  '    assumeTrue(System.getProperty("demo.run") == null);\n  }')
+        every = ("tasks.withType(Test).configureEach {\n"
+                 "  systemProperty 'demo.run', 'true'\n}\n")
+        branched = ("tasks.withType(Test).configureEach {\n  if (ready) {\n"
+                    "    systemProperty 'demo.run', 'true'\n  }\n}\n")
+        standard = 'test { useJUnitPlatform() }\n'
+        for body, build, expected in (
+                (needs, standard + every, 'default-lane'),
+                (absent, standard + every, 'not-run'),
+                (needs, standard + branched, 'not-run'),
+                (absent, standard + branched, 'not-run')):
+            with self.subTest(body=body, build=build):
+                self.assertEqual(expected, self.classify(body, build=build)[0])
+        self.write('build.gradle', 'subprojects {\n' + every + '}\n')
+        self.assertEqual('default-lane', self.classify(needs)[0])
+        self.assertEqual('not-run', self.classify(absent)[0])
+
+    def test_a_configure_each_the_tool_cannot_resolve(self):
+        """A `configureEach` over tasks the reading cannot name decides no value, no selection."""
+        needs = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                 '    assumeTrue(Boolean.getBoolean("demo.run"));\n  }')
+        absent = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                  '    assumeTrue(System.getProperty("demo.run") == null);\n  }')
+        standard = 'test { useJUnitPlatform() }\n'
+        blocks = ("tasks.matching { it.name == 'test' }.configureEach {\n%s}\n",
+                  "tasks.configureEach {\n%s}\n",
+                  "tasks.withType(Test).matching { it.name == 'test' }.configureEach {\n%s}\n")
+        for body in (needs, absent):
+            for block in blocks:
+                with self.subTest(body=body, block=block):
+                    self.assertEqual('not-run', self.classify(
+                        body, build=standard + block % "  systemProperty 'demo.run', 'true'\n")[0])
+        for body, selection in (
+                (VERIFIED, "  filter {\n    includeTestsMatching 'demo.SampleTest'\n  }\n"),
+                (VERIFIED, "  include '**/SampleTest.class'\n"),
+                (VERIFIED, "  exclude '**/OtherTest.class'\n"),
+                ('  @Tag("fast")\n' + VERIFIED,
+                 "  useJUnitPlatform {\n    includeTags 'fast'\n  }\n"),
+                (VERIFIED, "  useJUnitPlatform {\n    excludeTags 'slow'\n  }\n")):
+            with self.subTest(selection=selection):
+                self.assertEqual('default-lane',
+                                 self.classify(body, build='test {\n' + selection + '}\n')[0])
+                self.assertEqual('not-run',
+                                 self.classify(body, build=standard + blocks[0] % selection)[0])
+
+    def test_a_configure_each_that_reaches_no_test_task(self):
+        """A `configureEach` of another container or another task type configures no test."""
+        build = ("test { useJUnitPlatform() }\n"
+                 "configurations.matching { it.name == 'runtimeClasspath' }.configureEach {\n"
+                 "  exclude group: 'org.example', module: 'demo'\n}\n"
+                 "tasks.withType(JavaCompile).configureEach {\n"
+                 "  systemProperty 'demo.run', 'false'\n}\n")
+        absent = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                  '    assumeTrue(System.getProperty("demo.run") == null);\n  }')
+        self.assertEqual('default-lane', self.classify(build=build)[0])
+        self.assertEqual('default-lane', self.classify(absent, build=build)[0])
+
     def test_a_set_up_method_behind_an_annotation_of_the_repository(self):
         self.write('bundles/demo/src/test/java/demo/SirixSetUp.java',
                    'package demo;\n@BeforeEach\n@interface SirixSetUp {}\n')
