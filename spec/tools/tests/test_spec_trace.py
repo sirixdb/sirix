@@ -1527,6 +1527,21 @@ class GateTest(RepositoryTestCase):
                  'Boolean.getBoolean("a") || other'),
                 ('assumeTrue(ready ? Boolean.getBoolean("a") : false);',
                  'ready ? Boolean.getBoolean("a") : false'),
+                ('assumeTrue(ready || other && Boolean.getBoolean("a"));',
+                 'ready || other && Boolean.getBoolean("a")'),
+                ('assumeTrue(Boolean.getBoolean("a") && other || ready);',
+                 'Boolean.getBoolean("a") && other || ready'),
+                ('assumeTrue(ready || other && "true".equals(System.getProperty("a")));',
+                 'ready || other && "true".equals(System.getProperty("a"))'),
+                ('assumeTrue(ready ? other : third && Boolean.getBoolean("a"));',
+                 'ready ? other : third && Boolean.getBoolean("a")'),
+                ('assumeTrue(!(ready && Boolean.getBoolean("a") && other));',
+                 '!(ready && Boolean.getBoolean("a") && other)'),
+                ('assumeTrue(!(ready && "true".equals(System.getProperty("a")) && other));',
+                 '!(ready && "true".equals(System.getProperty("a")) && other)'),
+                ('assumeTrue((ready && Boolean.getBoolean("a")) && other);',
+                 '(ready && Boolean.getBoolean("a")) && other'),
+                ('assumeTrue((Boolean.getBoolean("a")));', '(Boolean.getBoolean("a"))'),
                 ('assumeTrue(System.getProperty("a").equals(other));',
                  'System.getProperty("a").equals(other)'),
                 ('assumeTrue(Boolean.valueOf(System.getProperty("a")));',
@@ -1538,6 +1553,29 @@ class GateTest(RepositoryTestCase):
                     command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
                     self.assertEqual(('not-run', f'cannot read the assumption {quoted}'),
                                      self.classify(body, command=command))
+
+    def test_an_assumption_a_bracket_or_a_message_still_states(self):
+        """A top-level `&&` chain is read; a `||` or a `?` a bracket or a message holds is not."""
+        for assumption, value, runs in (
+                ('assumeTrue((ready || other) && Boolean.getBoolean("a"));', 'true', True),
+                ('assumeTrue((ready || other) && Boolean.getBoolean("a"));', None, False),
+                ('assumeTrue(ready && Boolean.getBoolean("a") && other);', 'true', True),
+                ('assumeTrue(ready && Boolean.getBoolean("a") && other);', None, False),
+                ('assumeTrue(ready() && Boolean.getBoolean("a"));', 'true', True),
+                ('assumeTrue(ready() && Boolean.getBoolean("a"));', None, False),
+                ('assumeTrue(Boolean.getBoolean("a"), "a || b?");', 'true', True),
+                ('assumeTrue(Boolean.getBoolean("a"), "a || b?");', None, False),
+                ('assumeTrue(Boolean.getBoolean("a"), ready ? "on" : "off");', 'true', True),
+                ('assumeTrue(Boolean.getBoolean("a"), ready ? "on" : "off");', None, False),
+                ('assumeTrue("true".equals(System.getProperty("a")) && ready, "x ? y");',
+                 'true', True),
+                ('assumeTrue("true".equals(System.getProperty("a")) && ready, "x ? y");',
+                 None, False)):
+            with self.subTest(assumption=assumption, value=value):
+                body = f'  @Test\n  @Verifies("FIX-101")\n  void holds() {{\n    {assumption}\n  }}'
+                command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
+                self.assertEqual('default-lane' if runs else 'not-run',
+                                 self.classify(body, command=command)[0])
 
     def test_an_assumption_over_a_constant(self):
         body = ('  static final String RUN = "demo.run";\n  @Test\n  @Verifies("FIX-101")\n'

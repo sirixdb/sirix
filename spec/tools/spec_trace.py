@@ -1445,7 +1445,8 @@ def assumed_setting(source, setting, start, end, positive):
     if kind == 'property' and JVM_PROPERTY.match(name):
         return None
     before, after = source.plain[start:setting.start()], source.plain[call_end + 1:end]
-    shape = assumed_shape(setting[1], before, after)
+    depth, joined = assumption_nesting(source, start, end, setting.start())
+    shape = None if joined else assumed_shape(setting[1], before, after, depth)
     if shape is None:
         return Condition('cannot read the assumption '
                          + ' '.join(source.plain[start:end].split()))
@@ -1463,17 +1464,37 @@ def assumed_setting(source, setting, start, end, positive):
     return setting_condition(kind, name, accepts, positive)
 
 
-def assumed_shape(getter, before, after):
+def assumption_nesting(source, start, end, offset):
+    """How many brackets of the condition enclose `offset`, and whether `||` or `?` joins it.
+
+    Read from `source.code`, where a literal holds no operator, so an assumption's message says
+    nothing about how its condition is built; the message itself ends the reading at its comma.
+    """
+    depth = sum(offset < source.closing.get(opening, 0) for opening in range(start, offset))
+    top, index = [], start
+    while index < end and source.code[index] != ',':
+        closing = source.closing.get(index)
+        if closing is None:
+            top.append(source.code[index])
+            index += 1
+        else:
+            index = closing + 1
+    text = ''.join(top)
+    return depth, '||' in text or '?' in text
+
+
+def assumed_shape(getter, before, after, depth):
     """`(negations, expected, folded)` of the spelling around one access, or None for any other.
 
     `expected` is the value the access must hold for the assumption to hold, or None for any
     value at all; `folded` compares it without case. CONV-403 names the spellings that are read:
-    every other one is refused rather than guessed, because a guess can read it inverted.
+    every other one is refused rather than guessed, because a guess can read it inverted. A
+    spelling stands at the top level of the condition, in no brackets but the one it opens itself.
     """
     if getter == 'Boolean.getBoolean':
-        alone = ALONE.search(before)
+        alone = depth == 0 and ALONE.search(before)
         return (alone[1].count('!'), 'true', True) if alone and ALONE_ENDS.match(after) else None
-    closed = CLOSED.match(after)
+    closed = depth == 1 and CLOSED.match(after)
     compared = COMPARED_FIRST.search(before)
     if compared and closed:
         return (compared[1].count('!'),
@@ -1481,7 +1502,7 @@ def assumed_shape(getter, before, after):
     parsed = PARSED.search(before)
     if parsed and closed:
         return parsed[1].count('!'), 'true', True
-    alone = ALONE.search(before)
+    alone = depth == 0 and ALONE.search(before)
     if alone:
         compared = COMPARED_LAST.match(after)
         if compared:

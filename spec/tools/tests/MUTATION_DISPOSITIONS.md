@@ -87,6 +87,37 @@ expected value is compared, so nothing can see it. The other six are the
 `xǁBuildScriptǁguard` entries listed below; the measurement of `JvmSources.ancestry`,
 `lineage` and `tests_of` in the round before this one stands, and the rest of the record with it.
 
+One more change decided where a listed spelling may stand. `assumed_setting` read one wherever its
+characters stood, so `ready || other && Boolean.getBoolean(p)` was read as a requirement of the
+property, which reports a test that `ready` alone can skip as run, and
+`!(ready && "true".equals(get(p)) && other)` was read inverted, because the `&&` the spelling
+anchors on lies inside the negated group. The new `assumption_nesting` answers how many brackets of
+the condition enclose the access and whether a `||` or a conditional `?` stands at the condition's
+top level, and `assumed_shape` reads a spelling only where no bracket but the one it opens itself
+encloses the access; every other arrangement is refused with its text.
+`GateTest.test_an_assumption_whose_spelling_is_not_read` has the refusals and the new
+`test_an_assumption_a_bracket_or_a_message_still_states` the arrangements that stay read.
+
+That change was then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`f016868d62d65a7e77260192dfcfcaee2d2233cd`) with `tests/test_spec_trace.py` (blob
+`ac867b5f957ef45f12ab66bea2358a645bb4fa25`), restricted by mutant name to `assumed_setting`,
+`assumed_shape`, `assumption_nesting`, `assumption_conditions` and `BuildScript.guard`, made
+**262 mutants, 249 killed, 2 timeouts, 1 stopped by the memory cap, 10 survived**. The three that
+do not terminate step the walk backwards or to a fixed index, so it never passes the condition,
+and the one that also collects characters grows until the cap ends it. Of the ten survivors, six
+are the `xǁBuildScriptǁguard` entries listed below, and `x_assumed_shape__mutmut_72` is the
+`== null` entry of the round before, renumbered for this blob. The other three are of
+`assumption_nesting`: `__mutmut_3` widens `<` to `<=` where the offset of a bracket closing is
+compared with the first letter of the access, which is never the same character; `__mutmut_15`
+lets the walk read the assumption's own closing bracket, which opens nothing, is no comma and
+begins no operator; `__mutmut_8` raises to `1` the `0` that stands for no bracket at an offset,
+and both lie before every access, which begins inside `assumeTrue(`. An earlier shape of the
+helper, a walk that entered the brackets around the access, left eight survivors of its own; the
+helper now reads the enclosure from `source.closing` without a walk and searches the condition's
+collected top-level text, where a step of two can no longer see a `||` at all. Two of those
+survivors asked what an assumption makes of a computed message and of a call in its condition,
+and `test_an_assumption_a_bracket_or_a_message_still_states` answers both.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini
@@ -148,7 +179,12 @@ One mutant is killed or not by chance: `xǁModuleǁclosure__mutmut_7` turns `con
 walk over a set of tasks, so what it loses depends on Python's hash seed. With seeds 0 to 7,
 `BuildScriptTest` failed for four and passed for four.
 
-## Survivors: 233
+## Survivors: 231
+
+The run measured 233. The two `assumption_conditions` entries that stood here are gone: the
+closed-list round above made a refused assumption answer with `source.plain[start:end]`, which the
+tests read, so a `None` passed for either bound now shows and the scoped run of that round reports
+neither mutant. A reason that names a mutant no run reports is worse than no entry.
 
 ### Help text and messages: 53
 
@@ -380,7 +416,7 @@ Each reason stands beside its mutant.
 | `xǁBuildScriptǁguard__mutmut_24` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, 1):` | The fallback is read when no brace follows the guard, and no exclusion then lies between `-1` and `1`. |
 | `x_format_report__mutmut_127` | `if limit is not None and size > limit:` | `if limit is not None and size >= limit:` | Differs only for a summary of exactly the limit, which is itself below what GitHub accepts. |
 
-### Redundant narrowing: 27
+### Redundant narrowing: 25
 
 Each reason stands beside its mutant.
 
@@ -405,8 +441,6 @@ Each reason stands beside its mutant.
 | `x_matrix_combinations__mutmut_14` | `if name not in ('include', 'exclude') and isinstance(values, list)}` | `if name not in ('include', 'EXCLUDE') and isinstance(values, list)}` | `include` or `exclude` read as one more axis repeats the same jobs with a value no command names. |
 | `x_split_commands__mutmut_24` | `groups = itertools.groupby(tokens, key=lambda token: bool(token) and set(token) <= set(';&\|'))` | `groups = itertools.groupby(tokens, key=lambda token: bool(token) and set(token) < set(';&\|'))` | No operator consists of all three characters. |
 | `x_parse_gradle__mutmut_74` | `elif not argument.startswith('-'):` | `elif not argument.startswith('XX-XX'):` | An option read as a task names no task of any module. |
-| `x_assumption_conditions__mutmut_16` | `condition = assumed_setting(source, setting, start, end, match[1] == 'True')` | `condition = assumed_setting(source, setting, None, end, match[1] == 'True')` | Only the text directly beside the setting is read, and it lies inside the assumption. |
-| `x_assumption_conditions__mutmut_17` | `condition = assumed_setting(source, setting, start, end, match[1] == 'True')` | `condition = assumed_setting(source, setting, start, None, match[1] == 'True')` | Only the text directly beside the setting is read, and it lies inside the assumption. |
 | `xǁClassifierǁclassify_test__mutmut_23` | `for lane in sorted(self.lanes, key=lambda lane: not lane.default)` | `for lane in sorted(self.lanes, key=lambda lane: lane.default)` | Default lanes come first only so that the search can stop early; the verdict does not depend on the order. |
 | `xǁClassifierǁruns_in_standard_task__mutmut_11` | `fork = Fork(module.defaults('test'), {}, 'LINUX')` | `fork = Fork(module.defaults('XXtestXX'), {}, 'LINUX')` | Every task inherits the defaults of the standard `test` task, so an unknown task has the same ones. |
 | `xǁClassifierǁruns_in_standard_task__mutmut_12` | `fork = Fork(module.defaults('test'), {}, 'LINUX')` | `fork = Fork(module.defaults('TEST'), {}, 'LINUX')` | Every task inherits the defaults of the standard `test` task, so an unknown task has the same ones. |
