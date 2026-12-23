@@ -140,7 +140,7 @@ paths:
         - $ref: '#/components/parameters/nodeIdentity'
         - name: withResources
           in: query
-          description: Include each database's resource names in the listing (ignored when `query` is given).
+          description: Include each database's resource names in the listing (ignored when a non-empty `query` is given).
           schema:
             type: boolean
             default: false

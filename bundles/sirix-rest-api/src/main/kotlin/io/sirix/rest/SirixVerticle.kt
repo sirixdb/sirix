@@ -322,8 +322,9 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // OpenAPI specification (unauthenticated, like /health and /metrics): static
-        // documentation that mirrors the repository copy, so serving it without a token is
-        // safe and lets Swagger UI / client generators fetch it without a Keycloak round-trip.
+        // documentation — the repository copy with this build's version substituted into
+        // info.version (REST-101) — so serving it without a token is safe and lets
+        // Swagger UI / client generators fetch it without a Keycloak round-trip.
         // Loaded once at router build; the byte array is immutable, so wrapping it per
         // request is allocation-cheap and avoids Netty buffer-reuse pitfalls.
         val openApiSpec = SirixVerticle::class.java.getResourceAsStream("/openapi.yaml")?.use { it.readBytes() }
