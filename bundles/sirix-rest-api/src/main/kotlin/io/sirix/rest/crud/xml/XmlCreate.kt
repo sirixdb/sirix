@@ -19,6 +19,7 @@ import io.sirix.rest.crud.AbstractCreateHandler
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
+import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -67,11 +68,11 @@ class XmlCreate(
                             ctx.request().pipeTo(file).coAwait()
                             withContext(Dispatchers.IO) {
                                 database.beginResourceSession(target).use { manager ->
-                                    val maxNodeKey = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
-                                    if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
-                                        body = serializeResource(manager, ctx)
+                                    val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
+                                    if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
+                                        body = serializeResource(manager, imported.revision, ctx)
                                     }
-                                    putPublishedToken(ctx, manager)
+                                    putPublishedToken(ctx, manager.resourceConfig, imported.revision)
                                 }
                             }
                         }
@@ -114,11 +115,10 @@ class XmlCreate(
 
     override fun serializeResource(
         manager: XmlResourceSession,
+        revision: Int,
         routingContext: RoutingContext
     ): Buffer {
         val out = ByteArrayOutputStream()
-        // Serializes the just-created revision — the most recent one at this point.
-        val revision = manager.mostRecentRevisionNumber
         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
         val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
 
@@ -128,11 +128,11 @@ class XmlCreate(
     }
 
 
-    fun insertResourceSubtreeAsFirstChild(
+    internal fun insertResourceSubtreeAsFirstChild(
         manager: XmlResourceSession,
         filePath: Path,
         ctx: RoutingContext
-    ): Long {
+    ): ImportedResource {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
         val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
         val commitTimestamp = if (commitTimestampAsString == null) {
@@ -149,7 +149,7 @@ class XmlCreate(
                 wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)
-                wtx.maxNodeKey
+                ImportedResource(wtx.revisionNumber - 1, wtx.maxNodeKey)
             }
         }
     }
