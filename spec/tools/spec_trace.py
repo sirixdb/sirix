@@ -1002,7 +1002,8 @@ class BuildScript:
                 self.code, start, offset):
             block = self.code.find('{', match.end())
             if block < offset < self.closing.get(block, 0):
-                return quoted(self.plain[match.end():block])[0]
+                literals = quoted(self.plain[match.end():block])
+                return literals[0] if literals else None
         return None
 
 
@@ -1343,6 +1344,7 @@ def read_lanes(repository):
 
 ASSUMPTION = re.compile(r'\bassume(True|False)\s*\(')
 SETTING = re.compile(r'\b(System\.getProperty|Boolean\.getBoolean|System\.getenv)\s*\(\s*')
+NEGATIONS = re.compile(r'((?:\s*!)*)\s*$')
 JVM_PROPERTY = re.compile(r'(?:java|os|user|file|path|line|sun|jdk|native)\.')
 OS_CONDITIONS = {'EnabledOnOs': True, 'DisabledOnOs': False}
 SETTING_CONDITIONS = {'EnabledIfSystemProperty': (True, 'property'),
@@ -1435,10 +1437,11 @@ def assumed_setting(source, setting, start, end, positive):
         return None
     before, after = source.plain[start:setting.start()], source.plain[call_end + 1:end]
     fallback = re.search(rf',\s*{STRING}\s*$', arguments)
-    compared = (re.search(rf'{STRING}\s*\.\s*equals(?:IgnoreCase)?\s*\(\s*$', before)
-                or re.match(rf'\s*\.\s*equals(?:IgnoreCase)?\s*\(\s*{STRING}', after))
+    leading = re.search(rf'{STRING}\s*\.\s*equals(?:IgnoreCase)?\s*\(\s*$', before)
+    compared = leading or re.match(rf'\s*\.\s*equals(?:IgnoreCase)?\s*\(\s*{STRING}', after)
     expected = compared[1] if compared else 'true' if setting[1] == 'Boolean.getBoolean' else None
-    if re.match(r'\s*==\s*null\b', after) or before.rstrip().endswith('!'):
+    negations = NEGATIONS.search(before[:leading.start()] if leading else before)[1].count('!')
+    if (negations + bool(re.match(r'\s*==\s*null\b', after))) % 2:
         positive = not positive
 
     def accepts(value):

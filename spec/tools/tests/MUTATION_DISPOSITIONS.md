@@ -55,7 +55,30 @@ listed below disposition a fallback this change removed, so no later run can rep
 `JvmSources.tests_of` changed once more after that run: it walks the supertypes of the annotated
 type only, through the new `JvmSources.ancestry`, which `lineage` still seeds from the whole
 chain for `tags_and_conditions`, so a `@Verifies` on a nested type no longer counts the tests
-an enclosing type inherits; `ReferenceTest` has its cases. The rest of the record stands.
+an enclosing type inherits; `ReferenceTest` has its cases. Two readings were then corrected.
+`assumed_setting` counts the negations in front of the whole comparison, not only those in front
+of the property access, so that `assumeTrue(!"true".equals(System.getProperty("p")))` is no longer
+read exactly inverted and a doubled `!` cancels; `GateTest.test_a_negation_of_the_whole_comparison`
+has its cases. `BuildScript.guard` answers with no property instead of raising `IndexError` when
+the `hasProperty` argument is no literal, which leaves the guarded exclusion unconditional and the
+tagged test unselected; `BuildScriptTest.test_an_exclusion_behind_a_guard_that_names_no_property`
+has its cases.
+
+Those three changes were then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`eb3eb5089c49e984c5c75e0c07d6f33595c3a91a`) with `tests/test_spec_trace.py` (blob
+`4420e4850d98a46a4ec501a4bfb058b01afc2ae5`), restricted by mutant name to `assumed_setting`,
+`JvmSources.ancestry`, `JvmSources.lineage`, `JvmSources.tests_of` and `BuildScript.guard`, made
+**191 mutants, 186 killed, 0 timeouts, 5 survived**. Four survivors are entries already listed
+below, with the same numbers on this blob: `xǁBuildScriptǁguard__mutmut_6`, `__mutmut_18`,
+`__mutmut_19` and `__mutmut_24`. The reason listed for the last of them is wrong as written: the
+fallback of `self.closing.get(block, 0)` is read whenever no brace follows the guard, and the
+mutant survives because no exclusion then lies between `-1` and `1`. The same wrong reason let
+`xǁBuildScriptǁguard__mutmut_21` and `__mutmut_23` be listed, whose `None` fallback raises on a
+guard written without a block; this run kills both, because the new build-script test reads
+`if (project.hasProperty('light')) excludeTags 'heavy'`. The fifth survivor,
+`x_assumed_setting__mutmut_74`, subtracts the `== null` flag from the negation count instead of
+adding it, which leaves the parity the condition tests unchanged, so no input distinguishes it.
+The rest of the record stands.
 
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
@@ -72,7 +95,9 @@ pytest_add_cli_args =
 
 In the copy, let `trace_fixture.py` import `spec_trace` by name, so that the instrumented module is
 the one under test, and in the property tests use 40 examples and suppress Hypothesis' health
-checks, which refuse mutmut's changed executor. Run it inside a memory-capped scope, never
+checks, which refuse mutmut's changed executor. `SelectionTest` reads `pr_mutation.py` through
+`PR_MUTATION`, two directories above `spec_trace.py`, so put a copy of it there for the scratch
+project and for mutmut's `mutants/` copy beside it. Run the run inside a memory-capped scope, never
 unbounded, because mutants of the lexer loop forever while they append to a list:
 
 ```bash

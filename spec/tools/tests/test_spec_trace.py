@@ -1317,6 +1317,19 @@ class BuildScriptTest(LaneTestCase):
             self.assertEqual('not-run', self.lane(
                 self.workflow(run=f'./gradlew :demo:test {option}'), build))
 
+    def test_an_exclusion_behind_a_guard_that_names_no_property(self):
+        """A guard whose property no literal states leaves the exclusion unconditional."""
+        self.jvm_source(java_test('  @Tag("heavy")\n' + VERIFIED))
+        computed = ("def flag = 'light'\n"
+                    "test {\n    useJUnitPlatform {\n        if (project.hasProperty(flag)) {\n"
+                    "            excludeTags 'heavy'\n        }\n    }\n}\n")
+        braceless = ("test { useJUnitPlatform "
+                     "{ if (project.hasProperty('light')) excludeTags 'heavy' } }\n")
+        for build in (computed, braceless):
+            for run in ('./gradlew :demo:test', './gradlew :demo:test -Plight=true'):
+                with self.subTest(build=build, run=run):
+                    self.assertEqual('not-run', self.lane(self.workflow(run=run), build))
+
 
 # @Verifies("CONV-403")
 class GateTest(RepositoryTestCase):
@@ -1456,6 +1469,28 @@ class GateTest(RepositoryTestCase):
                 ('assumeTrue("x".equals(System.getProperty("a", "x")));', None, True),
                 ('assumeTrue("x".equals(System.getProperty("a", "x")));', 'y', False),
                 ('assumeTrue("x".equals(System.getProperty("a", "y")));', None, False)):
+            with self.subTest(assumption=assumption, value=value):
+                body = f'  @Test\n  @Verifies("FIX-101")\n  void holds() {{\n    {assumption}\n  }}'
+                command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
+                self.assertEqual('default-lane' if runs else 'not-run',
+                                 self.classify(body, command=command)[0])
+
+    def test_a_negation_of_the_whole_comparison(self):
+        """`!` binds the comparison, wherever the compared value stands, and two `!` cancel."""
+        for assumption, value, runs in (
+                ('assumeTrue(!"true".equals(System.getProperty("a")));', None, True),
+                ('assumeTrue(!"true".equals(System.getProperty("a")));', 'true', False),
+                ('assumeTrue(!"true".equals(System.getProperty("a")));', 'x', True),
+                ('assumeFalse(!"true".equals(System.getProperty("a")));', None, False),
+                ('assumeFalse(!"true".equals(System.getProperty("a")));', 'true', True),
+                ('assumeTrue(ready && !"true".equalsIgnoreCase(System.getProperty("a")));',
+                 'true', False),
+                ('assumeTrue(!System.getProperty("a", "x").equals("x"));', None, False),
+                ('assumeTrue(!System.getProperty("a", "x").equals("x"));', 'y', True),
+                ('assumeTrue(!!"true".equals(System.getProperty("a")));', None, False),
+                ('assumeTrue(!!"true".equals(System.getProperty("a")));', 'true', True),
+                ('assumeTrue(!!Boolean.getBoolean("a"));', None, False),
+                ('assumeTrue(!!Boolean.getBoolean("a"));', 'true', True)):
             with self.subTest(assumption=assumption, value=value):
                 body = f'  @Test\n  @Verifies("FIX-101")\n  void holds() {{\n    {assumption}\n  }}'
                 command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
