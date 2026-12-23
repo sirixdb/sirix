@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.node.xml.xmlsubtreecopytest",
       "kind": "fail-before",
-      "commit": "fea6784341b514cfe1d3e18827a0836b68f8725a",
+      "commit": "e0c13f70da25451e77d4579f81485f038b18e800",
       "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.node.xml.XmlSubtreeCopyTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.property.xmlsubtreecopypropertytest",
       "kind": "fail-before",
-      "commit": "fea6784341b514cfe1d3e18827a0836b68f8725a",
+      "commit": "e0c13f70da25451e77d4579f81485f038b18e800",
       "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
       "task": ":sirix-core:test",
       "filter": "io.sirix.property.XmlSubtreeCopyPropertyTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.node.xmlnodereplacementcopytest",
       "kind": "fail-before",
-      "commit": "fea6784341b514cfe1d3e18827a0836b68f8725a",
+      "commit": "e0c13f70da25451e77d4579f81485f038b18e800",
       "base": "0a4b8dc60a0035e3beaf0521c1a39813bd3e6031",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.node.XmlNodeReplacementCopyTest",

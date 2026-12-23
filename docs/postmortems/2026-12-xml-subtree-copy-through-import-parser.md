@@ -33,7 +33,7 @@
   within one resource and between two, from the head and from an older revision.
   `XmlSubtreeCopyPropertyTest` does it for random trees built through the update API, and
   `XmlNodeReplacementCopyTest` covers the replacement through the query module's node API. With only
-  `XmlNodeTrxImpl` reverted, 17 of the 24 core tests and the query test fail; with the fix all pass:
+  `XmlNodeTrxImpl` reverted, 17 of the 27 core tests and the query test fail; with the fix all pass:
 
   ```sh
   ./gradlew :sirix-core:test --tests '*XmlSubtreeCopy*' :sirix-query:test --tests '*XmlNodeReplacementCopyTest'
