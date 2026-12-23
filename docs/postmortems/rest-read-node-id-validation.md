@@ -265,6 +265,9 @@ per request. Requests without `nodeId` are unchanged.
   indexes HEAD `etag` for hash-disabled resources. Its nine failures conflict with the accepted
   R5 decision and REST-203 rule that hash-disabled HEAD omits ETag. This repository cannot fix
   that client's code, and restoring a synthetic ETag would undo the recorded decision.
+  Later: the revision token retired that rule. Every resource now answers with the token of the
+  revision served, whatever its `hashType`, so the client finds the header it indexes
+  ([REST-205](../../spec/REST-api.md#rest-205--conditional-write-token-output)).
 - The final REST mutation pass also exposed the absent-parameter sibling: DELETE without
   `nodeId` must retain resource, database and global delete scopes. The new
   `DeleteNodeIdValidationTest.absentNodeIdPreservesResourceDatabaseAndGlobalDeleteScopes`
