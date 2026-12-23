@@ -8,6 +8,7 @@
   alias, and the CLI create commands take `--hash-type`. `ResourceConfiguration` and its builder
   also render the choice as `hashType`. The persisted member stays `hashKind` and the default stays
   NONE.
+
 - Clarify [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries).
   A store or load adds to a database that a concurrent request creates in the meantime; it never
   replaces that database, whatever roles the caller holds.
