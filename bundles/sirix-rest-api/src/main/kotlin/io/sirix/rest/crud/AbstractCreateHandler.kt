@@ -27,18 +27,27 @@ import io.sirix.rest.AuthRole
 import java.nio.file.Files
 import java.nio.file.Path
 
+/**
+ * What one import of a create or a staged replacement published: the revision its commit created,
+ * and the largest node key it wrote, which decides whether the resource is echoed back.
+ */
+internal class ImportedResource(val revision: Int, val maxNodeKey: Long)
+
 abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     private val location: Path
 ) : Handler {
     /**
      * REST-205: a successful create or replace published exactly one surviving resource head, so the
      * response carries that head's token, whether or not the resource is echoed back.
+     *
+     * @param publishedRevision the revision the import committed
      */
-    protected fun putPublishedToken(ctx: RoutingContext, manager: T) {
-        ctx.response().putHeader(
-            HttpHeaders.ETAG,
-            ConditionalToken.entityTag(manager.resourceConfig, manager.mostRecentRevisionNumber)
-        )
+    protected fun putPublishedToken(
+        ctx: RoutingContext,
+        resourceConfig: ResourceConfiguration,
+        publishedRevision: Int
+    ) {
+        ctx.response().putHeader(HttpHeaders.ETAG, ConditionalToken.entityTag(resourceConfig, publishedRevision))
     }
 
     companion object {
@@ -383,7 +392,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     }
 
     abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)
-    abstract fun serializeResource(manager: T, routingContext: RoutingContext): Buffer
+    abstract fun serializeResource(manager: T, revision: Int, routingContext: RoutingContext): Buffer
     abstract fun createDatabase(dbConfig: DatabaseConfiguration?)
 
     /** Opens the database of this handler's type for [user]; the caller closes it. */
