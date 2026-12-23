@@ -162,13 +162,16 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   private XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
     final XmlDBNode cached = instantDocumentDataToXmlDBNodes.get(new InstantDocumentData(resName, pointInTime));
-    if (cached != null) {
+    if (cached != null && isCurrentAt(cached, pointInTime)) {
       return cached;
     }
     final XmlResourceSession resource = database.beginResourceSession(resName);
     final String canonicalName = resource.getResourceConfig().getName();
-    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime),
-        unused -> {
+    return instantDocumentDataToXmlDBNodes.compute(new InstantDocumentData(canonicalName, pointInTime),
+        (unused, known) -> {
+          if (known != null && isCurrentAt(known, pointInTime)) {
+            return known;
+          }
           XmlNodeReadOnlyTrx trx = null;
           try {
             // Cached for later queries, so no single query owns it.
@@ -188,6 +191,15 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
             throw failure;
           }
         });
+  }
+
+  /**
+   * Whether a cached document still answers its point: a point after the last commit selects another
+   * revision once one is committed.
+   */
+  private static boolean isCurrentAt(final XmlDBNode document, final Instant pointInTime) {
+    final XmlNodeReadOnlyTrx trx = document.getTrx();
+    return !trx.isClosed() && trx.getRevisionNumber() == trx.getResourceSession().getRevisionNumber(pointInTime);
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {

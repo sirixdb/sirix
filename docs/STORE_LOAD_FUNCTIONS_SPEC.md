@@ -249,6 +249,9 @@ is an object, it is the options object:
 | `descendantCounts` | the boolean `true()` or `false()` | whether every resource the call creates stores descendant counts (CONF-110) |
 | `commitMessage` | a string | commit message, as the string fourth argument |
 | `commitTimestamp` | an `xs:dateTime` or its lexical form | commit timestamp, as the fifth argument |
+| `validFromPath`, `validToPath` | strings, given together | where a record's valid-time bounds are, in the path forms of [CONF-112](../spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource): `@name` is an attribute, `name` a direct child element |
+| `useConventionalValidTime` | a boolean, or `'true'`/`'false'` | with true, the paths are `@_validFrom` and `@_validTo`, and explicit paths are not used |
+| `autoCreateValidTimeIndex` | a boolean, or `'true'`/`'false'` | only false is accepted: XML resources have no valid-time index yet, so a call that asks for one is refused, not ignored |
 
 An absent member keeps the store's setting, or leaves the commit metadata out. The settings apply
 to this call only and to every resource it creates, in a new and in an existing database; they
@@ -260,6 +263,8 @@ with another name, a `hashType` outside its domain, a value of the wrong kind an
 timestamp MUST be refused, naming the member; a refused `hashType` also names the rejected value
 and the supported kinds. `descendantCounts` false together with a `ROLLING` hash kind, whether
 that kind comes from the object or from the store's setting, MUST be refused naming both settings.
+One valid-time path without the other, and a path CONF-112 does not allow, MUST be refused naming
+the member or the path.
 Nothing is created and no default is substituted. With an options object
 the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
 belongs in the object.
@@ -343,7 +348,7 @@ MUST include at least:
 - for `xn:store` and `xn:load`, each member of the options object, a call into a missing and
   into an existing database, a sequence of inputs, and each refusal of
   [XML creation options](#xml-creation-options), asserting that nothing was created
-  (`XmlStoreOptionsTest`);
+  (`XmlStoreOptionsTest`, and `XmlValidTimeCreationTest` for the valid-time members);
 - the XML and JSON forms of every case above, since the two function families share the
   contract;
 - for the JSON `nameIndexes` option, each function and input kind, a new and an existing database,

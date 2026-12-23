@@ -9,6 +9,8 @@ import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.Database;
 import io.sirix.exception.SirixIOException;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.spec.Verifies;
 import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -322,6 +324,39 @@ class XmlCollectionQueryRegressionTest {
       assertEquals("seed", result.getValue().stringValue());
       assertEquals(baseline + 1, session.activeTrxCount(), "only the returned document owns a reader");
       result.getTrx().close();
+    }
+  }
+
+  /**
+   * QRY-910: a point after the last commit selects the revision current at the lookup. Its document
+   * is reused only while it answers the point and its reader is open.
+   */
+  @Test
+  @Verifies("QRY-910")
+  void aTimestampLookupFollowsLaterCommits() {
+    try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
+      final XmlDBCollection collection = store.create("collection", new DocumentParser("<value>seed</value>"));
+      final Instant later = Instant.parse("2100-01-01T00:00:00Z");
+      final XmlDBNode first = collection.getDocument("resource1", later);
+      final Instant firstCommit = first.getTrx().getRevisionTimestamp();
+      assertSame(first, collection.getDocument("resource1", later), "nothing was committed in between");
+      assertSame(first, collection.getDocument("./resource1", later), "another spelling of the same name");
+
+      final XmlResourceSession session = collection.getDatabase().beginResourceSession("resource1");
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.moveToFirstChild();
+        writer.moveToFirstChild();
+        writer.setValue("changed");
+        writer.commit();
+      }
+      assertEquals("changed", collection.getDocument("resource1", later).getValue().stringValue());
+      assertEquals("seed", first.getValue().stringValue(), "a document handed out before keeps its revision");
+      final XmlDBNode old = collection.getDocument("resource1", firstCommit);
+      assertEquals("seed", old.getValue().stringValue());
+
+      old.getTrx().close();
+      final XmlDBNode reopened = collection.getDocument("resource1", firstCommit);
+      assertEquals("seed", reopened.getValue().stringValue(), "a closed reader is not handed out again");
     }
   }
 

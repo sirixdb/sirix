@@ -42,7 +42,8 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>
  * This configuration specifies the JSON paths where valid time boundaries are stored, enabling
- * optimized bitemporal queries.
+ * optimized bitemporal queries. The paths of an XML resource are those of {@link XmlValidTimePath};
+ * the methods that normalize or split a path are for JSON paths only.
  * </p>
  *
  * @author Johannes Lichtenberger
@@ -82,6 +83,21 @@ public final class ValidTimeConfig {
    */
   public static ValidTimeConfig withConventionalPaths() {
     return new ValidTimeConfig("_validFrom", "_validTo");
+  }
+
+  /**
+   * Creates a valid time configuration using the conventional paths of an XML resource: the
+   * attributes "_validFrom" and "_validTo" of the record element (CONF-112).
+   *
+   * <p>
+   * {@link #withConventionalPaths()} names JSON fields. In an XML resource those two paths select
+   * child elements, because a path without {@code @} does.
+   * </p>
+   *
+   * @return a new ValidTimeConfig using the conventional XML paths
+   */
+  public static ValidTimeConfig withConventionalXmlPaths() {
+    return new ValidTimeConfig("@_validFrom", "@_validTo");
   }
 
   /**

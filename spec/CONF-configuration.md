@@ -192,6 +192,39 @@ line), so that one name turns hashes on everywhere. The persisted settings membe
 property. The CLI help text and the Java builder documentation MUST state the default, NONE unless
 `sirix.hashType` names another kind.
 
+### CONF-112 — Valid-time paths of an XML resource
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlValidTimePath.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePath.java); [XmlValidTimePaths.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePaths.java); [ValidTimeConfig.java](../bundles/sirix-core/src/main/java/io/sirix/access/ValidTimeConfig.java):`withConventionalXmlPaths`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createResourceQuiescent`; [XmlStoreOptions.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlStoreOptions.java)
+- **Verified by:** [XmlValidTimePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/XmlValidTimePathTest.java); [XmlValidTimeCreationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeCreationTest.java); **Planned:** the automatic index in the revision that stores the document, with VER-403
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The settings members stay `validFromPath` and `validToPath` (CONF-102). JSON paths are unchanged. Not implemented: `autoCreateValidTimeIndex`. XML has no valid-time index yet (VER-403), so `true` is refused by name and `false` or an absent member creates none, instead of accepting a request that nothing fulfils.
+
+In an XML database each of the two paths MUST be one step, relative to the record element:
+
+| Path | Selects |
+|---|---|
+| `@validFrom` | the attribute `validFrom` in no namespace |
+| `@Q{http://example.org/t}validFrom` | that attribute in a namespace |
+| `validFrom` | the direct child element in no namespace |
+| `Q{http://example.org/t}validFrom` | that child element in a namespace |
+
+The local name MUST be an NCName and the URI MUST NOT contain a brace. Both paths MUST be of the same
+kind, both attributes or both child elements, and MUST differ. Creating an XML resource with any
+other path MUST fail before the resource exists, and the error MUST name the path. The conventional
+paths of an XML resource are `@_validFrom` and `@_validTo`.
+
+`xn:store` and `xn:load` MUST accept the options `validFromPath`, `validToPath`,
+`useConventionalValidTime` and `autoCreateValidTimeIndex` with the meaning and defaults they have for
+`jn:store`. When the index is created automatically, it MUST be in the revision that stores the
+document. For child-element bounds nothing is created automatically, and that is not an error.
+
+A resource created before this requirement can hold any two paths. It MUST stay usable. `xn:valid-at`
+and `xn:open-bitemporal` MUST refuse it with a query error that names the path, and `sdb:valid-from`
+and `sdb:valid-to` MUST answer the empty sequence for it, as they did before.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -286,4 +319,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-109 | [RequirePreconditionsSettingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RequirePreconditionsSettingConformanceTest.java); [RequiredPreconditionHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RequiredPreconditionHttpTest.kt) **Planned:** RequirePreconditionsSettingConformance remainder, see the requirement. | partial |
 | CONF-110 | See [CONF-110 verification](#conf-110--descendant-count-setting). | partial |
 | CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
+| CONF-112 | See [CONF-112 verification](#conf-112--valid-time-paths-of-an-xml-resource). | partial |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |

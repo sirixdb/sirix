@@ -22,6 +22,8 @@ import io.sirix.query.function.xml.io.ReplaceResource;
 import io.sirix.query.function.xml.io.ReplaceResourceFrom;
 import io.sirix.query.function.xml.io.OpenRevisions;
 import io.sirix.query.function.xml.io.Store;
+import io.sirix.query.function.xml.temporal.OpenBitemporal;
+import io.sirix.query.function.xml.temporal.ValidAt;
 import io.sirix.query.function.xml.trx.GetAttributeCount;
 import io.sirix.query.function.xml.trx.GetNamespaceCount;
 import io.brackit.query.atomic.QNm;
@@ -156,6 +158,18 @@ public final class XMLFun {
     // open-revisions
     Functions.predefine(new OpenRevisions(OpenRevisions.OPEN_REVISIONS,
         new Signature(SequenceType.ITEM_SEQUENCE, SequenceType.STRING, SequenceType.STRING,
+            new SequenceType(AtomicType.DATI, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One))));
+
+    // valid-at (bitemporal)
+    Functions.predefine(new ValidAt(ValidAt.VALID_AT,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.DATI, Cardinality.One))));
+
+    // open-bitemporal
+    Functions.predefine(new OpenBitemporal(OpenBitemporal.OPEN_BITEMPORAL,
+        new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.DATI, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One))));
 
     // level-order
