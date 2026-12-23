@@ -2,15 +2,20 @@
 
 Each case runs a real Gradle build of a two-module fixture whose publications go to a `mavenCentral`
 repository in a temporary directory, so the guard meets the same task types as the release workflow.
+The builds pass `--continue`, so a dependency that also fails compilation still reaches the guard and
+every refused case can assert the guard's own refusal message rather than any Gradle failure.
+Needing a JDK and the Gradle wrapper, this suite runs in the `Compile and package` CI job; the
+`Python mutation tooling` lane discovers only `.github/scripts/tests/` and stays JVM-free.
 """
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 GUARD = REPO_ROOT / 'gradle/release-dependencies.gradle'
 PUBLISH = 'publishAllPublicationsToMavenCentralRepository'
+REFUSAL = 'Refusing to publish release 1.0 of :dependent; not released dependencies: '
 ROOT_BUILD = """
 subprojects {
     apply plugin: 'java-library'
@@ -53,7 +58,7 @@ class ReleaseDependenciesTest(unittest.TestCase):
         self.write('dependent/build.gradle', f'dependencies {{ {declaration} }}\n')
         return subprocess.run(
             [str(REPO_ROOT / 'gradlew'), '-p', str(self.root), '--no-daemon', '--console=plain',
-             '-Dorg.gradle.jvmargs=-Xmx512m', f'-PfixtureVersion={version}', PUBLISH],
+             '--continue', '-Dorg.gradle.jvmargs=-Xmx512m', f'-PfixtureVersion={version}', PUBLISH],
             capture_output=True, text=True)
 
     def published(self):
@@ -61,11 +66,10 @@ class ReleaseDependenciesTest(unittest.TestCase):
         return sorted(path.parent.relative_to(self.root / 'central/fixture').as_posix()
                       for path in self.root.glob('central/**/*.pom'))
 
-    def refused(self, declaration, *messages):
+    def refused(self, declaration, *coordinates):
         result = self.publish(declaration)
         self.assertNotEqual(0, result.returncode, result.stdout)
-        for message in messages:
-            self.assertIn(message, result.stderr)
+        self.assertIn(REFUSAL + ', '.join(coordinates), result.stderr)
         # Not even the module without the offending dependency may leave the build.
         self.assertEqual([], self.published())
 
@@ -94,7 +98,7 @@ class ReleaseDependenciesTest(unittest.TestCase):
                      'fixture:library:1.1-SNAPSHOT')
 
     def test_unresolved_dependency_is_refused(self):
-        self.refused("implementation 'fixture:library:9.0'", 'fixture:library:9.0')
+        self.refused("implementation 'fixture:library:9.0'", 'fixture:library:9.0 (unresolved)')
 
     def test_snapshot_version_may_publish_snapshot_dependencies(self):
         self.accepted("implementation 'fixture:library:1.1-SNAPSHOT'", '2.0-SNAPSHOT')

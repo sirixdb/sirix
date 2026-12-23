@@ -5,7 +5,7 @@ import org.gradle.api.artifacts.result.ResolvedDependencyResult
 // A release must resolve from Maven Central alone. While a project has a release version, nothing
 // reaches a Maven repository if any published project declares or resolves a SNAPSHOT dependency, or
 // has one that does not resolve. Snapshot versions and publishToMavenLocal are not affected.
-// Regression check: .github/scripts/tests/test_release_dependencies.py
+// Regression check: tests/release/test_release_dependencies.py
 
 // Returns the offending coordinates of one resolved classpath.
 def offendingDependencies = { root ->

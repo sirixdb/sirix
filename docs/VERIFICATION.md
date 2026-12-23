@@ -233,11 +233,22 @@ The independent `Python mutation tooling` job discovers all `test_*.py` suites u
 `.github/scripts/tests/`, covering mutation tooling and changelog/lesson fragments, with branch
 coverage (85% minimum) and uploads `coverage-python`. Sonar requires this lane, downloads
 its XML to `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
-through `sonar.python.coverage.reportPaths`. The root Python test directory is explicitly
-classified with `sonar.tests` and test-inclusion patterns that also preserve module Java/Kotlin
-tests. Python production source remains in analysis; tests are analyzed as tests and do not count
-toward production coverage. This small Python lane does not change the existing test lanes'
-dependencies or run a local JVM.
+through `sonar.python.coverage.reportPaths`. The root Python test directories,
+`.github/scripts/tests` and `tests/release`, are explicitly classified with `sonar.tests` and
+test-inclusion patterns that also preserve module Java/Kotlin tests. Python production source
+remains in analysis; tests are analyzed as tests and do not count toward production coverage. This
+small Python lane does not change the existing test lanes' dependencies or run a local JVM: a suite
+that needs a JVM belongs in a Gradle-capable job instead, as
+[`tests/release/test_release_dependencies.py`](../tests/release/test_release_dependencies.py) does.
+That suite runs one step of the `Compile and package` job, which already pins JDK 25 and caches
+Gradle; it builds a throwaway two-module fixture against
+[`release-dependencies.gradle`](../gradle/release-dependencies.gradle) and asserts the guard's own
+refusal message and that nothing was published. It contributes no coverage to the Python lane's
+85% branch-coverage minimum, which measures `.github/scripts` alone. Run it locally with:
+
+```bash
+python3 -B -m unittest discover -s tests/release -p 'test_*.py'
+```
 
 The core XML report merges all core lanes' raw execution data, including the isolated test forks,
 using `:sirix-core:jacocoMergedReport`. Merging probes before generating XML preserves the union of
