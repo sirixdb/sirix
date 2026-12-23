@@ -994,24 +994,23 @@ class BuildScript:
         for offset, begin, stop in calls('systemProperty'):
             name, value = property_default(self.plain[begin:stop])
             if name:
-                branched = any(self.blocks(offset, start, BRANCH))
+                branched = self.block(offset, start, BRANCH) is not None
                 task.properties[name] = None if branched else value
         for _, begin, stop in calls('dependsOn'):
             task.depends.update(self.names(self.code[begin:stop], begin))
 
-    def blocks(self, offset, start, opening):
-        """The text before the brace of every block `opening` opens that holds `offset`."""
+    def block(self, offset, start, opening):
+        """The text before the brace of the first block `opening` opens that holds `offset`."""
         for match in opening.finditer(self.code, start, offset):
-            block = self.code.find('{', match.end())
-            if block < offset < self.closing.get(block, 0):
-                yield self.plain[match.end():block]
+            brace = self.code.find('{', match.end())
+            if brace < offset < self.closing.get(brace, 0):
+                return self.plain[match.end():brace]
+        return None
 
     def guard(self, offset, start):
         """The project property whose `if (project.hasProperty(...))` holds `offset`."""
-        for arguments in self.blocks(offset, start, HAS_PROPERTY):
-            literals = quoted(arguments)
-            return literals[0] if literals else None
-        return None
+        literals = quoted(self.block(offset, start, HAS_PROPERTY) or '')
+        return literals[0] if literals else None
 
 
 def property_default(arguments):
@@ -1073,8 +1072,11 @@ class Module:
         """System properties the build script gives the task; isolated tasks copy `test`'s."""
         values = {}
         for task in self.tasks_named('test') + self.tasks_named(name):
-            values.update({key: value for key, value in task.properties.items()
-                           if value is not None})
+            for key, value in task.properties.items():
+                if value is None:
+                    values.pop(key, None)
+                else:
+                    values[key] = value
         return values
 
 

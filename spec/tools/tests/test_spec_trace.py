@@ -1660,6 +1660,8 @@ class GateTest(RepositoryTestCase):
                 (guarded, 'not-run'),
                 ("test {\n  if (ready) {\n    systemProperty 'demo.other', 'true'\n"
                  "  } else {\n    systemProperty 'demo.run', 'true'\n  }\n}\n", 'not-run'),
+                ("test {\n  if (ready) {\n    systemProperty 'demo.other', 'true'\n"
+                 "  } else{\n    systemProperty 'demo.run', 'true'\n  }\n}\n", 'not-run'),
                 ("test {\n  systemProperty 'demo.run', 'true'\n"
                  "  if (ready) {\n    systemProperty 'demo.run', 'false'\n  }\n}\n", 'not-run'),
                 ("test {\n  if (ready) {\n    systemProperty 'demo.run', 'false'\n  }\n"
@@ -1668,6 +1670,19 @@ class GateTest(RepositoryTestCase):
                 self.assertEqual(expected, self.classify(body, build=build)[0])
         self.assertEqual('default-lane', self.classify(
             body, build=guarded, command='./gradlew :demo:test -Ddemo.run=true')[0])
+
+    def test_a_branch_undecides_a_default_another_configuration_set(self):
+        """Gradle applies every configuration of a task, so the last word is the branch's."""
+        body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                '    assumeTrue(Boolean.getBoolean("demo.run"));\n  }')
+        branch = "  if (ready) {\n    systemProperty 'demo.run', 'false'\n  }\n"
+        isolated = ("test {\n  systemProperty 'demo.run', 'true'\n}\n"
+                    "tasks.register('otherTest', Test) {\n  useJUnitPlatform()\n" + branch + "}\n")
+        self.assertEqual('not-run', self.classify(
+            body, build=isolated, command='./gradlew :demo:otherTest')[0])
+        self.write('build.gradle',
+                   "subprojects {\n  test {\n    systemProperty 'demo.run', 'true'\n  }\n}\n")
+        self.assertEqual('not-run', self.classify(body, build='test {\n' + branch + '}\n')[0])
 
     def test_an_isolated_task_keeps_the_defaults_of_the_standard_one(self):
         body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'

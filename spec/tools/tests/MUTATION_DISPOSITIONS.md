@@ -139,6 +139,27 @@ move renames to `BuildScript.blocks` and renumbers; their reasons are rewritten 
 `systemProperty` as they did for an `excludeTags`. `guard` and `property_default` have no survivor
 of their own, and no other entry below sits in these four functions.
 
+That round left two holes in the same rule, which the next one closed. `BuildScript.blocks` was a
+generator of the text before a branch's brace, and the property loop asked `any()` of it, so a
+Groovy `} else{` yielded `''` and counted as no branch at all; `Module.defaults` dropped a `None`
+instead of the key, so a branch could not undecide a value that the root script's `subprojects`
+block or the standard `test` task had already supplied. The helper is now `BuildScript.block`,
+which answers with the first enclosing block or with `None`, so the property loop asks whether
+there is one rather than what it says, and `defaults` removes the key a later configuration leaves
+undecided, while a later unconditional call supplies it again.
+`GateTest.test_a_default_a_branch_of_the_build_script_decides` has the `else{` spelling and
+`test_a_branch_undecides_a_default_another_configuration_set` the two configurations.
+
+Those changes were then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`2778ccee75142647f3a7076ddee79fa027fa7f40`) with `tests/test_spec_trace.py` (blob
+`2b3a7b3745363515a5812c4c571ebeb4c4a380e6`), restricted by mutant name to `BuildScript.apply`,
+`BuildScript.block`, `BuildScript.guard` and `Module.defaults`, made **122 mutants, 114 killed,
+0 timeouts, 8 survived**. Seven are the entries listed below, whose `BuildScript.blocks` rows this
+change renames to `BuildScript.block` with the brace they now name; their numbers and reasons
+stand. The eighth, `xǁBuildScriptǁguard__mutmut_10`, writes `XXXX` for the `''` that stands in for
+a branch the guard does not find, and `quoted` reads no literal out of either, because neither
+holds a quote. `Module.defaults` has no survivor of its own.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini
@@ -429,12 +450,12 @@ Each reason stands beside its mutant.
 | `xǁBuildScriptǁfind_variables__mutmut_15` | `names = [name for offset, name, _ in tasks if match.end() <= offset < end]` | `names = [name for offset, name, _ in tasks if match.end() <= offset <= end]` | No task call starts where the statement ends. |
 | `xǁBuildScriptǁstatement_end__mutmut_1` | `while index < len(self.code):` | `while index <= len(self.code):` | At the end of the script there is no character left to read. |
 | `xǁBuildScriptǁapply__mutmut_6` | `for match in re.compile(rf'(?<![\w.]){name}\b').finditer(self.code, start, end):` | `for match in re.compile(rf'(?<![\w.]){name}\b').finditer(self.code, start, ):` | A call behind the block has an empty argument range, because its end is cut to the end of the block. |
-| `xǁBuildScriptǁblocks__mutmut_6` | `for match in opening.finditer(self.code, start, offset):` | `for match in opening.finditer(self.code, start, ):` | A branch that opens behind the call cannot enclose it, because its brace stands behind it too. |
-| `xǁBuildScriptǁblocks__mutmut_14` | `if block < offset < self.closing.get(block, 0):` | `if block <= offset < self.closing.get(block, 0):` | The call never starts on a brace. |
-| `xǁBuildScriptǁblocks__mutmut_15` | `if block < offset < self.closing.get(block, 0):` | `if block < offset <= self.closing.get(block, 0):` | The call never starts on a brace. |
-| `xǁBuildScriptǁblocks__mutmut_17` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, None):` | The fallback is read when no brace follows the branch at all, and the mutant then fails on an `if` written without a block. CONV-403 does not read such a branch, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
-| `xǁBuildScriptǁblocks__mutmut_19` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, ):` | The fallback is read when no brace follows the branch at all, and the mutant then fails on an `if` written without a block. CONV-403 does not read such a branch, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
-| `xǁBuildScriptǁblocks__mutmut_20` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, 1):` | The fallback is read when no brace follows the branch at all, and no call then lies between `-1` and `1`. |
+| `xǁBuildScriptǁblock__mutmut_6` | `for match in opening.finditer(self.code, start, offset):` | `for match in opening.finditer(self.code, start, ):` | A branch that opens behind the call cannot enclose it, because its brace stands behind it too. |
+| `xǁBuildScriptǁblock__mutmut_14` | `if brace < offset < self.closing.get(brace, 0):` | `if brace <= offset < self.closing.get(brace, 0):` | The call never starts on a brace. |
+| `xǁBuildScriptǁblock__mutmut_15` | `if brace < offset < self.closing.get(brace, 0):` | `if brace < offset <= self.closing.get(brace, 0):` | The call never starts on a brace. |
+| `xǁBuildScriptǁblock__mutmut_17` | `if brace < offset < self.closing.get(brace, 0):` | `if brace < offset < self.closing.get(brace, None):` | The fallback is read when no brace follows the branch at all, and the mutant then fails on an `if` written without a block. CONV-403 does not read such a branch, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
+| `xǁBuildScriptǁblock__mutmut_19` | `if brace < offset < self.closing.get(brace, 0):` | `if brace < offset < self.closing.get(brace, ):` | The fallback is read when no brace follows the branch at all, and the mutant then fails on an `if` written without a block. CONV-403 does not read such a branch, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
+| `xǁBuildScriptǁblock__mutmut_20` | `if brace < offset < self.closing.get(brace, 0):` | `if brace < offset < self.closing.get(brace, 1):` | The fallback is read when no brace follows the branch at all, and no call then lies between `-1` and `1`. |
 | `x_format_report__mutmut_127` | `if limit is not None and size > limit:` | `if limit is not None and size >= limit:` | Differs only for a summary of exactly the limit, which is itself below what GitHub accepts. |
 
 ### Redundant narrowing: 25
