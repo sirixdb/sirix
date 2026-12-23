@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
+  In the pull-request lane, a Java source whose changes are only comments and white space selects
+  no target class and no test. It is defined by equal token sequences, stays listed in the lane's
+  summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
+  are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
+  report (CONV-206) is unchanged and still mutates every source its window changed.
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an

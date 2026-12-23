@@ -306,6 +306,25 @@ before Git runs. Diff paths must be canonical relative paths and selected source
 the head commit. Literal pathspecs follow `--`; source symlinks cannot escape the module. Every
 subprocess uses an argument list with `shell=False`.
 
+A Java source in that diff whose edits are **only comments and white space** is left out of the
+**pull-request lane's** selection: it is not mutated and selects no test, so a documentation edit
+cannot widen an analysis
+([CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)). The selector
+compares the tokens of the file at the merge base with those of the working tree. White space
+inside a string, character literal or text block is part of its token, Unicode escapes are
+translated first, and an added, renamed, unreadable or lexically incomplete source counts as
+changed code, as every Kotlin source does. One changed token keeps the whole source selected with all
+its tests. A comment edited at the end of a code line therefore no longer brings that line's
+existing mutants into the verdict, unless the file also changes code. Its dispositions entries are
+judged exactly as before, except that only a class whose generated set this run completed can be
+told its mutant is gone: neither an entry of a class the lane did not mutate nor one of a module
+whose evidence the run rejected is directed to remap or delete it (rule 5 of
+[CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)). The job
+summary lists each comment-only source with its number of changed lines, and a module with no other
+changed source is not analysed. The
+[scheduled full-scope report](#scheduled-full-scope-mutation-report) keeps mutating such a source,
+so its pre-existing debt stays measured.
+
 Changed **lines** come from a second diff, `git diff -U0 --merge-base <base> -- bundles/`, whose
 base side is the merge base of `<base>` and the checked-out revision and whose new side is the
 **working tree** - the exact content `Build` compiled and PIT mutates - so every mapped line
@@ -316,7 +335,8 @@ file (`+++ /dev/null`, excluded from the selection anyway) contributes nothing. 
 attributed through their `+++ b/<path>` header and kept only for already selected sources; a hunk
 that precedes any file header, an unparsable hunk header and a path Git had to quote all fail
 selection instead of silently reporting a file as untouched. `selection.json` records `modules`
-(what to mutate), `changed_lines` (what to judge, one entry per selected source), and
+(what to mutate), `changed_lines` (what to judge, one entry per selected source and per
+comment-only source, which `modules` omits), and
 `dispositions_base` (the dispositions file at the merge base, or null when absent); `run` refuses
 a manifest that does not map every selected source rather than judging nothing.
 
@@ -425,16 +445,18 @@ Keycloak its Docker Compose fixture starts. The weekly curated core PIT task is 
 
 The `pr-mutation` artifact (`pr-mutation-rest` for the REST job) contains source selection with its changed-line map, exact targets and
 test filters, every undetected mutant in `results.json`, HTML/XML reports, logs and `summary.md`.
-The job summary shows, per module, the state, the number of mutated classes and test patterns, the
-unmapped sources, the changed-line counts that decide the outcome (changed lines, mutants on them,
-killed, survived, no coverage), the whole-report killed/total separately from PIT's detected/total
-score (which includes timed-out mutants), status counts, up to 100 failing changed-line mutants
-and - separately and never as a score - how many mutants the restriction removed, with a pointer to
-the [scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
+The job summary lists the comment-only sources left out of the analysis and shows, per module, the
+state, the number of mutated classes and test patterns, the unmapped sources, the changed-line
+counts that decide the outcome (changed lines, mutants on them, killed, survived, no coverage), the
+whole-report killed/total separately from PIT's detected/total score (which includes timed-out
+mutants), status counts, up to 100 failing changed-line mutants and - separately and never as a
+score - how many mutants the restriction removed, with a pointer to the
+[scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
 artifact retains the full census. `results.json` holds `modules` (one
 result per module, with that split under `changed` and `unchanged`, its `generated` per-shape counts,
 `excluded_tags` and `services`), `dispositions` (with `elsewhere`, the entries the other job judges),
-`associations` and `partition` (the modules this job analyses, or null for an unsplit run); each module's `changed` lists its `failing`, `dispositioned_equivalent` and
+`associations`, `comment_only` (changed-line counts of the sources left out, per module) and
+`partition` (the modules this job analyses, or null for an unsplit run); each module's `changed` lists its `failing`, `dispositioned_equivalent` and
 `dispositioned_out_of_lane` mutants. Each module's `unattributed` counts mutants whose source file
 never mapped to a changed source (normally zero, since `targetClasses` holds only changed classes).
 Setup failures, malformed XML, timeouts and unexplained empty or missing reports are incomplete,
@@ -469,7 +491,7 @@ mutants to a changed source is never clean - an empty attribution judges nothing
 read as a pass. One case is not incomplete: a run that executed, generated mutants for its target
 classes and had **none of them on a changed line**. Its census proves that, so the module is
 complete with zero mutants judged and claims nothing - the case of a diff that touches only
-comments, declarations or lines PIT does not mutate. Zero mutants with an empty census is still a
+declarations, Kotlin comments or lines PIT does not mutate. Zero mutants with an empty census is still a
 broken run. The Gradle `mutationThreshold`/`coverageThreshold` stay at 0, so PIT itself never
 decides the outcome.
 
@@ -496,7 +518,8 @@ rules.
 It reuses the lane's selection and reporting with the changed-line restriction disabled and no
 per-class limit: its base is the last first-parent commit on the default branch before the window
 (`--window-days`, 7 by default), its head is `HEAD`, so its scope is the sources the branch changed
-in that window, resolved by exactly the rules above. Its budget is its own and the PR lane's limits
+in that window, resolved by exactly the rules above, except that a comment-only source stays in
+scope here and is mutated with its tests. Its budget is its own and the PR lane's limits
 are untouched. The job summary and the `full-scope-mutation` artifact carry, per class, the mutants
 no test detected, and - advisory only - the dispositions entries this complete report proves stale,
 which the PR lane's restricted scope cannot judge. A run that did not finish says so; an incomplete
