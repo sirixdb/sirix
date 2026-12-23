@@ -114,6 +114,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
          * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an
          * unauthorized caller is answered 403 rather than 412.
+         *
+         * The hold spans the check and the replacement it guards, as it already spans the
+         * authorization check, so no concurrent store, replacement or removal of the same name can
+         * come between them. A replacement keeps the `requirePreconditions` policy of the resource
+         * it replaces (CONF-109): the setting protects a history, and the request that discards
+         * that history does not drop the protection of the next one.
          */
         fun <R> createAndWriteResource(
             database: Database<*>,
@@ -135,6 +141,12 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
                 }
                 preconditions.check(resPathName, exists)
+                // CONF-109: the persisted policy of the resource about to be replaced, read inside
+                // the hold, decides both the refusal below and what the replacement carries over.
+                val strict = exists && strictResourceConfig(database.databaseConfig.databaseFile, resPathName) != null
+                if (exists) {
+                    preconditions.checkAgainstTheReplacedResource(database, resPathName, strict)
+                }
                 onOutcome(!exists)
                 if (!exists) {
                     check(database.createResource(resConfig(resPathName))) {
@@ -155,6 +167,11 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     val staged = replacement.stagedResourceName()
                     check(database.createResource(resConfig(staged))) {
                         "Could not stage the replacement of resource '$resPathName'"
+                    }
+                    if (strict) {
+                        ResourceConfiguration.publishRequirePreconditions(
+                            resourceDirectory(database.databaseConfig.databaseFile, staged), true
+                        )
                     }
                     val result = runBlocking { block(staged) }
                     replacement.publish()
@@ -218,7 +235,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
      * resource when its import fails. The route is therefore ordered rather than atomic across
      * files: a file that replaced an existing resource has already discarded that resource's
-     * history, which no compensation can restore.
+     * history, which no compensation can restore. An upload states no precondition, so a request
+     * naming a resource that requires one is refused with 428 before the first file is imported
+     * (CONF-109), rather than discarding the history the setting protects partway through.
      */
     suspend fun handleUploads(ctx: RoutingContext): Route {
         // The route binds `:database`, so the parameter is always present.
@@ -241,6 +260,11 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
         val dbFile = location.resolve(databaseName)
+        // CONF-109: an upload that would replace a resource requiring a precondition states none,
+        // so the whole request is refused before the database or the first resource is touched.
+        for (index in resourceNames.indices) {
+            requireNoStrictReplacement(dbFile, resourceNames[index])
+        }
         createDatabaseIfNotExists(dbFile, ctx.vertx().orCreateContext)
 
         val user = ctx.get<VertxUser>("user")!!

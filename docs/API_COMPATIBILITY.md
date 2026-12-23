@@ -58,12 +58,18 @@ The schema covers:
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes, on the delete of a
-  whole resource and on the revert route, with the conditional-write token: 412 for a stale token,
-  428 for a missing required one. A delete of a whole database, and the server-wide delete, address
-  no resource the token could be about: a supplied precondition answers 400 there, and a database
-  holding a resource that requires preconditions answers 428 before any database is removed.
-  [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions) and
-  [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response) own it.
+  whole resource, on the revert route and on the create-or-replace `PUT`, with the conditional-write
+  token: 412 for a stale token, 428 for a missing required one. On `PUT` the token is checked
+  against the resource the replacement would destroy, `If-Match: *` is the deliberate overwrite, and
+  a replacement keeps the `requirePreconditions` setting of the resource it replaced; the legacy
+  request `ETag` header is no precondition on that route. A delete of a whole database, the
+  server-wide delete and a multipart upload address
+  no resource the token could be about: a supplied precondition answers 400 on the deletes, and a
+  database holding a resource that requires preconditions, or an upload naming one, answers 428
+  before anything is removed or imported.
+  [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions),
+  [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response) and
+  [REST-217](../spec/REST-api.md#rest-217--resource-create-or-replace-preconditions) own it.
 * Node hashes are off by default: a resource created without `hashType` gets
   `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is
   part of the persisted resource settings and is not changed by a later request
@@ -108,8 +114,6 @@ additional compatibility exemptions.
   query may not change, but what a refused query leaves behind after one of its functions already
   committed is not settled; see
   [REST-212](../spec/REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations).
-  A token-valued `If-Match` on resource PUT is not evaluated yet and is answered 400; see
-  [REST-217](../spec/REST-api.md#rest-217--resource-create-or-replace-preconditions).
 * A diff of an XML resource is refused with 400; see
   [REST-208](../spec/REST-api.md#rest-208--json-only-diff).
 * The `sirix_*` and `jvm_*` gauge set on `/metrics` — names follow Prometheus
