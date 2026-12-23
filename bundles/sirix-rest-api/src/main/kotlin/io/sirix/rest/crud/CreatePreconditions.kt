@@ -1,30 +1,36 @@
 package io.sirix.rest.crud
 
+import io.sirix.api.Database
+import io.sirix.api.NodeCursor
 import io.vertx.ext.web.RoutingContext
 import io.vertx.ext.web.handler.HttpException
 
 /**
  * The preconditions of PUT `/{database}/{resource}` (REST-217): `If-None-Match: *` makes the
- * request create-only and `If-Match: *` makes it replace-only, each answered 412 without effect
- * when it fails. RFC 9110 §13.2.2 evaluates `If-None-Match` first, so a request carrying both is
- * refused on the existing resource whatever `If-Match` says.
+ * request create-only, and `If-Match` is the conditional-write token of REST-204, in the same
+ * grammar and with the same list, quoting, weak-tag and `*` rules. RFC 9110 §13.2.2 evaluates
+ * `If-None-Match` first, so a request carrying both is refused on the existing resource whatever
+ * `If-Match` says.
  *
- * A token-valued `If-Match` is the conditional-write token of REST-204. Update and delete evaluate
- * it; this route does not yet (REST-217). A supplied token would therefore be compared against
- * nothing, so it is refused as a client error rather than silently ignored: a client must not
- * believe it holds a protection the server did not give.
+ * Existence decides what the name currently holds can decide on its own: `If-None-Match: *` on an
+ * existing resource and any `If-Match` on an absent one are 412 without a token, because neither
+ * names a surviving head. Everything else is decided by the single conditional check of the write
+ * transaction (JAPI-111, TXN-311) on the resource the replacement would destroy; nothing here
+ * compares records.
  *
  * The legacy request `ETag` header, which REST-204 keeps as an alias of `If-Match` on update and
- * delete, is not read here: this route never evaluated a precondition before, so no caller ever got
- * one from that header, and refusing the node hashes clients send on PUT today would break requests
- * that are correct under the current contract. This route reads only `If-Match` and `If-None-Match`
- * as precondition headers.
+ * delete, is not read here: this route never evaluated a precondition from it, so refusing the node
+ * hashes clients send on PUT today would break requests that are correct under the published
+ * contract. This route reads only `If-Match` and `If-None-Match` as precondition headers.
  */
-data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: Boolean) {
+class CreatePreconditions private constructor(
+    private val requireAbsent: Boolean,
+    private val ifMatch: IfMatchHeader?
+) {
 
     companion object {
         /** No precondition: the plain create-or-replace request. */
-        val NONE = CreatePreconditions(requireAbsent = false, requirePresent = false)
+        val NONE = CreatePreconditions(requireAbsent = false, ifMatch = null)
 
         private const val ANY = "*"
 
@@ -34,21 +40,17 @@ data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: B
          */
         fun of(ctx: RoutingContext): CreatePreconditions {
             val ifNoneMatch = ctx.request().getHeader("If-None-Match")?.trim()
-            val ifMatch = ctx.request().getHeader("If-Match")?.trim()
 
             require(ifNoneMatch == null || ifNoneMatch == ANY) {
                 "If-None-Match on resource creation accepts only '*' (create-only): '$ifNoneMatch'"
             }
-            require(ifMatch == null || ifMatch == ANY) {
-                "If-Match on resource creation accepts only '*': a conditional-write token is not evaluated " +
-                    "on this route yet: '$ifMatch'"
-            }
-            return CreatePreconditions(requireAbsent = ifNoneMatch != null, requirePresent = ifMatch != null)
+            return CreatePreconditions(ifNoneMatch != null, IfMatchHeader.ofIfMatch(ctx.request()))
         }
     }
 
     /**
-     * Refuse the request when its precondition does not hold for what the name currently holds.
+     * Refuse the request when what the name currently holds already decides it, before the
+     * resource is opened.
      *
      * @param resourceName the resource the request addresses
      * @param exists whether that resource exists, read inside its mutation hold
@@ -58,8 +60,35 @@ data class CreatePreconditions(val requireAbsent: Boolean, val requirePresent: B
         if (requireAbsent && exists) {
             throw HttpException(412, "Resource '$resourceName' already exists (If-None-Match: *)")
         }
-        if (requirePresent && !exists) {
-            throw HttpException(412, "Resource '$resourceName' does not exist (If-Match: *)")
+        if (ifMatch != null && !exists) {
+            throw HttpException(412, "Resource '$resourceName' does not exist (If-Match)")
+        }
+    }
+
+    /**
+     * Evaluate the token against the head of the resource the replacement would destroy, as the
+     * resource-level check of TXN-311 on that resource's own writer (REST-217). Called inside the
+     * replacement's hold, after authorization and before anything is read from the body, written or
+     * removed; a refusal therefore destroys nothing.
+     *
+     * A resource that persists `requirePreconditions` is decided here too, so a replacement that
+     * carries no token is refused with 428 rather than discarding the history the setting protects
+     * (CONF-109). Every other request admits no writer and replaces the resource as it did before.
+     *
+     * @param database the open database holding [resourceName]
+     * @param resourceName the existing resource the request would replace
+     * @param strict whether that resource persists `requirePreconditions`
+     * @throws PreconditionFailureException 412 if the token does not hold, 428 if [strict] and the
+     * request carries none
+     */
+    fun checkAgainstTheReplacedResource(database: Database<*>, resourceName: String, strict: Boolean) {
+        if (ifMatch == null && !strict) {
+            return
+        }
+        database.beginResourceSession(resourceName).use { session ->
+            session.beginNodeTrx().use { writer ->
+                checkWritePrecondition(ifMatch, writer, writer as NodeCursor, WriteTarget.RESOURCE)
+            }
         }
     }
 }

@@ -217,14 +217,30 @@ internal class IfMatchHeader private constructor(private val value: String) {
         private fun isWhitespace(char: Char) = char == ' ' || char == '\t'
 
         /**
-         * Reads and validates the precondition header of [request].
+         * Reads and validates the precondition header of [request]: `If-Match`, or the legacy
+         * request `ETag` header REST-204 keeps as its alias on update and delete.
          *
          * @return the header positioned before its first member, or `null` when the request carries
          * neither `If-Match` nor the legacy `ETag` header
          * @throws IllegalArgumentException (400) if a member is malformed or the header has no member
          */
-        fun of(request: HttpServerRequest): IfMatchHeader? {
-            val value = request.getHeader(HttpHeaders.IF_MATCH) ?: request.getHeader(HttpHeaders.ETAG) ?: return null
+        fun of(request: HttpServerRequest): IfMatchHeader? =
+            read(request.getHeader(HttpHeaders.IF_MATCH) ?: request.getHeader(HttpHeaders.ETAG))
+
+        /**
+         * Reads and validates `If-Match` alone, in the same grammar. The create-or-replace route
+         * never read the legacy request `ETag` header as a precondition, so reading it there now
+         * would refuse requests that are correct under the published contract (REST-217).
+         *
+         * @return the header positioned before its first member, or `null` without `If-Match`
+         * @throws IllegalArgumentException (400) if a member is malformed or the header has no member
+         */
+        fun ofIfMatch(request: HttpServerRequest): IfMatchHeader? = read(request.getHeader(HttpHeaders.IF_MATCH))
+
+        private fun read(value: String?): IfMatchHeader? {
+            if (value == null) {
+                return null
+            }
             val header = IfMatchHeader(value)
             if (!header.next()) {
                 throw header.malformed("the header is empty")
@@ -334,8 +350,15 @@ internal fun <W> checkWritePrecondition(request: HttpServerRequest, wtx: W, targ
  * The same check for a caller that holds the writer as a [NodeTrx] and its [cursor] separately; both
  * are the one admitted writer.
  */
-internal fun checkWritePrecondition(request: HttpServerRequest, wtx: NodeTrx, cursor: NodeCursor, target: WriteTarget) {
-    val header = IfMatchHeader.of(request)
+internal fun checkWritePrecondition(request: HttpServerRequest, wtx: NodeTrx, cursor: NodeCursor, target: WriteTarget) =
+    checkWritePrecondition(IfMatchHeader.of(request), wtx, cursor, target)
+
+/**
+ * The same check for a caller that has already read the request's precondition [header], because
+ * its route reads a different set of headers: the create-or-replace route of REST-217, whose
+ * `If-Match` is the token and whose legacy request `ETag` header is none.
+ */
+internal fun checkWritePrecondition(header: IfMatchHeader?, wtx: NodeTrx, cursor: NodeCursor, target: WriteTarget) {
     val config = wtx.resourceSession.resourceConfig
     if (header == null) {
         if (config.requiresPreconditions()) {
@@ -408,13 +431,17 @@ internal fun requireNoPreconditionHeader(request: HttpServerRequest, target: Str
  * session is open on: a name about to be created has no persisted policy yet.
  */
 internal fun strictResourceConfig(database: Path, resource: String): ResourceConfiguration? {
-    val directory = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.file).resolve(resource)
+    val directory = resourceDirectory(database, resource)
     if (!Files.exists(directory.resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.path))) {
         return null
     }
     val config = ResourceConfiguration.deserialize(directory)
     return if (config.requiresPreconditions()) config else null
 }
+
+/** The directory holding the settings and the data of [resource] of the database at [database]. */
+internal fun resourceDirectory(database: Path, resource: String): Path =
+    database.resolve(DatabaseConfiguration.DatabasePaths.DATA.file).resolve(resource)
 
 /**
  * The first resource of the database at [database] whose persisted settings require a precondition
@@ -451,6 +478,25 @@ internal fun requireNoStrictResource(database: Path) {
         "Resource '${config.name}' of database '${database.fileName}' requires a precondition on every " +
             "mutating request, and this request carries none. A delete of the whole database addresses no " +
             "single resource, so it cannot carry one: delete that resource with If-Match first.",
+        null
+    )
+}
+
+/**
+ * REST-217 and CONF-109: refuse, before anything is created or imported, an upload of
+ * `POST /{database}` that would replace [resource] of the database at [database] while that
+ * resource requires a precondition on every mutating request. An upload names no precondition, so
+ * the refusal names none either: the resource has to be replaced with `PUT` and its token.
+ *
+ * @throws PreconditionFailureException 428, leaving the database and every resource untouched
+ */
+internal fun requireNoStrictReplacement(database: Path, resource: String) {
+    val config = strictResourceConfig(database, resource) ?: return
+    throw PreconditionFailureException(
+        HttpResponseStatus.PRECONDITION_REQUIRED.code(),
+        "Resource '${config.name}' of database '${database.fileName}' requires a precondition on every " +
+            "mutating request, and this upload carries none. An upload states no precondition: replace " +
+            "that resource with PUT and If-Match.",
         null
     )
 }

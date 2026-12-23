@@ -192,7 +192,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 # classes is specified by one suite whose name matches none of them.
 [[association]]
 class = "io.sirix.rest.crud.AbstractCreateHandler"
-tests = ["io.sirix.rest.crud.RestHashKindParameterConformanceTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest"]
+tests = ["io.sirix.rest.crud.RestHashKindParameterConformanceTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.CreateOrReplaceResourceAuthorizationTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.PutConditionalReplaceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
@@ -435,7 +435,7 @@ tests = ["io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.func
 
 [[association]]
 class = "io.sirix.rest.crud.CreatePreconditions"
-tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.PutPreconditionHttpTest"]
+tests = ["io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.PutConditionalReplaceTest"]
 
 # Authorization and the drop functions (docs/STORE_LOAD_FUNCTIONS_SPEC.md, "Authorization"/"Drop").
 [[association]]
@@ -1114,7 +1114,7 @@ tests = ["io.sirix.access.trx.node.json.JsonConditionalWriteConformanceTest", "i
 
 [[association]]
 class = "io.sirix.rest.crud.ConditionalWriteKt"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.PutConditionalReplaceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ConditionalToken"
@@ -1122,7 +1122,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Rea
 
 [[association]]
 class = "io.sirix.rest.crud.IfMatchHeader"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteGrammarTest", "io.sirix.rest.crud.ConditionalWriteRouteTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteGrammarTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.PutConditionalReplaceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.WriteTarget"

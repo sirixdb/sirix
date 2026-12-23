@@ -510,7 +510,12 @@ paths:
         resource is created.
         A filename that names an existing resource replaces it with a new
         history, as `PUT /{database}/{resource}` does; replacement authorization
-        follows the Authentication section above. Files are imported in order:
+        follows the Authentication section above. An upload states no
+        precondition, so a filename naming a resource that requires one
+        (`requirePreconditions`) is answered 428 before the database or the
+        first file is touched: replace that resource with
+        `PUT /{database}/{resource}` and its `If-Match` token.
+        Files are imported in order:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
         failure remain.
@@ -541,6 +546,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [database]
@@ -803,8 +809,8 @@ paths:
         - name: If-Match
           in: header
           required: false
-          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is not evaluated on this route yet and is rejected with 400. The legacy request `ETag` header is not a precondition on this route."
-          schema: { type: string, enum: ['*'] }
+          description: "The conditional-write token from a previous `ETag`, checked against the resource this request would replace. Optional unless the resource requires preconditions, in which case a request without it is answered 428. Same forms as on update: quoted or bare, a comma-separated list succeeding when any member does, `*` succeeding when the resource exists (the deliberate overwrite) and a weak (`W/`) tag never matching. A value without the `.` separator is the retired node-hash form and is rejected with 400. On an absent resource every form is answered 412. The legacy request `ETag` header is not a precondition on this route."
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -843,10 +849,17 @@ paths:
         '412':
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
-            or `If-Match: *` on an absent one. Nothing was written.
+            `If-Match` on an absent one, or an `If-Match` token that no longer
+            describes the resource this request would replace. Nothing was
+            written. `ETag` carries the resource's current token when the
+            request addressed one that exists.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [resource]

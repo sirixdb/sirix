@@ -60,8 +60,14 @@
   [JAPI-111](JAPI-java-api.md#japi-111--conditional-write-precondition),
   [CONF-109](CONF-configuration.md#conf-109--required-preconditions-setting),
   [REST-204](REST-api.md#rest-204--conditional-write-token-preconditions),
-  [REST-205](REST-api.md#rest-205--conditional-write-token-output) and
-  [REST-211](REST-api.md#rest-211--conditional-write-failure-response) move to partial with mapped tests.
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output),
+  [REST-211](REST-api.md#rest-211--conditional-write-failure-response) and
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) move to partial with mapped tests.
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) now evaluates the token on
+  `PUT /{database}/{resource}` against the resource the replacement would destroy, answers 428 when that
+  resource persists `requirePreconditions` and the request carries none, carries the setting over to the
+  published replacement, and refuses a multipart upload naming such a resource before any file is
+  imported; the contradicting statement that a token-valued `If-Match` is answered 400 is gone.
   [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
   updates without a node target and, for queries, at the engine's write boundary; it stays partial for
   one recorded residual: what a function committed earlier in the same query stays when a later step
