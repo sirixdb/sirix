@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
@@ -322,8 +323,9 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // OpenAPI specification (unauthenticated, like /health and /metrics): static
-        // documentation that mirrors the repository copy, so serving it without a token is
-        // safe and lets Swagger UI / client generators fetch it without a Keycloak round-trip.
+        // documentation — the repository copy with this build's version substituted into
+        // info.version (REST-101) — so serving it without a token is safe and lets
+        // Swagger UI / client generators fetch it without a Keycloak round-trip.
         // Loaded once at router build; the byte array is immutable, so wrapping it per
         // request is allocation-cheap and avoids Netty buffer-reuse pitfalls.
         val openApiSpec = SirixVerticle::class.java.getResourceAsStream("/openapi.yaml")?.use { it.readBytes() }
@@ -614,7 +616,7 @@ class SirixVerticle : CoroutineVerticle() {
         val credentials = Oauth2Credentials(dataToAuthenticate)
             .setFlow(oAuth2FlowType)
         val user = keycloak.authenticate(credentials).coAwait()
-        rc.response().end(user.principal().toString())
+        jsonResponse(rc).end(user.principal().toString())
     }
 
     private fun refreshToken(
@@ -624,11 +626,14 @@ class SirixVerticle : CoroutineVerticle() {
     ) {
         val user = UserImpl(dataToAuthenticate, JsonObject())
         keycloak.refresh(user).onSuccess { refreshedUser ->
-            rc.response().end(refreshedUser.principal().toString())
+            jsonResponse(rc).end(refreshedUser.principal().toString())
         }.onFailure { err ->
             rc.fail(err)
         }
     }
+
+    private fun jsonResponse(rc: RoutingContext) =
+        rc.response().putHeader(HttpHeaders.CONTENT_TYPE, HttpHeaderValues.APPLICATION_JSON)
 
     private fun formToJson(rc: RoutingContext): JsonObject {
         val formAttributes = rc.request().formAttributes()

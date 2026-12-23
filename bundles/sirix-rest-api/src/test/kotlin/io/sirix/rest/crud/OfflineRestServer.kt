@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.SirixVerticle
 import io.vertx.core.Handler
 import io.vertx.core.Promise
@@ -60,7 +61,7 @@ internal object OfflineRestServer {
             verticle.start(started)
             started.future().coAwait()
             // Bound a missing HTTP response; this is a liveness limit, not a latency assertion.
-            val client = WebClient.create(vertx, WebClientOptions().setIdleTimeout(10))
+            val client = OpenApiResponses.client(vertx, WebClientOptions().setIdleTimeout(10))
             try {
                 block(client, listener.actualPort())
             } finally {

@@ -11,6 +11,7 @@ import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.crud.json.JsonUpdate
 import io.sirix.rest.crud.xml.XmlUpdate
@@ -126,6 +127,8 @@ class MissingNodePreconditionTest {
         val message = body.getString("message")
         assertTrue(message.contains("If-Match"), message)
         assertTrue(message.contains(reason), message)
+        assertTrue(message.contains("decimal"), "the accepted form is missing: $message")
+        assertTrue(message.contains("ETag response header"), message)
     }
 
     /** The resource still has its single revision and the target node still exists. */
@@ -182,7 +185,7 @@ class MissingNodePreconditionTest {
 
     private suspend fun serve(format: Format, block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx)
         try {
             val user = NoneAuth.createUser()
             val scope = CoroutineScope(vertx.dispatcher())

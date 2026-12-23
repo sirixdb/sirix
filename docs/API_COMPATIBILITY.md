@@ -41,8 +41,8 @@ The schema covers:
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,
-  `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
-  `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
+  `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`, `withMetaData`
+  (see the schema's parameter definition for its accepted values), `prettyPrint`).
 * The wire formats: the metadata-wrapped node
   (see the schema's `NodeMetadata` definition),
   the multi-revision envelope
@@ -59,7 +59,8 @@ The schema covers:
   the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
   [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
-  owns the interim node-hash requirement and its error contract.
+  owns the interim node-hash requirement, its error contract and the accepted form:
+  the decimal value of the `ETag` response header, not the hexadecimal `metadata.hash`.
 * Node hashes are off by default: a resource created without `hashType` gets
   `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is
   part of the persisted resource settings and is not changed by a later request.
@@ -102,7 +103,7 @@ additional compatibility exemptions.
 * The current node-hash preconditions and their planned replacement are recorded in
   [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions);
   the conditional-write token is not implemented yet.
-* XML diff rejection and the conflicting schema description are recorded in
+* A diff of an XML resource is refused with 400; see
   [REST-208](../spec/REST-api.md#rest-208--json-only-diff).
 * The `sirix_*` and `jvm_*` gauge set on `/metrics` — names follow Prometheus
   conventions but track internals and may evolve.

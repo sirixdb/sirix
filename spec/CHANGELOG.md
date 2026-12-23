@@ -76,6 +76,16 @@
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
+- Clarify [REST-218](REST-api.md#rest-218--missing-node-hash-precondition): `If-Match` takes the decimal node hash of the
+  `ETag` response header and never the hexadecimal `metadata.hash`; every 400 states the accepted form.
+- Correct [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) on document-root targets. The sentence that such a
+  target keeps accepting the request without the header held only for deletes: an update re-targets a document root that has a
+  child to that child and is checked against its hash, so only an update of an empty document root skips the check. A delete
+  addressed at the document root reads no precondition and then fails with 500, recorded as an open server defect.
+- Clarify [REST-101](REST-api.md#rest-101--one-rest-schema-baseline): the served `info.version` is the build's, and the REST
+  suites hold every response of a documented operation against the bundled schema.
+- Clarify [REST-208](REST-api.md#rest-208--json-only-diff): the schema documents the 400 for an XML diff that the server
+  already answered, instead of a literal `null`.
 - Require the existing TXN-302 and TXN-303 crash harnesses on each release candidate, weekly and on demand. Missing or skipped evidence blocks publication.
 - Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
   Reserve chunk-sized scratch only for operations that need it.

@@ -184,8 +184,10 @@ time-travel reads and diffs, continue with [`docs/QUICKSTART.md`](docs/QUICKSTAR
 For grouped JSON revision comparisons and subtree navigation, see
 the [diff-annotated read guide](docs/DIFF_READ.md).
 The [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml)
-defines the endpoint contract. The [agent quickstart](docs/AGENT_QUICKSTART.md) also
-covers reversible JVM, REST and JSONiq edits.
+defines the endpoint contract; the source file carries a placeholder for its version, and a
+running server serves the document with the version of its build at `GET /openapi.yaml`.
+The [agent quickstart](docs/AGENT_QUICKSTART.md) also covers reversible JVM, REST and
+JSONiq edits.
 
 ### Using the CLI (Native Binaries)
 

@@ -27,7 +27,9 @@ See [changes](CHANGELOG.md) and [retired IDs](RETIRED.md).
 
 The [durability workflow](../.github/workflows/durability.yml) runs the three core crash
 harnesses annotated with `@Verifies`. Repository-wide annotation migration, spec_trace.py,
-response validation and compiled API checking remain planned.
+response validation beyond the operations the REST suites reach
+([REST-101](REST-api.md#rest-101--one-rest-schema-baseline)) and compiled API checking remain
+planned.
 Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY-query-execution.md#scope),
 and broader valid-time semantics remain P1;
 MCP/OPS and formal models remain later work. Required cross-cutting decisions already

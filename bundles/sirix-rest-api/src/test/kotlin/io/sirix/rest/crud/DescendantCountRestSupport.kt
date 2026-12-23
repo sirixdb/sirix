@@ -4,6 +4,7 @@ import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.api.xml.XmlResourceSession
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.SirixVerticle
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -172,6 +173,12 @@ object DescendantCountRestSupport {
         return current
     }
 
+    /** [node] itself, or the component it references through `$ref`. */
+    fun resolve(document: Map<*, *>, node: Any): Map<*, *> {
+        val reference = (node as Map<*, *>)["\$ref"] as? String ?: return node
+        return objectAt(document, *reference.removePrefix("#/").split('/').toTypedArray())
+    }
+
     fun componentParameter(document: String, name: String): Map<*, *> =
         objectAt(openApi(document), "components", "parameters", name)
 
@@ -228,7 +235,7 @@ object DescendantCountRestSupport {
             verticle.start(started)
             started.future().coAwait()
             // Bound a missing HTTP response; this is a liveness limit, not a latency assertion.
-            val client = WebClient.create(vertx, WebClientOptions().setIdleTimeout(30))
+            val client = OpenApiResponses.client(vertx, WebClientOptions().setIdleTimeout(30))
             try {
                 block(client, listener.actualPort())
             } finally {
