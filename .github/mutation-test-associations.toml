@@ -119,7 +119,7 @@ tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.seriali
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonLimitedSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
+tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonRecordSerializer"
