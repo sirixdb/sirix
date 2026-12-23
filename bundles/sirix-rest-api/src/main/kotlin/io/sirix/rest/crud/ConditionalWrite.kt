@@ -284,11 +284,20 @@ internal class WriteTarget private constructor(
     private val nodeKey: Long,
     private val side: InsertionSide?
 ) {
-    /** The precondition a token with [incarnationId] and [revision] states about this target. */
-    fun precondition(incarnationId: Long, revision: Int): WritePrecondition = when (kind) {
-        TargetKind.SUBTREE -> WritePrecondition.subtreeUnchanged(incarnationId, revision, nodeKey)
-        TargetKind.INSERTION_POINT ->
+    /**
+     * The precondition a token with [incarnationId] and [revision] states about this target, or
+     * `null` when the request addressed a key that names no node: a node key is never negative, so
+     * no revision of the resource holds such a target and no token can state anything about it.
+     */
+    fun precondition(incarnationId: Long, revision: Int): WritePrecondition? = when (kind) {
+        TargetKind.SUBTREE ->
+            if (nodeKey < 0) null else WritePrecondition.subtreeUnchanged(incarnationId, revision, nodeKey)
+
+        TargetKind.INSERTION_POINT -> if (parentKey < 0 || nodeKey < 0) {
+            null
+        } else {
             WritePrecondition.insertionPointUnchanged(incarnationId, revision, parentKey, nodeKey, side!!)
+        }
 
         TargetKind.RESOURCE -> WritePrecondition.resourceUnchanged(incarnationId, revision)
     }
@@ -398,11 +407,18 @@ internal fun checkWritePrecondition(header: IfMatchHeader?, wtx: NodeTrx, cursor
             IfMatchHeader.Kind.WEAK ->
                 refusal = "If-Match compares strongly: a weak entity tag (W/) never matches."
 
-            IfMatchHeader.Kind.TOKEN -> try {
-                wtx.checkPrecondition(target.precondition(header.incarnationId, header.revision))
-                return
-            } catch (failure: SirixPreconditionFailedException) {
-                refusal = failure.message ?: "Precondition failed."
+            IfMatchHeader.Kind.TOKEN -> {
+                val precondition = target.precondition(header.incarnationId, header.revision)
+                if (precondition == null) {
+                    refusal = "A node key below zero names no node, so the addressed target does not exist."
+                } else {
+                    try {
+                        wtx.checkPrecondition(precondition)
+                        return
+                    } catch (failure: SirixPreconditionFailedException) {
+                        refusal = failure.message ?: "Precondition failed."
+                    }
+                }
             }
         }
     }

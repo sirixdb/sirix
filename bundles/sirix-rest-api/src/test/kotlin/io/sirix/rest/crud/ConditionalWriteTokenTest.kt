@@ -70,6 +70,9 @@ class ConditionalWriteTokenTest {
     companion object {
         private val TOKEN = Regex("^\"[0-9a-f]{16}\\.(0|[1-9][0-9]*)\"$")
         private const val TARGET = 2L
+
+        /** A node key no node can carry: node keys start at the document root's 0. */
+        private const val NO_NODE = -1L
         private const val INSIDE = 3L
         private const val OUTSIDE = 4L
 
@@ -322,6 +325,39 @@ class ConditionalWriteTokenTest {
                 .sendBuffer(payload(format)).coAwait()
             assertEquals(404, unconditionalUpdate.statusCode(), unconditionalUpdate.bodyAsString())
             assertEquals(2, headRevision(format))
+        }
+    }
+
+    /**
+     * REST-204 and REST-211: a `nodeId` that names no node addresses a target no revision holds, so
+     * a request carrying a token is refused with 412 and the resource's current token, on delete
+     * and on every insertion mode of the route, while an unconditional one keeps its 404. 400 is
+     * reserved for a token outside the grammar, and the token here is well formed.
+     */
+    @ParameterizedTest
+    @MethodSource("resources")
+    fun aNodeIdThatNamesNoNodeIs412WithATokenAnd404Without(format: Format, hashType: HashType) = runBlocking {
+        createResource(format, hashType)
+        serve(format) { client, port ->
+            val read = token(client, port)
+            val conditionalDelete = client.delete(port, "localhost", "/db/res?nodeId=$NO_NODE")
+                .putHeader("If-Match", read).send().coAwait()
+            assertRefused(conditionalDelete, 412)
+            // XML replaces the addressed node when no mode is given; JSON has no replace mode.
+            val modes = listOf("asFirstChild", "asLeftSibling", "asRightSibling") +
+                if (format == Format.XML) listOf("replace") else emptyList()
+            for (mode in modes) {
+                val conditionalUpdate = update(client, port, format, NO_NODE, mode)
+                    .putHeader("If-Match", read).sendBuffer(payload(format)).coAwait()
+                assertRefused(conditionalUpdate, 412)
+            }
+
+            val unconditionalDelete = client.delete(port, "localhost", "/db/res?nodeId=$NO_NODE").send().coAwait()
+            assertEquals(404, unconditionalDelete.statusCode(), unconditionalDelete.bodyAsString())
+            val unconditionalUpdate = update(client, port, format, NO_NODE, "asRightSibling")
+                .sendBuffer(payload(format)).coAwait()
+            assertEquals(404, unconditionalUpdate.statusCode(), unconditionalUpdate.bodyAsString())
+            assertEquals(1, headRevision(format))
         }
     }
 
