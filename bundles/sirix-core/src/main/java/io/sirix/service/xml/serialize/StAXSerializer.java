@@ -179,9 +179,8 @@ public final class StAXSerializer implements XMLEventReader {
       case TEXT:
         // Text content is emitted VERBATIM: the StAX contract is that Characters#getData()
         // carries UNESCAPED character data (XMLEventWriters escape on serialization).
-        // Escaping here double-escaped external consumers and silently CORRUPTED subtree
-        // copies: XmlNodeTrxImpl#copy pipes these events into XmlShredder, which stores
-        // getData() as-is — 'fish & chips' was persisted as 'fish &amp; chips' in the copy.
+        // Escaping here double-escaped consumers that store getData() as-is, as XmlShredder does:
+        // 'fish & chips' was persisted as 'fish &amp; chips'.
         mEvent = mFac.createCharacters(rtx.getValue());
         break;
       case COMMENT:

@@ -61,7 +61,6 @@ import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.page.NamePage;
 import io.sirix.service.InsertPosition;
-import io.sirix.service.xml.serialize.StAXSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -2349,9 +2348,49 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  /**
+   * Copies the subtree the source cursor stands on, node by node (JAPI-303). The import parser must
+   * not take part: it trims texts and drops empty ones, as an import needs and a copy must not. The
+   * two cursors walk in step, so the walk keeps no state per level and a deep subtree needs no deep
+   * stack.
+   *
+   * @param rtx the source, on the root of the subtree
+   * @param insert where to insert the root relative to this transaction's cursor
+   */
   private void copyNode(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
-    final NodeKind kind = rtx.getKind();
-    switch (kind) {
+    if (rtx.getKind() == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
+        && (getKind() == NodeKind.XML_DOCUMENT || getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
+      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
+    }
+
+    final long rootKey = rtx.getNodeKey();
+    copyRecord(rtx, insert);
+    while (true) {
+      final InsertPosition next;
+      if (rtx.moveToFirstChild()) {
+        next = InsertPosition.AS_FIRST_CHILD;
+      } else {
+        while (rtx.getNodeKey() != rootKey && !rtx.hasRightSibling()) {
+          rtx.moveToParent();
+          moveToParent();
+        }
+        if (rtx.getNodeKey() == rootKey) {
+          return;
+        }
+        rtx.moveToRightSibling();
+        next = InsertPosition.AS_RIGHT_SIBLING;
+      }
+      copyRecord(rtx, next);
+    }
+  }
+
+  /**
+   * Copies one structural node without its children, an element with its namespaces and attributes in
+   * stored order. This transaction's cursor ends on the copy.
+   */
+  private void copyRecord(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
+    switch (rtx.getKind()) {
+      case ELEMENT -> copyElement(rtx, insert);
       case TEXT -> {
         final String textValue = rtx.getValue();
         switch (insert) {
@@ -2361,25 +2400,34 @@ final class XmlNodeTrxImpl extends
           default -> throw new IllegalStateException();
         }
       }
-      case PROCESSING_INSTRUCTION -> {
-        switch (insert) {
-          case AS_FIRST_CHILD -> insertPIAsFirstChild(rtx.getName().getLocalName(), rtx.getValue());
-          case AS_LEFT_SIBLING -> insertPIAsLeftSibling(rtx.getName().getLocalName(), rtx.getValue());
-          case AS_RIGHT_SIBLING -> insertPIAsRightSibling(rtx.getName().getLocalName(), rtx.getValue());
-          default -> throw new IllegalStateException();
-        }
-      }
-      case COMMENT -> {
-        final String commentValue = rtx.getValue();
-        switch (insert) {
-          case AS_FIRST_CHILD -> insertCommentAsFirstChild(commentValue);
-          case AS_LEFT_SIBLING -> insertCommentAsLeftSibling(commentValue);
-          case AS_RIGHT_SIBLING -> insertCommentAsRightSibling(commentValue);
-          default -> throw new IllegalStateException();
-        }
-      }
+      case PROCESSING_INSTRUCTION -> pi(rtx.getName().getLocalName(), rtx.getValue(), insert);
+      case COMMENT -> comment(rtx.getValue(), insert);
       // $CASES-OMITTED$
-      default -> new XmlShredder.Builder(this, new StAXSerializer(rtx), insert).build().call();
+      default -> {
+        // The document node of an empty document: there is nothing to copy.
+      }
+    }
+  }
+
+  private void copyElement(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
+    final QNm name = rtx.getName();
+    switch (insert) {
+      case AS_FIRST_CHILD -> insertElementAsFirstChild(name);
+      case AS_LEFT_SIBLING -> insertElementAsLeftSibling(name);
+      case AS_RIGHT_SIBLING -> insertElementAsRightSibling(name);
+      default -> throw new IllegalStateException();
+    }
+
+    final long sourceKey = rtx.getNodeKey();
+    for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
+      rtx.moveToNamespace(i);
+      insertNamespace(rtx.getName(), Movement.TOPARENT);
+      rtx.moveTo(sourceKey);
+    }
+    for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
+      rtx.moveToAttribute(i);
+      insertAttribute(rtx.getName(), rtx.getValue(), Movement.TOPARENT);
+      rtx.moveTo(sourceKey);
     }
   }
 

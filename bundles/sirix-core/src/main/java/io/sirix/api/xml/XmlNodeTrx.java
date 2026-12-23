@@ -141,7 +141,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
 
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
-   * transaction) and insert as right sibling of the current node.
+   * transaction) and insert as first child of the current node. The copy equals its source node by
+   * node, including all white space; nothing is trimmed as it is by an import.
    *
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
@@ -152,7 +153,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
 
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
-   * transaction) and insert as left sibling of the current node.
+   * transaction) and insert as left sibling of the current node. The copy equals its source node by
+   * node, including all white space; nothing is trimmed as it is by an import.
    *
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
@@ -163,7 +165,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
 
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
-   * transaction) and insert as right sibling of the current node.
+   * transaction) and insert as right sibling of the current node. The copy equals its source node by
+   * node, including all white space; nothing is trimmed as it is by an import.
    *
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
