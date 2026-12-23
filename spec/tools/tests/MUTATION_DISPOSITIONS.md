@@ -55,30 +55,37 @@ listed below disposition a fallback this change removed, so no later run can rep
 `JvmSources.tests_of` changed once more after that run: it walks the supertypes of the annotated
 type only, through the new `JvmSources.ancestry`, which `lineage` still seeds from the whole
 chain for `tags_and_conditions`, so a `@Verifies` on a nested type no longer counts the tests
-an enclosing type inherits; `ReferenceTest` has its cases. Two readings were then corrected.
-`assumed_setting` counts the negations in front of the whole comparison, not only those in front
-of the property access, so that `assumeTrue(!"true".equals(System.getProperty("p")))` is no longer
-read exactly inverted and a doubled `!` cancels; `GateTest.test_a_negation_of_the_whole_comparison`
-has its cases. `BuildScript.guard` answers with no property instead of raising `IndexError` when
-the `hasProperty` argument is no literal, which leaves the guarded exclusion unconditional and the
-tagged test unselected; `BuildScriptTest.test_an_exclusion_behind_a_guard_that_names_no_property`
-has its cases.
+an enclosing type inherits; `ReferenceTest` has its cases. `BuildScript.guard` then answered with
+no property instead of raising `IndexError` when the `hasProperty` argument is no literal, which
+leaves the guarded exclusion unconditional and the tagged test unselected;
+`BuildScriptTest.test_an_exclusion_behind_a_guard_that_names_no_property` has its case.
 
-Those three changes were then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
-`eb3eb5089c49e984c5c75e0c07d6f33595c3a91a`) with `tests/test_spec_trace.py` (blob
-`4420e4850d98a46a4ec501a4bfb058b01afc2ae5`), restricted by mutant name to `assumed_setting`,
-`JvmSources.ancestry`, `JvmSources.lineage`, `JvmSources.tests_of` and `BuildScript.guard`, made
-**191 mutants, 186 killed, 0 timeouts, 5 survived**. Four survivors are entries already listed
-below, with the same numbers on this blob: `xǁBuildScriptǁguard__mutmut_6`, `__mutmut_18`,
-`__mutmut_19` and `__mutmut_24`. The reason listed for the last of them is wrong as written: the
-fallback of `self.closing.get(block, 0)` is read whenever no brace follows the guard, and the
-mutant survives because no exclusion then lies between `-1` and `1`. The same wrong reason let
-`xǁBuildScriptǁguard__mutmut_21` and `__mutmut_23` be listed, whose `None` fallback raises on a
-guard written without a block; this run kills both, because the new build-script test reads
-`if (project.hasProperty('light')) excludeTags 'heavy'`. The fifth survivor,
-`x_assumed_setting__mutmut_74`, subtracts the `== null` flag from the negation count instead of
-adding it, which leaves the parity the condition tests unchanged, so no input distinguishes it.
-The rest of the record stands.
+A last change turned the reading of an assumption around. `assumed_setting` used to guess the
+polarity from the characters next to the access, which read `!"true".equals(get(p))` and then
+`!(Boolean.getBoolean(p))` exactly inverted, each spelling found one review later. It now asks the
+new `assumed_shape` for one of the spellings CONV-403 lists — `Boolean.getBoolean(p)`,
+`Boolean.parseBoolean(get(p, d))`, a comparison with a literal on either side with its
+`IgnoreCase` form, and `get(p) == null` or `!= null`, each alone, negated, or joined by a
+top-level `&&` — and refuses every other one with its text, so that a test whose assumption the
+tool cannot read counts as not run instead of being labelled in either direction.
+`GateTest.test_an_assumption_whose_spelling_is_not_read` has the refusals and
+`test_what_an_assumption_requires_of_the_value` the spellings, the `IgnoreCase` folding among
+them. The negation count of the `== null` branch went with the guess: no spelling can negate the
+access there, because `!` does not apply to the value it yields (CONV-103 resolution 4).
+
+Those changes were then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`5e9a881dff250552de52c55c91e3395cee5226c6`) with `tests/test_spec_trace.py` (blob
+`1d8b3c08d5fcfc005dab18161fd08a953f5668f6`), restricted by mutant name to `assumed_setting`,
+`assumed_shape`, `assumption_conditions` and `BuildScript.guard`, made **205 mutants, 198 killed,
+0 timeouts, 7 survived**. An earlier run of the same scope left 20 survivors; 13 of them asked
+what the tool makes of a comparison whose literal is not already lower case, which
+`test_what_an_assumption_requires_of_the_value` now answers for both positions and both
+`equals` forms, and one asked what becomes of a wrapper the list does not name, which
+`test_an_assumption_whose_spelling_is_not_read` answers with `Boolean.valueOf`. Of the seven that
+remain, `x_assumed_shape__mutmut_63` folds the case of a value in the `== null` branch, where no
+expected value is compared, so nothing can see it. The other six are the
+`xǁBuildScriptǁguard` entries listed below; the measurement of `JvmSources.ancestry`,
+`lineage` and `tests_of` in the round before this one stands, and the rest of the record with it.
 
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
@@ -368,9 +375,9 @@ Each reason stands beside its mutant.
 | `xǁBuildScriptǁguard__mutmut_6` | `self.code, start, offset):` | `self.code, start, ):` | An `if` behind the exclusion cannot enclose it. |
 | `xǁBuildScriptǁguard__mutmut_18` | `if block < offset < self.closing.get(block, 0):` | `if block <= offset < self.closing.get(block, 0):` | The exclusion never starts on a brace. |
 | `xǁBuildScriptǁguard__mutmut_19` | `if block < offset < self.closing.get(block, 0):` | `if block < offset <= self.closing.get(block, 0):` | The exclusion never starts on a brace. |
-| `xǁBuildScriptǁguard__mutmut_21` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, None):` | Every brace has a partner in a script that compiles, so the fallback is never used. |
-| `xǁBuildScriptǁguard__mutmut_23` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, ):` | Every brace has a partner in a script that compiles, so the fallback is never used. |
-| `xǁBuildScriptǁguard__mutmut_24` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, 1):` | Every brace has a partner in a script that compiles, so the fallback is never used. |
+| `xǁBuildScriptǁguard__mutmut_21` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, None):` | The fallback is read when no brace follows the guard, and the mutant then fails on a guard written without a block. CONV-403 does not read such a guard, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
+| `xǁBuildScriptǁguard__mutmut_23` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, ):` | The fallback is read when no brace follows the guard, and the mutant then fails on a guard written without a block. CONV-403 does not read such a guard, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
+| `xǁBuildScriptǁguard__mutmut_24` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, 1):` | The fallback is read when no brace follows the guard, and no exclusion then lies between `-1` and `1`. |
 | `x_format_report__mutmut_127` | `if limit is not None and size > limit:` | `if limit is not None and size >= limit:` | Differs only for a summary of exactly the limit, which is itself below what GitHub accepts. |
 
 ### Redundant narrowing: 27

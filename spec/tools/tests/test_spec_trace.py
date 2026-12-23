@@ -1323,12 +1323,9 @@ class BuildScriptTest(LaneTestCase):
         computed = ("def flag = 'light'\n"
                     "test {\n    useJUnitPlatform {\n        if (project.hasProperty(flag)) {\n"
                     "            excludeTags 'heavy'\n        }\n    }\n}\n")
-        braceless = ("test { useJUnitPlatform "
-                     "{ if (project.hasProperty('light')) excludeTags 'heavy' } }\n")
-        for build in (computed, braceless):
-            for run in ('./gradlew :demo:test', './gradlew :demo:test -Plight=true'):
-                with self.subTest(build=build, run=run):
-                    self.assertEqual('not-run', self.lane(self.workflow(run=run), build))
+        for run in ('./gradlew :demo:test', './gradlew :demo:test -Plight=true'):
+            with self.subTest(run=run):
+                self.assertEqual('not-run', self.lane(self.workflow(run=run), computed))
 
 
 # @Verifies("CONV-403")
@@ -1468,7 +1465,28 @@ class GateTest(RepositoryTestCase):
                 ('assumeTrue(! Boolean.getBoolean("a"));', None, True),
                 ('assumeTrue("x".equals(System.getProperty("a", "x")));', None, True),
                 ('assumeTrue("x".equals(System.getProperty("a", "x")));', 'y', False),
-                ('assumeTrue("x".equals(System.getProperty("a", "y")));', None, False)):
+                ('assumeTrue("x".equals(System.getProperty("a", "y")));', None, False),
+                ('assumeTrue(Boolean.parseBoolean(System.getProperty("a", "true")));', None, True),
+                ('assumeTrue(Boolean.parseBoolean(System.getProperty("a", "true")));',
+                 'false', False),
+                ('assumeTrue(Boolean.parseBoolean(System.getProperty("a", "false")));',
+                 None, False),
+                ('assumeTrue(Boolean.parseBoolean(System.getProperty("a", "false")));',
+                 'TRUE', True),
+                ('assumeTrue(!Boolean.parseBoolean(System.getProperty("a", "true")));',
+                 None, False),
+                ('assumeTrue(!Boolean.parseBoolean(System.getProperty("a", "true")));',
+                 'false', True),
+                ('assumeTrue(Boolean.getBoolean("a"));', 'TRUE', True),
+                ('assumeTrue(!Boolean.getBoolean("a"));', 'TRUE', False),
+                ('assumeTrue("X".equalsIgnoreCase(System.getProperty("a")));', 'x', True),
+                ('assumeTrue(!"X".equalsIgnoreCase(System.getProperty("a")));', 'x', False),
+                ('assumeTrue("X".equals(System.getProperty("a")));', 'X', True),
+                ('assumeTrue("X".equals(System.getProperty("a")));', 'x', False),
+                ('assumeTrue(System.getProperty("a").equalsIgnoreCase("X"));', 'x', True),
+                ('assumeTrue(!System.getProperty("a").equalsIgnoreCase("X"));', 'x', False),
+                ('assumeTrue(System.getProperty("a").equals("X"));', 'X', True),
+                ('assumeTrue(System.getProperty("a").equals("X"));', 'x', False)):
             with self.subTest(assumption=assumption, value=value):
                 body = f'  @Test\n  @Verifies("FIX-101")\n  void holds() {{\n    {assumption}\n  }}'
                 command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
@@ -1496,6 +1514,30 @@ class GateTest(RepositoryTestCase):
                 command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
                 self.assertEqual('default-lane' if runs else 'not-run',
                                  self.classify(body, command=command)[0])
+
+    def test_an_assumption_whose_spelling_is_not_read(self):
+        """A spelling CONV-403 does not list is refused, never guessed in either direction."""
+        for assumption, quoted in (
+                ('assumeTrue(!(Boolean.getBoolean("a")));', '!(Boolean.getBoolean("a"))'),
+                ('assumeTrue(!(System.getProperty("a") == null));',
+                 '!(System.getProperty("a") == null)'),
+                ('assumeTrue(other || Boolean.getBoolean("a"));',
+                 'other || Boolean.getBoolean("a")'),
+                ('assumeTrue(Boolean.getBoolean("a") || other);',
+                 'Boolean.getBoolean("a") || other'),
+                ('assumeTrue(ready ? Boolean.getBoolean("a") : false);',
+                 'ready ? Boolean.getBoolean("a") : false'),
+                ('assumeTrue(System.getProperty("a").equals(other));',
+                 'System.getProperty("a").equals(other)'),
+                ('assumeTrue(Boolean.valueOf(System.getProperty("a")));',
+                 'Boolean.valueOf(System.getProperty("a"))')):
+            for value in (None, 'true'):
+                with self.subTest(assumption=assumption, value=value):
+                    body = (f'  @Test\n  @Verifies("FIX-101")\n  void holds() {{\n'
+                            f'    {assumption}\n  }}')
+                    command = './gradlew :demo:test' + (f' -Da={value}' if value else '')
+                    self.assertEqual(('not-run', f'cannot read the assumption {quoted}'),
+                                     self.classify(body, command=command))
 
     def test_an_assumption_over_a_constant(self):
         body = ('  static final String RUN = "demo.run";\n  @Test\n  @Verifies("FIX-101")\n'

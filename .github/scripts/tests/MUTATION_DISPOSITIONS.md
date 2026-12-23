@@ -565,6 +565,14 @@ are recorded below. The sections above still describe commit
 remaining mutants were not measured either, because only its new line is in this round's scope.
 Line numbers are of the revision this round measured.
 
+Changed after that measurement, not measured again: merging main brought in the comment-only-source
+change of CONV-205, so `pr_mutation.py` is now blob
+`06ad6bc8a765d5f47c26e5da534662f4e81b8072`. `add_requirement_tests` is byte-identical and only moved
+— it begins at line 1038 and the two survivors below are now on line 1052 — so this round's
+measurement of it stands. `run` did change: it gained the `comment_only` argument of
+`write_results`, so `x_run__mutmut_22` to `26` no longer name the five mutants of the call this
+change added, and the five are unmeasured on the new blob.
+
 Reproduce as the first section describes, plus one condition this round found by getting it wrong:
 a test file must load the script under the module name `pr_mutation`, as `test_pr_mutation.py` and
 `test_pr_mutation_dispositions.py` do. mutmut's trampoline forwards a call to the mutant only when

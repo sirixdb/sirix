@@ -1344,7 +1344,16 @@ def read_lanes(repository):
 
 ASSUMPTION = re.compile(r'\bassume(True|False)\s*\(')
 SETTING = re.compile(r'\b(System\.getProperty|Boolean\.getBoolean|System\.getenv)\s*\(\s*')
-NEGATIONS = re.compile(r'((?:\s*!)*)\s*$')
+OPERAND = r'(?:^|&&)\s*((?:\s*!)*)\s*'
+ENDS = r'\s*(?:&&|,|$)'
+EQUALS = r'\s*\.\s*equals(IgnoreCase)?\s*\(\s*'
+ALONE = re.compile(rf'{OPERAND}$')
+PARSED = re.compile(rf'{OPERAND}Boolean\.parseBoolean\s*\(\s*$')
+COMPARED_FIRST = re.compile(rf'{OPERAND}{STRING}{EQUALS}$')
+COMPARED_LAST = re.compile(rf'{EQUALS}{STRING}\s*\){ENDS}')
+NULL_TEST = re.compile(rf'\s*([=!])=\s*null\b{ENDS}')
+CLOSED = re.compile(rf'\s*\){ENDS}')
+ALONE_ENDS = re.compile(ENDS)
 JVM_PROPERTY = re.compile(r'(?:java|os|user|file|path|line|sun|jdk|native)\.')
 OS_CONDITIONS = {'EnabledOnOs': True, 'DisabledOnOs': False}
 SETTING_CONDITIONS = {'EnabledIfSystemProperty': (True, 'property'),
@@ -1436,19 +1445,52 @@ def assumed_setting(source, setting, start, end, positive):
     if kind == 'property' and JVM_PROPERTY.match(name):
         return None
     before, after = source.plain[start:setting.start()], source.plain[call_end + 1:end]
+    shape = assumed_shape(setting[1], before, after)
+    if shape is None:
+        return Condition('cannot read the assumption '
+                         + ' '.join(source.plain[start:end].split()))
+    negations, expected, folded = shape
     fallback = re.search(rf',\s*{STRING}\s*$', arguments)
-    leading = re.search(rf'{STRING}\s*\.\s*equals(?:IgnoreCase)?\s*\(\s*$', before)
-    compared = leading or re.match(rf'\s*\.\s*equals(?:IgnoreCase)?\s*\(\s*{STRING}', after)
-    expected = compared[1] if compared else 'true' if setting[1] == 'Boolean.getBoolean' else None
-    negations = NEGATIONS.search(before[:leading.start()] if leading else before)[1].count('!')
-    if (negations + bool(re.match(r'\s*==\s*null\b', after))) % 2:
+    if negations % 2:
         positive = not positive
 
     def accepts(value):
         value = fallback[1] if value is None and fallback else value
+        if folded and value is not None:
+            value = value.lower()
         return (value is not None if expected is None else value == expected) == positive
 
     return setting_condition(kind, name, accepts, positive)
+
+
+def assumed_shape(getter, before, after):
+    """`(negations, expected, folded)` of the spelling around one access, or None for any other.
+
+    `expected` is the value the access must hold for the assumption to hold, or None for any
+    value at all; `folded` compares it without case. CONV-403 names the spellings that are read:
+    every other one is refused rather than guessed, because a guess can read it inverted.
+    """
+    if getter == 'Boolean.getBoolean':
+        alone = ALONE.search(before)
+        return (alone[1].count('!'), 'true', True) if alone and ALONE_ENDS.match(after) else None
+    closed = CLOSED.match(after)
+    compared = COMPARED_FIRST.search(before)
+    if compared and closed:
+        return (compared[1].count('!'),
+                compared[2].lower() if compared[3] else compared[2], compared[3] is not None)
+    parsed = PARSED.search(before)
+    if parsed and closed:
+        return parsed[1].count('!'), 'true', True
+    alone = ALONE.search(before)
+    if alone:
+        compared = COMPARED_LAST.match(after)
+        if compared:
+            return (alone[1].count('!'),
+                    compared[2].lower() if compared[1] else compared[2], compared[1] is not None)
+        absence = NULL_TEST.match(after)
+        if absence:
+            return int(absence[1] == '='), None, False
+    return None
 
 
 def setting_name(source, arguments):
