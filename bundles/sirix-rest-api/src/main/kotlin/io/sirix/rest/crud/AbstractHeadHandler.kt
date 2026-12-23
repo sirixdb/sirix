@@ -69,9 +69,12 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
      * A `nodeId` selects no other token, but it must exist in that revision, as for GET.
      */
     private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String {
-        // The SAME resolver as the GET path: a revision outside [1, most recent] and a timestamp in
-        // another zone must resolve, or be refused, identically on both, or HEAD hands out the token
-        // of a revision GET never serves.
+        // The two single-revision selectors HEAD declares, `revision` and `revision-timestamp`, go
+        // through the resolver GET uses for them: a revision outside [1, most recent] and a
+        // timestamp in another zone must resolve, or be refused, identically on both, or HEAD hands
+        // out the token of a revision GET never serves. HEAD declares and resolves no other
+        // selector; the range selectors GET honours (start-revision/end-revision and their
+        // timestamp forms) are https://github.com/sirixdb/sirix/issues/1659.
         val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)[0]
         if (nodeId != null) {
             manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
