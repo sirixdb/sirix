@@ -1651,6 +1651,24 @@ class GateTest(RepositoryTestCase):
                 self.assertEqual(expected,
                                  self.classify(body, build=f'test {{\n  {setting}\n}}\n')[0])
 
+    def test_a_default_a_branch_of_the_build_script_decides(self):
+        """Gradle applies a task's configuration in order; a branch decides at build time."""
+        body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                '    assumeTrue(Boolean.getBoolean("demo.run"));\n  }')
+        guarded = "test {\n  if (ready) {\n    systemProperty 'demo.run', 'true'\n  }\n}\n"
+        for build, expected in (
+                (guarded, 'not-run'),
+                ("test {\n  if (ready) {\n    systemProperty 'demo.other', 'true'\n"
+                 "  } else {\n    systemProperty 'demo.run', 'true'\n  }\n}\n", 'not-run'),
+                ("test {\n  systemProperty 'demo.run', 'true'\n"
+                 "  if (ready) {\n    systemProperty 'demo.run', 'false'\n  }\n}\n", 'not-run'),
+                ("test {\n  if (ready) {\n    systemProperty 'demo.run', 'false'\n  }\n"
+                 "  systemProperty 'demo.run', 'true'\n}\n", 'default-lane')):
+            with self.subTest(build=build):
+                self.assertEqual(expected, self.classify(body, build=build)[0])
+        self.assertEqual('default-lane', self.classify(
+            body, build=guarded, command='./gradlew :demo:test -Ddemo.run=true')[0])
+
     def test_an_isolated_task_keeps_the_defaults_of_the_standard_one(self):
         body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
                 '    assumeTrue(Boolean.getBoolean("demo.run"));\n  }')

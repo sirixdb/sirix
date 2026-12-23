@@ -118,6 +118,27 @@ collected top-level text, where a step of two can no longer see a `||` at all. T
 survivors asked what an assumption makes of a computed message and of a call in its condition,
 and `test_an_assumption_a_bracket_or_a_message_still_states` answers both.
 
+A later change asked where in a build script a value is supplied. `BuildScript.apply` read every
+`systemProperty` of a task's configuration as an unconditional default, so the
+`if (System.getProperty('hot.soak.run') == 'true') { systemProperty 'hot.soak.run', 'true' }` of
+`sirix-core` gave `hot.soak.run` to every lane, and the soak test that assumes it counted as run in
+a default lane although no workflow sets it. A call inside an `if` or an `else` block now records
+no value, which `Module.defaults` drops, while a later unconditional call still supplies its own,
+because Gradle applies a task's configuration in order;
+`GateTest.test_a_default_a_branch_of_the_build_script_decides` has the cases. The search for an
+enclosing block that `guard` already did moved into `BuildScript.blocks`, which both readers ask —
+`guard` for the `hasProperty` of an exclusion, the property loop for any branch.
+
+That change was then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`973496276ebc4221f76e6f8de17bc46368075b47`) with `tests/test_spec_trace.py` (blob
+`cbce9194e3ba7a8f121a12918cfa12d238658109`), restricted by mutant name to `BuildScript.apply`,
+`BuildScript.blocks`, `BuildScript.guard` and `property_default`, made **140 mutants, 133 killed,
+0 timeouts, 7 survived**. All seven are entries listed below: `xǁBuildScriptǁapply__mutmut_6`,
+whose function and number this change leaves alone, and the six of `BuildScript.guard`, which the
+move renames to `BuildScript.blocks` and renumbers; their reasons are rewritten to hold for a
+`systemProperty` as they did for an `excludeTags`. `guard` and `property_default` have no survivor
+of their own, and no other entry below sits in these four functions.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini
@@ -408,12 +429,12 @@ Each reason stands beside its mutant.
 | `xǁBuildScriptǁfind_variables__mutmut_15` | `names = [name for offset, name, _ in tasks if match.end() <= offset < end]` | `names = [name for offset, name, _ in tasks if match.end() <= offset <= end]` | No task call starts where the statement ends. |
 | `xǁBuildScriptǁstatement_end__mutmut_1` | `while index < len(self.code):` | `while index <= len(self.code):` | At the end of the script there is no character left to read. |
 | `xǁBuildScriptǁapply__mutmut_6` | `for match in re.compile(rf'(?<![\w.]){name}\b').finditer(self.code, start, end):` | `for match in re.compile(rf'(?<![\w.]){name}\b').finditer(self.code, start, ):` | A call behind the block has an empty argument range, because its end is cut to the end of the block. |
-| `xǁBuildScriptǁguard__mutmut_6` | `self.code, start, offset):` | `self.code, start, ):` | An `if` behind the exclusion cannot enclose it. |
-| `xǁBuildScriptǁguard__mutmut_18` | `if block < offset < self.closing.get(block, 0):` | `if block <= offset < self.closing.get(block, 0):` | The exclusion never starts on a brace. |
-| `xǁBuildScriptǁguard__mutmut_19` | `if block < offset < self.closing.get(block, 0):` | `if block < offset <= self.closing.get(block, 0):` | The exclusion never starts on a brace. |
-| `xǁBuildScriptǁguard__mutmut_21` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, None):` | The fallback is read when no brace follows the guard, and the mutant then fails on a guard written without a block. CONV-403 does not read such a guard, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
-| `xǁBuildScriptǁguard__mutmut_23` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, ):` | The fallback is read when no brace follows the guard, and the mutant then fails on a guard written without a block. CONV-403 does not read such a guard, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
-| `xǁBuildScriptǁguard__mutmut_24` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, 1):` | The fallback is read when no brace follows the guard, and no exclusion then lies between `-1` and `1`. |
+| `xǁBuildScriptǁblocks__mutmut_6` | `for match in opening.finditer(self.code, start, offset):` | `for match in opening.finditer(self.code, start, ):` | A branch that opens behind the call cannot enclose it, because its brace stands behind it too. |
+| `xǁBuildScriptǁblocks__mutmut_14` | `if block < offset < self.closing.get(block, 0):` | `if block <= offset < self.closing.get(block, 0):` | The call never starts on a brace. |
+| `xǁBuildScriptǁblocks__mutmut_15` | `if block < offset < self.closing.get(block, 0):` | `if block < offset <= self.closing.get(block, 0):` | The call never starts on a brace. |
+| `xǁBuildScriptǁblocks__mutmut_17` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, None):` | The fallback is read when no brace follows the branch at all, and the mutant then fails on an `if` written without a block. CONV-403 does not read such a branch, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
+| `xǁBuildScriptǁblocks__mutmut_19` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, ):` | The fallback is read when no brace follows the branch at all, and the mutant then fails on an `if` written without a block. CONV-403 does not read such a branch, and no case asserts a class for one, because the class the tool gives it is not the one Gradle gives. |
+| `xǁBuildScriptǁblocks__mutmut_20` | `if block < offset < self.closing.get(block, 0):` | `if block < offset < self.closing.get(block, 1):` | The fallback is read when no brace follows the branch at all, and no call then lies between `-1` and `1`. |
 | `x_format_report__mutmut_127` | `if limit is not None and size > limit:` | `if limit is not None and size >= limit:` | Differs only for a summary of exactly the limit, which is itself below what GitHub accepts. |
 
 ### Redundant narrowing: 25
