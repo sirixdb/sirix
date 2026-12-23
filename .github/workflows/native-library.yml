@@ -1,0 +1,76 @@
+name: libsirix shared library
+
+on:
+  pull_request:
+    paths:
+      - 'bundles/sirix-core/**'
+      - 'bundles/sirix-query/**'
+      - 'bundles/sirix-native/**'
+      - 'include/sirix.h'
+      - 'tests/native/**'
+      - 'gradle/**'
+      - '*.gradle'
+      - '.github/workflows/**'
+  push:
+    branches: [main]
+    paths:
+      - 'bundles/sirix-core/**'
+      - 'bundles/sirix-query/**'
+      - 'bundles/sirix-native/**'
+      - 'include/sirix.h'
+      - 'tests/native/**'
+      - 'gradle/**'
+      - '*.gradle'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-shared-library-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libsirix:
+    name: libsirix.so.0 (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install build and trace tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential zlib1g-dev strace binutils
+      - name: Check the artifact checker, the facade and the link driver (no GraalVM)
+        run: python3 -m unittest discover -s tests/native -p test_check_library.py
+      - name: Read the GraalVM pin
+        id: pin
+        # NATIVE-503: this job names no version of its own. It builds with the one version the
+        # other workflows pin (docs/NATIVE_IMAGE.md, "Toolchain") and fails when they disagree.
+        run: python3 tests/native/check_library.py pin --github-output "$GITHUB_OUTPUT"
+      - uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+        with:
+          version: ${{ steps.pin.outputs.version }}
+          java-version: '25'
+          distribution: 'graalvm'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build libsirix and check NATIVE-502 to NATIVE-507
+        # The check appends size, dependencies, build time and builder memory to the job summary.
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx2g \
+            :sirix-native:verifyNativeLibrary
+      - name: Preserve the manifest and the build, link, loader and probe evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: libsirix-linux-x64
+          # The preview binary is not uploaded: it is not a release artifact.
+          path: |
+            bundles/sirix-native/build/libsirix/dist/libsirix-manifest.json
+            bundles/sirix-native/build/libsirix/image/build-output.json
+            bundles/sirix-native/build/libsirix/link-commands.txt
+            bundles/sirix-native/build/libsirix/dependencies.json
+            bundles/sirix-native/build/libsirix/verify/*.log
+            bundles/sirix-native/build/libsirix/verify/*.trace
+          if-no-files-found: warn

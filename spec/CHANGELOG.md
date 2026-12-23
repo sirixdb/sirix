@@ -44,6 +44,12 @@
   A failed query in a session that outlives it releases the read transactions it opened, waits for
   its own running revision reads first, and leaves cross-query holders and earlier queries'
   transactions alone. The lifetime after a successful query is unchanged.
+- Add [NATIVE-502 to NATIVE-507](NATIVE-embedded-c-api.md#25-shared-library-build-artifact), the
+  build artifact of the native library on Linux x64: an independent target, the pinned toolchain,
+  dependencies and CPU target, the exported-symbol inventory with the ABI 0 preview identity, a
+  binary that carries no host path in any form it could take — UTF-8 or UTF-16 text, raw or inside
+  an embedded gzip member — and no unreviewed dependency, the package manifest, and loadability with
+  the engine probe. The runtime requirements NATIVE-101 to NATIVE-501 are unchanged.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging

@@ -199,7 +199,9 @@ def main():
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((HERE/'abi-layout.json').read_text())
-    symbols = (HERE/'symbols.txt').read_text().splitlines()
+    entries = (line.split('#', 1)[0].strip()
+               for line in (HERE/'symbols.txt').read_text().splitlines())
+    symbols = [entry for entry in entries if entry]
     assert symbols == sorted(manifest['functions']), 'symbol manifest'
     cc = shlex.split(os.environ.get('CC', 'cc'))
     cxx = shlex.split(os.environ.get('CXX', 'c++'))

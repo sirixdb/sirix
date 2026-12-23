@@ -7,7 +7,7 @@ runtime test or evidence that any native platform package exists.
 The independent oracle is `abi-layout.json`: every public field's type and
 byte offset, struct size/alignment, numeric constant, function signature and
 initializer value from ABI 1.0. `symbols.txt` is the complete required symbol
-inventory for the later library export check. Changing either is a contract
+inventory for the library export check below. Changing either is a contract
 change requiring specification review, not a way to silence a failed test.
 
 Prerequisites on a 64-bit little-endian host:
@@ -61,10 +61,27 @@ written beside the checked-in header or tests.
 The CI job currently runs Linux x64 header consumers. It does not certify macOS
 arm64 or Windows x64 packages. NATIVE-501 still requires native execution, symbol
 exports and old-client/new-library loading on every platform before it is claimed.
-No public ABI library exists to run those release tests against. The chapter's
-traceability table owns the runtime suite plan and adversarial/differential
-cases. Those full conformance suites remain pending; the I2 smoke below
-supplies partial engine evidence.
+The library that exists is an ABI 0 preview (see NativeLibraryArtifact below); it
+implements no runtime to run those release tests against. The chapter's
+traceability table owns the runtime suite plan and
+adversarial/differential cases. Those full conformance suites remain pending;
+the I2 smoke below supplies partial engine evidence.
+
+## NativeLibraryArtifact (I3)
+
+[LIBRARY.md](LIBRARY.md) maps the libsirix build artifact to
+[NATIVE-502 to NATIVE-507](../../spec/NATIVE-embedded-c-api.md#25-shared-library-build-artifact).
+`symbols.txt` is now consumed: the build generates the linker export list from it, and the check
+requires the built binary to define exactly those symbols.
+
+```sh
+python3 -m unittest discover -s tests/native -p test_check_library.py   # no GraalVM needed
+GRAALVM_HOME=/path/to/graalvm ./gradlew :sirix-native:verifyNativeLibrary
+```
+
+The first command checks the checker, the C facade and the link driver against scripted
+mutations. The second builds `libsirix.so.0`, an ABI 0 preview, and checks the built file. The
+CI job is [native-library.yml](../../.github/workflows/native-library.yml).
 
 ## CoreNativeMetadataSmoke / NativeNoJvmSmoke (I2)
 
