@@ -1,4 +1,5 @@
 package io.sirix.utils;
+
 import java.util.Locale;
 
 public final class OS {
