@@ -289,7 +289,7 @@ without observing any prefetched results. `close()` after `close()` is a no-op.
 
 ---
 
-## 4. `AbstractResourceSession.beginNodeReadOnlyTrx` — synchronized removal
+## 4. `AbstractResourceSession.beginNodeReadOnlyTrx` — registration under the session monitor
 
 **Inv 4a (uniqueness):** for any sequence of concurrent `beginNodeReadOnlyTrx`
 calls on the same session, every returned reader has a unique trx ID.
@@ -304,20 +304,27 @@ regression that breaks the counter contract. ∎
 `beginNodeReadOnlyTrx` is registered in `nodeTrxMap` keyed by its ID at the
 moment of return.
 
-**Pf:** the method's last pre-return statement is the `nodeTrxMap.put`. Since
-`nodeTrxMap` is a `ConcurrentHashMap`, the put has happens-before with any
-subsequent observation by the calling thread. ∎
+**Pf:** `beginNodeReadOnlyTrx` checks that the session is open and puts the
+reader into `nodeTrxMap` in one block that holds the session's monitor, and
+returns the reader only after that block. `close()` marks the session closed
+and closes the registered readers while it holds the same monitor. A reader is
+therefore either registered before the session closes, and closed with it, or
+the check fails; every failure after the storage engine reader exists closes
+what was opened. ∎
 
-**Inv 4c (no observable lock contention with `beginNodeTrx`):** the writer
-(`beginNodeTrx`) holds a per-session monitor; concurrent readers do NOT compete
-with it. Pre-fix the synchronized on `beginNodeReadOnlyTrx` did serialize
-against the writer. Post-fix the reader path has no monitor.
+**Inv 4c (a reader takes the session monitor for its registration only):**
+opening a reader is not free of locks. It takes the monitor that `beginNodeTrx`,
+`closeReadTransaction` and `close()` take, and it holds it for the open check
+and one map insertion.
 
-**Pf:** the `trxIDCounter` increment, the storage-engine reader
-construction, and the `ConcurrentHashMap.put` are all lock-free. The writer's
-`beginNodeTrx` still holds the per-session monitor, but it touches no field
-that a reader-path racing it could observe in an inconsistent state — the only
-shared mutable structure is `nodeTrxMap`, which is concurrent. ∎
+**Pf:** the storage engine reader, the document node and the reader object are
+built before the block that takes the monitor, and the block contains nothing
+but the check and the `nodeTrxMap.put`. Readers that open at the same time thus
+build in parallel and pass the block one after the other. A reader can wait
+there for a writer: `beginNodeTrx` holds the monitor while it creates its
+storage engine writer and its node transaction. It does not hold it while it
+waits for the resource's write lock, so a reader never waits for another write
+transaction to end. ∎
 
 - **Test (4a + 4b):** `ResourceSessionTest.concurrentReaderOpens_areRaceFreeAndProduceUniqueIds`
   — 16 threads × 64 opens = 1024 concurrent `beginNodeReadOnlyTrx`, asserts
