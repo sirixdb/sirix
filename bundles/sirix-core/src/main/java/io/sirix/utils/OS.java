@@ -1,10 +1,11 @@
 package io.sirix.utils;
+import java.util.Locale;
 
 public final class OS {
 
   public static final boolean IS_64_BIT = is64Bit0();
 
-  private static final String OS = System.getProperty("os.name").toLowerCase();
+  private static final String OS = System.getProperty("os.name").toLowerCase(Locale.ROOT);
 
   private static final boolean IS_LINUX = OS.startsWith("linux");
 
