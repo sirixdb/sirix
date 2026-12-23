@@ -42,6 +42,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
       - name: Compile and package
         run: ./gradlew classes testClasses :sirix-benchmarks:jmhClasses :sirix-rest-api:shadowJar spotlessCheck --parallel --refresh-dependencies
+      # Needs the JDK and Gradle wrapper this job already has; the Python lane stays JVM-free.
+      - name: Test the release dependency guard
+        run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
       - name: Cache build output
         uses: actions/cache/save@v4
         with:

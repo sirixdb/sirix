@@ -26,6 +26,10 @@ or Brackit snapshot, explicitly opt in to the local Maven repository:
 The opt-in only enables local artifacts in the `io.sirix` group; without the
 property, artifacts in `~/.m2` are not considered.
 
+SNAPSHOT dependencies are for development builds only: publishing a release
+version fails while a published module has one
+([`release-dependencies.gradle`](gradle/release-dependencies.gradle)).
+
 ### Requirements
 
 - Java 25+ (with `--enable-preview`)

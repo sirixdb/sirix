@@ -381,7 +381,7 @@ MAVEN_OPTS="--enable-preview --enable-native-access=ALL-UNNAMED --add-modules=jd
 
 Expected output includes `hello`, then `updated`, then the database path. Dependencies
 are resolved from Maven Central. The example uses the published beta7 library; source
-builds of this branch use the Brackit snapshot described in
+builds of this branch use the Brackit release described in
 [operations](docs/operations.md#10-known-limitations-and-operational-caveats).
 
 For XML collections, the `sirix-query` module provides
