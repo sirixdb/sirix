@@ -233,8 +233,8 @@ The independent `Python mutation tooling` job discovers all `test_*.py` suites u
 `.github/scripts/tests/`, covering mutation tooling and changelog/lesson fragments, with branch
 coverage (85% minimum) and uploads `coverage-python`. Sonar requires this lane, downloads
 its XML to `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
-through `sonar.python.coverage.reportPaths`. The root Python test directories,
-`.github/scripts/tests` and `tests/release`, are explicitly classified with `sonar.tests` and
+through `sonar.python.coverage.reportPaths`. The root Python test directories
+`.github/scripts/tests` and `tests/release` are explicitly classified with `sonar.tests` and
 test-inclusion patterns that also preserve module Java/Kotlin tests. Python production source
 remains in analysis; tests are analyzed as tests and do not count toward production coverage. This
 small Python lane does not change the existing test lanes' dependencies or run a local JVM: a suite

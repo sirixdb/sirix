@@ -94,11 +94,12 @@ allprojects {
         }
     }
 
-    // brackit is developed alongside sirix and is consumed as a moving SNAPSHOT between its releases, so Gradle's
-    // default of trusting a cached changing module for 24 hours resolves a version of it that no
-    // longer exists anywhere. That failure is silent and asymmetric: one lane passing
-    // --refresh-dependencies compiles against today's brackit while every other lane compiles
-    // against yesterday's, and the error surfaces as a missing symbol rather than a stale cache.
+    // brackit is developed alongside sirix and is consumed as a moving SNAPSHOT between its
+    // releases, so Gradle's default of trusting a cached changing module for 24 hours resolves a
+    // version of it that no longer exists anywhere. That failure is silent and asymmetric: one
+    // lane passing --refresh-dependencies compiles against today's brackit while every other
+    // lane compiles against yesterday's, and the error surfaces as a missing symbol rather than
+    // a stale cache.
     configurations.configureEach {
         resolutionStrategy {
             cacheChangingModulesFor 0, 'seconds'
