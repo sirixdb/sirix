@@ -975,7 +975,7 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
 5. An indirect page is returned as is ("eviction only de-swizzles it, never closes it", `#loadPage`).
 6. For a leaf, snapshot the stamp binding and stamp (§4.9.3); if either is odd, drop the swizzle,
    switch to guarded mode and load guarded.
-7. Record the current leaf and give the clock sweeper a second-chance hint.
+7. Record the current leaf and set its second-chance hint for eviction.
 
 `NodeStorageEngineReader.loadHOTPage(ref, retainLeafGuard)` (`trx/NodeStorageEngineReader.java#loadHOTPage(PageReference, boolean)`):
 
@@ -2033,8 +2033,9 @@ if !ok: re-resolve the PageReference and redo (slot indices stay valid: content 
   as `IllegalStateException("Guarded HOT leaf has an invalid lifetime stamp")`, and adopts the leaf as
   guarded: **at most one guarded leaf per reader** (`hot/reader/HOTTrieReader.java#loadGuardedPage`, `#clearCurrentLeaf`).
 - Guards: `acquireGuard` increments and re-checks closed/orphaned; `releaseGuard` frees an orphaned page
-  at zero; `close()` orphans and frees only without guards; the clock sweeper skips guarded pages
-  (`hot/page/HOTLeafPage.java#acquireGuard`, `#releaseGuard`, `#markOrphaned`, `#close`; `cache/ClockSweeper.java#sweep`, "page.getGuardCount() > 0").
+  at zero; `close()` orphans and frees only without guards; eviction skips guarded pages
+  (`hot/page/HOTLeafPage.java#acquireGuard`, `#releaseGuard`, `#markOrphaned`, `#close`). The frame-cache
+  reclamation contract is [MEM-202](../spec/MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall).
 - This is what the commit "Guarantee HOT read progress with guarded recovery after eviction"
   (`5d76b53ac`) added: a reader under continuous eviction makes progress because it stops relying on
   validation once validation has failed.

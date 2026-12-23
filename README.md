@@ -184,8 +184,10 @@ time-travel reads and diffs, continue with [`docs/QUICKSTART.md`](docs/QUICKSTAR
 For grouped JSON revision comparisons and subtree navigation, see
 the [diff-annotated read guide](docs/DIFF_READ.md).
 The [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml)
-defines the endpoint contract. The [agent quickstart](docs/AGENT_QUICKSTART.md) also
-covers reversible JVM, REST and JSONiq edits.
+defines the endpoint contract; the source file carries a placeholder for its version, and a
+running server serves the document with the version of its build at `GET /openapi.yaml`.
+The [agent quickstart](docs/AGENT_QUICKSTART.md) also covers reversible JVM, REST and
+JSONiq edits.
 
 ### Using the CLI (Native Binaries)
 
@@ -220,7 +222,9 @@ sirix-cli -l /tmp/mydb resource-history myresource
 `sirix-shell` is a JSONiq/XQuery REPL over the same data (`jn:store(...)`, `jn:doc(...)` —
 multi-line queries, an empty line executes accumulated input, Control-D or Control-C exits).
 An empty submission keeps the session open. A runtime query failure reports an error,
-discards that query's pending updates and returns to the prompt.
+discards that query's pending updates and closes the read transactions that query opened,
+then returns to the prompt. Read transactions kept for later queries, and those of queries
+that succeeded, stay open.
 Its terminal presentation adds syntax highlighting, formatted results and a revision
 indicator. See the [shell presentation reference](docs/shell-presentation.md) for colour
 controls, error reporting, plain-output compatibility and the supported revision/diff inference forms.
@@ -277,9 +281,9 @@ that still passes it fails with a message naming the replace and drop functions.
 [migration table](docs/STORE_LOAD_FUNCTIONS_SPEC.md#removed-create-new-and-migration).
 
 `xn:store` and `xn:load` also take an options object in place of the commit message, to choose
-the hash kind of the resources the call creates:
+the hash kind and the descendant counts of the resources the call creates:
 `xn:store('names', 'hashed', <root/>, {"hashType": "ROLLING", "commitMessage": "first"})`. Its
-members are `hashType`, `commitMessage` and `commitTimestamp`; an unknown member or an invalid
+members are `hashType`, `descendantCounts`, `commitMessage` and `commitTimestamp`; an unknown member or an invalid
 value is refused before anything is created
 ([XML creation options](docs/STORE_LOAD_FUNCTIONS_SPEC.md#xml-creation-options)).
 
@@ -377,7 +381,7 @@ MAVEN_OPTS="--enable-preview --enable-native-access=ALL-UNNAMED --add-modules=jd
 
 Expected output includes `hello`, then `updated`, then the database path. Dependencies
 are resolved from Maven Central. The example uses the published beta7 library; source
-builds of this branch use the Brackit snapshot described in
+builds of this branch use the Brackit release described in
 [operations](docs/operations.md#10-known-limitations-and-operational-caveats).
 
 For XML collections, the `sirix-query` module provides
@@ -521,17 +525,21 @@ Node hashes are **off by default**; opt in per resource at creation time:
 
 ```java
 var resourceConfig = ResourceConfiguration.newBuilder("employees")
-    .hashKind(HashType.ROLLING)   // default: HashType.NONE
+    .hashType(HashType.ROLLING)   // default: HashType.NONE
     .build();
 ```
 
-or with the `hashType` store option, or `?hashType=ROLLING` on REST resource creation. They buy
+or with the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+`--hash-type ROLLING` on the CLI `create` and `create-resource` commands. They buy
 `sdb:hash` change detection and the hash-optimized diff route. The current REST `ETag`/`If-Match`
 mechanism also requires hashes; its planned replacement is the hash-independent
 [conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions),
 which is not implemented yet. Hashes cost maintenance on every commit and storage on every
-container record. The [independent descendant-count option](docs/ERASURE_PREPARATION.md#descendant-counts)
-is specified for 1.0, with implementation pending. Node hashes also leave a trace: an ancestor's hash depends on its
+container record. [Descendant counts](docs/ERASURE_PREPARATION.md#descendant-counts) do not depend
+on them: a resource stores the number of records below every container by default, and
+`descendantCounts(false)`, the `descendantCounts` store option, `?descendantCounts=false` or
+`--descendant-counts false` creates one without — refused together with `ROLLING`, whose hashes
+require counts. Node hashes also leave a trace: an ancestor's hash depends on its
 descendants' values, so a deleted value stays confirmable from the revisions in which it existed —
 see [erasure preparation](docs/ERASURE_PREPARATION.md). These hashes do not provide cryptographic
 tamper evidence; see the [storage integrity limits](docs/DISK_FORMAT.md#3-integrity). See the
@@ -612,7 +620,14 @@ The path, CAS and name indexes are updated **synchronously** inside the writing 
 All three use one canonical [Height-Optimized Trie](docs/ARCHITECTURE.md#hot-height-optimized-trie-index)
 representation over off-heap leaf pages. Create an index before inserting nodes or over a populated
 resource, including nodes inserted in the current uncommitted transaction; both cover the same
-node kinds. Initial creation may bulk-build a virgin tree; later insert, update, and delete
+node kinds. A JSON resource can also get name indexes from the call that creates it — the
+repeatable `PUT /{database}/{resource}?nameIndex=<field>` parameter
+([REST-221](spec/REST-api.md#rest-221--name-indexes-built-by-the-creating-commit)) and the
+`nameIndexes` option of `jn:store`, `jn:load` and `jn:replace-resource(-from)`
+([JSON name-index option](docs/STORE_LOAD_FUNCTIONS_SPEC.md#json-name-index-option)) — build one
+name index per named field in the same transaction that writes the content, so a name index
+requested at creation costs no extra index-only revision.
+Initial creation may bulk-build a virgin tree; later insert, update, and delete
 operations maintain the affected posting list. The authoritative
 [CAS/VALIDTIME posting layout](docs/DISK_FORMAT.md#cas-and-validtime-posting-chunks) describes delta
 updates and folded side pages. There is no per-resource backend selector or alternate mutation
@@ -757,6 +772,7 @@ bundles/
 ├── sirix-kotlin-cli/    # Command-line interface (sirix-cli)
 ├── sirix-kotlin-api/    # Kotlin coroutine-based API
 ├── sirix-mcp/           # Model Context Protocol server for AI agents
+├── sirix-native/        # libsirix, the JVM-free shared library (C ABI, preview)
 ├── sirix-examples/      # Runnable usage examples
 └── sirix-benchmarks/    # JMH and scale benchmarks
 ```

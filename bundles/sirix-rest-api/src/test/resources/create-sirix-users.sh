@@ -34,3 +34,6 @@ create_user "admin" "admin" "create,modify,delete,view"
 
 # Viewer user: view-only (for authorization negative tests)
 create_user "viewer" "viewer" "view"
+
+# Scoped authorization fixture for the path-summary route.
+create_user "summary-viewer" "summary-viewer" "summary-visible-view"

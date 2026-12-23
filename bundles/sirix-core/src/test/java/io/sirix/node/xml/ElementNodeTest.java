@@ -63,7 +63,7 @@ public class ElementNodeTest {
     XmlTestHelper.closeEverything();
     XmlTestHelper.deleteEverything();
     holder = Holder.generateDeweyIDResourceSession();
-    storageEngineReader = holder.getResourceSession().createStorageEngineReader();
+    storageEngineReader = holder.getResourceSession().beginStorageEngineReader();
   }
 
   @After
@@ -76,7 +76,7 @@ public class ElementNodeTest {
   public void testElementNode() throws IOException {
     // Use a simplified ResourceConfiguration for testing
     final var config =
-        ResourceConfiguration.newBuilder("test").hashKind(HashType.ROLLING).storeChildCount(true).build();
+        ResourceConfiguration.newBuilder("test").hashType(HashType.ROLLING).storeChildCount(true).build();
 
     // Create data in the structural delta/varint format.
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();

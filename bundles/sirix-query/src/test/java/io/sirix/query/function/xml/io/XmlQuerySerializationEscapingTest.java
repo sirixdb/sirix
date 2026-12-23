@@ -51,7 +51,9 @@ final class XmlQuerySerializationEscapingTest {
           final Element actual =
               (Element) parse(output).getElementsByTagNameNS(expected.getNamespaceURI(), expected.getLocalName())
                                      .item(0);
-          assertElement(expected, actual, rest);
+          assertElement(expected, actual, rest
+              ? 1
+              : 0);
           assertDecoded(versioning, collection, value);
         }
       }
@@ -70,7 +72,7 @@ final class XmlQuerySerializationEscapingTest {
       }
       assertDecoded(versioning, collection, value);
       final String output = serializeBrackit(versioning, expression(collection, false));
-      assertElement(parse(input).getDocumentElement(), parse(output).getDocumentElement(), false);
+      assertElement(parse(input).getDocumentElement(), parse(output).getDocumentElement(), 0);
       assertDecoded(versioning, collection, value);
       final String reparsed = "brackit-reparsed" + i;
       try (final var store = store(versioning)) {
@@ -86,7 +88,7 @@ final class XmlQuerySerializationEscapingTest {
     final String input = "<root xmlns='https://example.test/ns?a=1&amp;b=2'/>";
     serializeBrackit(versioning, "xn:store('reported',()," + input + ")");
     final String output = serializeBrackit(versioning, "xn:doc('reported','resource1')");
-    assertElement(parse(input).getDocumentElement(), parse(output).getDocumentElement(), false);
+    assertElement(parse(input).getDocumentElement(), parse(output).getDocumentElement(), 0);
     try (final var store = store(versioning)) {
       final var root = store.lookup("reported").getDocument("resource1").getFirstChild();
       assertEquals("https://example.test/ns?a=1&b=2", root.getName().getNamespaceURI());
@@ -142,7 +144,7 @@ final class XmlQuerySerializationEscapingTest {
         : expectedRoot;
     final String output = serializeBrackit(versioning, expression(collection, detached));
     final Element actual = parse(output).getDocumentElement();
-    assertElement(expected, actual, false);
+    assertElement(expected, actual, 0);
     assertEquals("urn:unused", actual.lookupNamespaceURI("unused"));
     assertEquals("urn:attribute", actual.lookupNamespaceURI("q"));
     try (final var store = store(versioning)) {
@@ -162,7 +164,7 @@ final class XmlQuerySerializationEscapingTest {
     serializeBrackit(versioning, "xn:load('" + collection + "','resource1','" + file.toUri() + "')");
     final Element expected = (Element) parse(input).getDocumentElement().getFirstChild();
     final String output = serializeBrackit(versioning, expression(collection, true));
-    assertElement(expected, parse(output).getDocumentElement(), false);
+    assertElement(expected, parse(output).getDocumentElement(), 0);
     try (final var store = store(versioning)) {
       final var child = store.lookup(collection).getDocument("resource1").getFirstChild().getFirstChild();
       assertEquals(expected.getNamespaceURI(), child.getName().getNamespaceURI());
@@ -171,9 +173,9 @@ final class XmlQuerySerializationEscapingTest {
       store.create(collection + "-reparsed", "resource1", new DocumentParser(output));
     }
     final String reparsed = serializeBrackit(versioning, expression(collection + "-reparsed", false));
-    assertElement(expected, parse(reparsed).getDocumentElement(), false);
+    assertElement(expected, parse(reparsed).getDocumentElement(), 0);
     assertElement(parse(input).getDocumentElement(),
-        parse(serializeBrackit(versioning, expression(collection, false))).getDocumentElement(), false);
+        parse(serializeBrackit(versioning, expression(collection, false))).getDocumentElement(), 0);
   }
 
   private String serializeBrackit(final VersioningType versioning, final String expression) {

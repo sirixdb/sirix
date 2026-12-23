@@ -7,9 +7,11 @@ import org.jspecify.annotations.Nullable;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -91,6 +93,8 @@ public final class BasicXmlDBStore implements XmlDBStore {
   @SuppressWarnings("unused")
   public static class Builder {
 
+    private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
+
     /**
      * Storage type.
      */
@@ -137,6 +141,12 @@ public final class BasicXmlDBStore implements XmlDBStore {
      * either one fails the builder, even where the other property would have decided the kind.
      */
     private HashType hashType = processHashType();
+
+    /**
+     * Whether resources this store creates store descendant counts (CONF-110). The default is true and
+     * no process property selects another value.
+     */
+    private boolean descendantCounts = true;
 
     /**
      * The hash kind the process properties select. The engine default is read first, so an unsupported
@@ -217,6 +227,19 @@ public final class BasicXmlDBStore implements XmlDBStore {
     }
 
     /**
+     * Sets whether resources this store creates store descendant counts (CONF-110). The default is
+     * true. Node hashes require counts: {@link #build()} refuses {@code false} together with
+     * {@link HashType#ROLLING}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return this builder instance
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
+      return this;
+    }
+
+    /**
      * Set the storage type.
      *
      * @param storageType storage type
@@ -273,19 +296,36 @@ public final class BasicXmlDBStore implements XmlDBStore {
     }
 
     /**
+     * The revision a selection reads when the query names none (QRY-801). Default: the most recent
+     * revision.
+     *
+     * @param implicitRevisions the resolver every implicit selection of this store's queries asks
+     * @return this builder instance
+     */
+    public Builder implicitRevisions(final ImplicitRevisionResolver implicitRevisions) {
+      this.implicitRevisions = requireNonNull(implicitRevisions);
+      return this;
+    }
+
+    /**
      * Create a new {@link BasicXmlDBStore} instance
      *
      * @return new {@link BasicXmlDBStore} instance
      */
     public BasicXmlDBStore build() {
+      // CONF-110: refused here, before this store can create anything.
+      DescendantCountSupport.requireCountsWithHashes(hashType, descendantCounts);
       return new BasicXmlDBStore(this);
     }
 
     XmlResourceOptions resourceOptions() {
       return new XmlResourceOptions(storageType, buildPathSummary, buildPathStatistics, storeDeweyIds, hashType,
-          versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
+          descendantCounts, versioningType, storeNodeHistory, numberOfNodesBeforeAutoCommit);
     }
   }
+
+  /** QRY-801: the revision a selection reads when the query names none. */
+  private final ImplicitRevisionResolver implicitRevisions;
 
   /**
    * Private constructor.
@@ -297,6 +337,12 @@ public final class BasicXmlDBStore implements XmlDBStore {
     collections = new ConcurrentHashMap<>();
     resourceOptions = builder.resourceOptions();
     location = builder.location;
+    implicitRevisions = builder.implicitRevisions;
+  }
+
+  @Override
+  public ImplicitRevisionResolver implicitRevisions() {
+    return implicitRevisions;
   }
 
   /**
@@ -321,7 +367,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
         final var database = Databases.openXmlDatabase(dbPath);
         databases.add(database);
-        final XmlDBCollection collection = new XmlDBCollectionImpl(name, database, resourceOptions);
+        final XmlDBCollection collection = new XmlDBCollectionImpl(name, database, resourceOptions, implicitRevisions);
         collections.put(database, collection);
         return collection;
       } catch (final SirixRuntimeException e) {
@@ -345,7 +391,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
       final var database = Databases.openXmlDatabase(dbConf.getDatabaseFile());
       databases.add(database);
 
-      final XmlDBCollection collection = new XmlDBCollectionImpl(name, database, resourceOptions);
+      final XmlDBCollection collection = new XmlDBCollectionImpl(name, database, resourceOptions, implicitRevisions);
       collections.put(database, collection);
       return collection;
     } catch (final SirixRuntimeException e) {
@@ -399,7 +445,8 @@ public final class BasicXmlDBStore implements XmlDBStore {
       if (!database.createResource(created.create(resName, commitTimestamp))) {
         MutationAuthorization.requireStore(collName, resName, true);
       }
-      final XmlDBCollection collection = new XmlDBCollectionImpl(collName, database, resourceOptions);
+      final XmlDBCollection collection =
+          new XmlDBCollectionImpl(collName, database, resourceOptions, implicitRevisions);
       collections.put(database, collection);
 
       try (final XmlResourceSession resourceSession = database.beginResourceSession(resName);
@@ -436,7 +483,11 @@ public final class BasicXmlDBStore implements XmlDBStore {
       createDatabase(collName, dbConf);
       final var database = Databases.openXmlDatabase(dbConf.getDatabaseFile());
       databases.add(database);
-      final XmlDBCollection collection = new XmlDBCollectionImpl(collName, database, resourceOptions);
+      final XmlDBCollection collection =
+          new XmlDBCollectionImpl(collName, database, resourceOptions, implicitRevisions);
+      // Register before importing, as the sibling creation sites do: `collections` and `databases`
+      // must agree on what this store holds open, or a lookup mid-import wraps the database twice.
+      collections.put(database, collection);
       final var imports = new ArrayList<Future<?>>();
       int i = database.listResources().size() + 1;
       // Resources close in reverse order: workers must finish before their source stream closes.
@@ -469,7 +520,6 @@ public final class BasicXmlDBStore implements XmlDBStore {
           throw new DocumentException(e);
         }
       }
-      collections.put(database, collection);
       return collection;
     } catch (final ExecutionException e) {
       throw new DocumentException(e.getCause());

@@ -164,9 +164,7 @@ class KotlinJsonStreamingShredder(
                 producerError.get()?.let { throw it }
 
                 // Disable bulk insert mode after all events are processed
-                // Note: We do NOT call adaptHashesInPostorderTraversal() here because
-                // when using auto-commit (maxNodes), hashes are adapted incrementally.
-                // Calling it would traverse 300M+ nodes and cause OOM.
+                // Bulk mode maintains hashes incrementally for each insert.
                 internalTrx.setBulkInsertion(false)
             } catch (e: Throwable) {
                 // Ensure bulk insert is disabled even on error
@@ -322,8 +320,7 @@ class KotlinJsonStreamingShredder(
             }
             
             // Disable bulk insert mode after all events are processed
-            // Note: We do NOT call adaptHashesInPostorderTraversal() because
-            // when using auto-commit (maxNodes), hashes are adapted incrementally.
+            // Bulk mode maintains hashes incrementally for each insert.
             internalTrx.setBulkInsertion(false)
         }
     }

@@ -9,6 +9,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.query.SirixCompileChain
@@ -129,11 +130,9 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                 if (startResultSeqIndex == null) {
                     PermissionCheckingQuery(
                         sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                    ).prettyPrint().serialize(
-                        queryCtx, XmlDBSerializer(printStream, true, true)
-                    )
+                    ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
                 } else {
-                    QuerySerializer.serializePaginated(
+                    val more = QuerySerializer.serializePaginated(
                         sirixCompileChain,
                         query,
                         queryCtx,
@@ -144,6 +143,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                         routingContext.get("user")!!,
                         XmlDBSerializer(printStream, true, true),
                     ) { serializer, startItem -> serializer.serialize(startItem) }
+                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                 }
             }
         }
@@ -161,6 +161,9 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out).revisions(revisions)
         nodeId?.let { serializerBuilder.startNodeKey(nodeId) }
         if (ctx.queryParam("maxLevel").isNotEmpty()) serializerBuilder.maxLevel(ctx.queryParam("maxLevel")[0].toLong())
+        ctx.queryParam("withMetaData").firstOrNull()?.let { mode ->
+            if (mode != "false" && mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
+        }
         val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
         return XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, revisions[0], nodeId)
     }

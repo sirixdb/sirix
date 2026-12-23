@@ -36,7 +36,7 @@ final class GetHashTest {
   @Test
   void testHashNotNull() throws IOException {
     try (final var database = JsonTestHelper.getDatabaseWithHashesEnabled(JsonTestHelper.PATHS.PATH1.getFile())) {
-      database.createResource(ResourceConfiguration.newBuilder("mydoc.jn").hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder("mydoc.jn").hashType(HashType.ROLLING).build());
 
       try (final var resourceSession = database.beginResourceSession("mydoc.jn");
           final var wtx = resourceSession.beginNodeTrx()) {
@@ -98,7 +98,7 @@ final class GetHashTest {
   @Test
   void testHashOfChildNode() throws IOException {
     try (final var database = JsonTestHelper.getDatabaseWithHashesEnabled(JsonTestHelper.PATHS.PATH1.getFile())) {
-      database.createResource(ResourceConfiguration.newBuilder("mydoc.jn").hashKind(HashType.ROLLING).build());
+      database.createResource(ResourceConfiguration.newBuilder("mydoc.jn").hashType(HashType.ROLLING).build());
 
       try (final var resourceSession = database.beginResourceSession("mydoc.jn");
           final var wtx = resourceSession.beginNodeTrx()) {

@@ -31,15 +31,17 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(200, plain.statusCode())
             assertEquals("[1]", plain.bodyAsString())
             assertNull(plain.getHeader("Sirix-Diff-Source"))
-            // Captured at the pre-feature revision for this counts-off snapshot.
-            val metadata = """{"metadata":{"nodeKey":1,"type":"ARRAY","childCount":1},"value":[""" +
-                """{"metadata":{"nodeKey":2,"hash":"ca29510b303b53f6","type":"NUMBER_VALUE"},"value":1}]}"""
+            // REST-222: the array is untouched by the second commit, the number carries it.
+            val metadata = """{"metadata":{"nodeKey":1,"type":"ARRAY","lastModifiedRevision":1,""" +
+                """"previousRevision":-1,"childCount":1},"value":[{"metadata":{"nodeKey":2,""" +
+                """"hash":"06fc1fe137c830ce","type":"NUMBER_VALUE","lastModifiedRevision":2,""" +
+                """"previousRevision":1},"value":1}]}"""
             assertArrayEquals(metadata.toByteArray(), requireNotNull(get("/db/res?revision=2&withMetaData=all").body()).bytes)
             val flat = get("/db/res/diff?first-revision=1&second-revision=2")
             assertEquals(200, flat.statusCode(), flat.bodyAsString())
             assertNull(flat.getHeader("Sirix-Diff-Source"))
             val json = flat.bodyAsJsonObject()
-            assertEquals(1, json.getJsonArray("diffs").size())
+            assertEquals(1, json!!.getJsonArray("diffs").size())
             assertTrue(json.getJsonArray("diffs").getJsonObject(0).containsKey("update"))
         }
     }
@@ -69,7 +71,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
                 val root = read(resource = hash.name)
                 assertEquals(setOf("metadata", "value", "diff"), root.fieldNames())
                 assertEquals(root, latest.bodyAsJsonObject())
-                assertArrayEquals(latest.body().bytes, get("$path&revision=2").body().bytes)
+                assertArrayEquals(latest.body()!!.bytes, get("$path&revision=2").body()!!.bytes)
                 assertEquals(JsonObject().put("version", 1).put("database", "db").put("resource", hash.name)
                     .put("old-revision", 1).put("new-revision", 2).put("hashed", hash != HashType.NONE)
                     .put("grouped", false).put("totalChanges", 1).put("totalChangeCounts", counts(u = 1)), root.diff)

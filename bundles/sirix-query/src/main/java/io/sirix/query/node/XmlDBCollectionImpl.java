@@ -9,6 +9,8 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
@@ -79,6 +81,9 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    */
   private final Map<InstantDocumentData, XmlDBNode> instantDocumentDataToXmlDBNodes;
 
+  /** QRY-801: the revision a selection that names none reads; the store's resolver. */
+  private final ImplicitRevisionResolver implicitRevisions;
+
   /**
    * Construct a collection with resource defaults from {@link BasicXmlDBStore#newBuilder()}.
    *
@@ -86,14 +91,15 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
    * @param database Sirix {@link Database} reference
    */
   public XmlDBCollectionImpl(final String name, final Database<XmlResourceSession> database) {
-    this(name, database, BasicXmlDBStore.newBuilder().resourceOptions());
+    this(name, database, BasicXmlDBStore.newBuilder().resourceOptions(), ImplicitRevisionResolver.MOST_RECENT);
   }
 
   XmlDBCollectionImpl(final String name, final Database<XmlResourceSession> database,
-      final XmlResourceOptions resourceOptions) {
+      final XmlResourceOptions resourceOptions, final ImplicitRevisionResolver implicitRevisions) {
     super(requireNonNull(name));
     this.database = requireNonNull(database);
     this.resourceOptions = requireNonNull(resourceOptions);
+    this.implicitRevisions = requireNonNull(implicitRevisions);
     id = ID_SEQUENCE.incrementAndGet();
     documentDataToXmlDBNodes = new HashMap<>();
     instantDocumentDataToXmlDBNodes = new HashMap<>();
@@ -164,7 +170,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         unused -> {
           XmlNodeReadOnlyTrx trx = null;
           try {
-            trx = resource.beginNodeReadOnlyTrx(pointInTime);
+            // Cached for later queries, so no single query owns it.
+            trx = ReadTransactionScope.outside(() -> resource.beginNodeReadOnlyTrx(pointInTime));
 
             if (trx.getRevisionNumber() == 0) {
               // Revision 0 is the internal empty state, before the first committed document.
@@ -184,7 +191,13 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
     if (revision == -1) {
-      return createXmlDBNode(revision, database.beginResourceSession(resName));
+      final XmlResourceSession session = database.beginResourceSession(resName);
+      final int resolved = implicitRevision(session);
+      if (resolved == 0) {
+        // Revision 0 is the internal empty state, before the first committed document.
+        return null;
+      }
+      return createXmlDBNode(resolved, session);
     }
     final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
     if (cached != null) {
@@ -192,7 +205,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
     final XmlResourceSession resource = database.beginResourceSession(resName);
     return documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resource.getResourceConfig().getName(), revision),
-        unused -> createXmlDBNode(revision, resource));
+        unused -> ReadTransactionScope.outside(() -> createXmlDBNode(revision, resource)));
   }
 
   @Override
@@ -243,12 +256,21 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
+  /**
+   * QRY-801: the revision a selection that names none reads.
+   *
+   * <p>
+   * A refusal reaches the caller unchanged. The session this lookup opened stays on the database
+   * handle that owns its lifetime, as {@link Database#beginResourceSession(String)} defines.
+   * </p>
+   */
+  private int implicitRevision(final XmlResourceSession session) {
+    return implicitRevisions.revision(session);
+  }
+
   private XmlDBNode createXmlDBNode(final int revision, final XmlResourceSession resourceSession) {
     try {
-      final int version = revision == -1
-          ? resourceSession.getMostRecentRevisionNumber()
-          : revision;
-      final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(version);
+      final XmlNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(rtx), this);
     } catch (final Exception e) {
       closeResourceSession(resourceSession);
@@ -418,9 +440,13 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     resources.forEach(resourcePath -> {
       final String resourceName = resourcePath.getFileName().toString();
       final XmlResourceSession resource = database.beginResourceSession(resourceName);
+      final int resolved = implicitRevision(resource);
+      // Revision 0 is the internal empty state: the resource held no document then.
+      if (resolved == 0) {
+        return;
+      }
       try {
-        final XmlNodeReadOnlyTrx trx = resource.beginNodeReadOnlyTrx();
-        documents.add(new XmlDBNode(trx, this));
+        documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
       } catch (final SirixException e) {
         closeResourceSession(resource);
         throw new DocumentException(e.getCause());

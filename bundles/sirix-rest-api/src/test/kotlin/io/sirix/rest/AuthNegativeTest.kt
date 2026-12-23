@@ -1,6 +1,9 @@
 package io.sirix.rest
 
 import io.sirix.rest.crud.PlannedDiffRead
+import io.sirix.rest.crud.PlannedRestPathSummary
+import io.sirix.rest.crud.RestPathSummaryFixture.Companion.assertError
+import io.sirix.rest.crud.RestPathSummaryFixture.Companion.read
 import io.vertx.core.DeploymentOptions
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
@@ -56,7 +59,7 @@ class AuthNegativeTest {
         vertx.deployVerticle("io.sirix.rest.SirixVerticle", options)
             .onComplete(testContext.succeedingThenComplete())
 
-        client = WebClient.create(vertx, WebClientOptions().setTrustAll(true).setFollowRedirects(false))
+        client = OpenApiResponses.client(vertx, WebClientOptions().setTrustAll(true).setFollowRedirects(false))
     }
 
     @AfterEach
@@ -95,7 +98,49 @@ class AuthNegativeTest {
         check(response.statusCode() == 200) {
             "Failed to obtain token for $username: ${response.statusCode()} ${response.bodyAsString()}"
         }
-        return response.bodyAsJsonObject().getString("access_token")
+        return response.bodyAsJsonObject()!!.getString("access_token")
+    }
+
+    @PlannedRestPathSummary
+    @Test
+    @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
+    fun pathSummaryAuthorizesBeforeExistenceOrRevision(vertx: Vertx, testContext: VertxTestContext) {
+        GlobalScope.launch(vertx.dispatcher()) {
+            testContext.verifyCoroutine {
+                adminAccessToken = obtainAccessToken("admin", "admin")
+                val scopedViewer = obtainAccessToken("summary-viewer", "summary-viewer")
+                val globalViewer = obtainAccessToken("viewer", "viewer")
+                val visible = "$server/summary-visible/res"
+                val hidden = "$server/summary-hidden/res"
+                val header = HttpHeaders.AUTHORIZATION.toString()
+                for (resource in listOf(visible, hidden)) {
+                    val created = client.putAbs(resource)
+                        .putHeader(header, "Bearer $adminAccessToken")
+                        .putHeader("Content-Type", "application/json")
+                        .sendBuffer(Buffer.buffer("""{"visible":true}""")).coAwait()
+                    assertEquals(201, created.statusCode(), created.bodyAsString())
+                }
+
+                val absentDatabase = "$server/summary-absent/res/pathSummary"
+                val absentResource = "$server/summary-visible/absent/pathSummary"
+                val beyondHead = "$visible/pathSummary?revision=2"
+                for (uri in listOf("$visible/pathSummary", absentDatabase, absentResource, beyondHead)) {
+                    assertError(client.getAbs(uri).send().coAwait(), 401)
+                    assertError(client.getAbs(uri).putHeader(header, "Bearer invalid-token").send().coAwait(), 401)
+                }
+                for (uri in listOf("$hidden/pathSummary", "$hidden/pathSummary?revision=2", absentDatabase)) {
+                    assertError(client.getAbs(uri).putHeader(header, "Bearer $scopedViewer").send().coAwait(), 403)
+                }
+                assertError(client.getAbs(absentDatabase).putHeader(header, "Bearer $globalViewer").send().coAwait(), 404)
+                assertError(client.getAbs(absentResource).putHeader(header, "Bearer $scopedViewer").send().coAwait(), 404)
+                assertError(client.getAbs(beyondHead).putHeader(header, "Bearer $scopedViewer").send().coAwait(), 400, "revision")
+                for ((resource, token) in listOf(visible to scopedViewer, hidden to globalViewer)) {
+                    val response = client.getAbs("$resource/pathSummary").putHeader(header, "Bearer $token").send().coAwait()
+                    assertEquals(1, read(response, 1).size)
+                }
+                testContext.completeNow()
+            }
+        }
     }
 
     // ──────────────────────────────────────────────────────────────────────
@@ -454,7 +499,7 @@ class AuthNegativeTest {
                     val viewer = obtainAccessToken("viewer", "viewer")
                     val result = client.getAbs(uri).putHeader(auth, "Bearer $viewer").send().coAwait()
                     assertEquals(200, result.statusCode())
-                    assertEquals(2, result.bodyAsJsonObject().getJsonObject("diff").getInteger("new-revision"))
+                    assertEquals(2, result.bodyAsJsonObject()!!.getJsonObject("diff").getInteger("new-revision"))
                     testContext.completeNow()
                 }
             }
@@ -638,8 +683,8 @@ class AuthNegativeTest {
                     testContext.verify {
                         assertEquals(401, httpResponse.statusCode())
                         val body = httpResponse.bodyAsJsonObject()
-                        assertEquals(401, body.getInteger("statusCode"))
-                        assertTrue(body.getString("message").isNotEmpty())
+                        assertEquals(401, body!!.getInteger("statusCode"))
+                        assertTrue(body!!.getString("message").isNotEmpty())
                         testContext.completeNow()
                     }
                 }
@@ -667,7 +712,7 @@ class AuthNegativeTest {
                     testContext.verify {
                         assertEquals(200, httpResponse.statusCode())
                         val body = httpResponse.bodyAsJsonObject()
-                        assertEquals("UP", body.getString("status"))
+                        assertEquals("UP", body!!.getString("status"))
                         testContext.completeNow()
                     }
                 }
@@ -692,7 +737,7 @@ class AuthNegativeTest {
                     testContext.verify {
                         assertEquals(200, httpResponse.statusCode())
                         val body = httpResponse.bodyAsJsonObject()
-                        assertTrue(body.containsKey("access_token"))
+                        assertTrue(body!!.containsKey("access_token"))
                         testContext.completeNow()
                     }
                 }

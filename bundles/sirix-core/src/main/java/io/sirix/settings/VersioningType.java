@@ -258,10 +258,18 @@ public enum VersioningType {
       final long recordPageKey = firstPage.getPageKey();
       final int revision = storageEngineReader.getUberPage().getRevisionNumber();
 
-      // Update pageFragments on original reference
-      final List<PageFragmentKey> pageFragmentKeys = List.of(new PageFragmentKeyImpl(firstPage.getRevision(),
-          reference.getKey(), (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      reference.setPageFragments(pageFragmentKeys);
+      // A differential read combines the cumulative delta with ONE full base. A lone
+      // fragment is already complete and becomes the base for the first sparse edit.
+      // Later edits keep that base key and carry forward every slot of the previous delta.
+      final boolean isFullDumpRevision = revision % revToRestore == 0;
+      final boolean singleFragment = pages.size() == 1;
+      final boolean carryLatest = isFullDumpRevision || !singleFragment;
+      if (isFullDumpRevision) {
+        reference.setPageFragments(List.of());
+      } else if (singleFragment) {
+        reference.setPageFragments(List.of(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
+            (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId())));
+      }
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
@@ -270,7 +278,6 @@ public enum VersioningType {
       final T fullDump = pages.size() == 1
           ? firstPage
           : pages.get(1);
-      final boolean isFullDumpRevision = revision % revToRestore == 0;
 
       final KeyValueLeafPage latestKvp = (KeyValueLeafPage) latest;
       final KeyValueLeafPage completeKvp = (KeyValueLeafPage) completePage;
@@ -278,7 +285,6 @@ public enum VersioningType {
       completeKvp.ensureSlottedPage();
       modifiedKvp.ensureSlottedPage();
 
-      final boolean singleFragment = pages.size() == 1;
       final FsstAwareSlotCopier latestCopier = singleFragment
           ? null
           : new FsstAwareSlotCopier(latestKvp.getFsstSymbolTable());
@@ -289,12 +295,16 @@ public enum VersioningType {
       for (int i = 0; i < latestSlots.length; i++) {
         final int offset = latestSlots[i];
         copySlotPreservingMetadata(latestKvp, completeKvp, offset, latestKvp.getSlotNodeKindId(offset), latestCopier);
-        modifiedKvp.markSlotForPreservation(offset);
+        if (carryLatest) {
+          modifiedKvp.markSlotForPreservation(offset);
+        }
       }
 
       for (final Map.Entry<Long, PageReference> entry : latest.referenceEntrySet()) {
         copyOverflowCarrier(latest, completePage, entry.getKey(), entry.getValue());
-        copyOverflowCarrier(latest, modifiedPage, entry.getKey(), entry.getValue());
+        if (carryLatest) {
+          copyOverflowCarrier(latest, modifiedPage, entry.getKey(), entry.getValue());
+        }
       }
 
       if (completeKvp.populatedSlotCount() < Constants.NDP_NODE_COUNT && pages.size() == 2) {

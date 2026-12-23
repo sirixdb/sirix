@@ -123,7 +123,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -183,7 +183,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .storageType(StorageType.FILE_CHANNEL)
                                              .build());
@@ -341,7 +341,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -391,7 +391,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -448,7 +448,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -518,7 +518,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -585,7 +585,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)
@@ -597,7 +597,7 @@ final class AsyncFlushFailurePathTest {
             : null;
         final NodeStorageEngineWriter failedWriter = (NodeStorageEngineWriter) (bound
             ? owner.getStorageEngineWriter()
-            : session.createStorageEngineWriter());
+            : session.beginStorageEngineWriter());
         final PageReference reference =
             new PageReference().setDatabaseId(failedWriter.getDatabaseId()).setResourceId(failedWriter.getResourceId());
         final IndirectPage page = new IndirectPage();
@@ -671,7 +671,7 @@ final class AsyncFlushFailurePathTest {
         assertFalse(session.hasRunningNodeWriteTrx());
         assertTrue(Files.isRegularFile(((InternalResourceSession<?, ?>) session).getCommitFile()));
         assertSame(stale, cache.get(cachedOffset));
-        try (StorageEngineWriter successor = session.createStorageEngineWriter()) {
+        try (StorageEngineWriter successor = session.beginStorageEngineWriter()) {
           assertFalse(successor.isClosed());
           assertNull(cache.get(cachedOffset));
           assertSame(sibling, cache.get(siblingOffset));
@@ -705,7 +705,7 @@ final class AsyncFlushFailurePathTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)

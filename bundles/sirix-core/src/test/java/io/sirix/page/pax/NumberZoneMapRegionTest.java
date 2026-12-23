@@ -173,14 +173,14 @@ final class NumberZoneMapRegionTest {
   }
 
   @Test
-  @DisplayName("a legacy number region with no per-tag bounds produces no zone map")
+  @DisplayName("a number region header with no per-tag bounds produces no zone map")
   void noZoneMapWithoutPerTagBounds() {
-    final NumberRegion.Header legacy = new NumberRegion.Header();
-    legacy.encodingKind = NumberRegion.ENC_PLAIN_LONG; // pre-zone-map encoding
-    legacy.dictSize = 2;
-    legacy.tagMin = null;
-    legacy.tagMax = null;
-    assertNull(NumberZoneMapRegion.encode(legacy), "without per-tag bounds there is nothing to summarise");
+    final NumberRegion.Header unbounded = new NumberRegion.Header();
+    unbounded.encodingKind = NumberRegion.ENC_PLAIN_LONG_ZM;
+    unbounded.dictSize = 2;
+    unbounded.tagMin = null;
+    unbounded.tagMax = null;
+    assertNull(NumberZoneMapRegion.encode(unbounded), "without per-tag bounds there is nothing to summarise");
     assertNull(NumberZoneMapRegion.encode(null));
   }
 

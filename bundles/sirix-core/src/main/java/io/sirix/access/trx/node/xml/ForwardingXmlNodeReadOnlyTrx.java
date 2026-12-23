@@ -474,4 +474,9 @@ public interface ForwardingXmlNodeReadOnlyTrx extends XmlNodeReadOnlyTrx {
   default int getPreviousRevisionNumber() {
     return nodeReadOnlyTrxDelegate().getPreviousRevisionNumber();
   }
+
+  @Override
+  default int getLastModifiedRevisionNumber() {
+    return nodeReadOnlyTrxDelegate().getLastModifiedRevisionNumber();
+  }
 }

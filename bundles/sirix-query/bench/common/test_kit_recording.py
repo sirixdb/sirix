@@ -148,7 +148,7 @@ class KitTestCase(unittest.TestCase):
     def assert_empty_nightly_run_recorded(self, completed: subprocess.CompletedProcess[str], kit: str) -> None:
         self.assertNotEqual(0, completed.returncode)
         rows = self.rows()
-        self.assertEqual(["run"] + ["measurement"] * 20 + ["run"], [row["kind"] for row in rows])
+        self.assertEqual(["run"] + ["measurement"] * bench_ledger.NIGHTLY_MIN_PROCESSES + ["run"], [row["kind"] for row in rows])
         run = rows[-1]
         self.assertEqual((kit, "nightly", night_name(1)), (run["kit"], run["tier"], run["night"]))
         self.assertEqual(json.loads((self.out / "run.json").read_text(encoding="utf-8")), run)

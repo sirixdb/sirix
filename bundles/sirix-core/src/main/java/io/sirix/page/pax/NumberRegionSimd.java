@@ -60,9 +60,9 @@ import java.lang.foreign.MemorySegment;
  * <h2>Encodings</h2>
  *
  * <ul>
- * <li>{@code PLAIN_LONG} / {@code PLAIN_LONG_ZM} — compared directly out of the payload.</li>
- * <li>{@code BIT_PACKED} / {@code BIT_PACKED_ZM} / {@code COMPACT_ZM} — unpacked in registers by
- * {@link BitUnpackSimd}, frame-of-reference base added as a vector, compared. Widths past
+ * <li>{@code PLAIN_LONG_ZM} — compared directly out of the payload.</li>
+ * <li>{@code BIT_PACKED_ZM} / {@code COMPACT_ZM} — unpacked in registers by {@link BitUnpackSimd},
+ * frame-of-reference base added as a vector, compared. Widths past
  * {@link BitUnpackSimd#MAX_BIT_WIDTH} decline to the scalar path.</li>
  * <li>{@code DELTA_ZM} — handled by {@link NumberRegionDeltaSimd}, which reconstructs the
  * sequential prefix sum with vector arithmetic rather than declining it.</li>

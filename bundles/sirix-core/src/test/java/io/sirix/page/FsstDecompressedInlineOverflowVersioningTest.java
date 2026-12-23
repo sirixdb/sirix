@@ -110,7 +110,7 @@ final class FsstDecompressedInlineOverflowVersioningTest {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storeDiffs(false)
                                 .storeNodeHistory(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .useDeweyIDs(true)
                                 .stringCompressionType(StringCompressionType.FSST)

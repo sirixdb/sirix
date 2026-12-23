@@ -41,7 +41,12 @@ the node exists.
 
 Let `$i` be a stored item read in revision `r` of a resource whose most recent revision is `m`,
 and let `k` be its node key. "The node in revision `s`" means the node with key `k` as read in
-revision `s`.
+revision `s`. When the query's store carries an implicit-revision resolver, which a REST snapshot
+installs to page one result sequence at fixed revisions, `m` is the revision that resolver answers
+for the resource instead: the functions below that reach forward end there, open no later revision
+and answer nothing for an item already at or beyond it.
+[QRY-801](../spec/QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)
+owns that rule; without such a resolver `m` is the most recent revision, as above.
 
 | Function | Result |
 | --- | --- |

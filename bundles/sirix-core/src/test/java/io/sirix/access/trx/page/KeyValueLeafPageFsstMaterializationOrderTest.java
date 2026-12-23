@@ -62,7 +62,7 @@ final class KeyValueLeafPageFsstMaterializationOrderTest {
           try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
             assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                                     .storageType(StorageType.FILE_CHANNEL)
-                                                                    .hashKind(hash)
+                                                                    .hashType(hash)
                                                                     .byteHandlerPipeline(new ByteHandlerPipeline())
                                                                     .build()));
             try (final JsonResourceSession session = database.beginResourceSession("resource");

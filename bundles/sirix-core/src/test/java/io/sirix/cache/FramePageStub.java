@@ -16,6 +16,8 @@ final class FramePageStub implements CacheablePage {
   private final long pageKey;
   private final long frameBytes;
   private final boolean failOnClose;
+  private boolean refusesGuards;
+  private boolean failsOnNextClockVisit;
   private boolean hot;
   private int guards;
   private boolean closed;
@@ -38,6 +40,23 @@ final class FramePageStub implements CacheablePage {
   /** Put this page into {@code cache} under its own key. */
   FramePageStub cachedIn(final ShardedPageCache<CacheablePage> cache) {
     cache.put(MemCachePageStub.keyOf(pageKey), this);
+    return this;
+  }
+
+  /**
+   * A page that another thread closes between its load and its guard: still open, but unguardable.
+   */
+  synchronized FramePageStub refusingGuards() {
+    refusesGuards = true;
+    return this;
+  }
+
+  /**
+   * A page whose state the clock cannot read: the next visit of the clock throws out of the walk, a
+   * later one reads it normally.
+   */
+  synchronized FramePageStub failingOnNextClockVisit() {
+    failsOnNextClockVisit = true;
     return this;
   }
 
@@ -68,6 +87,10 @@ final class FramePageStub implements CacheablePage {
 
   @Override
   public synchronized boolean isHot() {
+    if (failsOnNextClockVisit) {
+      failsOnNextClockVisit = false;
+      throw new IllegalStateException("injected clock-visit failure of page " + pageKey);
+    }
     return hot;
   }
 
@@ -78,7 +101,7 @@ final class FramePageStub implements CacheablePage {
 
   @Override
   public synchronized boolean acquireGuard() {
-    if (closed) {
+    if (closed || refusesGuards) {
       return false;
     }
     guards++;

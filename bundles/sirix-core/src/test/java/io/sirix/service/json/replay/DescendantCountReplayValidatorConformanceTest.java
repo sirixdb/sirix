@@ -61,7 +61,7 @@ final class DescendantCountReplayValidatorConformanceTest {
     final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
     database.createResource(CountSeam.builder("resource", counts)
                                      .storageType(StorageType.FILE_CHANNEL)
-                                     .hashKind(HashType.NONE)
+                                     .hashType(HashType.NONE)
                                      .useDeweyIDs(false)
                                      .build());
     return database;

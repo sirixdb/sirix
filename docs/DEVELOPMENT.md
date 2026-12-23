@@ -278,8 +278,11 @@ The per-change gate runs under these rules:
 
 The nightly tier is the third tier of the protocol, and a scheduled workflow
 ([nightly-bench.yml](../.github/workflows/nightly-bench.yml)) runs it every evening on a GitHub-hosted
-runner. It builds `main`, runs a curated set of JMH benchmarks in 20 fresh processes, and records three
-figures per benchmark in the results ledger as a single-arm run of tier `nightly`:
+runner. It builds `main`, runs a curated set of JMH benchmarks in 10 fresh processes, and records three
+figures per benchmark in the results ledger as a single-arm run of tier `nightly`. The same processes run
+whole JSONBench and ClickBench queries against stores loaded before the night and record the same three
+figures per query, each answer checked against a committed reference
+([CONV-305 Query legs](../spec/CONV-conventions.md#conv-305--nightly-benchmark-set-and-the-document-read-benchmark)):
 
 - **Allocation per operation** is judged. It does not depend on the CPU model, so its nights are
   pooled over every CPU class GitHub's runner pool hands out into one series per benchmark.
@@ -303,7 +306,10 @@ CONV-304 asks `drift` to be answered with. Close it with the cause, never by wid
 Two rules are enforced in code and not by convention. Nothing public is committed, pushed, deployed or
 opened between 04:00 and 17:30 Europe/Berlin on a weekday: GitHub starts the evening cron 5 to 20 hours
 late, so the publishing code refuses inside the window, the run shows the deferral as a warning, and
-later runs merge the deferred night from its artifact and publish it within the day. And nothing is
+later runs merge the deferred night from its artifact and publish it at an allowed attempt. The
+publisher schedules hourly retries; GitHub may delay or drop them independently, so this is not
+a guaranteed delivery deadline. A dashboard left behind by a successful ledger push is retried too.
+And nothing is
 published from a fork, a pull request or a topic branch. The pieces, the files and how to run them by hand are in
 [bench/nightly/README.md](../bundles/sirix-query/bench/nightly/README.md).
 

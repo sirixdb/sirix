@@ -1,8 +1,25 @@
 package io.sirix.cli.parser
 
+import io.sirix.access.trx.node.HashType
 import kotlinx.cli.ArgType
 import java.time.LocalDateTime
 import java.util.*
+
+/** The option of the commands that create resources which chooses CONF-110's `descendantCounts`. */
+internal const val DESCENDANT_COUNTS_OPTION = "descendant-counts"
+
+internal const val DESCENDANT_COUNTS_DESCRIPTION =
+    "Whether the created resource(s) store descendant counts: true (default) or false. " +
+        "Node hashes (--hash-type ROLLING) require true."
+
+/** The option of the commands that create resources which chooses CONF-111's hash type. */
+internal const val HASH_TYPE_OPTION = "hash-type"
+
+internal const val HASH_TYPE_DESCRIPTION =
+    "The node hashes the created resource(s) store: NONE or ROLLING. " +
+        "The default is NONE unless the JVM property sirix.hashType names another type, " +
+        "which this option overrides; fixed at creation. " +
+        "Without node hashes the REST API has no hash-based ETag and no hash-based If-Match."
 
 abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(hasParameter) {
 
@@ -11,6 +28,36 @@ abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(ha
             get() = "{ xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx }"
 
         override fun convert(value: kotlin.String, name: kotlin.String): UUID = UUID.fromString(value)
+    }
+
+    /**
+     * A boolean that must be spelled `true` or `false` (CONF-110): the value fixes a resource's record
+     * layout for good, so nothing else is read as one of them.
+     */
+    object StrictBoolean : CliArgType<kotlin.Boolean>(true) {
+        override val description: kotlin.String
+            get() = "{ true | false }"
+
+        override fun convert(value: kotlin.String, name: kotlin.String): kotlin.Boolean = when (value) {
+            "true" -> true
+            "false" -> false
+            else -> throw IllegalArgumentException("Option $name is expected to be true or false. '$value' is provided.")
+        }
+    }
+
+    /**
+     * A supported node-hash type (CONF-111), matched without regard to letter case as on every other
+     * creation surface. Anything else is refused, naming the value and the supported types.
+     */
+    object NodeHashType : CliArgType<HashType>(true) {
+        override val description: kotlin.String
+            get() = "{ NONE | ROLLING }"
+
+        override fun convert(value: kotlin.String, name: kotlin.String): HashType = try {
+            HashType.fromString(value)
+        } catch (unsupported: IllegalArgumentException) {
+            throw IllegalArgumentException("Option $name: ${unsupported.message}", unsupported)
+        }
     }
 
     class Csv : ArgType<List<kotlin.String>>(true) {

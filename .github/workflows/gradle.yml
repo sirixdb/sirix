@@ -42,6 +42,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
       - name: Compile and package
         run: ./gradlew classes testClasses :sirix-benchmarks:jmhClasses :sirix-rest-api:shadowJar spotlessCheck --parallel --refresh-dependencies
+      # Needs the JDK and Gradle wrapper this job already has; the Python lane stays JVM-free.
+      - name: Test the release dependency guard
+        run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
       - name: Cache build output
         uses: actions/cache/save@v4
         with:
@@ -189,7 +192,7 @@ jobs:
         env:
           COVERAGE_FILE: ${{ runner.temp }}/python.coverage
         run: |
-          python3 -m pip install --disable-pip-version-check --only-binary :all: coverage==7.17.3
+          python3 -m pip install --disable-pip-version-check --only-binary :all: coverage==7.17.3 PyYAML==6.0.3
           python3 -B -m coverage run --branch --source=.github/scripts --omit='*/tests/*' \
             -m unittest discover -s .github/scripts/tests -p 'test_*.py'
           python3 -m coverage xml -o "$RUNNER_TEMP/python-coverage.xml"
@@ -723,9 +726,10 @@ jobs:
         with:
           repository: sirixdb/sirix-python-client
           # Pinned: a contract shared with the client can then change on either side first without
-          # breaking this lane. This commit's tests accept NONE and ROLLING and expect POSTORDER
-          # to be refused (CONF-111 / REST-216). Move the pin when the client changes.
-          ref: 72ceaf98c8d4beaa34ed0e50da92279b0f8cb927
+          # breaking this lane. This commit, the client's merged change for SirixDB 1.0, has tests
+          # that accept NONE and ROLLING and expect POSTORDER to be refused (CONF-111 / REST-216).
+          # Move the pin when the client changes.
+          ref: 3f69734b9b43232c32231b0689086a6c326c26a6
           path: ./sirix-python-client
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -774,7 +778,7 @@ jobs:
         uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
         with:
           # Toolchain rationale and support policy: docs/NATIVE_IMAGE.md, "Toolchain".
-          version: '25.5.5.0.3'
+          version: '25.6.5.1'
           java-version: '25'
           distribution: 'graalvm'
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -786,6 +790,13 @@ jobs:
         run: ./gradlew --stop
       - name: Native image smoke test
         run: ./gradlew :${{ matrix.module }}:nativeSmokeTest --no-daemon --info
+      # Same configuration as the shipped executable, at the quick optimization level.
+      - name: Shipped executable names no build-host path (NATIVE-508)
+        if: ${{ matrix.module == 'sirix-kotlin-cli' }}
+        run: |
+          python3 -m unittest discover -s tests/native -p test_check_executable.py
+          ./gradlew :sirix-kotlin-cli:nativeCompile --quick-build-native --no-daemon
+          python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli
 
   Deploy:
     name: Deploy to OSSRH and Docker Hub

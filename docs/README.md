@@ -15,7 +15,7 @@ Status of a document:
 | Guide | Current, written for someone who wants to use or operate SirixDB. |
 | Reference | Current contract that the code is held to. Quote it rather than paraphrase it. |
 | Spec | Normative for the functions or format it names, and the source of their tests. |
-| Design | Current design of one subsystem, kept next to the code it describes. |
+| Design | Design of one subsystem, including proposals whose status is stated in the description. |
 | Report | A measurement, audit or campaign record. Evidence, not a promise about the code. |
 | Archive | Historical. Kept to explain how a decision was reached. Not current documentation. |
 
@@ -36,17 +36,17 @@ here, so the index stays a complete map of the directory. A new document needs a
 | [API_COMPATIBILITY.md](API_COMPATIBILITY.md) | Reference | The current REST surface and the caveats it carries, next to the 1.0 baseline that the REST specification owns. |
 | [BACKUP.md](BACKUP.md) | Guide | Backing up and restoring resources: which files to copy, what a copy taken while no writer runs preserves, and what it cannot. |
 | [BULK_IMPORT.md](BULK_IMPORT.md) | Guide | The sequential and parallel bulk JSON loaders: API, the configurations they refuse, which index families they maintain in the load's single pass, verification guarantees, tuning knobs, and measured numbers. |
-| [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Reference | Why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
-| [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Guide | Building and running the GraalVM native binaries (instant startup for the CLI, shell, and REST server). |
+| [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Guide | How to create a resource that a later erasure feature can work on, why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
+| [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Guide | The GraalVM toolchain, native benchmark executable and libsirix shared library, with build modes and native-versus-JVM measurements. |
 | [shell-presentation.md](shell-presentation.md) | Reference | The shell's presentation contract: what its terminal adapter may change without touching queries, updates, transaction lifetimes or result values. |
 | [hooks.md](hooks.md) | Reference | The database hook and notification contract: when pre- and post-commit hooks run, what they may do inside a transaction, and how a failure surfaces. |
-| [MCP_SERVER_DESIGN.md](MCP_SERVER_DESIGN.md) | Design | The Model Context Protocol server for AI agents: tools, snapshot/diff workflow, and security model. |
+| [MCP_SERVER_DESIGN.md](MCP_SERVER_DESIGN.md) | Guide | Build and configure the embedded stdio Model Context Protocol server, its tools, revision labels, opt-in writes and security model. |
 | [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | Reference | Every disabled test in `sirix-core`, why it is off, and the tracking artifact, so a real correctness gap is never mistaken for a benchmark that is simply not run in CI. |
 
 ## Query, store and index contracts
 
-These documents are normative. Where one of them disagrees with the code, it is the code that has
-to change or the document that has to be revised deliberately, never a reader's guess.
+The Spec and Reference documents here define contracts. The guides, design explanations and
+reports help readers understand and use those contracts.
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
@@ -68,9 +68,8 @@ to change or the document that has to be revised deliberately, never a reader's 
 
 ## Storage engine internals
 
-Design notes for the parts of the engine that a user never sees directly. Each of these is kept
-next to the code it describes, and each states its own status at the top; the Status column here
-repeats it so the index can be read at a glance.
+Design notes for the parts of the engine that a user never sees directly, with reports and
+proposals alongside the descriptions of implemented designs.
 
 | Doc | Status | What it covers |
 |-----|--------|----------------|
@@ -89,10 +88,10 @@ repeats it so the index can be read at a glance.
 | [RECORD_PATH_DEPINNING.md](RECORD_PATH_DEPINNING.md) | Design | Replacing page pinning on the record path with the stamp-validated optimistic reads the HOT readers already use. |
 | [WRITER_HEAP_RETENTION.md](WRITER_HEAP_RETENTION.md) | Design | How a closed storage engine stays reachable through a revision's cached index controller, and the bound that prevents it. |
 | [ASYNC_COMMIT_DESIGN.md](ASYNC_COMMIT_DESIGN.md) | Design | Asynchronous durable commits: the phase 1 pipeline, ownership of buffers and teardown, and what phase 2 would background. |
-| [NAME_DICTIONARY_RECONSTRUCTION_PLAN.md](NAME_DICTIONARY_RECONSTRUCTION_PLAN.md) | Design | The plan for the residual name-dictionary leak, after the sizing half was fixed. |
+| [NAME_DICTIONARY_RECONSTRUCTION_PLAN.md](NAME_DICTIONARY_RECONSTRUCTION_PLAN.md) | Design | Draft plan to remove the residual name-dictionary reconstruction scan, after the sizing issue was fixed. |
 | [TAMPER_EVIDENCE_PLAN.md](TAMPER_EVIDENCE_PLAN.md) | Design | A proposal for a tamper-evident ledger mode, with the two reviews it went through and what is still unimplemented. |
-| [ZERO_COPY_PLAN.md](ZERO_COPY_PLAN.md) | Design | Zero-copy page deserialization: the profiling evidence and the plan it led to. |
-| [ROWSTORE_RANGED_DECODE_PLAN.md](ROWSTORE_RANGED_DECODE_PLAN.md) | Design | A chunked body format that decodes one record without decoding the whole page. |
+| [ZERO_COPY_PLAN.md](ZERO_COPY_PLAN.md) | Design | Plan for zero-copy page deserialization based on the profiling evidence. |
+| [ROWSTORE_RANGED_DECODE_PLAN.md](ROWSTORE_RANGED_DECODE_PLAN.md) | Design | Pre-implementation design for a chunked body format that decodes one record without decoding the whole page. |
 | [BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md](BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md) | Report | The audit of the binary encoding's forward compatibility: what was found, what was fixed, and what stays open. |
 | [STORAGE_COST.md](STORAGE_COST.md) | Report | The 2026-06 baseline decomposition of per-revision storage cost, and the reductions measured against it. |
 | [HOT_HISTORY_READ_VERIFICATION.md](HOT_HISTORY_READ_VERIFICATION.md) | Report | The verification of historical HOT last-key reads, including the accepted parent p99 straddle. |
@@ -105,7 +104,7 @@ repeats it so the index can be read at a glance.
 | [CLICKBENCH.md](CLICKBENCH.md) | Report | The ClickBench port: the 43 queries translated SQL to JSONiq, the JSON encoding, how to run the load/query/differential gates, and the engine defects the port uncovered. |
 | [BENCHMARK_CAMPAIGNS.md](BENCHMARK_CAMPAIGNS.md) | Report | Every change made in the ClickBench and JSONBench performance campaigns, written to be readable without prior knowledge of SirixDB internals. |
 | [BENCHMARK_DESIGN.md](BENCHMARK_DESIGN.md) | Report | What a database comparison has to get right, written from the four defects found in the first PostgreSQL comparison. |
-| [COMPARISON_POSTGRES.md](COMPARISON_POSTGRES.md) | Report | A same-machine comparison with the standard PostgreSQL pattern for versioned JSON documents. |
+| [COMPARISON_POSTGRES.md](COMPARISON_POSTGRES.md) | Report | The same-machine versioned-document comparison with PostgreSQL, including the corrected interpretation of the results. |
 | [COMPARISON_POSTGRES_BULK.md](COMPARISON_POSTGRES_BULK.md) | Report | The 2 GB bulk JSON comparison, run because the smaller corpus could not support any storage claim. |
 | [COMPARISON_DUCKDB.md](COMPARISON_DUCKDB.md) | Report | The head-to-head with DuckDB on the analytical fast paths at 100M records. |
 | [bench/CONDITIONS.md](bench/CONDITIONS.md) | Reference | The dated record of every measurement condition a timed result depends on. |

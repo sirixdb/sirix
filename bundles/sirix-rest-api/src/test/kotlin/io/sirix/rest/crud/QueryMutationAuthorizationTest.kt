@@ -215,7 +215,7 @@ class QueryMutationAuthorizationTest {
         BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
             store.create("orders", DocumentParser("<root>1</root>"))
             store.create("tenant-b/orders", DocumentParser("<root>1</root>"))
-            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithNodeStore(guarded).use { context ->
                 SirixCompileChain.createWithNodeStore(guarded).use { chain ->
                     guarded.lookup("tenant-b/orders")!!.database.beginResourceSession("resource1").use { session ->
@@ -248,7 +248,7 @@ class QueryMutationAuthorizationTest {
         val keycloak = Mockito.mock(OAuth2Auth::class.java)
         BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
             store.create("auth", DocumentParser("<root>1</root>"))
-            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithNodeStore(guarded).use { context ->
                 SirixCompileChain.createWithNodeStore(guarded).use { chain ->
                     guarded.lookup("auth")!!.database.beginResourceSession("resource1").use { session ->
@@ -280,7 +280,7 @@ class QueryMutationAuthorizationTest {
         val authz = authorizations()
         BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
             store.create("tenant-b/orders", DocumentParser("<root>1</root>"))
-            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithNodeStore(guarded).use { context ->
                 SirixCompileChain.createWithNodeStore(guarded).use { chain ->
                     guarded.lookup("tenant-b/orders")!!.database.beginResourceSession("resource1").use { session ->
@@ -687,7 +687,7 @@ class QueryMutationAuthorizationTest {
         val user = userWith(*roles)
         BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
             store.create("existing", DocumentParser("<root/>"))
-            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authorizations())
+            val guarded = XmlSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authorizations(), resultWindow = false)
             SirixQueryContext.createWithNodeStore(guarded).use { context ->
                 SirixCompileChain.createWithNodeStore(guarded).use { chain -> body(context, chain) }
             }
@@ -721,7 +721,7 @@ class QueryMutationAuthorizationTest {
         val user = userWith(*roles)
         val authz = authorizations()
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     body(Fixture(guarded, user, authz, context, chain))
@@ -740,7 +740,7 @@ class QueryMutationAuthorizationTest {
         val user = userWith(*roles)
         val authz = authorizations()
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
-            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz)
+            val guarded = JsonSessionDBStore(Mockito.mock(RoutingContext::class.java), store, user, authz, resultWindow = false)
             SirixQueryContext.createWithJsonStore(guarded).use { context ->
                 SirixCompileChain.createWithJsonStore(guarded).use { chain ->
                     body(Fixture(guarded, user, authz, context, chain))

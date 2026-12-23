@@ -335,7 +335,7 @@ final class TemporalAggregateDerivedLagTest {
         new Query(chain, query).serialize(context, printer);
       }
       assertEquals(oracle(history.get(revision)), output.toString().replaceAll("\\s+", ""), "revision=" + revision);
-      try (StorageEngineReader source = session.createStorageEngineReader(revision);
+      try (StorageEngineReader source = session.beginStorageEngineReader(revision);
           StorageEngineReader derived = session.openDerivedIndexReader(source)) {
         final int frontier =
             Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource()).maintainedRevision();

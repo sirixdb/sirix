@@ -9,9 +9,9 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.json.JsonItem;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.api.json.JsonResourceSession;
-import io.sirix.index.IndexType;
-import io.sirix.node.RevisionReferencesNode;
+import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
 
@@ -48,34 +48,43 @@ public final class LastExisting extends AbstractFunction {
     final JsonDBItem item = (JsonDBItem) args[0];
 
     final var resourceSession = item.getTrx().getResourceSession();
+    // QRY-801: the store's implicit revision is the most recent one this query sees; the record's
+    // revision list read there holds no later revision.
+    final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);
+    if (mostRecent == 0) {
+      return null;
+    }
 
-    final RevisionReferencesNode indexNode;
-    try (final var pageReadOnlyTrx = resourceSession.createStorageEngineReader()) {
-      indexNode = pageReadOnlyTrx.getRecord(item.getNodeKey(), IndexType.RECORD_TO_REVISIONS, 0);
+    final int[] revisions;
+    try (final var pageReadOnlyTrx = resourceSession.beginStorageEngineReader(mostRecent)) {
+      revisions = RecordRevisionsLookup.revisionsFor(pageReadOnlyTrx, item.getNodeKey());
     } catch (final Exception e) {
       throw new QueryException(new QNm(e.getMessage()), e);
     }
 
-    if (indexNode != null) {
-      final var revision = indexNode.getRevisions()[indexNode.getRevisions().length - 1];
+    if (revisions != null) {
+      final var revision = revisions[revisions.length - 1];
       final var rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       final var hasMoved = rtx.moveTo(item.getNodeKey());
 
       if (hasMoved) {
-        if (revision < resourceSession.getMostRecentRevisionNumber()) {
+        if (revision < mostRecent) {
           // Has been inserted, but never been removed, thus open most recent revision.
           rtx.close();
-          return getJsonItem(item, resourceSession.getMostRecentRevisionNumber(), resourceSession);
+          return getJsonItem(item, mostRecent, resourceSession);
         } else {
           rtx.moveTo(item.getNodeKey());
           return new JsonItemFactory().getSequence(rtx, item.getCollection());
         }
       } else {
+        rtx.close();
         return getJsonItem(item, revision - 1, resourceSession);
       }
     }
 
-    for (int revisionNumber = resourceSession.getMostRecentRevisionNumber(); revisionNumber > 0; revisionNumber--) {
+    // Revision 1 is the first revision a resource can hold a record in; revision 0 is the empty
+    // bootstrap revision, which the guard above already answers for.
+    for (int revisionNumber = mostRecent; revisionNumber >= 1; revisionNumber--) {
       final var rtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
       if (rtx.moveTo(item.getNodeKey())) {
         return new JsonItemFactory().getSequence(rtx, item.getCollection());

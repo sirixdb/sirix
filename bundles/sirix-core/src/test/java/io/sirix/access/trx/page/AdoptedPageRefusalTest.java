@@ -57,7 +57,7 @@ final class AdoptedPageRefusalTest {
 
   private static ResourceConfiguration config() {
     return ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .storeNodeHistory(false)
                                 .build();
   }
@@ -68,7 +68,7 @@ final class AdoptedPageRefusalTest {
         Database<JsonResourceSession> database =
             JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config());
         JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
-        StorageEngineWriter writer = session.createStorageEngineWriter()) {
+        StorageEngineWriter writer = session.beginStorageEngineWriter()) {
       final ResourceConfiguration resourceConfig = session.getResourceConfig();
       final long recordPageKey = 1L;
       final KeyValueLeafPage adopted = new KeyValueLeafPage(recordPageKey, IndexType.DOCUMENT, resourceConfig,
@@ -98,7 +98,7 @@ final class AdoptedPageRefusalTest {
         Database<JsonResourceSession> database =
             JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config());
         JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
-        StorageEngineWriter writer = session.createStorageEngineWriter()) {
+        StorageEngineWriter writer = session.beginStorageEngineWriter()) {
       // Same seam, same index type, an unadopted page: the guard must be inert.
       assertNotNull(writer.prepareDocumentLeafForBlit(1L), "an unadopted page must still be preparable");
       assertNull(writer.getRecord(1L << 10, IndexType.DOCUMENT, -1),

@@ -246,7 +246,7 @@ final class ShardedPageCacheInvariantStressTest {
               }
             }
             default -> // forced pressure eviction
-              cache.evictUnderPressure();
+              cache.evictBytesUnderPressure(cache.getCurrentWeightBytes() / 4);
           }
         }
       }));

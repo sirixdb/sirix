@@ -169,7 +169,7 @@ public class ChicagoShredderBenchmark {
       return ResourceConfiguration.newBuilder(RESOURCE)
                                   .storageType(storageType)
                                   .versioningApproach(versioningType)
-                                  .hashKind(hashKind)
+                                  .hashType(hashKind)
                                   .maxNumberOfRevisionsToRestore(maxRevisionsToRestore)
                                   .storeDiffs(storeDiffs)
                                   .storeNodeHistory(storeNodeHistory)

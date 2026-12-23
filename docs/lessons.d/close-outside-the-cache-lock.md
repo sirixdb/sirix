@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A cache closed an evicted page physically while holding its eviction lock and inside its map-compute functions. The close takes the page's monitor, which a thread that allocates a region under that monitor holds across the refused request that enters relief — so the two waited for each other, and a single thread could even evict the page it was installing into. | Under a lock that a thread requesting memory can wait for, detach only: take the mapping and the charge out, collect what you detached, and destroy it after every one of those locks is released — before returning, when a caller is waiting for the memory. A thread that allocates while holding an object's lock must pin that object for the window, so its own reclamation cannot pick it. Enumerate the far side's locks for teardown as well as for reads. | [Load relief write-up](postmortems/cache-load-relief-reentrancy.md), `ReliefUnderPageMonitorTest`, `RegionInstallEvictionGuardTest` |

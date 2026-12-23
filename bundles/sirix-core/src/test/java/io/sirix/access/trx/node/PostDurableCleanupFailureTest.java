@@ -6,6 +6,10 @@ package io.sirix.access.trx.node;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.TransactionManagerImpl;
+import io.sirix.exception.SirixException;
+import io.sirix.exception.TransactionCommitException;
+import io.sirix.exception.TransactionCommitException.Outcome;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
@@ -46,6 +50,7 @@ import java.util.Comparator;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -639,6 +644,227 @@ final class PostDurableCleanupFailureTest {
         assertTrue(reader.moveToFirstChild());
         assertTrue(reader.isArray());
         assertEquals(0, reader.getChildCount(), "only the committed empty array may survive");
+      }
+    }
+  }
+
+  @Test
+  void coordinatorReportsProvenSplitWhenDurableParticipantCannotBeTruncated() {
+    final Path databasePath = createDatabase();
+    final var veto = new IllegalStateException("veto");
+    try (final var database = Databases.openJsonDatabase(databasePath);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx();
+        final var manager = new TransactionManagerImpl()) {
+      writer.insertArrayAsFirstChild();
+      final var injector = FaultInjectingStorage.lastWriter();
+      database.createResource(ResourceConfiguration.newBuilder("vetoed").storageType(StorageType.FILE_CHANNEL).build());
+      try (final var laterSession = database.beginResourceSession("vetoed");
+          final var later = laterSession.beginNodeTrx()) {
+        later.insertArrayAsFirstChild();
+        later.addPreCommitHook(view -> {
+          throw veto;
+        });
+        injector.injectAt(Point.BEFORE_DISCARD_SPILLED_WRITES, 1);
+        final var transaction = manager.beginTransaction().add(writer).add(later);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertSame(veto, failure.getCause());
+        assertEquals(1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.MIXED, failure.getOutcome());
+        assertEquals(1, failure.getSuppressed().length);
+        assertTrue(failure.getSuppressed()[0].getMessage().contains("truncate"));
+        assertFalse(injector.isArmedFor(Point.BEFORE_DISCARD_SPILLED_WRITES));
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(databasePath);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var laterSession = database.beginResourceSession("vetoed");
+        final var reader = session.beginNodeReadOnlyTrx()) {
+      assertEquals(1, reader.getRevisionNumber());
+      assertTrue(reader.moveToFirstChild());
+      assertTrue(reader.isArray());
+      assertEquals(0, laterSession.getMostRecentRevisionNumber());
+    }
+  }
+
+  @Test
+  void truncationFailureAfterChangingHistoryDoesNotProveSplit() {
+    final Path databasePath = createDatabase();
+    final var veto = new IllegalStateException("veto");
+    final var truncationWriter = new AtomicReference<FaultInjectingWriter>();
+    try (final var database = Databases.openJsonDatabase(databasePath);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx();
+        final var manager = new TransactionManagerImpl()) {
+      writer.insertArrayAsFirstChild();
+      database.createResource(ResourceConfiguration.newBuilder("vetoed").storageType(StorageType.FILE_CHANNEL).build());
+      try (final var laterSession = database.beginResourceSession("vetoed");
+          final var later = laterSession.beginNodeTrx()) {
+        later.insertArrayAsFirstChild();
+        later.addPreCommitHook(view -> {
+          // The earlier commit has installed its next page writer. The truncation will change
+          // both beacons and the files, then fail before acknowledging completed cleanup.
+          final var injector = FaultInjectingStorage.lastWriter();
+          truncationWriter.set(injector);
+          injector.injectAt(Point.AFTER_TRUNCATE_TO, 1);
+          throw veto;
+        });
+        final var transaction = manager.beginTransaction().add(writer).add(later);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertSame(veto, failure.getCause());
+        assertEquals(1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.INCOMPLETE, failure.getOutcome());
+        assertEquals(1, failure.getSuppressed().length);
+        assertInstanceOf(SimulatedCrashException.class, failure.getSuppressed()[0].getCause());
+        assertFalse(truncationWriter.get().isArmedFor(Point.AFTER_TRUNCATE_TO));
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(databasePath);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var laterSession = database.beginResourceSession("vetoed")) {
+      assertEquals(0, session.getMostRecentRevisionNumber());
+      assertEquals(0, laterSession.getMostRecentRevisionNumber());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Point.class, names = {"BEFORE_UBER_PAGE_REFERENCE_WRITE", "AFTER_UBER_PAGE_REFERENCE_WRITE"})
+  void coordinatorCannotInferDurabilityFromBeaconWriteFailure(final Point point) {
+    final Path databasePath = createDatabase();
+    try (final var database = Databases.openJsonDatabase(databasePath);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final var writer = session.beginNodeTrx();
+      writer.insertArrayAsFirstChild();
+      final var injector = FaultInjectingStorage.lastWriter();
+      injector.injectAt(point, 1);
+      final var transaction = manager.beginTransaction().add(writer);
+      final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+      assertInstanceOf(SimulatedCrashException.class, failure.getCause());
+      assertEquals(0, failure.getFailedParticipantIndex());
+      assertEquals(Outcome.UNKNOWN, failure.getOutcome());
+      assertEquals(0, failure.getSuppressed().length);
+      assertFalse(injector.isArmedFor(point));
+      assertDoesNotThrow(transaction::close);
+      assertDoesNotThrow(manager::close);
+    }
+  }
+
+  /** JAPI-108: a terminal writer refuses before any page is touched, so publication is ruled out. */
+  @Test
+  void terminalParticipantRefusalIsAProvenPrePublicationFailure() {
+    final Path databasePath = createDatabase();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final JsonNodeTrx terminal = session.beginNodeTrx();
+      terminal.insertArrayAsFirstChild();
+      final FaultInjectingWriter injector = FaultInjectingStorage.lastWriter();
+      injector.injectAt(Point.BEFORE_DISCARD_SPILLED_WRITES, 1);
+      assertSame(terminal, terminal.commit());
+      database.createResource(
+          ResourceConfiguration.newBuilder("earlier").storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession earlierSession = database.beginResourceSession("earlier");
+          final JsonNodeTrx earlier = earlierSession.beginNodeTrx()) {
+        earlier.insertArrayAsFirstChild();
+        final var transaction = manager.beginTransaction().add(earlier).add(terminal);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertEquals(1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.INCOMPLETE, failure.getOutcome());
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(1, failure.getSuppressed().length);
+        assertTrue(failure.getSuppressed()[0].getMessage().contains("1"));
+        assertTrue(failure.getSuppressed()[0].getMessage().contains("rollback"));
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+      assertEquals(1, session.getMostRecentRevisionNumber());
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonResourceSession earlierSession = database.beginResourceSession("earlier")) {
+      assertEquals(1, session.getMostRecentRevisionNumber());
+      assertEquals(0, earlierSession.getMostRecentRevisionNumber());
+    }
+  }
+
+  /**
+   * JAPI-108: a terminal participant refuses its rollback, keeps its revision and strands no sibling.
+   */
+  @Test
+  void rollbackContinuesPastATerminalParticipant() {
+    final Path databasePath = createDatabase();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final JsonNodeTrx terminal = session.beginNodeTrx();
+      terminal.insertArrayAsFirstChild();
+      final FaultInjectingWriter injector = FaultInjectingStorage.lastWriter();
+      injector.injectAt(Point.BEFORE_DISCARD_SPILLED_WRITES, 1);
+      assertSame(terminal, terminal.commit());
+      database.createResource(ResourceConfiguration.newBuilder("later").storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession laterSession = database.beginResourceSession("later");
+          final JsonNodeTrx later = laterSession.beginNodeTrx()) {
+        later.insertArrayAsFirstChild();
+        final var transaction = manager.beginTransaction().add(terminal).add(later);
+        final var failure = assertThrows(SirixException.class, transaction::rollback);
+        assertTrue(failure.getMessage().contains("0"));
+        assertTrue(failure.getMessage().contains("rollback"));
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(0, failure.getSuppressed().length);
+        later.moveToDocumentRoot();
+        assertFalse(later.moveToFirstChild());
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonResourceSession laterSession = database.beginResourceSession("later")) {
+      assertEquals(1, session.getMostRecentRevisionNumber());
+      assertEquals(0, laterSession.getMostRecentRevisionNumber());
+    }
+  }
+
+  /** JAPI-108: draining the pipeline can publish, so a refusal that follows it stays UNKNOWN. */
+  @Test
+  void pendingAsyncAcknowledgementFailureLeavesTheParticipantUnknown() {
+    final Path databasePath = createDatabase();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final var manager = new TransactionManagerImpl()) {
+      final JsonNodeTrx uncertain = session.beginNodeTrx(1, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+      uncertain.insertArrayAsFirstChild();
+      uncertain.insertStringValueAsFirstChild("speculative");
+      final AtomicBoolean fired = new AtomicBoolean();
+      AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
+        if (stage.equals("before-catalogue-acknowledgement") && fired.compareAndSet(false, true)) {
+          throw new SimulatedCrashException(stage);
+        }
+      };
+      database.createResource(
+          ResourceConfiguration.newBuilder("earlier").storageType(StorageType.FILE_CHANNEL).build());
+      try (final JsonResourceSession earlierSession = database.beginResourceSession("earlier");
+          final JsonNodeTrx earlier = earlierSession.beginNodeTrx()) {
+        earlier.insertArrayAsFirstChild();
+        final var transaction = manager.beginTransaction().add(earlier).add(uncertain);
+        final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
+        assertEquals(1, failure.getFailedParticipantIndex());
+        assertEquals(Outcome.UNKNOWN, failure.getOutcome());
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(0, failure.getSuppressed().length);
+        assertTrue(fired.get());
+        assertEquals(0, earlierSession.getMostRecentRevisionNumber());
+        assertDoesNotThrow(transaction::close);
+        assertDoesNotThrow(manager::close);
       }
     }
   }

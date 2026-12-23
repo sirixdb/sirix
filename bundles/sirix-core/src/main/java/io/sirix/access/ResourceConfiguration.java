@@ -37,6 +37,7 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
 import io.sirix.BinaryEncodingVersion;
+import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.exception.SirixIOException;
@@ -69,6 +70,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
@@ -205,7 +207,7 @@ public final class ResourceConfiguration {
 
   /**
    * Default node-hash kind for a newly created resource: {@link HashType#NONE}. Hashing is an
-   * explicit choice — call {@link Builder#hashKind(HashType)} to maintain an incremental Merkle-tree
+   * explicit choice — call {@link Builder#hashType(HashType)} to maintain an incremental Merkle-tree
    * hash ({@link HashType#ROLLING}), the only other supported kind (CONF-111). Override the default
    * for a whole JVM with {@code -Dsirix.hashType=ROLLING}; an unsupported value fails this class's
    * initialization, so no resource is created with a substituted default.
@@ -371,6 +373,12 @@ public final class ResourceConfiguration {
   private final boolean storeChildCount;
 
   /**
+   * Whether container records and path-summary nodes store their descendant count (CONF-110,
+   * FMT-501). Fixed at creation; {@link HashType#ROLLING} requires it.
+   */
+  private final boolean descendantCounts;
+
+  /**
    * Determines if diffs are going to be stored or not.
    */
   private final boolean storeDiffs;
@@ -486,7 +494,17 @@ public final class ResourceConfiguration {
     return new Builder(resource);
   }
 
-  static String canonicalResourceName(final String name) {
+  /**
+   * The canonical name of a resource (CONF-105): a single relative name that cannot escape or alias
+   * its database's resource directory.
+   *
+   * @param name the name to check
+   * @return the canonical form of {@code name}
+   * @throws NullPointerException if {@code name} is {@code null}
+   * @throws InvalidPathException if {@code name} is no path of this file system
+   * @throws SirixUsageException if {@code name} is not a canonical single relative name
+   */
+  public static String canonicalResourceName(final String name) {
     final Path path = Path.of(requireNonNull(name)).normalize();
     final String canonicalName = path.toString();
     if (path.getRoot() != null || path.getNameCount() != 1 || canonicalName.isEmpty() || canonicalName.equals("..")) {
@@ -516,6 +534,7 @@ public final class ResourceConfiguration {
     resourceName = builder.resource;
     nodeHashFunction = builder.hashFunction;
     storeChildCount = builder.storeChildCount;
+    descendantCounts = builder.descendantCounts;
     storeDiffs = builder.storeDiffs;
     customCommitTimestamps = builder.customCommitTimestamps;
     storeNodeHistory = builder.storeNodeHistory;
@@ -788,7 +807,7 @@ public final class ResourceConfiguration {
                          .add("Resource", resourcePath)
                          .add("Type", storageType)
                          .add("Revision", versioningType)
-                         .add("HashKind", hashType)
+                         .add("hashType", hashType)
                          .toString();
   }
 
@@ -827,6 +846,22 @@ public final class ResourceConfiguration {
     return storeChildCount;
   }
 
+  /**
+   * Whether this resource stores descendant counts (CONF-110): the persisted {@code descendantCounts}
+   * setting, fixed when the resource is created.
+   *
+   * <p>
+   * With counts, {@code getDescendantCount()} of a transaction returns the exact number of counted
+   * records below the current node. Without counts it refuses with
+   * {@link UnsupportedOperationException}; code that can work without a count tests this method
+   * first.
+   *
+   * @return {@code true} if container records and path-summary nodes store their descendant count
+   */
+  public boolean hasDescendantCounts() {
+    return descendantCounts;
+  }
+
   /** Whether this internal resource runs the aggregate kernel directly. */
   public boolean aggregateKernel() {
     return aggregateKernel;
@@ -862,10 +897,13 @@ public final class ResourceConfiguration {
       "pathSummary", "resourceID", "deweyIDsStored", "persistenter", "storeDiffs", "customCommitTimestamps",
       "storeNodeHistory", "storeChildCount", "stringCompressionType", "deweyIdSiblingDistance", "verifyChecksumsOnRead",
       "hashAlgorithm", "validTimeConfig", "validFromPath", "validToPath", "pathStatistics", "repairBulkInsertHashes",
-      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages", "incarnationId"};
+      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages", "incarnationId", "descendantCounts"};
 
   /** CONF-102 / FMT-209 member name. */
   private static final String INCARNATION_ID_NAME = JSONNAMES[30];
+
+  /** The required boolean member of CONF-110, written immediately after the incarnation id. */
+  private static final String DESCENDANT_COUNTS_NAME = JSONNAMES[31];
 
   /**
    * Serialize the configuration, preserving the installed resource incarnation.
@@ -957,6 +995,8 @@ public final class ResourceConfiguration {
       jsonWriter.name(JSONNAMES[29]).value(config.saltRecordPages);
       // Resource incarnation id (FMT-209), a string: JSON numbers cannot hold every u64 (CONF-102).
       jsonWriter.name(INCARNATION_ID_NAME).value(formatIncarnationId(incarnationId));
+      // Always written, also when false: the reader has no default for it (CONF-110).
+      jsonWriter.name(DESCENDANT_COUNTS_NAME).value(config.descendantCounts);
       jsonWriter.endObject();
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -1111,6 +1151,8 @@ public final class ResourceConfiguration {
       boolean saltRecordPages = true;
       boolean hasIncarnationId = false;
       long incarnationId = 0L;
+      boolean hasDescendantCounts = false;
+      boolean descendantCounts = false;
       while (jsonReader.hasNext()) {
         name = jsonReader.nextName();
         if (name.equals(JSONNAMES[17])) {
@@ -1162,6 +1204,17 @@ public final class ResourceConfiguration {
           }
           incarnationId = parseIncarnationId(jsonReader.nextString(), configFile);
           hasIncarnationId = true;
+        } else if (name.equals(DESCENDANT_COUNTS_NAME)) {
+          if (hasDescendantCounts) {
+            throw new SirixIOException(configFile + ": duplicate settings field '" + DESCENDANT_COUNTS_NAME + "'");
+          }
+          // peek first: nextBoolean() would accept the strings "true" and "false".
+          if (jsonReader.peek() != JsonToken.BOOLEAN) {
+            throw new SirixIOException(
+                configFile + ": settings field '" + DESCENDANT_COUNTS_NAME + "' must be the boolean true or false");
+          }
+          descendantCounts = jsonReader.nextBoolean();
+          hasDescendantCounts = true;
         } else if (name.equals("extensions")) {
           if (jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
             throw new SirixIOException(configFile + ": settings field 'extensions' must be an object");
@@ -1176,6 +1229,14 @@ public final class ResourceConfiguration {
       if (!hasIncarnationId) {
         throw missingIncarnationId(configFile);
       }
+      if (!hasDescendantCounts) {
+        throw new SirixIOException(configFile + ": missing required resource settings field '" + DESCENDANT_COUNTS_NAME
+            + "'; 1.0 has no reader for settings written without it");
+      }
+      final String refusedCombination = DescendantCountSupport.refusedCombination(hashing, descendantCounts);
+      if (refusedCombination != null) {
+        throw new SirixIOException(configFile + ": " + refusedCombination);
+      }
 
       requireResourceIdentity(resourceUuid, configFile);
 
@@ -1189,7 +1250,7 @@ public final class ResourceConfiguration {
       final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(file.getFileName().toString());
       builder.binaryEncodingVersion(binaryEncodingVersion)
              .byteHandlerPipeline(pipeline)
-             .hashKind(hashing)
+             .hashType(hashing)
              .versioningApproach(revisioning)
              .maxNumberOfRevisionsToRestore(revisionToRestore)
              .storageType(storage)
@@ -1199,6 +1260,7 @@ public final class ResourceConfiguration {
              .useDeweyIDs(deweyIDsStored)
              .storeDiffs(storeDiffs)
              .storeChildCount(storeChildCount)
+             .descendantCounts(descendantCounts)
              .customCommitTimestamps(customCommitTimestamps)
              .storeNodeHistory(storeNodeHistory)
              .stringCompressionType(stringCompressionType)
@@ -1382,6 +1444,9 @@ public final class ResourceConfiguration {
      */
     private boolean storeChildCount;
 
+    /** Descendant counts are on unless the creator switches them off (CONF-110). */
+    private boolean descendantCounts = true;
+
     /**
      * Determines if custom commit timestamps should be stored or not.
      */
@@ -1509,17 +1574,42 @@ public final class ResourceConfiguration {
     }
 
     /**
-     * Set the hash kind to use for the nodes. The default is {@link #DEFAULT_HASH_TYPE}
-     * ({@link HashType#NONE}): node hashing is opt-in.
+     * Set the hash type to use for the nodes. The default is {@link #DEFAULT_HASH_TYPE}:
+     * {@link HashType#NONE} unless {@code -Dsirix.hashType} names another type, so node hashing is
+     * opt-in. The choice is persisted with the resource settings when the resource is created and read
+     * back on every open.
+     *
+     * <p>
+     * A resource without node hashes has no hash-based {@code ETag} on the REST API, and no
+     * {@code If-Match} precondition can be checked against a node hash.
      *
      * <p>
      * See {@link #DEFAULT_HASH_TYPE} for configuration and privacy consequences.
      *
-     * @param hashKind hash kind to use
+     * @param hashType hash type to use
      * @return reference to the builder object
      */
-    public Builder hashKind(final HashType hashKind) {
-      this.hashType = requireNonNull(hashKind);
+    public Builder hashType(final HashType hashType) {
+      this.hashType = requireNonNull(hashType);
+      return this;
+    }
+
+    /**
+     * Set whether the resource stores descendant counts (CONF-110). The default is {@code true}: every
+     * container record and path-summary node then stores the exact number of counted records below it,
+     * maintained on inserts and removals, whatever the hash kind. The value is fixed when the resource
+     * is created.
+     *
+     * <p>
+     * {@code false} saves the count field and its maintenance; {@code getDescendantCount()} then
+     * refuses instead of answering. {@link HashType#ROLLING} requires counts: {@link #build()} refuses
+     * that kind together with {@code false}.
+     *
+     * @param descendantCounts {@code true} to store descendant counts
+     * @return reference to the builder object
+     */
+    public Builder descendantCounts(final boolean descendantCounts) {
+      this.descendantCounts = descendantCounts;
       return this;
     }
 
@@ -1859,7 +1949,7 @@ public final class ResourceConfiguration {
                            .add("binaryEncodingVersion", binaryEncodingVersion)
                            .add("Type", type)
                            .add("RevisionKind", revisionKind)
-                           .add("HashKind", hashType)
+                           .add("hashType", hashType)
                            .add("HashFunction", hashFunction)
                            .add("PathSummary", pathSummary)
                            .add("TextCompression", useTextCompression)
@@ -1881,6 +1971,10 @@ public final class ResourceConfiguration {
      * @return a new {@link ResourceConfiguration} instance
      */
     public ResourceConfiguration build() {
+      final String refusedCombination = DescendantCountSupport.refusedCombination(hashType, descendantCounts);
+      if (refusedCombination != null) {
+        throw new IllegalArgumentException(refusedCombination);
+      }
       return new ResourceConfiguration(this);
     }
   }

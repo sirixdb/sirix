@@ -60,6 +60,16 @@ public final class Superblock {
   public static final byte ROLE_DATA = 0;
   public static final byte ROLE_REVISIONS = 1;
 
+  /**
+   * Offset of the spare bytes (FMT-226). They are reserved and carry no meaning: a writer zeroes them
+   * and a reader refuses a nonzero value. They are not an extension point; giving them a meaning is a
+   * change of {@link #LAYOUT_VERSION}.
+   */
+  public static final int SPARE_BYTES_OFFSET = 13;
+
+  /** Number of spare bytes at {@link #SPARE_BYTES_OFFSET}. */
+  public static final int SPARE_BYTES_LENGTH = 3;
+
   private static final int HASHED_PREFIX_BYTES = 56;
 
   private Superblock() {}
@@ -70,8 +80,8 @@ public final class Superblock {
     buf.put(MAGIC);
     buf.putInt(LAYOUT_VERSION);
     buf.put(fileRole);
-    buf.put((byte) 0);
-    buf.putShort((short) 0);
+    // The spare bytes stay the zeros of the fresh buffer.
+    buf.position(SPARE_BYTES_OFFSET + SPARE_BYTES_LENGTH);
     buf.putInt(ENDIAN_CHECK);
     if (fileRole == ROLE_DATA) {
       buf.putInt(IOStorage.BEACON_SLOT_BYTES);
@@ -132,7 +142,11 @@ public final class Superblock {
           fileLabel + ": unsupported format version " + version + " (expected " + LAYOUT_VERSION + ")");
     }
     final byte role = buf.get();
-    final int spareBytes = (buf.get() & 0xFF) | (buf.getShort() & 0xFFFF);
+    int spareBytes = 0;
+    for (int spare = 0; spare < SPARE_BYTES_LENGTH; spare++) {
+      spareBytes |= buf.get(SPARE_BYTES_OFFSET + spare);
+    }
+    buf.position(SPARE_BYTES_OFFSET + SPARE_BYTES_LENGTH);
     if (spareBytes != 0) {
       throw new SirixIOException(fileLabel + ": unsupported nonzero superblock spare bytes");
     }

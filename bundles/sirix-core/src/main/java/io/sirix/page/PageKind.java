@@ -44,6 +44,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.Allocators;
+import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.IOStorage;
 import io.sirix.index.IndexType;
@@ -597,7 +598,8 @@ public enum PageKind {
             final byte codec = source.readByte();
             validateEncodedLength(recordPageKey, "inline encoded body", compressedLen, source);
             if (codec != 0 && codec != 2 && codec != 3) {
-              throw new SirixIOException("unknown inline-body codec: " + codec);
+              throw new SirixIOException(
+                  FormatReservations.refusedCodecMessage(codec, "unknown inline-body codec: " + codec));
             }
 
             blobStaging = v1StagingScratch(totalBlobBytes);
@@ -782,7 +784,7 @@ public enum PageKind {
             final byte codec = source.readByte();
             validateEncodedLength(recordPageKey, "deduplicated encoded body", compressedLen, source);
             if (codec != 0 && codec != 1 && codec != 2 && codec != 3) {
-              throw new SirixIOException("unknown body codec: " + codec);
+              throw new SirixIOException(FormatReservations.refusedCodecMessage(codec, "unknown body codec: " + codec));
             }
 
             // Two-phase decompress: we don't know the parentKey column bytes
@@ -5485,7 +5487,7 @@ public enum PageKind {
     @Override
     public Page deserializePage(final ResourceConfiguration resourceConfiguration, final BytesIn<?> source,
         final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
-      final BinaryEncodingVersion binaryVersion = readVersionAndFlags(source);
+      final BinaryEncodingVersion binaryVersion = readIndirectPageVersionAndFlags(source);
 
       switch (binaryVersion) {
         case V0 -> {
@@ -6402,6 +6404,22 @@ public enum PageKind {
   }
 
   /**
+   * The envelope of an indirect page (FMT-221): {@link #readVersionAndFlags(BytesIn)}, except that a
+   * nonzero flags byte is first checked for the reserved reference-form flag, so that page is refused
+   * naming the reservation. A zero flags byte, which every 1.0 writer emits, takes the same single
+   * test as before; nothing here runs per reference.
+   */
+  static BinaryEncodingVersion readIndirectPageVersionAndFlags(final BytesIn<?> source) {
+    final BinaryEncodingVersion version = BinaryEncodingVersion.fromByte(source.readByte());
+    final byte flags = source.readByte();
+    if (flags != 0) {
+      FormatReservations.refuseReservedIndirectPageFlags(flags);
+      PageExtensions.readOrRefuse(source, flags, (byte) 0);
+    }
+    return version;
+  }
+
+  /**
    * Exactly-once owner for the copying HOT-leaf deserialization path.
    *
    * <p>
@@ -7115,10 +7133,13 @@ public enum PageKind {
         // a point lookup. This is a complete raw image in the existing fragment cache;
         // ranges still reconstruct it and writers take their ordinary full-capacity copy.
         //
-        // GcOwnedNativeMemory gives this image an independent lifetime: it stays readable while
-        // referenced, including by unguarded readers. Native storage keeps the shared leaf accessors
-        // on the native-only path; see PageLayout#getBitmapWord(byte[], int).
-        final MemorySegment owned = GcOwnedNativeMemory.allocate(usedSlotMemorySize);
+        // The image lives in a compact-image pool block this page owns outright and gives back from
+        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
+        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
+        // a scratch lease the fragment cache never retains (MEM-301). Native storage keeps the shared
+        // leaf accessors on the native-only path; see PageLayout#getBitmapWord(byte[], int).
+        acquiredFrameOwner = compactImageOwner(usedSlotMemorySize);
+        final MemorySegment owned = compactImageSegment(acquiredFrameOwner, usedSlotMemorySize);
         if (source instanceof MemorySegmentBytesIn segmentSource) {
           MemorySegment.copy(segmentSource.getSource(), source.position(), owned, 0L, usedSlotMemorySize);
           source.skip(usedSlotMemorySize);
@@ -7182,8 +7203,10 @@ public enum PageKind {
       final HOTLeafBody retained;
       final MemorySegment allocation;
       if (compactFragment) {
+        // A pool block, or a scratch lease when the account refuses; see deserializeHOTLeaf.
         allocation = null;
-        retained = body.retainIn(GcOwnedNativeMemory.allocate(body.byteSize()));
+        owner = compactImageOwner(body.byteSize());
+        retained = body.retainIn(compactImageSegment(owner, body.byteSize()));
       } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn) {
         allocation = decompressionResult.backingBuffer();
         owner = Objects.requireNonNull(decompressionResult.transferOwnership(),
@@ -7207,6 +7230,29 @@ public enum PageKind {
       closeUnpublishedHOTLeaf(page, owner, failure);
       throw failure;
     }
+  }
+
+  /**
+   * The owner of a compact image's storage: a compact-image pool block, or, when the account refuses
+   * it, a scratch lease (MEM-301). Either is the page's releaser, run once from its teardown.
+   */
+  private static Runnable compactImageOwner(final long bytes) {
+    final CompactImagePool.Block block = CompactImagePool.leaseImage(bytes);
+    return block != null
+        ? block
+        : CompactImagePool.scratchImage(bytes);
+  }
+
+  /**
+   * Exactly the {@code bytes} of the image in what {@link #compactImageOwner(long)} owns. The view
+   * ends with the image, so no read of a malformed image can reach the slack a block or a scratch
+   * buffer keeps from an earlier image: it fails the segment's bounds check instead.
+   */
+  private static MemorySegment compactImageSegment(final Runnable owner, final long bytes) {
+    final MemorySegment storage = owner instanceof CompactImagePool.Block block
+        ? block.segment()
+        : ((CompactImagePool.ScratchImage) owner).segment();
+    return storage.asSlice(0L, bytes);
   }
 
   private static void readHOTLeafTrailer(final BytesIn<?> source, final int flags, final HOTLeafPage page) {
@@ -7238,9 +7284,6 @@ public enum PageKind {
    * Mapping of keys -> page
    */
   private static final Map<Byte, PageKind> INSTANCEFORID = new HashMap<>();
-
-  /** Permanently unassigned persisted page-kind ID; never reuse it for another page layout. */
-  private static final byte RESERVED_PAGE_KIND_ID_14 = 14;
 
   /**
    * Mapping of class -> page.
@@ -9094,7 +9137,8 @@ public enum PageKind {
           + remaining + " bytes remain in the source)");
     }
     if (codec != 0 && codec != 2 && codec != 3) {
-      throw new IllegalStateException("Unknown OverflowPage payload codec " + codec);
+      throw new IllegalStateException(
+          FormatReservations.refusedCodecMessage(codec, "Unknown OverflowPage payload codec " + codec));
     }
     // The LZ77 decoder's native fast path reads past the frame, so its input buffer carries the tail
     // slack the codec documents; the RLE decoders ignore it.
@@ -9438,8 +9482,10 @@ public enum PageKind {
 
   static {
     for (final PageKind page : values()) {
-      if (page.id == RESERVED_PAGE_KIND_ID_14) {
-        throw new ExceptionInInitializerError("PageKind ID 14 is permanently reserved");
+      // FMT-224, FMT-225: a retired or reserved ID must never name a page kind.
+      if (FormatReservations.isReservedPageKindId(page.id & 0xFF)) {
+        throw new ExceptionInInitializerError(
+            "PageKind ID " + (page.id & 0xFF) + " of " + page + " is retired or reserved");
       }
       final PageKind duplicateId = INSTANCEFORID.put(page.id, page);
       if (duplicateId != null) {
@@ -9670,7 +9716,8 @@ public enum PageKind {
   public static PageKind getKind(final byte id) {
     final PageKind page = INSTANCEFORID.get(id);
     if (page == null) {
-      throw new IllegalStateException("Unknown PageKind id: " + id + " (0x" + Integer.toHexString(id & 0xFF) + ")");
+      throw new IllegalStateException(FormatReservations.refusedPageKindMessage(id & 0xFF,
+          "Unknown PageKind id: " + id + " (0x" + Integer.toHexString(id & 0xFF) + ")"));
     }
     return page;
   }

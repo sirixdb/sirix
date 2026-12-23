@@ -88,14 +88,14 @@ final class NamePageDictionaryRetentionTest {
         final List<NamesCacheKey> dictionaryKeys = new ArrayList<>(REVISIONS * kinds.length);
         final List<PageReference> metadataKeys = new ArrayList<>(REVISIONS);
         final List<NodeStorageEngineReader> closedReaders = new ArrayList<>(REVISIONS);
-        try (final StorageEngineReader active = session.createStorageEngineReader(1)) {
+        try (final StorageEngineReader active = session.beginStorageEngineReader(1)) {
           for (int index = 0; index < kinds.length; index++) {
             assertEquals(name(kinds[index]), active.getName(nameKeys[index], kinds[index]));
             assertEquals(name(kinds[index]), active.getName(nameKeys[index], kinds[index]));
           }
           assertTrue(retainedReaderDictionaries((NodeStorageEngineReader) active) > 0);
           for (int revision = 1; revision <= REVISIONS; revision++) {
-            try (final StorageEngineReader reader = session.createStorageEngineReader(revision)) {
+            try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
               final NamePage page = reader.getNamePage(reader.getActualRevisionRootPage());
               final PageReference metadataKey =
                   reader.getActualRevisionRootPage().getNamePageReference().revisionCacheKey(revision);
@@ -133,7 +133,7 @@ final class NamePageDictionaryRetentionTest {
             assertEquals(name(kinds[index]), active.getName(nameKeys[index], kinds[index]));
             assertEquals(1, active.getNameCount(nameKeys[index], kinds[index]));
           }
-          try (final StorageEngineReader reader = session.createStorageEngineReader(1)) {
+          try (final StorageEngineReader reader = session.beginStorageEngineReader(1)) {
             final NamePage page = reader.getNamePage(reader.getActualRevisionRootPage());
             final CountingReader counted = new CountingReader(reader);
             for (int index = 0; index < kinds.length; index++) {

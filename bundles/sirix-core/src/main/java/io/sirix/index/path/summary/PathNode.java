@@ -2,6 +2,7 @@ package io.sirix.index.path.summary;
 
 import io.sirix.utils.ToStringHelper;
 import io.sirix.node.BytesOut;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.NameNode;
@@ -454,6 +455,7 @@ public final class PathNode implements StructNode, NameNode {
 
   @Override
   public void setDescendantCount(final long descendantCount) {
+    DescendantCountCodec.requireStorable(descendantCount);
     this.descendantCount = descendantCount;
   }
 

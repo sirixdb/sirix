@@ -7,21 +7,25 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311) and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
+P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), query result windows, revision-pinned query result paging (REST-401 to REST-404), typed path summaries (REST-501 to REST-504), cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
 
 ## Requirements
 
 ### REST-101 — One REST schema baseline
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):`start`
-- **Verified by:** No existing test mapped. **Planned:** RestOpenApiConformance: parse bundled schema, serve /openapi.yaml, compare bytes, validate positive/negative live responses for every operation.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** The baseline schema still labels itself 1.0.0-alpha22 and contains the XML-diff contradiction. The release artifact is not yet claimed frozen.
+- **Code:** [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):`start`; [build.gradle](../bundles/sirix-rest-api/build.gradle):`processResources` (the build writes its version into the bundled schema)
+- **Verified by:** [OpenApiContractTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiContractTest.kt) (version, and that the check rejects); [OpenApiReadProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiReadProperty.kt) (metadata reads of random documents); [OpenApiResponses.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiResponses.kt) (the check, run by every REST suite that serves documented routes); [QueryPlanRouteContractTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryPlanRouteContractTest.kt) (the `plan` wrapper on both GET query routes); [RootEmptyQueryListingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RootEmptyQueryListingTest.kt) (the database listing `POST /` answers for an empty `query`) **Planned:** RestOpenApiConformance: validate positive/negative live responses for every operation.
+- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
+- **Gap/note:** The check covers the operations and statuses the suites reach, not every documented one. XML bodies are checked for their media type only. The two query routes that take their request in a body, `POST /` and `POST /{database}/{resource}`, have their bodies checked against the whole 200 schema rather than the alternative the request selected, because the check sees the response alone. A read whose revision range is given as timestamps is held against no alternative, because the bounds resolve against the stored commits: the request does not reveal whether the body is one revision or the multi-revision envelope. A `numberOfNodes` cap that falls inside a JSON object still yields a malformed metadata body (`{"metadata":{"nodeKey":1},"value":[{]}` for `{"k0":1}` with `withMetaData=nodeKey&numberOfNodes=1`), which contradicts the schema and is an open serializer defect. Beside it, a metadata read without `maxLevel` and `maxChildren` writes the empty object of an object member as `[{}]` instead of `{}`: the schema accepts that form because the server emits it today, but it is an open serializer quirk and not a shape a client may rely on. For a database that does not exist, `GET /{database}`, `DELETE /{database}` and `DELETE /{database}/{resource}` answer 404 with an empty body and no media type, although the schema declares the `Error` object for it; that is an open server defect no suite reaches yet. The release artifact is not yet claimed frozen.
 
 The release MUST publish its bundled openapi.yaml as the normative route, parameter and response-schema baseline. The final 1.0 schema MUST be identified by an immutable release revision and checked against live responses. Known contradictions listed here MUST be reconciled before claiming freeze conformance; prose MUST NOT silently declare a conflicting schema correct.
+
+The served `info.version` MUST equal the version of the build that serves it; the build MUST supply it, so that no release step can leave it behind.
+
+Every response a documented operation gives MUST be one the schema describes: a declared status, a declared media type, a JSON body valid under the declared schema, and `ETag` and `Sirix-*` response headers that are declared for that status and valid under their schema. Where the schema offers alternatives that depend on the request, the body MUST follow the one the request selected. The REST test suites MUST hold every response of a documented operation they receive against the bundled schema, and an undescribed response MUST fail the test that received it.
 
 ### REST-102 — Compatible REST evolution
 
@@ -64,10 +68,14 @@ Database/resource path parameters MUST be validated before filesystem access and
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt); [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`moveToOrNotFound`; [AbstractHeadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractHeadHandler.kt)
-- **Verified by:** [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt); [ReadNodeIdValidationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeIdValidationTest.kt) (node selection); [ReadNodeKindMatrixTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeKindMatrixTest.kt) (all node kinds across read branches) **Planned:** RestRevisionSelectionConformance: latest, exact, timestamp, microsecond-separated timestamps under VER-204, range, conflicting/incomplete groups and pruned target.
+- **Code:** [GetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/GetHandler.kt):`isReadAsXml`; [XmlMaxLevelVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlMaxLevelVisitor.java); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`resultWindowBound`; [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`requireLongParam`, `requireLongField`, `moveToOrNotFound`; [AbstractHeadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractHeadHandler.kt)
+- **Verified by:** [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt); [ReadNodeIdValidationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeIdValidationTest.kt) (node selection); [ReadNodeKindMatrixTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeKindMatrixTest.kt) (all node kinds across read branches); [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt) (result-window parameter values, both carriers and both query routes); [GetHandlerFormatTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/GetHandlerFormatTest.kt) (format selection); [XmlMaxLevelVisitorTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/serialize/XmlMaxLevelVisitorTest.java) and [XmlLimitedReadProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlLimitedReadProperty.kt) (XML `maxLevel`) **Planned:** RestRevisionSelectionConformance: latest, exact, timestamp, microsecond-separated timestamps under VER-204, range, conflicting/incomplete groups and pruned target.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Node selection is covered at route level for GET (with and without `query`) and HEAD, both formats and both hash modes ([#1387](https://github.com/sirixdb/sirix/issues/1387)). Revision-parameter precedence and missing-revision mapping still need route-level coverage; the revision half of the failure requirement is not claimed fully implemented.
+
+A GET of a resource, with or without `query`, MUST be answered in the format the resource stores, JSON or XML, unless `Accept` names only the other format. An absent `Accept`, a wildcard (`*/*`, `application/*`), both formats, or neither format selects the stored format. A request whose `Accept` names only the other format is not served.
+
+On an XML resource `maxLevel` MUST cut every branch at the same depth: the serialized root element has level 0, and an element keeps its children exactly when its level plus one is less than `maxLevel`, whatever its position among its siblings and in every selected revision. A read MUST NOT drop content above that depth.
 
 GET without a query MUST serialize the requested committed revision/subtree, defaulting to the most recent revision. Numeric/timestamp single selection and start/end ranges MUST follow the schema; a timestamp selector MUST resolve at the microsecond precision of VER-201/204, so two commits inside one millisecond are separately addressable; multiple revisions MUST use the documented JSON/XML revision envelope. Missing node/revision requests MUST fail rather than serialize another cursor position. Conflicting selection groups MUST NOT be silently interpreted as an arbitrary revision.
 
@@ -78,7 +86,7 @@ Node selection by `nodeId` on GET (with or without `query`) and HEAD, for JSON a
 - A 64-bit integer that is not a node key in every selected revision: 404, with no body bytes serialized and no ETag.
 - An existing node key: 200 with that node's subtree; the ETag, when hashes are kept, is that node's hash in the first selected revision.
 
-The existing-key rule covers every stored node kind on plain GET, query GET, paginated query GET and HEAD: JSON documents, unnamed objects/arrays, named object/array fields, named scalar fields and unnamed string/number/boolean/null values; XML documents, elements, attributes, namespaces, text, comments and processing instructions. A JSON document context retains node key `0`; it MUST NOT be replaced by its first child. An identity query returns the addressed subtree in the existing query envelope; other queries return their evaluated result while retaining the addressed node's ETag. HEAD MUST omit ETag entirely when hashes are disabled. Result-sequence pagination treats any single item, including a JSON array, as one result: index `0` includes it and a window starting at index `1` is empty. Empty windows MUST still return a complete JSON/XML query envelope and the addressed node's ETag when hashes are enabled. XML comment values MUST round-trip without inserted padding.
+The existing-key rule covers every stored node kind on plain GET, query GET, paginated query GET and HEAD: JSON documents, unnamed objects/arrays, named object/array fields, named scalar fields and unnamed string/number/boolean/null values; XML documents, elements, attributes, namespaces, text, comments and processing instructions. A JSON document context retains node key `0`; it MUST NOT be replaced by its first child. An identity query returns the addressed subtree in the existing query envelope; other queries return their evaluated result while retaining the addressed node's ETag. HEAD MUST omit ETag entirely when hashes are disabled. Result-sequence pagination treats any single item, including a JSON array, as one result: index `0` includes it and a window starting at index `1` is empty. Empty windows MUST still return a complete JSON/XML query envelope and the addressed node's ETag when hashes are enabled. `startResultSeqIndex` and `endResultSeqIndex` MUST themselves be decimal 64-bit integers, whether they arrive in the query string or, on a route that reads a request body, in the JSON body, where the schema declares them integers. A value that is not one — empty, non-numeric, fractional, overflowing, or of another JSON type such as a string or a boolean — MUST fail with 400 and the REST-209 error object whose message names that parameter, before the query is evaluated, and MUST NOT be truncated into a different window or answered as an internal error. XML comment values MUST round-trip without inserted padding.
 
 An empty JSON document, including one left after deleting its only top-level node, still has document key `0`. Reading that document MUST return status 200 and the JSON value `null`, or `"revision": null` inside a revision/query item wrapper. This applies to plain and limited serialization, record pagination, ordinary identity queries and paginated identity queries, character and UTF-8 byte output, metadata modes, and each empty revision in a range. The document identity and ETag rules remain unchanged; an identity query yields one item containing `null`, while an out-of-range query-result window remains an empty sequence. Empty documents MUST NOT produce empty payloads or incomplete revision wrappers.
 
@@ -98,7 +106,7 @@ A `nodeId` on DELETE narrows the delete to one subtree and MUST NOT widen it: a 
 - **Code:** [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`checkNodeHashPrecondition`; [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`checkHashCode`; [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt); [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java)
 - **Verified by:** [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestConditionalTokenPreconditionConformance: absent, malformed, separator-free, quoted, unquoted, weak, list-valued and `*` If-Match; a mismatched incarnation id after truncate, replacement, database recreation and backup restore, even with the same revision number; a token older and newer than the head; an interleaved commit that does and does not touch the target subtree; a concurrent reorder of the target's children; each insert mode against a changed and an unchanged insertion point, including first/last-child inserts, before-first/after-last sibling inserts after a disjoint opposite-end edit, empty containers, opposite-side context-link changes and XML context-element membership changes; non-root XML attribute/namespace insertion and removal, plus edits to retained attribute/namespace records, followed by stale conditional subtree replacement in both hash modes; a deleted target; a resource reverted after the token; `requirePreconditions` on and off; every case repeated with hashing enabled and disabled and asserted identical; assert status, headers and unchanged head.
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** The implemented mechanism is still the node hash and is unavailable under the 1.0 default `HashType.NONE` (CONF-104), so this requirement describes a decided replacement, not current behavior. The hash is retired as a precondition in every hash mode, not only where hashing is off: the TXN-311 rationale records that the rolling hash is order-insensitive, so it cannot detect a concurrent reorder or same-depth move. Current hash-precondition scope and missing-header behavior follow [REST-218](#rest-218--missing-node-hash-precondition); a stale or malformed header throws IllegalArgumentException mapped to 400. Update and delete share `checkNodeHashPrecondition`. The superseded hash wording is recorded in [RETIRED](RETIRED.md).
+- **Gap/note:** The implemented mechanism is still the node hash and is unavailable under the 1.0 default `HashType.NONE` (CONF-104), so this requirement describes a decided replacement, not current behavior. The hash is retired as a precondition in every hash mode, not only where hashing is off: a hash exists only where `hashKind` is ROLLING, and a 64-bit non-cryptographic value is evidence of equal content and not proof (TXN-311 rationale). Current hash-precondition scope and missing-header behavior follow [REST-218](#rest-218--missing-node-hash-precondition); a stale or malformed header throws IllegalArgumentException mapped to 400. Update and delete share `checkNodeHashPrecondition`. The superseded hash wording is recorded in [RETIRED](RETIRED.md).
 
 The node hash is retired as a precondition for 1.0: update and delete MUST evaluate `If-Match` as the opaque token of REST-205 through the single conditional check of JAPI-111/TXN-311, with identical semantics on resources with and without hashing. The token MUST have the form `<incarnation-hex>.<revision>` where `incarnation-hex` is exactly 16 lowercase hexadecimal digits encoding the FMT-209 unsigned 64-bit incarnation id and `revision` is a non-negative decimal integer, as a strong entity tag, and MUST NOT carry a node hash. A token with no `.` separator is the retired hash form and MUST return 400. Servers MUST accept the token quoted or bare, MUST accept a comma-separated list and succeed when any member succeeds, MUST treat `*` as satisfied exactly when the addressed target exists, and MUST fail a weak (`W/`) tag rather than match it. A token whose incarnation id differs from the resource's current incarnation id MUST return 412, which is how truncate, whole-resource replacement, recreation and backup restore invalidate tokens from the history they ended, subject to the 2^-64 reproduction bound of FMT-209. The legacy request `ETag` header MUST remain accepted with identical meaning. The target kind MUST follow the request: a node-targeted update with an insertion mode uses the insertion-point check of TXN-311: first-child and last-child modes use `A = P`, while left-sibling and right-sibling modes use `A != P` and require that `A` remains a child of `P`; only the latter modes check `stamp(A)`, every occupied insertion-side neighbour is checked, and `stamp(P)` is checked only when `P` is empty. An `insert=replace` update and a node-targeted delete MUST use the subtree check for that node, including attribute and namespace records owned by every included XML element. Attribute/namespace membership changes MUST stamp the owning element (VER-206) and MUST conflict when that element is in the checked subtree or is an insertion-context record under TXN-311. A request with no single node target MUST follow REST-212. The check MUST run after authorization (REST-201) and writer admission, and before any mutation. `If-Match` MUST remain optional unless the resource persists `requirePreconditions` (CONF-109), in which case a mutating request carrying no precondition MUST be answered 428 Precondition Required (RFC 6585). A supplied token that does not match the grammar — no separator, an incarnation id with the wrong length or a non-lowercase-hex digit, a non-decimal or negative revision, or trailing content — MUST return 400. A failed precondition MUST return 412 (RFC 9110), including when the addressed node no longer exists at the head revision; an unconditional request for an absent node keeps its 404. Nothing MUST be committed on any of those failures. This MUST NOT be represented as database-wide compare-and-swap: the token's meaning is exactly the TXN-311 predicate for the addressed target.
 
@@ -144,11 +152,11 @@ History MUST return newest-first revision metadata in a history array with revis
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`handle`; [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java)
-- **Verified by:** [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity.
+- **Verified by:** [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [DiffCacheIdentityHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffCacheIdentityHttpTest.kt); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) (XML refusal and its schema) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Handler rejects XML; current OpenAPI description still says literal null. Schema correction plus a live XML regression is required before freezing REST-101.
+- **Gap/note:** The OpenAPI description used to promise the literal `null` for an XML resource although the handler refuses it; the schema now states the 400 below. The planned conformance cases remain open.
 
-The REST diff route MUST operate on JSON revisions with 1 <= first-revision < second-revision, honoring subtree/depth/include-data selectors. XML diff requests MUST return 400, not the literal JSON null/string null. Type-changing JSON replacement semantics MUST agree with JAPI-301; sidecar and computed diff MUST represent the same change.
+The REST diff route MUST operate on JSON revisions with 1 <= first-revision < second-revision, honoring subtree/depth/include-data selectors. XML diff requests MUST return 400 with the REST-209 error object whose message says that only JSON resources can be diffed, not the literal JSON null/string null, and `openapi.yaml` MUST document that refusal. Type-changing JSON replacement semantics MUST agree with JAPI-301; sidecar and computed diff MUST represent the same change.
 
 **Subtree and depth selectors.** With `startNodeKey`, the diff MUST contain exactly the changes inside
 that node's subtree, and with a positive `maxDepth` only those at most `maxDepth` levels below the
@@ -173,12 +181,12 @@ Unhandled request failures MUST terminate with a JSON error response containing 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt)
-- **Verified by:** [ContentImportAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ContentImportAuthorizationTest.kt); [StoreMutationBoundaryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/StoreMutationBoundaryTest.kt); [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt); [CreateOrReplaceResourceAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CreateOrReplaceResourceAuthorizationTest.kt); [QueryMutationAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryMutationAuthorizationTest.kt); [XmlCreateUploadCleanupTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlCreateUploadCleanupTest.kt); [MultipartResourceUploadTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MultipartResourceUploadTest.kt); [JSON StoreIntoExistingDatabaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/StoreIntoExistingDatabaseTest.java); [XML StoreIntoExistingDatabaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/StoreIntoExistingDatabaseTest.java); [LoadSourceAcquisitionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/LoadSourceAcquisitionTest.java); [JsonDBCollectionAutomaticNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonDBCollectionAutomaticNamesTest.java); [XmlDBCollectionAutomaticNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBCollectionAutomaticNamesTest.java); [RetiredStoreFlagTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/RetiredStoreFlagTest.java); [JSON ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/ReplaceResourceTest.java); [XML ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ReplaceResourceTest.java); [XML DropResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/DropResourceTest.java); [JSON DropResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/DropResourceTest.java); [ReplaceAndDropAuthorizationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ReplaceAndDropAuthorizationTest.java) **Planned:** RestCreateImportConformance: existing resource history, unauthorized replace through the HTTP route, malformed body, content resembling a path/URL and a token from the replaced resource failing afterwards; assert no unintended reads/writes.
+- **Code:** [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt); [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt):`databaseDirectory` and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt):`databaseDirectory`, which forward the directory the store functions hold while they decide whether the database exists
+- **Verified by:** [ContentImportAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ContentImportAuthorizationTest.kt); [StoreMutationBoundaryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/StoreMutationBoundaryTest.kt); [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt); [CreateOrReplaceResourceAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CreateOrReplaceResourceAuthorizationTest.kt); [QueryMutationAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryMutationAuthorizationTest.kt); [ConcurrentStoreIntoMissingDatabaseTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ConcurrentStoreIntoMissingDatabaseTest.kt); [ConcurrentStoreIntoMissingDatabaseProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ConcurrentStoreIntoMissingDatabaseProperty.kt); [SessionStoreDelegationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/SessionStoreDelegationTest.kt); [XmlCreateUploadCleanupTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlCreateUploadCleanupTest.kt); [MultipartResourceUploadTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MultipartResourceUploadTest.kt); [JSON StoreIntoExistingDatabaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/StoreIntoExistingDatabaseTest.java); [XML StoreIntoExistingDatabaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/StoreIntoExistingDatabaseTest.java); [LoadSourceAcquisitionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/LoadSourceAcquisitionTest.java); [JsonDBCollectionAutomaticNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonDBCollectionAutomaticNamesTest.java); [XmlDBCollectionAutomaticNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBCollectionAutomaticNamesTest.java); [RetiredStoreFlagTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/RetiredStoreFlagTest.java); [JSON ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/ReplaceResourceTest.java); [XML ReplaceResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ReplaceResourceTest.java); [XML DropResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/DropResourceTest.java); [JSON DropResourceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/DropResourceTest.java); [ReplaceAndDropAuthorizationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ReplaceAndDropAuthorizationTest.java) **Planned:** RestCreateImportConformance: existing resource history, unauthorized replace through the HTTP route, malformed body, content resembling a path/URL and a token from the replaced resource failing afterwards; assert no unintended reads/writes.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Existing implementation/tests mapped; full OpenAPI response conformance remains planned. A replacement no longer removes the resource first: it stages the new content and publishes it atomically (TXN-405), and the staged resource's creation draws the fresh FMT-209 incarnation id ([PutResourceIncarnationIdTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/PutResourceIncarnationIdTest.kt)); the token that would then fail (REST-204) is not implemented. The query replace and drop functions exist and the retired `$create-new` argument is gone; the crash conformance suite of TXN-405 is still planned.
 
-PUT resource creation MUST follow the schema’s replace behavior: replacing an existing resource creates a new resource history, rather than appending an update to old history. Because the new history restarts revision numbering, replacement MUST generate a new resource incarnation id (FMT-209), so conditional-write tokens issued against the replaced resource fail under REST-204 instead of being satisfied by an unrelated revision of the same number, subject to the 2^-64 reproduction bound of FMT-209. REST import/load content MUST be treated as supplied content and MUST NOT read arbitrary server paths/URLs from query input. Creation and import MUST check target authorization before side effects. Creating a resource that does not exist MUST require CREATE on its database. Replacing an existing resource through PUT discards its history, so it MUST additionally require MODIFY and DELETE on the database, checked before the resource is removed; a refused replacement MUST answer 403 and leave the resource's revisions and content unchanged. A PUT that replaces MUST be atomic under TXN-405: the replaced resource MUST stay complete and readable until the new content is durable, and no refused, failed or interrupted PUT may leave the name holding partial content, no content or a mixture of the two histories. The query functions `jn:store`, `jn:load`, `xn:store` and `xn:load` MUST NOT replace a resource at all: a target name that is already taken MUST be refused with `SIRIXDBF0006` before anything is written, and a free name MUST be added without dropping the database or touching any other resource. The four functions MUST NOT accept the removed `$create-new` argument; a call that still supplies it MUST be refused as the [store/load function contract](../docs/STORE_LOAD_FUNCTIONS_SPEC.md) specifies, before any part of the query is evaluated where the argument is statically a boolean and before any effect otherwise. Replacing a resource from a query is the separate operation `jn:replace-resource`/`xn:replace-resource`, with `jn:replace-resource-from`/`xn:replace-resource-from` for file and URI sources: it requires CREATE, MODIFY and DELETE on the database, discards the old history, and follows TXN-405.
+PUT resource creation MUST follow the schema’s replace behavior: replacing an existing resource creates a new resource history, rather than appending an update to old history. Because the new history restarts revision numbering, replacement MUST generate a new resource incarnation id (FMT-209), so conditional-write tokens issued against the replaced resource fail under REST-204 instead of being satisfied by an unrelated revision of the same number, subject to the 2^-64 reproduction bound of FMT-209. REST import/load content MUST be treated as supplied content and MUST NOT read arbitrary server paths/URLs from query input. Creation and import MUST check target authorization before side effects. Creating a resource that does not exist MUST require CREATE on its database. Replacing an existing resource through PUT discards its history, so it MUST additionally require MODIFY and DELETE on the database, checked before the resource is removed; a refused replacement MUST answer 403 and leave the resource's revisions and content unchanged. A PUT that replaces MUST be atomic under TXN-405: the replaced resource MUST stay complete and readable until the new content is durable, and no refused, failed or interrupted PUT may leave the name holding partial content, no content or a mixture of the two histories. The query functions `jn:store`, `jn:load`, `xn:store` and `xn:load` MUST NOT replace a resource at all: a target name that is already taken MUST be refused with `SIRIXDBF0006` before anything is written, and a free name MUST be added without dropping the database or touching any other resource. This MUST hold when concurrent requests find the database missing: a database another request created in the meantime is an existing one, whatever roles the caller holds. The four functions MUST NOT accept the removed `$create-new` argument; a call that still supplies it MUST be refused as the [store/load function contract](../docs/STORE_LOAD_FUNCTIONS_SPEC.md) specifies, before any part of the query is evaluated where the argument is statically a boolean and before any effect otherwise. Replacing a resource from a query is the separate operation `jn:replace-resource`/`xn:replace-resource`, with `jn:replace-resource-from`/`xn:replace-resource-from` for file and URI sources: it requires CREATE, MODIFY and DELETE on the database, discards the old history, and follows TXN-405.
 
 A replacement MUST ignore count-based import checkpoints, including `?maxNodes=`, and commit
 its complete input once as revision 1 of the fresh history. Input remains streamed; a very large
@@ -233,7 +241,7 @@ A 412 or 428 response to a mutating request MUST carry the REST-209 error object
 - **Code:** [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`checkHashCode`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt)
 - **Verified by:** No existing test mapped. **Planned:** RestPreconditionScopeConformance: a document-root update with a current and a stale token, in both hash modes with identical verdicts; a resource-scoped updating query with both; conditional queries addressed to A but mutating B or both A and B in each mutation order, through direct and indirect store/session/function calls, with strict policy on B both off and on; unconditional queries addressed to A but mutating strict B, and database-wide queries, through every query route and both header forms. Assert 409 naming B for cross-resource conditional mutations, 428 for unconditional mutations of a strict resource, 400 for database-wide preconditions, accepted ordinary same-resource writes, and unchanged heads, metadata and pending state for every refused request.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** This replaces the previously open document-root and query scope item. Today the document-root branch of `checkHashCode` skips the check and the query routes carry no precondition field at all, so both are last-writer-wins. Shared mutation-boundary scope and strict-policy enforcement for cross-resource queries are also unimplemented.
+- **Gap/note:** This replaces the previously open document-root and query scope item. Today the document-root branch of `checkHashCode` is reached only by an update of an empty document root, because the update paths re-target a document root that has a child to that child; the delete path has its own gate in `AbstractDeleteHandler` rather than `checkHashCode`, and the query routes carry no precondition field at all. An update of an empty document root and the query routes are therefore last-writer-wins; a delete addressed at the document root is not, because it fails with 500 instead. Shared mutation-boundary scope and strict-policy enforcement for cross-resource queries are also unimplemented.
 
 A mutating request whose target is the whole document root, or that has no single node target, MUST use the resource-level check of TXN-311: after its incarnation-id, future-revision and last-revert gates, the precondition fails exactly when the head revision is greater than the token's revision, on resources with and without hashing. A resource-scoped updating query, whose resource the request path names, MUST apply that same check when `If-Match` is supplied. Such a conditional query MUST refuse any mutation of a resource other than the addressed one with 409 Conflict and an error naming the other resource, leaving the entire request without effect, including no change to either resource's head, metadata or pending state. This restriction MUST be enforced at the shared mutation boundary before any effect, including indirect store/session/function mutations, rather than only in route handlers. An unconditional query that reaches any resource persisting `requirePreconditions` MUST be refused with 428 before any effect through every route, including a resource-scoped route addressed to another resource; this policy MUST likewise be enforced at the shared mutation boundary. The database-wide query route has no path-addressed resource, so a precondition MUST NOT be silently bound to one there: supplying `If-Match` on it MUST return 400. The legacy request `ETag` form MUST have the same scope and refusal semantics as `If-Match` (REST-204).
 
@@ -252,12 +260,12 @@ A JSON resource GET without `query` that carries the retired pagination paramete
 ### REST-214 — Descendant-count creation parameter
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt); [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) (`components.parameters.hashType`)
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [RestDescendantCountsParameterConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestDescendantCountsParameterConformanceTest.kt). No enabled test is mapped yet. **Planned:** RestDescendantCountsParameterConformance, for JSON and XML, on every creation route on which the schema declares `hashType`. Cases: no parameter; `true`; `false`; `ROLLING` together with `false`; and the values `yes`, `False` and an empty string. For accepted requests, open the resource through the Java API and assert the persisted `descendantCounts`. For refused requests, assert a 400 that names the parameter, with no database, resource or temporary upload left behind. Replace an existing resource with the other value and assert that the new value is persisted. Validate the OpenAPI declaration of the parameter.
-- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q3 A, `?descendantCounts=false`). The parameter does not exist at this baseline.
+- **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt); [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`requestedDescendantCounts`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) (`components.parameters.hashType`, `components.parameters.descendantCounts`)
+- **Verified by:** [RestDescendantCountsParameterConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestDescendantCountsParameterConformanceTest.kt):`acceptedCreationPersistsTheValue`, `refusedValueLeavesNothingBehind`, `refusalAgainstAnExistingTargetChangesNothing`, `replacementDoesNotInheritTheReplacedValue`, `routesThatCreateNoResourceIgnoreTheParameter`, `bundledSchemaDeclaresTheParameter`, `servedSchemaDeclaresTheParameter`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java); `routesDeclaringHashTypeAreExactlyTheOnesExercised` of the same class always runs. Still planned for step 3: `creationEqualsTheReference` of [RestStreamingImportEquivalenceConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestStreamingImportEquivalenceConformanceTest.kt), which compares a created resource with the TXN-903 reference. The tests run for JSON and XML, on every creation route on which the schema declares `hashType`. Cases: no parameter; `true`; `false`; `ROLLING` together with `false`; and the values `yes`, `False` and an empty string. For accepted requests, the resource is opened through the Java API and the persisted `descendantCounts` is asserted. Refused requests return a 400 that names the parameter, with no database, resource or temporary upload left behind; against an existing target, its content, history and settings are unchanged. Replacing an existing resource with the other value persists the new value. A route that creates no resource neither refuses the parameter nor changes the setting. The bundled and served OpenAPI documents declare the parameter wherever they declare `hashType`.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q3 A, `?descendantCounts=false`). The parameter exists since descendant-count step 2: `requestedDescendantCounts` validates it after the hash kind (REST-216) and before anything is created. Only the exact values `true` and `false` are accepted.
 
 Every REST route that creates a resource and accepts `hashType` MUST accept the query parameter
 `descendantCounts` with the values `true` and `false`, defaulting to `true`, and MUST persist it
@@ -272,12 +280,12 @@ OpenAPI schema (REST-101) MUST declare the parameter wherever it declares `hashT
 ### REST-215 — Descendant counts in serialized metadata
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java):`emitMetaData`; [JsonLimitedSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonLimitedSerializer.java); [JsonRecordSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonRecordSerializer.java); [JsonSerializeHelper.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSerializeHelper.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) (`withMetaData`, `NodeMetadata.descendantCount`)
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [RestDescendantCountMetadataConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestDescendantCountMetadataConformanceTest.kt). No enabled test is mapped yet. **Planned:** RestDescendantCountMetadataConformance, on three JSON resources: counts on with `hashType` NONE, counts on with ROLLING, and counts off. It runs every REST-203 read branch with `withMetaData=true`. The test asserts that `descendantCount` is present on every container with the TXN-901 oracle value, 0 on an empty container, and absent on every leaf. On the counts-off resource the field must be absent everywhere. The `nodeKey` and `nodeKeyAndChildCount` modes must produce unchanged output. The responses are validated against the updated schema descriptions.
-- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A, and the accepted default that the web GUI's diff view and sunburst use counts whenever present). Today the three serializers emit `descendantCount` only when the node's hash is nonzero, so the field appears only on hashed resources and never on a container of a hashless one. The diff output for the GUI sunburst view is the diff-annotated read of REST-301 to REST-311. The last sentence of this requirement constrains only where that read takes subtree sizes from (REST-304).
+- **Verified by:** [RestDescendantCountMetadataConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestDescendantCountMetadataConformanceTest.kt):`fullMetadataEmitsCountsExactlyWithCounts`, `emptyContainersCarryZeroAndLeavesNone`, `otherMetadataModesAreUnchanged`, `javaSerializerFollowsTheRule`, `schemaDescriptionsFollowTheRule`, enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The test uses three JSON resources: counts on with `hashType` NONE, counts on with ROLLING, and counts off. It runs the resource-read branches of REST-203 with full metadata: plain, limited and record-paginated reads, a single revision and revision envelopes. A read with `query` is not covered, as the requirement states; [QueryReadIgnoresWithMetaDataTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryReadIgnoresWithMetaDataTest.kt):`aQueryReadCarriesNoPerNodeMetadata` states that scope as one test: a counts-on resource read with `withMetaData=true` and the context-item query answers 200 with the query's result and carries neither a `metadata` nor a `descendantCount` member, while the same read without the query carries both. `descendantCount` is present on every container with the TXN-901 oracle value, 0 on an empty container, and absent on every leaf. On the counts-off resource the field is absent everywhere. The `nodeKey` and `nodeKeyAndChildCount` modes produce the same output on all three resources, without the field. The JSON serializer follows the rule in character and UTF-8 byte output. The bundled and served OpenAPI descriptions of `withMetaData` and `NodeMetadata.descendantCount` tie the field to descendant counts on container nodes, not to hashes.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A, and the accepted default that the web GUI's diff view and sunburst use counts whenever present). Since descendant-count step 2 the three serializers emit `descendantCount` on container nodes exactly when the resource has counts; before, they emitted it only when the node's hash was nonzero, so the field appeared only on hashed resources. The requirement covers resource reads: query results carry no per-node metadata. Decided by the maintainer on 2026-12-05: REST-215 covers resource reads; a read with query ignores withMetaData and emits no per-node metadata, because query results have no metadata mode. The diff output for the GUI sunburst view is the diff-annotated read of REST-301 to REST-311. The last sentence of this requirement constrains only where that read takes subtree sizes from (REST-304); its tests belong to those requirements.
 
 JSON serialization with full metadata MUST emit `descendantCount` on every container node exactly
 when the resource has counts (CONF-110), whatever its hash kind and whatever the node's hash value.
@@ -285,8 +293,9 @@ Full metadata means `withMetaData=true`, or any value other than `nodeKey` and
 `nodeKeyAndChildCount`. The field holds the stored count, which is 0 for an empty container. It
 MUST NOT be emitted on leaf nodes. On a resource without counts it MUST be omitted on every node,
 not replaced by 0 or by a count computed by traversal. The `nodeKey` and `nodeKeyAndChildCount`
-modes are unchanged. This applies to plain, limited and record-paginated serialization, character
-and UTF-8 byte output, revision envelopes, and query results serialized with metadata. The OpenAPI
+modes are unchanged. This applies to resource reads: plain, limited and record-paginated
+serialization, character and UTF-8 byte output, and revision envelopes. It does not cover query
+results: a read with `query` ignores `withMetaData` and emits no per-node metadata. The OpenAPI
 descriptions of `withMetaData` and `NodeMetadata.descendantCount` MUST say that the field is present
 on the container nodes of resources created with descendant counts, not that it depends on hashes.
 Any REST output for the web GUI's diff and sunburst views that reports subtree sizes MUST take them
@@ -301,7 +310,7 @@ from the stored counts when the resource has counts, and MUST NOT traverse to re
 - **Verified by:** [RestHashKindParameterConformanceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestHashKindParameterConformanceTest.kt):`supportedKindIsPersisted` (omitted, NONE and ROLLING on both creation routes), `unsupportedKindAgainstAnAbsentTargetLeavesNothingBehind`, `unsupportedKindAgainstAnExistingTargetChangesNothing`, `bundledSchemaDomain`, `servedSchemaDomain`; the refusal and schema cases are enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). POSTORDER and an unknown value return 400 naming `hashType`, the rejected value and both supported values, with counts true, false and omitted, against absent and existing targets, including replacement and multipart creation. No database, resource or temporary upload is created or changed, and an existing target's content, history and settings are unchanged after cold reopen. A subsequent supported request succeeds. The served and bundled OpenAPI schemas declare exactly NONE and ROLLING, default NONE.
 - **Additional regression:** [MultipartHashKindValidationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MultipartHashKindValidationTest.kt) observes upload-file creation events while JSON/XML request bodies are unfinished, requires rejection before completion, and checks accepted uploads as a staging control.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (CONF-111). The value is matched without regard to letter case, as before. The `descendantCounts` values exercised by the refusal cases are ignored by the server until REST-214 lands.
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (CONF-111). The value is matched without regard to letter case, as before. Since descendant-count step 2 the server validates the `descendantCounts` values of the refusal cases as REST-214 says.
 
 Every resource-creation route accepting `hashType` MUST accept only NONE and ROLLING, defaulting
 to NONE. A request carrying `hashType=POSTORDER` or any other unsupported value MUST return 400
@@ -356,11 +365,119 @@ the current token when the request identifies one surviving resource head.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`checkNodeHashPrecondition`, `MissingPreconditionException`; [RequestFailureHandling.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/RequestFailureHandling.kt):`routerFailureHandler`; [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`checkHashCode`; [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt)
-- **Verified by:** [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt)
+- **Verified by:** [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [NodeHashFormTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/NodeHashFormTest.kt) and [NodeHashFormProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/NodeHashFormProperty.kt) (accepted form); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Interim contract for the node-hash mechanism that REST-204 retires. When the token replaces the hash, an absent `If-Match` becomes optional (428 only under `requirePreconditions`) and this requirement is retired with a record in [RETIRED](RETIRED.md). Until then the failure is a dedicated exception type, not an IllegalStateException, so no other IllegalStateException is reclassified as a client error (REST-209). The 428 of REST-204 and the current-token header of REST-211 are not part of this interim.
+- **Gap/note:** Interim contract for the node-hash mechanism that REST-204 retires. When the token replaces the hash, an absent `If-Match` becomes optional (428 only under `requirePreconditions`) and this requirement is retired with a record in [RETIRED](RETIRED.md). Until then the failure is a dedicated exception type, not an IllegalStateException, so no other IllegalStateException is reclassified as a client error (REST-209). The 428 of REST-204 and the current-token header of REST-211 are not part of this interim. A delete addressed at the document root (`nodeId=0`) reads no precondition and then fails with 500 because the document root cannot be removed; that status is an open server defect, not a refusal of this requirement.
 
-Until REST-204's token replaces it, an update or delete of a non-root node on a resource that stores node hashes (`hashType` other than `NONE`) MUST carry the node hash in `If-Match` or the legacy request `ETag` header. A request that carries neither MUST return 400 with the REST-209 error object, whose message names the missing `If-Match` header, and MUST NOT commit a revision or change the resource. The failure MUST be raised by a type that identifies this one condition, so that no other internal failure is answered with a 4xx status. A resource without stored hashes, and a document-root target, keep accepting the request without the header.
+Until REST-204's token replaces it, an update or delete of a non-root node on a resource that stores node hashes (`hashType` other than `NONE`) MUST carry the node hash in `If-Match` or the legacy request `ETag` header. A request that carries neither header or supplies a stale node hash MUST return 400 with the REST-209 error object. The message MUST name `If-Match` and distinguish a missing header from a hash mismatch. Neither refusal may commit a revision or change the resource. The failure MUST be raised by a type that identifies this one condition, so that no other internal failure is answered with a 4xx status. A resource without stored hashes keeps accepting the request without the header. Of the document-root targets only an update of an empty document root keeps doing so: an update re-targets a document root that has a child to that child, so an update of a resource whose document has content is checked against that child's hash, while a delete addressed at the document root reads no header and is accepted on no value, because it then fails with 500 (see the gap note).
+
+**Accepted form.** Where the precondition is read — a write whose effective target is a non-root node of a resource that stores node hashes — one 64-bit node hash is written in two encodings, and only the first is a precondition:
+
+- The `ETag` response header, like `sdb:hash`, carries it as a signed decimal integer. `If-Match` and the legacy request `ETag` header MUST accept exactly that value, bare or in double quotes.
+- `metadata.hash` of a JSON read carries it as 16 lowercase hexadecimal digits. The server MUST NOT read a precondition in that base: hexadecimal digits without a letter also form a decimal integer, so accepting both bases would make one header value name two hashes.
+
+On such a request a header value that is not a signed decimal 64-bit integer MUST return 400 without committing a revision. Every 400 of this requirement, whether the header is missing, malformed or stale, MUST state the accepted form and name the `ETag` response header as its source, because a letter-free `metadata.hash` is indistinguishable from a stale hash. On a write outside that case no header value is read at all: a resource with `hashType` `NONE`, an update of an empty document root, and a delete addressed at the document root. The first two accept the request carrying the header exactly as they accept it without one, so a hexadecimal, malformed or stale value is neither read nor refused there; the third reads no header either, but fails for an unrelated reason, because the document root cannot be removed. The create-or-replace route reads `If-Match` under its own rule, as a precondition on the resource rather than on a node ([REST-217](#rest-217--resource-create-or-replace-preconditions)), so this paragraph says nothing about what it accepts. `openapi.yaml` MUST declare both encodings.
+
+### REST-219 — No result window on a mutating query
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`requireResultWindowPair`; [QuerySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySerializer.kt):`serializePaginated`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`
+- **Verified by:** [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Before this requirement every page of a windowed updating query evaluated the whole query, applied its updates and committed a new revision, so each page a client fetched repeated the update. The refusal has two sites, because a query mutates in two ways: the compiler classifies XQuery Update and JSONiq update expressions (and the functions that declare themselves updating) as updating, which the query-level check sees, while the remaining mutating functions (`sdb:commit`, `sdb:rollback`, the store, load, import and replace functions and the index DDL that declares no updating flag) are ordinary calls that the same check cannot see. The request-scoped window marker therefore also reaches the mutation-authorization boundary of REST-201, which every mutating function consults before any effect. Both query routes read the window parameters in the one function both of them pass through: from the query string first, then from the JSON body, which only the `POST` routes have because no `GET` route installs a body handler. Before this requirement the resource-scoped route read the query string only, so a body window sent to `POST /{database}/{resource}` was silently discarded. Status stays `partial` until the mapped test passes in a default CI lane (CONV-102).
+
+A query request that carries `startResultSeqIndex` asks for a window of the result sequence, and the server serves each window by evaluating the query again. Such a request MUST NOT mutate anything: it MUST fail with status 400 and the REST-209 error object, whose message names `startResultSeqIndex` and says that the query changes data or commits. It MUST NOT name `endResultSeqIndex` as part of the refused request, because the refusal is about the window `startResultSeqIndex` opens, nor call the query updating, because that is false for a mutating function call. This holds both when the query is updating and when it mutates through a function call that the updating classification does not cover (`jn:store`, `jn:load`, `jn:replace-resource`, `jn:import`, `sdb:commit`, `sdb:rollback`, the index DDL that does not declare itself updating, and the `xn:` counterparts of all of them). This applies on every query route (`GET /` and `POST /` with `query`, and the resource-scoped query read on `GET`/`POST /{database}/{resource}`) and for JSON and XML output. The query string carries the parameter on every one of them; the JSON body carries it on the `POST` routes, the only ones that read a request body. The refusal MUST happen before any effect: before the query is evaluated for an updating query, and before a write transaction is begun, reverted or committed, a resource or database is created, dropped or replaced, or input is read for a mutating call. It MUST NOT apply an update, commit a revision, or change a resource, the resource list or the index catalogue. It follows the role check the mutation passes first (REST-201), so a caller without the required role still receives 403. The same query without either parameter MUST still be evaluated once and take effect, and a window on a query that does not mutate MUST be served as before. The two parameters are one pair: `endResultSeqIndex` bounds the window `startResultSeqIndex` opens, so a request carrying `endResultSeqIndex` without `startResultSeqIndex` MUST fail with 400 and the REST-209 error object whose message names both parameters, for any query, on every route and carrier above, and before the query is evaluated — it describes no window, and serving it would return the whole result sequence unbounded and, for an updating query, commit it once per request. That refusal is its own message, not the mutation refusal above. The experimental `plan`/`planStage` parameters are ignored on a windowed request: a paged response is always the plain result envelope.
+
+### REST-220 — Cross-origin header access
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):`EXPOSED_RESPONSE_HEADERS`, `createRouter`
+- **Verified by:** [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Before this requirement the CORS handler exposed no response header, so a browser client on another origin could not read the `ETag` of a read or an update, nor `Sirix-Diff-Source`, and its allowed request headers omitted `If-Match` and `If-None-Match`, so it could not send the preconditions of REST-204 and REST-217 back. Headers added later, such as those of revision-pinned query paging, join the corresponding list in the change that documents them; the test reads the served schema on both sides, so a documented header left out of either fails it.
+
+A browser gives a script only the headers CORS admits, in each direction, so both halves of the schema's header contract MUST be configured.
+
+A response to a cross-origin request, one whose `Origin` the configured `cors.allowedOriginPattern` admits, MUST carry `Access-Control-Expose-Headers` naming every response header that the bundled `openapi.yaml` declares on any response, except the CORS-safelisted response headers (`Cache-Control`, `Content-Language`, `Content-Length`, `Content-Type`, `Expires`, `Last-Modified`, `Pragma`), which a browser exposes anyway. A request without `Origin` MUST NOT receive `Access-Control-Expose-Headers`.
+
+The preflight of a cross-origin request MUST carry `Access-Control-Allow-Headers` naming every request header that `openapi.yaml` declares as a header parameter (`in: header`), so a client can send the `If-Match` of REST-204 and the `If-None-Match` of REST-217 — the conditional requests the `ETag` it reads above exists for. That list is a superset of those parameters, not an exact match: the headers a request needs as transport rather than as a documented parameter — the `Authorization` bearer token of REST-201, `Content-Type`, `Accept` and the browser's own `Origin` — MUST stay allowed, so the list MUST NOT be pruned to the declared parameters.
+
+A change that declares a new header in `openapi.yaml` MUST add it to the matching list in the same change.
+
+### REST-221 — Name indexes built by the creating commit
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonCreate.kt):`insertJsonSubtreeAsFirstChild`, `requireSupportedNameIndexes`, `requestedNameIndexFields`; [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`handle`, `requireSupportedNameIndexes`, `requireNoNameIndexes`; [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt):the `post("/:database")` route; [NameIndexes.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/NameIndexes.java); [CreationIndexes.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/CreationIndexes.java); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`createResource`, `createMultipleResources`
+- **Verified by:** [RestNameIndexCreationParameterTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/RestNameIndexCreationParameterTest.kt): a creation and a replacement each leave exactly one revision holding the document and one name index per requested field, numbered as `jn:create-name-index` numbers them, that answers a lookup through `jn:find-name-index`/`jn:scan-name-index` after cold reopen (that a later update maintains indexes built this way is verified for the builder this route shares with `jn:store` by [StoreNameIndexOptionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/StoreNameIndexOptionTest.java)); a name index requested together with a valid-time configuration lands in the same single revision; an empty value, a repeated value and the parameter on an XML body are a 400 naming `nameIndex` against an absent target (nothing created) and against an existing one (content, history and settings unchanged); the parameter on `POST /{database}` is a 400 naming `nameIndex` and the route, with no database, resource or staged upload file created, while the same upload without it is imported; the bundled and served OpenAPI documents declare the repeatable parameter on `createResource` and on no other operation.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Asked for by the web GUI demo, whose resources each need one name index: before this requirement the index could only be added by a query, which committed it as a second revision beside the document or, with `jn:store`, after the document's own commit. `POST /{database}` refuses the parameter instead of serving a creation without the indexes it asks for; building them on that route is a possible follow-up. With `maxNodes` checkpoints (creation only) the checkpoint revisions hold data without the indexes, as they hold data without the valid-time indexes; the indexes are in the revision of the final commit. A resource has 1,021 name-index slots; a request naming more fields fails when the indexes are built, after the body is read.
+
+`PUT /{database}/{resource}` with a JSON body MUST accept the repeatable query parameter
+`nameIndex`, whose every value names one object field. For each value, in the order given, the
+server MUST create one name index restricted to that field, the definition
+`jn:create-name-index($doc, $field)` creates, numbered as that function numbers it, and MUST build
+it in the write transaction that shreds the body, before that transaction's final commit and
+together with any valid-time indexes the request configures. The commit that stores the document
+therefore stores its indexes: a creation without `maxNodes` checkpoints, and every replacement,
+leaves exactly one revision, which holds both, and no request on this route leaves a revision that
+holds an index without its data. The indexes MUST answer lookups of their field from that revision
+on and MUST be maintained by later updates. A replacement creates exactly the indexes its request
+names and MUST NOT inherit the replaced resource's. Without the parameter the route is unchanged.
+
+An empty value and a value given more than once (field names are compared exactly) MUST be
+answered with 400 naming `nameIndex` and the value. A request with an XML body that carries the
+parameter MUST be answered with 400 naming `nameIndex`, because XML resources do not take it; it
+MUST NOT be ignored. These refusals MUST precede any database, resource or body read, under
+REST-210, and leave an existing resource unchanged.
+
+`POST /{database}` creates resources from its uploads but builds no name index, and MUST NOT
+ignore a request for one: a request that carries `nameIndex` — for a JSON as for an XML upload —
+MUST be answered with 400 naming `nameIndex` and the route, before the database, any resource or
+any staged upload file exists, so that a refused request leaves nothing behind. On a route that
+creates no resource the parameter has no effect, as REST-214 specifies for creation parameters.
+The OpenAPI schema (REST-101) MUST declare the parameter on `createResource` as a repeatable
+string, MUST NOT declare it on any other operation, and MUST record the refusal on
+`createMultipleResources`.
+
+### REST-222 — Node revision metadata
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java), JsonLimitedSerializer, JsonRecordSerializer, DiffReadSerializer, [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java), [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt)
+- **Verified by:** [ReadNodeKindMatrixTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/ReadNodeKindMatrixTest.kt), [NodeRevisionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/NodeRevisionPropertyTest.java), [NodeRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeRevisionTest.java).
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** No query-result metadata mode is introduced. XML namespace, collision and linear-depth traversal regressions: `XmlRevisionMetadataNamespaceTest`; signed decimal emission: `JsonRevisionMetadataTest` and `XmlRevisionMetadataNamespaceTest`.
+
+On a resource GET without a query, full `withMetaData` (REST-215, including `true` and `all`) MUST expose the selected record's [VER-206](VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping) pair.
+JSON MUST emit integer `lastModifiedRevision` and `previousRevision` in each ordinary node's `metadata`, including named fields, limited reads, page parents, revision envelopes, character and UTF-8 output.
+A diff read uses the old side for deleted ghosts and the new side for live records, and MUST omit both fields on synthetic groups, runs and document node key 0.
+XML MUST emit decimal `rest:lastModifiedRevision` and `rest:previousRevision` on each element alongside `rest:id` and on the `rest:item` of an addressed ordinary non-element. Synthetic document node key 0 has no revision chain and its wrapper MUST omit the pair. XML `withMetaData=false` MUST behave as omitted; `true` and `all` enable full metadata, and reduced modes keep baseline IDs.
+The XML builder's `emitMetaData()` MUST put generated revision attributes and the virtual ID
+in `https://sirix.io/rest`, including standalone single-revision output. Prefer `rest`,
+reuse an applicable existing binding (including `sdb` in revision envelopes), and choose
+an unbound prefix when that prefix is bound to another URI. Local declarations,
+inherited bindings, shadowing and detached subtree roots MUST be respected. Stored
+attributes MUST remain intact. A stored attribute with the same REST namespace URI
+and local name as a generated attribute (`id`, `lastModifiedRevision`, or
+`previousRevision`) MUST cause a clear error before the conflicting start tag is
+emitted, regardless of its prefix. Cursor state MUST be restored after checks. Namespace resolution MUST maintain effective
+scope on entry and exit, initialize inherited scope once per selected subtree, reset
+at revision boundaries, and use linear traversal work on namespace-free chains. Decimal emission MUST handle the full signed
+integer range, including -1, 0 and Integer.MIN_VALUE, without per-value strings or arrays.
+Absent metadata, ID-only output, `nodeKey`, `nodeKeyAndChildCount`, queries, HEAD, empty JSON and the flat diff MUST remain unchanged.
+
+`lastModifiedRevision` identifies the latest mutation of this key as of the selected snapshot, including rename, move and direct child edits.
+Follow the same key at `previousRevision` until -1 (no earlier change, including an ordinary revision-1 insertion).
+Deleted keys retain REST-203's missing-node response, and a replacement under a new key does not inherit the removed node's history.
+A pruned target remains subject to ordinary revision availability rules.
+Emit the stored fields without further history reads or per-node temporary objects.
 
 ### REST-301 — Diff-annotated read: request and envelope
 
@@ -370,7 +487,7 @@ Until REST-204's token replaces it, an update or delete of a non-root node on a 
 - **Code:** [DiffReadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffReadHandler.kt); [GetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/GetHandler.kt); [AbstractHeadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractHeadHandler.kt); [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`getSerializedBody`; [JsonSerializeHelper.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSerializeHelper.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`getResource`, `NodeMetadata`
 - **Verified by:** [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt) (enabled) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`diffReadUsesPlainReadAuthorization` (enabled). **Conformance plan:** RestDiffReadRequestConformance: a valid request on a hashed and on an unhashed resource (status, content type, root record shape, every `diff` member, no `ETag`); each refusal of the list below with its status, a message naming the parameter and no body record; numeric, timestamp and default selection of the new revision; a view-only user and an unauthorized one; an XML resource; HEAD; the diff-only parameters without `diffAgainst`, including the last-bound side; ordinary read paging with an omitted side equals explicit `new`, while `old` is refused; a request without `diffAgainst` compared byte for byte with the same request on a build without this feature's parameters; `GET /{database}/{resource}/diff` unchanged; the OpenAPI declarations.
 - **Evidence class:** code+test (partial; available pre-implementation conformance cases enabled, follow-up cases and full acceptance remain unverified)
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (the diff is served through the existing resource read with `withMetaData=all` and `diffAgainst`, not through a separate tree endpoint; the flat `/diff` stays). Server requirement SRV-1 of the web GUI's sunburst diff view ([#1516](https://github.com/sirixdb/sirix/issues/1516)). The resource GET now provides the annotated response; clients may detect an earlier server by the lack of its diff envelope. Conformance tests and the REST-311 harness were authored before implementation; full acceptance is pending the revised independent suite, CONF-110 and REST-311. The refusal of the diff-only parameters without `diffAgainst` and the absent `ETag` are choices of this draft, following REST-213 and REST-205. Decided by the maintainer on 2026-12-06: `HEAD` refuses the diff-only parameters without `diffAgainst` as `GET` does, and a child-range bound of key 0 is malformed (REST-307), so it is refused before any diff is computed.
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (the diff is served through the existing resource read with `withMetaData=all` and `diffAgainst`, not through a separate tree endpoint; the flat `/diff` stays). Server requirement SRV-1 of the web GUI's sunburst diff view ([#1516](https://github.com/sirixdb/sirix/issues/1516)). The resource GET now provides the annotated response; clients may detect an earlier server by the lack of its diff envelope. Conformance tests and the REST-311 harness were authored before implementation; CONF-110 is integrated, and full acceptance is pending the revised independent suite and REST-311. The refusal of the diff-only parameters without `diffAgainst` and the absent `ETag` are choices of this draft, following REST-213 and REST-205. Decided by the maintainer on 2026-12-06: `HEAD` refuses the diff-only parameters without `diffAgainst` as `GET` does, and a child-range bound of key 0 is malformed (REST-307), so it is refused before any diff is computed.
 
 `GET /{database}/{resource}` on a JSON resource MUST accept the query parameter `diffAgainst` and
 answer with the *diff-annotated read*: the metadata serialization of one revision (the *new*
@@ -433,7 +550,7 @@ that `startNodeKey` and `maxLevel` have the meanings of REST-306 and REST-307 on
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DiffReadTree.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadTree.java); [DiffReadChildren.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadChildren.java); [DiffReadValues.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadValues.java); [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java); [JsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiff.java); [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`normalizeReplacements`
-- **Verified by:** [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt) and [DiffReadSourceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadSourceTest.kt) (available cases enabled; the independent-count case of `DiffReadSourceTest` gated). **Conformance plan:** DiffReadClassificationConformance, on hashed and unhashed resources, asserting the entries (type, keys, pairing) each example below names and: an insert, delete, value update, rename and type-changing replacement of an object member and of an array element; a subtree insert and delete with further edits inside (one entry); `a → b → a` over three revisions (no entry for the outer pair); insert then delete inside the span (no entry); `P` in r1, `X` inserted in `P` in r2, `P` deleted in r3 (one deleted entry); a deletion inside a subtree inserted during the span; a replacement chain 5 → 9 → 13 (one replaced entry, old 5, new 13); replace 5 by 9 against delete 5 then insert 9 at the same position (identical entries); two adjacent replaced array elements; unequal numbers of deleted and inserted children in one gap; a move to another parent, a move among the siblings of one parent, and a tie between two longest in-place sets; a replaced document root value.
+- **Verified by:** [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt) and [DiffReadSourceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadSourceTest.kt) (available cases enabled, including the independent-count case of `DiffReadSourceTest`). **Conformance plan:** DiffReadClassificationConformance, on hashed and unhashed resources, asserting the entries (type, keys, pairing) each example below names and: an insert, delete, value update, rename and type-changing replacement of an object member and of an array element; a subtree insert and delete with further edits inside (one entry); `a → b → a` over three revisions (no entry for the outer pair); insert then delete inside the span (no entry); `P` in r1, `X` inserted in `P` in r2, `P` deleted in r3 (one deleted entry); a deletion inside a subtree inserted during the span; a replacement chain 5 → 9 → 13 (one replaced entry, old 5, new 13); replace 5 by 9 against delete 5 then insert 9 at the same position (identical entries); two adjacent replaced array elements; unequal numbers of deleted and inserted children in one gap; a move to another parent, a move among the siblings of one parent, and a tie between two longest in-place sets; a replaced document root value.
 - **Evidence class:** code+test (partial; available pre-implementation conformance cases enabled, follow-up cases and full acceptance remain unverified)
 - **Gap/note:** Decided by the maintainer: on 2026-11-28 that the recorded-changes paths and the computed diff return identical results, and on 2026-12-04 that the replacement pairing is the rule of clause 5, defined over the two revisions alone. The existing computed diff (`AbstractDiff`) could not serve as the common rule: it decides a replacement from the traversal's running state, the right siblings of the compared pair or, for a last child, whether the preceding comparison, possibly deep inside the previous sibling's subtree, ended as unchanged. It therefore reports the type-changing replacement of a last member that follows an updated member as an insert and a delete, which JAPI-301 forbids, and no rule over the two revisions alone reproduces it. The read's computed source applies clause 5 itself. The flat `/diff` (REST-208) keeps its own pairing and may label such a pair differently from this read; both describe the same change. Rejected alternatives: making the existing traversal's verdicts canonical, and restricting pairing in objects to members of equal name. The in-place rule of clause 1 exists because the Java API can move a JSON subtree; no REST or query operation does.
 
@@ -540,9 +657,9 @@ with key 0, `change` `unchanged` and no change entries.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DiffReadTree.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadTree.java); [DiffReadDisplay.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadDisplay.java); [DiffReadSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadSerializer.java); [JsonSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonSerializer.java):`emitMetaData`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`NodeMetadata`
-- **Verified by:** [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt), [DiffReadGroupingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadGroupingTest.kt) and [DiffReadWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/DiffReadWorkBudgetTest.kt) (available cases enabled; the independent-count, count-reuse and large-subtree allocation cases of `DiffReadWorkBudgetTest` gated). **Conformance plan:** DiffReadCountsConformance, each case on a resource with counts and on one without: every field of the table on node, ghost, replacement, run, group and capped records; two inserts, three updates, four deletes and one replacement give `totalChanges` 10 and `totalChangeCounts` 2/3/4/1; an inserted subtree of 1,000 records is one record with `changes` 0 and adds 1,000 to its ancestors' `mods`; a replacement adds both subtree sizes to `mods` and counts once in `replaced`; a deleted subtree's records count in `descs` once; a group's and a capped record's counts equal those of the entries they hide; the root's own entry counts in `totalChanges` for a subtree request and not for a child range; sizes against an independent subtree walk on the counts resource, and the stated lower bounds with `exact` `false` on the other, where no record of a collapsed subtree is read; counts are equal for the three sources of REST-308; the renamed-container example below, with independently updated and unchanged retained descendants, on scoped and unscoped reads.
+- **Verified by:** [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt), [DiffReadGroupingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadGroupingTest.kt) and [DiffReadWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/DiffReadWorkBudgetTest.kt) (available cases enabled, including the independent-count and count-reuse cases; the large-subtree allocation case of `DiffReadWorkBudgetTest` stays gated). **Conformance plan:** DiffReadCountsConformance, each case on a resource with counts and on one without: every field of the table on node, ghost, replacement, run, group and capped records; two inserts, three updates, four deletes and one replacement give `totalChanges` 10 and `totalChangeCounts` 2/3/4/1; an inserted subtree of 1,000 records is one record with `changes` 0 and adds 1,000 to its ancestors' `mods`; a replacement adds both subtree sizes to `mods` and counts once in `replaced`; a deleted subtree's records count in `descs` once; a group's and a capped record's counts equal those of the entries they hide; the root's own entry counts in `totalChanges` for a subtree request and not for a child range; sizes against an independent subtree walk on the counts resource, and the stated lower bounds with `exact` `false` on the other, where no record of a collapsed subtree is read; counts are equal for the three sources of REST-308; the renamed-container example below, with independently updated and unchanged retained descendants, on scoped and unscoped reads.
 - **Evidence class:** code+test (partial; available pre-implementation conformance cases enabled, follow-up cases and full acceptance remain unverified)
-- **Gap/note:** Server requirement SRV-3 ([#1518](https://github.com/sirixdb/sirix/issues/1518)); sizes come from stored descendant counts by the maintainer's decision of 2026-11-28 (REST-215). A resource *has counts* when it stores them under CONF-110. CONF-110 is not implemented at this baseline, where counts are stored exactly when `hashKind` is not NONE (TXN-901 note), so until it lands exact sizes exist only on hashed resources. Every object member is one record at 1.0 (FMT-501, TXN-901), so a member's entry key and value key coincide and no key-wrapper accounting applies on the server. The wire names are fixed here; the web GUI spec leaves them to the server.
+- **Gap/note:** Server requirement SRV-3 ([#1518](https://github.com/sirixdb/sirix/issues/1518)); sizes come from stored descendant counts by the maintainer's decision of 2026-11-28 (REST-215). A resource *has counts* when it stores them under CONF-110. CONF-110 is implemented since descendant-count step 2, so exact sizes exist on every resource created with `descendantCounts` true, the default, hashed or not. Every object member is one record at 1.0 (FMT-501, TXN-901), so a member's entry key and value key coincide and no key-wrapper accounting applies on the server. The wire names are fixed here; the web GUI spec leaves them to the server.
 
 Every record's `metadata` MUST carry the fields below that apply to it. *Below* a record means
 strictly inside its aggregated subtree; for a synthetic record it means the records it stands for
@@ -750,9 +867,9 @@ NOT be computed by building the full parent's tree (REST-309).
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DiffReadSource.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffReadSource.kt); [DiffReadCandidates.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadCandidates.java); [DiffReadPageCandidates.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadPageCandidates.java); [JsonDiffSidecar.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSidecar.java):`read`; [JsonDiffIntegrity.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffIntegrity.java); [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java); [DiffHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffHandler.kt):`readValidSidecar`; [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt)
-- **Verified by:** [DiffReadSourceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadSourceTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt) and [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt):`computedReorderRetainsTheEarliestNewPosition` (enabled; the independent-count case of `DiffReadSourceTest` gated); [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt):`plainReadPreservesBytesAndFlatDiffPreservesItsEnvelope` (enabled). **Conformance plan:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on each of the three valid configurations (ROLLING with counts, NONE with counts, NONE without counts); ROLLING without counts is instead covered by the resource-creation refusal of CONF-110; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0 and with the setting absent; the header absent on a plain read, on a refused request and on the flat `/diff`; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only; forced-computed comparisons on ROLLING resources with equal ancestor hashes after an array reorder and after a same-depth move, retaining the entries of REST-302, in particular the deleted and inserted entries for `a` in `[a, b] → [b, a]`.
+- **Verified by:** [DiffReadSourceTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadSourceTest.kt), [DiffReadHistoryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadHistoryTest.kt) and [DiffReadTreeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadTreeTest.kt):`computedReorderRetainsTheEarliestNewPosition` (enabled, including the independent-count case of `DiffReadSourceTest`); [DiffReadRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadRequestTest.kt):`plainReadPreservesBytesAndFlatDiffPreservesItsEnvelope` (enabled). **Conformance plan:** DiffReadSourceEquivalenceProperty: generated revision histories of inserts, deletes, value updates, renames, type-changing replacements, subtree inserts and deletes and Java-API moves over many revisions, on each of the three valid configurations (ROLLING with counts, NONE with counts, NONE without counts); ROLLING without counts is instead covered by the resource-creation refusal of CONF-110; for consecutive and non-consecutive pairs, whole roots, subtree scopes on both sides, child ranges, depth caps and budgets, the recorded or accumulated response and the computed response are byte-identical, with the source forced through the setting and by removing a file. DiffReadSourceConformance: the source named for a consecutive pair with and without its file; for a span whose summed operations are one below, equal to and above the setting; with the setting 0 and with the setting absent; the header absent on a plain read, on a refused request and on the flat `/diff`; with one file of the span missing, truncated, failing its integrity check, belonging to another resource or written by a bulk insert spanning several revisions; with `storeDiffs` false; after a truncate that reissues a revision number, where the response describes the current history only; forced-computed comparisons on ROLLING resources after an array reorder and after a same-depth move, retaining the entries of REST-302, in particular the deleted and inserted entries for `a` in `[a, b] → [b, a]`.
 - **Evidence class:** code+test (partial; available pre-implementation conformance cases enabled, follow-up cases and full acceptance remain unverified)
-- **Gap/note:** Server requirements SRV-2 and SRV-6 ([#1517](https://github.com/sirixdb/sirix/issues/1517), [#1521](https://github.com/sirixdb/sirix/issues/1521)). Maintainer decisions of 2026-11-28: consecutive pairs are served from the commit-time update-operations file, non-consecutive pairs accumulate those files when the summed operation count is below a measured bound, the computed diff is the fallback, and the paths return identical results. Maintainer decision of 2026-12-04: the response names its source in the `Sirix-Diff-Source` header, because identical bodies cannot show it. The default of `diffAccumulationMaxOperations` is the crossover REST-311 measures; it is not yet measured, so the default stated below is 0 until this requirement records the figure. The recorded sources depend on the incarnation-aware identity checks of FMT-218, which prevent a file left by a truncated revision from being served. As clarified on 2026-12-04, REST-302 takes precedence over pruning by equal ROLLING hashes: the hash ignores child order and can also miss same-depth moves (TXN-311). Without independent order-sensitive evidence the computed source may have to examine the entire scope, including on hashed resources. Hashing alone therefore does not guarantee change-proportional computation or the scaling target of REST-311. Decided by the maintainer on 2026-12-06: a non-integer setting is refused at start-up, and FMT-218's rule for results computed across an incarnation change binds the diff read.
+- **Gap/note:** Server requirements SRV-2 and SRV-6 ([#1517](https://github.com/sirixdb/sirix/issues/1517), [#1521](https://github.com/sirixdb/sirix/issues/1521)). Maintainer decisions of 2026-11-28: consecutive pairs are served from the commit-time update-operations file, non-consecutive pairs accumulate those files when the summed operation count is below a measured bound, the computed diff is the fallback, and the paths return identical results. Maintainer decision of 2026-12-04: the response names its source in the `Sirix-Diff-Source` header, because identical bodies cannot show it. The default of `diffAccumulationMaxOperations` is the crossover REST-311 measures; it is not yet measured, so the default stated below is 0 until this requirement records the figure. The recorded sources depend on the incarnation-aware identity checks of FMT-218, which prevent a file left by a truncated revision from being served. As clarified on 2026-12-04, REST-302 takes precedence over pruning by equal ROLLING hashes: a hash exists only where `hashKind` is ROLLING and an equal 64-bit non-cryptographic value is evidence of equal content, not proof ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers), TXN-311). Without independent order-sensitive evidence the computed source may have to examine the entire scope, including on hashed resources. Hashing alone therefore does not guarantee change-proportional computation or the scaling target of REST-311. Decided by the maintainer on 2026-12-06: a non-integer setting is refused at start-up, and FMT-218's rule for results computed across an incarnation change binds the diff read.
 
 A diff read takes its change entries from one of three sources, and the response body MUST be
 byte-identical whichever one serves a given request. This holds on all three resource
@@ -813,7 +930,7 @@ pair is no longer retained.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DiffReadWork.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadWork.java); [DiffReadTree.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadTree.java); [DiffReadPageCandidates.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadPageCandidates.java); [DiffReadJsonWriter.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadJsonWriter.java); [README.md](../bundles/sirix-core/src/test/java/io/sirix/budget/README.md); [BasicJsonDiffWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/BasicJsonDiffWorkBudgetTest.java) (the existing flat-diff budget)
-- **Verified by:** [DiffReadWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/DiffReadWorkBudgetTest.kt) (work and allocation) and [DiffReadGroupingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadGroupingTest.kt) (response size), available cases enabled; the independent-count, count-reuse and large-subtree allocation cases of `DiffReadWorkBudgetTest` gated. **Conformance plan:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one. For the computed source, exercise the pruning bounds where the evidence of REST-308 exists and the comparison bound where it does not, including on ROLLING resources. For clause 7, read an inserted array and a deleted array, each with nine primitive children, by its own `nodeId` with default `runMin`: all nine inherited children are records, not a run; reading a child range restricts them to the chosen range. For clause 2, exercise zero scoped entries (including a scope root expanded inside an inserted or deleted subtree), varying emitted-record counts with no changed-entry paths; count the emitted records and check the output term. For the direct-child count allowance, request a retained collapsed container on a resource with `storeChildCount=false`, with immediate children leading to deep subtrees: compare both child counts to independent counts and establish that only the direct children, not their descendants, are read for this purpose. Require a positive dedicated recovery control where classification did not already obtain the required list lengths; where it did, assert reuse without additional count-only traversal, including unequal old and new child counts. Reconcile the disjoint purpose counters with total record reads. For the sibling-order allowance, scope a primitive in a wide reordered array and compare its classification with an unscoped read; compare non-consecutive revisions with structural operations undone at the endpoints, checking the net-zero entries and that unrelated sibling subtrees are not traversed.
+- **Verified by:** [DiffReadWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/DiffReadWorkBudgetTest.kt) (work and allocation) and [DiffReadGroupingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffReadGroupingTest.kt) (response size); the independent-count and count-reuse cases run since the count-source integration, and the large-subtree allocation case of `DiffReadWorkBudgetTest` stays gated. **Conformance plan:** DiffReadWorkBudgetTest and DiffReadAllocationBudgetTest in the work-budget package (CONV-301), with no wall-clock assertion: clauses 1 to 7 below on lane-scale fixtures, each for the sources it names, on FILE_CHANNEL and MEMORY_MAPPED; a control per counter showing it is nonzero for a read that does descend; the size pair of clause 1 at 1,000 and 100,000 records. A fixture of 1,000,000 records for clause 1 may run as a recorded `heavy` measurement beside the lane-scale one. For the computed source, exercise the pruning bounds where the evidence of REST-308 exists and the comparison bound where it does not, including on ROLLING resources. For clause 7, read an inserted array and a deleted array, each with nine primitive children, by its own `nodeId` with default `runMin`: all nine inherited children are records, not a run; reading a child range restricts them to the chosen range. For clause 2, exercise zero scoped entries (including a scope root expanded inside an inserted or deleted subtree), varying emitted-record counts with no changed-entry paths; count the emitted records and check the output term. For the direct-child count allowance, request a retained collapsed container on a resource with `storeChildCount=false`, with immediate children leading to deep subtrees: compare both child counts to independent counts and establish that only the direct children, not their descendants, are read for this purpose. Require a positive dedicated recovery control where classification did not already obtain the required list lengths; where it did, assert reuse without additional count-only traversal, including unequal old and new child counts. Reconcile the disjoint purpose counters with total record reads. For the sibling-order allowance, scope a primitive in a wide reordered array and compare its classification with an unscoped read; compare non-consecutive revisions with structural operations undone at the endpoints, checking the net-zero entries and that unrelated sibling subtrees are not traversed.
 - **Evidence class:** code+test (partial; available pre-implementation conformance cases enabled, follow-up cases and full acceptance remain unverified)
 - **Gap/note:** Server requirement SRV-2 ([#1517](https://github.com/sirixdb/sirix/issues/1517)) and the deterministic half of the web GUI's performance acceptance SDV-120 to SDV-123, which the maintainer approved on 2026-11-28 ("The view must scale of course and it must be very fast"); the timed half is REST-311. The constants 4, 8 and 16 are allowances for cursor positioning, both-side reads and reading the records to be emitted; the change-proportional bounds include the emitted record count but no term in resource size, which is the property they exist for. A *record read* is one positioning of a cursor on a document record of either revision, as the engine's work counters count it. Decided by the maintainer on 2026-12-06: clause 8 bounds the in-memory matching that keeps an unchanged child order cheap, the allocation sentence admits the amortized growth of request-local tables, integral numbers are compared and emitted without allocating, and an evidence-free computed comparison of a parent's child lists is classification, not `P`. Clause 8's counter and budget test and the integral-number allocation test are not yet implemented.
 
@@ -987,6 +1104,268 @@ A later change to the diff read is judged against its baseline by CONV-302 uncha
 benchmark's figures as judged benchmarks. A timed figure MUST NOT be asserted in an ordinary test
 (CONV-301); REST-309 is the part every CI machine checks.
 
+### REST-401 — Query result window and continuation signal
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QuerySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySerializer.kt):`serializePaginated`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySerializerLifecycleTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySerializerLifecycleTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** The window is offset-based, so every page re-evaluates the query up to its last item, and a blocking operator (`order by`, `group by`) re-reads its whole input on every page. No upper bound on the window size is imposed: a cap is a new default and needs the maintainer's decision. No total count is reported; computing it costs a full evaluation. The web GUI's "Load more" row is a separate change.
+
+A query request (`GET`/`POST /` with `query`, and `GET`/`POST /{database}/{resource}` with
+`query`, in JSON and in XML output) that carries `startResultSeqIndex` returns the items of the
+query's result sequence from index `startResultSeqIndex` to `endResultSeqIndex` inclusive, or to the
+end of the sequence when `endResultSeqIndex` is absent, in the existing JSON or XML query envelope.
+
+Every successful response to such a request MUST carry the header `Sirix-Result-More`, with the
+value `true` when the result sequence has an item at index `endResultSeqIndex + 1` and `false`
+otherwise. It is `false` when `endResultSeqIndex` is absent, when the window reaches or passes the
+last item, and when the result is a single item (which only index `0` includes, REST-203). To
+decide it, the server MUST evaluate at most one item beyond the window and MUST NOT serialize that
+item. A request without `startResultSeqIndex` MUST NOT carry the header. A client continues by
+requesting the next window, starting at `endResultSeqIndex + 1`, with the snapshot of REST-402.
+
+### REST-402 — Snapshot token of a query request
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [GetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/GetHandler.kt):`executeGlobalQuery`
+- **Verified by:** [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Both headers are listed in `Access-Control-Expose-Headers` (REST-220), so a cross-origin browser can read them. A query that opens many resources makes a long token: send it in the JSON body, because a query string is bounded by the server's request-line limit.
+
+Every successful response to a query request that carries `startResultSeqIndex` MUST carry the
+header `Sirix-Snapshot`, an opaque token. `snapshot` is a parameter of a query request only: a read
+without `query` - a plain resource read, or a database or resource listing - MUST ignore it, MUST be
+served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent
+one, and MUST NOT carry the header, so those two parameters stay the way to pin such a read. On a
+query request a `snapshot` is accepted only together with `startResultSeqIndex` (REST-403), so every
+request that continues a snapshot carries the header too. The token records:
+
+- the *snapshot instant*: the instant the first request of the snapshot began, at microsecond
+  precision; a request without `snapshot` begins a new snapshot;
+- for every resource whose revision the request or an earlier request of the snapshot selected
+  implicitly (REST-403), the database, the resource, the revision an implicit selection of it reads
+  and the resource's incarnation id (FMT-209). A resource-scoped request records the resource it
+  addresses exactly when it names no `revision` and no `revision-timestamp` for it, because only
+  then is its context item such an implicit selection.
+
+A recorded database and resource MUST be named canonically
+([CONF-105](CONF-configuration.md#conf-105--input-bounds)) and as the engine opened them: the
+resource by its own name and its database by the directory the resource lies in, whatever spelling
+the request used - a query literal is not a path parameter and reaches the engine as written. One
+physical target therefore has one pin however the requests of a snapshot spell it, and every token
+this server issues is one it decodes again. A lookup that finds no database has none to take the
+name from and MUST resolve the name it was given to its canonical form to decide whether the
+snapshot records that database; a name with no canonical form names no database of the server's
+location, so it names no pin and its absence is answered as without a token.
+
+The server MUST NOT keep any state for a snapshot between requests: any server instance serving the
+same storage MUST continue a snapshot from the token alone, and a token never expires. The token
+returned for a request that selects no resource missing from the token it received MUST be
+identical to that token, byte for byte. The token grants nothing: every request is authorized as
+if it carried no token (REST-201). Clients MUST treat the token as opaque and send the one from the
+most recent response.
+
+### REST-403 — Revision pinning by a snapshot
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QuerySnapshot.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySnapshot.kt); [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`, which passes the snapshot to the query's stores as their QRY-801 resolver, and `openingPinned`; `requireRecordedDatabaseExists` and `requireRecordedResourcesExist` of `QuerySnapshot`, called from `lookup` of [JsonSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonSessionDBStore.kt) and [XmlSessionDBStore.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlSessionDBStore.kt). Which revision a pinned selection reads is owned by QRY-801 alone.
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [PinnedJsonCollectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/PinnedJsonCollectionTest.kt); [PinnedXmlCollectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/PinnedXmlCollectionTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** A resource first selected after the first request resolves by its commit timestamps. A commit whose explicit `commitTimestamp` lies at or before the snapshot instant but which commits after it can therefore still enter a later page; revisions selected by an earlier request are not affected. Under a token the XQuery temporal axes on XML nodes read the head and not the pinned revision; that limitation, the axes it affects and its recorded follow-up are owned by [QRY-801](QRY-query-execution.md#qry-801--one-resolver-answers-every-implicit-revision)'s gap.
+
+A request selects a resource's revision *implicitly* when it names no revision for it: every
+selection QRY-801 lists (`jn:doc` and `xn:doc` without a revision argument or with `-1`, the
+collection's document sequence, the optimizer's index and vectorized routes, and the functions that
+start from the most recent revision, and the JSON temporal functions that navigate forward in
+time), and the context item of a resource-scoped query without `revision` or `revision-timestamp`.
+The server passes the snapshot to the query's stores as their QRY-801 resolver. Under a token,
+`sdb:most-recent-revision` therefore answers the pinned revision, `jn:last-existing` and
+`sdb:item-history` stop at it, and `jn:next`, `jn:last`, `jn:future` and `jn:all-times` reach no
+revision past it, even from an item the query selected at an explicit revision: a snapshot is the
+database as of its instant, and the real head stays reachable by a request without a token.
+Explicit selections, by a revision argument, a point in time or the
+`revision`/`revision-timestamp` parameters, MUST be served as without a snapshot. A resource-scoped
+request naming `revision` or `revision-timestamp` therefore MUST NOT add the resource it addresses
+to the response token, and neither MUST deciding whether an analytical executor may serve it:
+replacing that resource between windows leaves such a request served as the explicit read it is,
+never refused as a gone snapshot. Optimizer metadata probes for solely explicit document selections
+MUST NOT add a resource to the response token,
+even when optimization declines or the explicit operand is evaluated only at runtime. Replacing
+such a resource between windows must not cause a snapshot-incarnation failure solely because it
+was probed during compilation. Installing an executor provider for an explicit timestamp source
+is likewise a bootstrap hint, not an implicit read, and MUST NOT record a pin. Actual implicit reads, including runtime revision -1, still pin it.
+
+A query request may carry `snapshot`, a token from REST-402, as a query parameter or as a field of
+the JSON request body; the query parameter wins. With a token, every implicit selection MUST
+resolve to the revision the token records for that resource, or, for a resource the token does not
+record, to the revision valid at the snapshot instant (VER floor semantics), which the response
+token then records. Without a token, an implicit selection of a request carrying
+`startResultSeqIndex` resolves to the resource's most recent revision, as without paging, and is
+recorded. Consequently, two windows requested with the token of the first return the items that
+one evaluation of the query over the recorded revisions returns at those indexes, whatever is
+committed between or during the requests.
+
+A `snapshot` pins the revisions of the window it continues, and pins nothing on its own, so it MUST
+be sent together with `startResultSeqIndex`: a query request carrying `snapshot` without
+`startResultSeqIndex` MUST be refused with status 400 and the REST-209 error object, whose message
+names both parameters, before the query is evaluated and without any effect. A request without
+`query` has no window to continue and is not refused either: it ignores the parameter (REST-402).
+
+A resource whose implicit revision resolves to the internal empty revision 0, because no commit of
+it lies at or before the snapshot instant, held no document then: it contributes no document to the
+collection's document sequence, in the JSON and in the XML collection alike, a `jn:doc`/`xn:doc` of
+it answers the empty sequence, and a function that reads the resource's document fails as for a
+resource that is not there, all three by QRY-801's rule. For a resource-scoped query, that implicit
+revision supplies no context item, including with `nodeId=0`: `count($$)` raises the normal
+undefined-context query error (HTTP 400, XPDY0002) instead of counting a bootstrap document.
+Implicit temporal head navigation of an explicitly selected late resource MUST also return no item,
+even when that item names node key 0. Without a pin, its actual committed document remains visible.
+A context-independent query still executes, and invalid explicit node keys are still refused.
+Explicit `revision` and `revision-timestamp` selections retain their existing behavior.
+
+A token that is not one this server issued (not decodable, unknown version, a malformed field)
+MUST be refused with 400 before the query is evaluated. Decoding MUST check every recorded database
+and resource name against the canonical naming rule of
+[CONF-105](CONF-configuration.md#conf-105--input-bounds): a name that is
+not a canonical single relative name - empty, absolute, multipart, `..`, or any spelling that
+normalizes to a different string - addresses nothing this server issued a token for, and MUST make
+the token malformed and answer that same 400, so no name a client sends back is resolved against the
+file system unchecked. Every name the API accepts MUST keep round-tripping through the token. When
+the token records a resource whose
+incarnation id differs from the resource's current one, that no longer exists, or whose recorded
+revision was pruned, the request MUST fail with 410 Gone and serialize nothing. A recorded database
+or resource that no longer exists MUST answer that 410 before the request opens it, on the
+resource-scoped route as in a collection lookup: a request addressing it is refused as a gone
+snapshot, never as a failed open. That check belongs to the request: within one request each
+recorded resource MUST be checked for existence once, however many times the request looks its
+database up, and a resource the request records while it evaluates MUST be checked by the next
+lookup that covers it; every continued request MUST check afresh, so a resource removed between two
+pages makes the later page gone. A recorded revision
+beyond the resource's most recent revision MUST be refused with 400.
+
+A revision the request names explicitly that retention pruned answers the same 410 a pruned pin
+does - the status every pruned-revision route of this API answers - but its message MUST NOT state
+that the snapshot pinned the revision, because the failure does not say which of the two is gone
+and a client cannot recover an explicitly named revision by starting a new snapshot. One message
+covering both cases MUST name the pruned revision as one this request reads and MUST scope the
+new-snapshot guidance to a pinned one.
+
+### REST-404 — No snapshot on a mutating query
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`
+- **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Follows from REST-219 and REST-403's pair rule rather than adding a second refusal: a change made "at" pinned old revisions has no meaning, and a request carrying `snapshot` is a page of a paged read, which REST-219 already refuses. The refusal uses REST-219's two sites, the query-level check for an updating query and the request's marker at the mutation-authorization boundary for a mutating function call.
+
+A query request that carries `snapshot` MUST NOT mutate anything. REST-403 accepts `snapshot` only
+together with `startResultSeqIndex`, so such a request is one REST-219 refuses, whether the query
+is updating or mutates through a function call: status 400 with the REST-209 error object, whose
+message names `startResultSeqIndex` and `snapshot` and says that the query changes data or commits,
+after the role check the mutation passes first (REST-201) and before any effect, without applying
+any update, committing any revision or changing any database, resource or revision.
+
+### REST-405 — JSON query result node identity
+
+- **Level:** MUST
+- **Status:** implemented
+- **Since:** 1.0
+- **Code:** [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`
+- **Verified by:** [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt)
+- **Evidence class:** code+test
+
+Global and resource-scoped JSON query routes MUST accept `nodeIdentity` in the URL or as a JSON
+body member. The first URL value takes precedence when present. A URL value of `true`
+(case-insensitive) or, in its absence, a JSON boolean `true` enables the option. All other values
+disable it and the response body MUST match the response with the option omitted.
+
+For a stored JSON node returned as a result item, the existing revision wrapper MUST include
+`database`, `resource` and `nodeKey`, in that order between `revisionTimestamp` and `revision`.
+Names are JSON strings from that node's resource, including for queries over multiple resources or
+revisions. `nodeKey` is the integer returned by `sdb:nodekey` for the item. These members apply to
+stored objects, arrays, named members and scalars. Computed values, including constructed objects
+and arrays, and slices retain their existing serialization. The option applies to both result
+windows and unpaged responses, including results inside a query-plan envelope. XML ignores it.
+
+### REST-501 — Path summary request and revision selection
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`. Handler conformance is planned.
+- **Verified by:** [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt) (active schema check and gated HTTP selection and pinning).
+- **Evidence class:** doc-only (proposed).
+- **Gap/note:** The maintainer approved typed rows as the default response on the existing experimental route before 1.0.
+
+`GET /{database}/{resource}/pathSummary[?revision=N]` MUST be read-only and support both JSON and XML resources. The route MUST apply REST-201 and REST-202, with VIEW access to the named database, and send an `application/json` success body regardless of resource type. The route MUST resolve exactly one readable revision, using the current committed head at selection time when `revision` is omitted. Explicit `revision` MUST be a single decimal integer of ASCII digits `0` to `9`, in `0..2147483647`, and MUST be validated even when the index is disabled. Revision 0 identifies bootstrap. The response MUST return the resolved number as `revision`, including for an empty list. All rows MUST derive from that revision's path summary, including if a commit takes place during the read.
+
+_Verify: live HTTP (omitted revision for JSON and XML, explicit historical JSON and XML, revision zero, disabled index, and a commit coordinated after selection). Validate the route and matching bundled and served OpenAPI._
+
+### REST-502 — Typed entries and display fields
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `PathSummary`. Handler conformance is planned.
+- **Verified by:** [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt) (gated HTTP rows and reader differential).
+- **Evidence class:** doc-only (proposed).
+- **Gap/note:** `path` serves display clients. The root cursor is internal to the index.
+
+The envelope MUST include the `pathSummary` array. It MUST emit one row per stored descendant path class in path-summary preorder and omit the synthetic document-root row. Each entry MUST include `nodeKey`, `path`, `references`, `level` and `segments`. The segments MUST be in root-to-leaf order, with exactly `level` elements. Every nonempty proper prefix MUST identify a row of the same response. Segment lists MUST be unique in that response by kind and the names defined below. `nodeKey` is the index path-node key scoped to the resource and revision. Callers MUST use document metadata for document node keys. `references` is the stored count of document occurrences represented by that index entry. `level` is index depth with top-level entries at level 1. `path` is the existing Brackit display label. Clients MUST use `segments` for structural identity, parentage and generated expressions. Names and display text MUST serialize as valid JSON strings and preserve their decoded content, including quotes, backslashes, controls and Unicode.
+
+- **JSON:** `{"kind":"key","name":…}` carries an exact raw member name, including the empty string. Preserve its characters without normalization, trimming, or a second escaping convention. `{"kind":"array"}` identifies an array layer. It stands for an unindexed array traversal in structural expressions and carries neither a name nor a position. It may terminate a row for an empty array. Its count is the number of array occurrences at that path. An array with two elements still contributes one array reference. A literal `[]`, `__array__`, or numeric key is a key step.
+- **XML:** `element` and `attribute` steps carry local `name` and `namespaceUri` (empty for no namespace). Prefix aliases for an expanded name identify the same index class. `namespace` carries the declared prefix as `name` (empty for the default binding) and the bound `namespaceUri`. `processingInstruction` carries the target as `name`. Only kinds actually present in the path summary are emitted. The endpoint does not synthesize text, comment, or root rows. JSON and XML kinds MUST follow the resource type for the entire response.
+
+_Verify: live HTTP (slash name versus nested keys, same-display/same-level array and literal key, empty name, numeric and reserved-looking names, backslash/quote and U+0000–U+001F JSON escapes on accepted stored names, distinct Unicode spellings, fused member fixture, root/empty/nested arrays and reference units). Live HTTP (XML element versus attribute, equal local names with different URIs, prefix aliases, distinct prefixes bound to one URI, default binding, processing instruction). Validate path-class uniqueness, prefix closure, preorder and stored row fields against the reader after a cold reopen, including on seeded random documents._
+
+### REST-503 — Empty summaries and refusal
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml), `getPathSummary`. Handler conformance is planned.
+- **Verified by:** [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) (gated HTTP empty responses and refusals) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (gated authorization ordering).
+- **Evidence class:** doc-only (proposed).
+- **Gap/note:** Revision validation is independent of index configuration. Pruned-read mapping here is specific to this route.
+
+A readable revision with a disabled summary index, or one with an enabled index and zero stored path classes, MUST return 200 with the selected `revision` and `pathSummary: []`. This list alone conveys neither document emptiness nor the reason the list is empty. The following statuses apply to the entire route.
+
+| Status | Condition |
+|---|---|
+| 400 | Invalid database/resource path component, or an explicitly supplied `revision` that is empty, repeated, negative, malformed, written with non-ASCII digits, overflows int32, or is greater than the resource head. Name the invalid parameter in the safe message. |
+| 401 | Missing or invalid credentials. |
+| 403 | Insufficient VIEW access. |
+| 404 | The authorized database or resource is absent. |
+| 410 | The selected revision exists but its contents were pruned. Name the selected revision in the safe message. |
+| 500 | An unexpected storage or encoding failure, including a stored path kind with no defined representation. Return a safe generic message. |
+
+Errors MUST use the REST-209 `{statusCode,message}` envelope, with no path-summary rows. Authorization MUST precede checking existence or revision readability. An invalid or unreadable revision MUST fail without silently returning another revision or an empty success.
+
+_Verify: live HTTP (on indexed and disabled resources, malformed, out-of-range and repeated revisions, absent resource/database after authorization, pruned revision, bootstrap and truly empty index, missing/invalid credentials, wrong database role, unexpected failure). Check the status, safe JSON, absence of partial success and preservation of the resource head._
+
+### REST-504 — Indexed read work
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** Planned in the REST handler and path-summary read seam.
+- **Verified by:** [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (gated counted HTTP reads). **Planned:** path-summary serialization allocation measurements and the GUI DWS-191 perf script.
+- **Evidence class:** doc-only (proposed).
+- **Gap/note:** Repeating full ancestry makes the output proportional to the sum of depths as well as name bytes. The GUI's render budget is independent of the number of index rows returned.
+
+The route MUST read the path summary without enumerating document records, running a query or rebuilding a disabled index. For a fixed number of index rows, underlying row visits MUST stay independent of the number of matching document nodes and MUST NOT rewalk ancestors from storage for each row. Output work may scale with emitted path data. The implementation MUST run the existing work-budget suites for read-path changes.
+
+_Verify: count index and document record visits at fixed shape with rising multiplicity and retained history, using cold and warm opens, plus a deep fixture that separates row traversal from emitted segment count. Measure allocations on the same fixtures, and record response bytes, browser decode and first paint on the GUI's 50,000-item fixture. Keep timing measurements out of unit assertions._
+
 ## Diff-annotated read example (informative)
 
 Revision 1 holds `{"a": 1, "b": [10, 20, 30], "c": "x"}` and revision 2
@@ -1021,6 +1400,77 @@ for the diff fields not shown, and the node keys are illustrative.
 The deleted element is a ghost at its old position, after its nearest in-place sibling. It is not
 paired with the inserted element, because the in-place element `30` lies between them
 (REST-302 clause 5). The root's `descs` is its six new descendants plus the one deleted record.
+
+## Path summary examples (informative)
+
+Keys, display labels and sibling order illustrate the wire shape. An actual response uses the existing index's keys, labels and traversal order.
+
+`GET /example/data/pathSummary?revision=7` for `{"a/b":1,"a":{"b":2},"list":[{"id":1},{"id":2}]}`:
+
+```json
+{
+  "revision": 7,
+  "pathSummary": [
+    {"nodeKey": 1, "path": "/a\\/b", "references": 1, "level": 1,
+     "segments": [{"kind": "key", "name": "a/b"}]},
+    {"nodeKey": 2, "path": "/a", "references": 1, "level": 1,
+     "segments": [{"kind": "key", "name": "a"}]},
+    {"nodeKey": 3, "path": "/a/b", "references": 1, "level": 2,
+     "segments": [{"kind": "key", "name": "a"}, {"kind": "key", "name": "b"}]},
+    {"nodeKey": 4, "path": "/list", "references": 1, "level": 1,
+     "segments": [{"kind": "key", "name": "list"}]},
+    {"nodeKey": 5, "path": "/list/[]", "references": 1, "level": 2,
+     "segments": [{"kind": "key", "name": "list"}, {"kind": "array"}]},
+    {"nodeKey": 6, "path": "/list/[]/id", "references": 2, "level": 3,
+     "segments": [{"kind": "key", "name": "list"}, {"kind": "array"}, {"kind": "key", "name": "id"}]}
+  ]
+}
+```
+
+`GET /example/mixed/pathSummary?revision=3` for a root array `[{"[]":1},[2]]` shows two rows with identical display labels and levels:
+
+```json
+{
+  "revision": 3,
+  "pathSummary": [
+    {"nodeKey": 1, "path": "/[]", "references": 1, "level": 1,
+     "segments": [{"kind": "array"}]},
+    {"nodeKey": 2, "path": "/[]/[]", "references": 1, "level": 2,
+     "segments": [{"kind": "array"}, {"kind": "key", "name": "[]"}]},
+    {"nodeKey": 3, "path": "/[]/[]", "references": 1, "level": 2,
+     "segments": [{"kind": "array"}, {"kind": "array"}]}
+  ]
+}
+```
+
+`GET /xml/catalog/pathSummary?revision=4` for `<catalog><item sku="A"/><item sku="B"/></catalog>`:
+
+```json
+{
+  "revision": 4,
+  "pathSummary": [
+    {"nodeKey": 1, "path": "/catalog", "references": 1, "level": 1,
+     "segments": [{"kind": "element", "name": "catalog", "namespaceUri": ""}]},
+    {"nodeKey": 2, "path": "/catalog/item", "references": 2, "level": 2,
+     "segments": [{"kind": "element", "name": "catalog", "namespaceUri": ""},
+                  {"kind": "element", "name": "item", "namespaceUri": ""}]},
+    {"nodeKey": 3, "path": "/catalog/item/@sku", "references": 2, "level": 3,
+     "segments": [{"kind": "element", "name": "catalog", "namespaceUri": ""},
+                  {"kind": "element", "name": "item", "namespaceUri": ""},
+                  {"kind": "attribute", "name": "sku", "namespaceUri": ""}]}
+  ]
+}
+```
+
+In `<p:item xmlns:p="urn:catalog" sku="A"/>` the root element step is `{"kind":"element","name":"item","namespaceUri":"urn:catalog"}`, the namespace step is `{"kind":"namespace","name":"p","namespaceUri":"urn:catalog"}`, and the unprefixed attribute step is `{"kind":"attribute","name":"sku","namespaceUri":""}`.
+
+`GET /example/empty/pathSummary?revision=0`:
+
+```json
+{"revision":0,"pathSummary":[]}
+```
+
+If `revision=abc` is sent with valid VIEW authorization, an example REST-209 error is `{"statusCode":400,"message":"revision must be a non-negative 32-bit integer"}`.
 
 ## Machine contract and route coverage (REST-101)
 
@@ -1077,8 +1527,8 @@ database or restoring an older backup cannot reset an allocator; reproduction of
 has probability 2^-64 (FMT-209). The insert rule
 follows `patch` context lines: an insertion is still valid while the lines around the insertion
 point are unchanged, regardless of edits elsewhere in the file. The token deliberately carries no
-content digest: TXN-311's rationale records that Sirix's rolling hash is an order-insensitive sum,
-so it cannot stand in for one.
+content digest: Sirix's rolling hash exists only on resources that enable it and is a 64-bit
+non-cryptographic sum (TXN-909, TXN-311's rationale), so it cannot stand in for one.
 
 ## Required schema corrections for the conditional-write token (REST-101, REST-204, REST-205)
 
@@ -1109,19 +1559,34 @@ mechanism rather than the retired hash form:
   `If-Match: *`; a token-valued `If-Match` waits for the REST-204 token and is answered
   400 until then. The atomicity of the replacement itself (TXN-405) is implemented, its crash
   conformance suite is not.
-- XML diff schema says null; implementation/intended behavior is 400.
 - Mixed revision selectors and history selectors need explicit rejection coverage.
-- Pruned-read HTTP mapping outside revert remains a deferred endpoint conformance detail; this
-  draft does not expand its guarantees. Document-root and query precondition scope is no longer
+- The bundled `openapi.yaml` describes the typed path summary of REST-501 to REST-503 ahead of the
+  handler; REST-101 allows that only while the chapter records the contradiction, so the served
+  route's divergences are listed here. `PathSummaryHandler` emits neither the required `revision`
+  member ([REST-501](#rest-501--path-summary-request-and-revision-selection)) nor per-row
+  `segments` ([REST-502](#rest-502--typed-entries-and-display-fields)); an absent database or
+  resource answers 500 instead of 404 and a pruned revision answers no 410
+  ([REST-503](#rest-503--empty-summaries-and-refusal)); and a disabled summary index answers 200
+  with an empty list for any `revision` value instead of validating it (REST-501, REST-503). Three
+  revision forms answer 200 even on an indexed resource, where REST-501's digits-only form and
+  REST-503's 400 row require a refusal: a repeated `revision` parameter silently serves the first
+  value, a leading plus sign parses, so `?revision=%2B1` serves revision 1, and non-ASCII decimal
+  digits parse, so `?revision=%D9%A1` serves revision 1. The success body itself can be invalid
+  JSON: the handler escapes only the backslash and the double quote of the display label, so a
+  member name holding U+0000 to U+001F is written raw inside a JSON string, where REST-502
+  requires names and display text to serialize as valid JSON strings. The gated conformance
+  suites named under those requirements cover each divergence and stay skipped until the handler
+  lands.
+- Pruned-read HTTP mapping is deferred for routes other than revert and
+  [path summary](#rest-503--empty-summaries-and-refusal). Document-root and query precondition scope is no longer
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
-- A response-validation filter, final schema version and immutable 1.0 baseline are planned.
-- REST-214/215: the `descendantCounts` creation parameter, the counts-gated metadata field and their schema descriptions are decided and unimplemented.
-- REST-301 to REST-310: the diff-annotated read and all three sources are implemented for the existing hash/count configurations. Independent descendant counts wait for CONF-110. Side-qualified ranges and retained-member renames run unconditionally; the cases that need independent counts, the revised count-reuse assertion or the large-subtree HTTP allocation prototype remain gated until those land. REST-311 timing is unmeasured; the default of `diffAccumulationMaxOperations` remains 0.
+- Responses are validated where the REST suites reach them (REST-101); coverage of every operation and the immutable 1.0 baseline are planned.
+- REST-301 to REST-310: the diff-annotated read and all three sources are implemented. Count availability is the resource's `descendantCounts` setting (CONF-110), read through `hasDescendantCounts()`, so a hashless resource that stores counts reports exact sizes. Side-qualified ranges, retained-member renames, the independent-count cases and the count-reuse assertion run unconditionally; the large-subtree HTTP allocation prototype remains gated. REST-311 timing is unmeasured; the default of `diffAccumulationMaxOperations` remains 0.
 
-The approved 2026-12-05 staged merge keeps hashless sizes as explicit lower bounds
-until CONF-110 step 2 provides the independent persisted count option; the
-[count-source seam](../docs/DIFF_READ.md#sources-and-concurrency) owns the integration
-details. REST-311 and SDV-120..123 scaling, including the 10M-node
+The approved 2026-12-05 staged merge kept hashless sizes as explicit lower bounds until the
+independent persisted counts of CONF-110 existed; since descendant-count step 2 they do, and
+the [count-source seam](../docs/DIFF_READ.md#sources-and-concurrency) reads them, so only a
+resource without counts reports lower bounds. REST-311 and SDV-120..123 scaling, including the 10M-node
 fixture, remain mandatory before the diff view becomes user-visible (GUI PR C)
 and before 1.0; this stage claims neither timed acceptance nor measured crossover.
 
@@ -1129,7 +1594,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 
 | Requirement | Existing or planned verification | Status |
 |---|---|---|
-| REST-101 | No existing test mapped. **Planned:** RestOpenApiConformance: parse bundled schema, serve /openapi.yaml, compare bytes, validate positive/negative live responses for every operation. | proposed |
+| REST-101 | [OpenApiContractTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiContractTest.kt); [OpenApiResponses.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiResponses.kt) in every REST suite **Planned:** RestOpenApiConformance: validate positive/negative live responses for every operation. | partial |
 | REST-102 | No existing test mapped. **Planned:** RestSchemaCompatibilityConformance: compare final 1.0 schema with candidate and replay retained request/response fixtures. | proposed |
 | REST-201 | [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt); [QueryMutationAuthorizationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryMutationAuthorizationTest.kt); [StoreMutationBoundaryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/StoreMutationBoundaryTest.kt); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`viewRoleCannotRevert` | partial |
 | REST-202 | [PathValidationTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/PathValidationTest.kt); [MultipartResourceUploadTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MultipartResourceUploadTest.kt):`anUnsafeUploadNameIsRefusedBeforeAnyWrite` **Planned:** RestPathConformance: encoded traversal, separators, symlink aliases and malformed names over actual HTTP routes, assert no out-of-root side effects. | designed |
@@ -1141,13 +1606,17 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-213 | [RetiredPaginationParameterTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/json/RetiredPaginationParameterTest.kt); [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt) | partial |
 | REST-217 | [PutPreconditionHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/PutPreconditionHttpTest.kt); [CreateOrReplacePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CreateOrReplacePreconditionTest.kt) **Planned:** RestCreateOrReplacePreconditionConformance: create and replace with no precondition, `If-None-Match: *`, matching, stale, weak, malformed, list-valued and `*` `If-Match`, both headers together and a regenerated incarnation id, for JSON and XML; assert 201/200 with the published token, 412 with no effect, authorization ahead of the check and unchanged existing state after cold reopen. | partial |
 | REST-218 | [MissingNodePreconditionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/MissingNodePreconditionTest.kt); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt) | partial |
+| REST-219 | [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt) | partial |
+| REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
+| REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
+| REST-222 | See [REST-222 verification](#rest-222--node-revision-metadata). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
-| REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java) **Planned:** RestDiffConformance: XML rejection, invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
+| REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
 | REST-209 | See the [REST-209 evidence inventory](#rest-209--error-status-and-safe-response). | partial |
 | REST-210 | See [REST-210 evidence](#rest-210--resource-creation-and-query-import-boundaries). | partial |
-| REST-214 | See [REST-214 verification](#rest-214--descendant-count-creation-parameter). | proposed |
-| REST-215 | See [REST-215 verification](#rest-215--descendant-counts-in-serialized-metadata). | proposed |
+| REST-214 | See [REST-214 verification](#rest-214--descendant-count-creation-parameter). | partial |
+| REST-215 | See [REST-215 verification](#rest-215--descendant-counts-in-serialized-metadata). | partial |
 | REST-216 | See [REST-216 verification](#rest-216--supported-hash-kind-creation-parameter). | [See requirement](#rest-216--supported-hash-kind-creation-parameter) |
 | REST-301 | See [REST-301 verification](#rest-301--diff-annotated-read-request-and-envelope). | partial |
 | REST-302 | See [REST-302 verification](#rest-302--change-entries-are-a-function-of-the-two-revisions). | partial |
@@ -1160,3 +1629,12 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-309 | See [REST-309 verification](#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read). | partial |
 | REST-310 | See [REST-310 verification](#rest-310--diff-concurrency-and-cancellation). | partial |
 | REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | proposed |
+| REST-401 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySerializerLifecycleTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySerializerLifecycleTest.kt) | partial |
+| REST-402 | [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
+| REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |
+| REST-404 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
+| REST-405 | [QueryNodeIdentityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryNodeIdentityTest.kt) | implemented |
+| REST-501 | [RestPathSummaryRequestConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryRequestConformance.kt) (active schema check and gated HTTP selection and pinning). | proposed |
+| REST-502 | [RestPathSummaryEntriesConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryEntriesConformance.kt) (gated HTTP rows and reader differential). | proposed |
+| REST-503 | [RestPathSummaryErrorConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestPathSummaryErrorConformance.kt) (gated HTTP empty responses and refusals) and [AuthNegativeTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/AuthNegativeTest.kt):`pathSummaryAuthorizesBeforeExistenceOrRevision` (gated authorization ordering). | proposed |
+| REST-504 | [RestPathSummaryWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/RestPathSummaryWorkBudgetTest.kt) (gated counted HTTP reads). **Planned:** allocation measurements and GUI DWS-191 measurements. | proposed |

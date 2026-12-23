@@ -328,7 +328,7 @@ final class ParallelBulkPrimitiveIndexEquivalenceTest {
     final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
     database.createResource(ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE)
                                                  .useDeweyIDs(false)
-                                                 .hashKind(HashType.NONE)
+                                                 .hashType(HashType.NONE)
                                                  .storeNodeHistory(nodeHistory)
                                                  .buildPathSummary(true)
                                                  .build());

@@ -16,6 +16,7 @@ SCRIPTS = (
     "nightly_dashboard.py",
     "nightly_issues.py",
     "nightly_publish.py",
+    "nightly_queries.py",
     "nightly_window.py",
 )
 

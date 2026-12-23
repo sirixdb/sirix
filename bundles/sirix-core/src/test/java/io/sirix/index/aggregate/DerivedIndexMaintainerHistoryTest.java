@@ -95,7 +95,7 @@ final class DerivedIndexMaintainerHistoryTest {
         final DerivedIndexMaintainer.Resource state = state(session);
         state.pause();
         writer.commit("first", Instant.parse("2024-01-01T00:00:00Z"));
-        try (StorageEngineReader source = session.createStorageEngineReader(1)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(1)) {
           assertNull(session.openDerivedIndexReader(source), "Lag must decline, never return an old aggregate");
         }
         assertEquals(1, database.listResources().size());
@@ -114,7 +114,7 @@ final class DerivedIndexMaintainerHistoryTest {
                              && page.getIndexType() == IndexType.TEMPORAL_AGGREGATE));
         writer.commit("second", Instant.parse("2024-02-01T00:00:00Z"));
         assertSum(session, 1, 10);
-        try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
           assertNull(session.openDerivedIndexReader(source));
         }
         state.resume();
@@ -134,7 +134,7 @@ final class DerivedIndexMaintainerHistoryTest {
           setNumber(replacement, 30);
           replacement.commit("replacement", Instant.parse("2024-02-01T00:00:00Z"));
         }
-        try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
           assertNull(session.openDerivedIndexReader(source),
               "Reused revision and timestamp must invalidate old mapping");
         }
@@ -179,7 +179,7 @@ final class DerivedIndexMaintainerHistoryTest {
           setNumber(writer, 20);
           writer.commit();
         }
-        try (StorageEngineReader source = session.createStorageEngineReader(2);
+        try (StorageEngineReader source = session.beginStorageEngineReader(2);
             DerivedIndexSnapshot snapshot = resource.openCatchUpSnapshot(source)) {
           assertNotNull(snapshot);
           assertEquals(1, snapshot.sourceRevision());
@@ -283,7 +283,7 @@ final class DerivedIndexMaintainerHistoryTest {
         }
         resource.drain();
         assertTrue(resource.awaitRevision(2, Duration.ZERO), "A batch interior is covered by frontier semantics");
-        try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
           assertNull(session.openDerivedIndexReader(source), "Await does not promise an exact historical mapping");
         }
         resource.close();
@@ -408,7 +408,7 @@ final class DerivedIndexMaintainerHistoryTest {
       resource.drain();
       assertSum(session, 1, 10);
       assertSum(session, latest, latest);
-      try (StorageEngineReader source = session.createStorageEngineReader(latest)) {
+      try (StorageEngineReader source = session.beginStorageEngineReader(latest)) {
         final StorageEngineReader derived = Objects.requireNonNull(source.getDerivedIndexReader());
         final ByteHandlerPipeline pipeline = derived.getResourceSession().getResourceConfig().byteHandlePipeline;
         assertTrue(pipeline.getComponents().contains(new Encryptor(sourcePath)));
@@ -648,7 +648,7 @@ final class DerivedIndexMaintainerHistoryTest {
         assertNotNull(resource.failure());
         assertThrows(IllegalStateException.class, () -> resource.awaitRevision(corruptRevision, Duration.ofSeconds(1)));
         assertEquals(corruptRevision, session.getMostRecentRevisionNumber());
-        try (StorageEngineReader source = session.createStorageEngineReader(corruptRevision)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(corruptRevision)) {
           assertNull(session.openDerivedIndexReader(source));
         }
         setNumber(writer, 30);
@@ -683,7 +683,7 @@ final class DerivedIndexMaintainerHistoryTest {
         setNumber(writer, 20);
         writer.commit();
         resource.drain();
-        try (StorageEngineReader source = session.createStorageEngineReader(2)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
           assertNull(session.openDerivedIndexReader(source));
         }
         final IndexDef second = TemporalAggregateDeclarations.declare(
@@ -692,7 +692,7 @@ final class DerivedIndexMaintainerHistoryTest {
         writer.commit();
         resource.drain();
         assertSum(session, 1, 10);
-        try (StorageEngineReader source = session.createStorageEngineReader(3);
+        try (StorageEngineReader source = session.beginStorageEngineReader(3);
             StorageEngineReader derived = session.openDerivedIndexReader(source)) {
           assertNotNull(derived);
           assertNull(derived.getResourceSession()
@@ -738,11 +738,11 @@ final class DerivedIndexMaintainerHistoryTest {
           assertEquals(9, resource.maintainedRevision());
           assertSum(session, 1, 10);
           assertSum(session, 9, 90);
-          try (StorageEngineReader source = session.createStorageEngineReader(5)) {
+          try (StorageEngineReader source = session.beginStorageEngineReader(5)) {
             assertNull(session.openDerivedIndexReader(source),
                 "Interior revisions must decline, never serve the batch end");
           }
-          try (StorageEngineReader source = session.createStorageEngineReader(9);
+          try (StorageEngineReader source = session.beginStorageEngineReader(9);
               StorageEngineReader derived = session.openDerivedIndexReader(source)) {
             assertEquals(2, Objects.requireNonNull(derived).getRevisionNumber(),
                 "Eight revisions share one durable commit");
@@ -844,7 +844,7 @@ final class DerivedIndexMaintainerHistoryTest {
             writer.commit(null, Instant.ofEpochMilli(revision));
             resource.drain();
           }
-          try (StorageEngineReader source = session.createStorageEngineReader(237)) {
+          try (StorageEngineReader source = session.beginStorageEngineReader(237)) {
             assertTrue(Objects.requireNonNull(source.getDerivedIndexReader()).getRevisionNumber() > 237);
           }
           writer.truncateTo(100);
@@ -855,10 +855,10 @@ final class DerivedIndexMaintainerHistoryTest {
             writer.commit(null, Instant.ofEpochMilli(revision));
           }
         }
-        try (StorageEngineReader source = session.createStorageEngineReader(174)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(174)) {
           assertNull(source.getDerivedIndexReader());
         }
-        try (StorageEngineReader source = session.createStorageEngineReader(100)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(100)) {
           assertNotNull(source.getDerivedIndexReader());
         }
         resource.drain();
@@ -867,10 +867,10 @@ final class DerivedIndexMaintainerHistoryTest {
         assertEquals(174, resource.maintainedRevision());
         assertSum(session, 100, 100);
         assertSum(session, 174, 10_174);
-        try (StorageEngineReader source = session.createStorageEngineReader(174);
+        try (StorageEngineReader source = session.beginStorageEngineReader(174);
             StorageEngineReader latest = Objects.requireNonNull(source.getDerivedIndexReader())
                                                 .getResourceSession()
-                                                .createStorageEngineReader()) {
+                                                .beginStorageEngineReader()) {
           assertEquals(174, DerivedRevisionMapping.frontier(latest));
           assertNull(DerivedRevisionMapping.read(latest, 237));
         }
@@ -940,7 +940,7 @@ final class DerivedIndexMaintainerHistoryTest {
       resource.drain();
       assertEquals(301, resource.maintainedRevision());
       assertSum(session, 100, 100);
-      try (StorageEngineReader source = session.createStorageEngineReader(301)) {
+      try (StorageEngineReader source = session.beginStorageEngineReader(301)) {
         assertNull(source.getDerivedIndexReader());
       }
       try (JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -1087,7 +1087,7 @@ final class DerivedIndexMaintainerHistoryTest {
         resource.pause();
         writer.commit();
         final StorageEngineReader snapshot;
-        try (StorageEngineReader source = session.createStorageEngineReader(1)) {
+        try (StorageEngineReader source = session.beginStorageEngineReader(1)) {
           assertNull(source.getDerivedIndexReader());
           resource.drain();
           snapshot = source.getDerivedIndexReader();
@@ -1209,7 +1209,7 @@ final class DerivedIndexMaintainerHistoryTest {
           while (resource.foldNextSummaryBatch()) {
             assertEquals(initialBase, resource.maintainedRevision());
           }
-          try (StorageEngineReader source = session.createStorageEngineReader();
+          try (StorageEngineReader source = session.beginStorageEngineReader();
               StorageEngineReader derived = resource.openSummaryReader()) {
             assertEquals(129, TemporalAggregateSummaryFolds.frontier(derived, source));
           }
@@ -1260,7 +1260,7 @@ final class DerivedIndexMaintainerHistoryTest {
         resource.pause();
         assertNull(resource.failure());
         assertSum(session, 16, 16);
-        try (StorageEngineReader source = session.createStorageEngineReader();
+        try (StorageEngineReader source = session.beginStorageEngineReader();
             StorageEngineReader derived = resource.openSummaryReader()) {
           assertEquals(0, TemporalAggregateSummaryFolds.frontier(derived, source),
               "A caught-up base needs no duplicate summary publications");
@@ -1317,7 +1317,7 @@ final class DerivedIndexMaintainerHistoryTest {
   }
 
   static void assertSum(final JsonResourceSession session, final int revision, final long sum) {
-    try (StorageEngineReader source = session.createStorageEngineReader(revision)) {
+    try (StorageEngineReader source = session.beginStorageEngineReader(revision)) {
       final StorageEngineReader derived = source.getDerivedIndexReader();
       assertNotNull(derived, "Expected an exact derived snapshot for revision " + revision);
       final IndexDef definition =

@@ -115,7 +115,7 @@ final class FusedOverflowDescriptorVersioningTest {
       final boolean useDeweyIDs) {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storeDiffs(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .useDeweyIDs(useDeweyIDs)
                                 .stringCompressionType(StringCompressionType.NONE)

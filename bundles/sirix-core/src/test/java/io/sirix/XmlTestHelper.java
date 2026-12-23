@@ -188,7 +188,7 @@ public final class XmlTestHelper {
         Databases.createXmlDatabase(config);
       }
       final var database = Databases.openXmlDatabase(file);
-      database.createResource(new ResourceConfiguration.Builder(RESOURCE).hashKind(HashType.ROLLING).build());
+      database.createResource(new ResourceConfiguration.Builder(RESOURCE).hashType(HashType.ROLLING).build());
       INSTANCES.put(file, database);
       return database;
     }

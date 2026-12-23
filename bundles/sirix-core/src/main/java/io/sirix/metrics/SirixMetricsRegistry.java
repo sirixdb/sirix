@@ -94,16 +94,18 @@ public final class SirixMetricsRegistry {
     // an idle server doesn't force lazy init (2 GB default allocation).
     registerGauge("sirix_record_page_cache_size_bytes", "Current bytes held in the record-page cache",
         () -> bufferManagerSupplier(BufferManagerImpl::getRecordPageCacheCurrentWeightBytes));
-    registerGauge("sirix_record_page_cache_max_bytes", "Configured max bytes for the record-page cache",
+    registerGauge("sirix_record_page_cache_max_bytes",
+        "Cap in bytes of the record-page cache; 0 while it shares the frame budget without one",
         () -> bufferManagerSupplier(BufferManagerImpl::getRecordPageCacheMaxWeightBytes));
     registerGauge("sirix_record_page_fragment_cache_size_bytes", "Current bytes held in the record-page-fragment cache",
         () -> bufferManagerSupplier(BufferManagerImpl::getRecordPageFragmentCacheCurrentWeightBytes));
     registerGauge("sirix_record_page_fragment_cache_max_bytes",
-        "Configured max bytes for the record-page-fragment cache",
+        "Cap in bytes of the record-page-fragment cache; 0 while it shares the frame budget without one",
         () -> bufferManagerSupplier(BufferManagerImpl::getRecordPageFragmentCacheMaxWeightBytes));
     registerGauge("sirix_hot_leaf_page_cache_size_bytes", "Current bytes held in the HOT-leaf page cache",
         () -> bufferManagerSupplier(BufferManagerImpl::getHOTLeafPageCacheCurrentWeightBytes));
-    registerGauge("sirix_hot_leaf_page_cache_max_bytes", "Configured max bytes for the HOT-leaf page cache",
+    registerGauge("sirix_hot_leaf_page_cache_max_bytes",
+        "Cap in bytes of the HOT-leaf page cache; 0 while it shares the frame budget without one",
         () -> bufferManagerSupplier(BufferManagerImpl::getHOTLeafPageCacheMaxWeightBytes));
 
     // Off-heap allocator commitment, read through Allocators.getInstance().

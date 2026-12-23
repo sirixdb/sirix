@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
@@ -31,7 +32,9 @@ import io.vertx.kotlin.ext.auth.oauth2.oAuth2OptionsOf
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.HttpURLConnection
 import io.sirix.access.DatabasesInternals
-import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
+import io.sirix.rest.crud.QuerySnapshot
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.requireNoNameIndexes
 import io.sirix.rest.crud.CreateMultipleResources
 import io.sirix.rest.crud.DeleteHandler
 import io.sirix.rest.crud.RevertHandler
@@ -57,6 +60,20 @@ class SirixVerticle : CoroutineVerticle() {
 
         /** Maximum time in milliseconds to wait for the HTTP server to close during shutdown. */
         private const val SHUTDOWN_TIMEOUT_MS = 30_000L
+
+        /**
+         * Response headers a cross-origin browser may read (`Access-Control-Expose-Headers`,
+         * REST-220). Without this list a script sees only the CORS-safelisted response headers, so
+         * the ETag and every Sirix-specific header would be unreadable to a web client on another
+         * origin. Every response header `openapi.yaml` declares must be listed here: a new one is
+         * added in the same change that documents it.
+         */
+        private val EXPOSED_RESPONSE_HEADERS: Set<String> = setOf(
+            HttpHeaders.ETAG.toString(),
+            "Sirix-Diff-Source",
+            QuerySnapshot.MORE_HEADER,
+            QuerySnapshot.SNAPSHOT_HEADER
+        )
     }
 
     /** User home directory. */
@@ -244,6 +261,8 @@ class SirixVerticle : CoroutineVerticle() {
         allowedHeaders.add("X-PINGARUNER")
         allowedHeaders.add("Authorization")
         allowedHeaders.add("ETag")
+        allowedHeaders.add(HttpHeaders.IF_MATCH.toString())
+        allowedHeaders.add(HttpHeaders.IF_NONE_MATCH.toString())
 
         val allowedMethods = HashSet<HttpMethod>()
         allowedMethods.add(HttpMethod.GET)
@@ -276,6 +295,7 @@ class SirixVerticle : CoroutineVerticle() {
                 .addOriginWithRegex(allowedOriginPattern)
                 .allowedHeaders(allowedHeaders)
                 .allowedMethods(allowedMethods)
+                .exposedHeaders(EXPOSED_RESPONSE_HEADERS)
                 .allowCredentials(allowCredentials)
         )
 
@@ -303,8 +323,9 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // OpenAPI specification (unauthenticated, like /health and /metrics): static
-        // documentation that mirrors the repository copy, so serving it without a token is
-        // safe and lets Swagger UI / client generators fetch it without a Keycloak round-trip.
+        // documentation — the repository copy with this build's version substituted into
+        // info.version (REST-101) — so serving it without a token is safe and lets
+        // Swagger UI / client generators fetch it without a Keycloak round-trip.
         // Loaded once at router build; the byte array is immutable, so wrapping it per
         // request is allocation-cheap and avoids Netty buffer-reuse pitfalls.
         val openApiSpec = SirixVerticle::class.java.getResourceAsStream("/openapi.yaml")?.use { it.readBytes() }
@@ -348,8 +369,10 @@ class SirixVerticle : CoroutineVerticle() {
                 val dataToAuthenticate: JsonObject =
                     when (rc.request().getHeader(HttpHeaders.CONTENT_TYPE)) {
                         "application/json" -> rc.body().asJsonObject()
+                            ?: throw IllegalArgumentException("A JSON object body is required")
                         "application/x-www-form-urlencoded" -> formToJson(rc)
                         else -> rc.body().asJsonObject()
+                            ?: throw IllegalArgumentException("A JSON object body is required")
                     }
 
                 when {
@@ -409,7 +432,12 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
-                requestedHashKind(it)
+                // REST-216, REST-214, REST-221: an unsupported hash kind, an unsupported
+                // descendantCounts value and a nameIndex this route cannot serve are refused before
+                // the body handler stages a single upload file. requestedDescendantCounts validates
+                // the hash kind first.
+                requestedDescendantCounts(it)
+                requireNoNameIndexes(it)
                 multipartBodyHandler.handle(it)
             }
             .coroutineHandler {
@@ -588,7 +616,7 @@ class SirixVerticle : CoroutineVerticle() {
         val credentials = Oauth2Credentials(dataToAuthenticate)
             .setFlow(oAuth2FlowType)
         val user = keycloak.authenticate(credentials).coAwait()
-        rc.response().end(user.principal().toString())
+        jsonResponse(rc).end(user.principal().toString())
     }
 
     private fun refreshToken(
@@ -598,11 +626,14 @@ class SirixVerticle : CoroutineVerticle() {
     ) {
         val user = UserImpl(dataToAuthenticate, JsonObject())
         keycloak.refresh(user).onSuccess { refreshedUser ->
-            rc.response().end(refreshedUser.principal().toString())
+            jsonResponse(rc).end(refreshedUser.principal().toString())
         }.onFailure { err ->
             rc.fail(err)
         }
     }
+
+    private fun jsonResponse(rc: RoutingContext) =
+        rc.response().putHeader(HttpHeaders.CONTENT_TYPE, HttpHeaderValues.APPLICATION_JSON)
 
     private fun formToJson(rc: RoutingContext): JsonObject {
         val formAttributes = rc.request().formAttributes()

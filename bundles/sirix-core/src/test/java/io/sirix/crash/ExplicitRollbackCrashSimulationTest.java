@@ -89,7 +89,7 @@ public final class ExplicitRollbackCrashSimulationTest {
           database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                        .storageType(StorageType.FILE_CHANNEL)
                                                        .versioningApproach(VersioningType.FULL)
-                                                       .hashKind(HashType.NONE)
+                                                       .hashType(HashType.NONE)
                                                        .buildPathSummary(false)
                                                        .storeDiffs(false)
                                                        .build());
@@ -113,7 +113,7 @@ public final class ExplicitRollbackCrashSimulationTest {
             }
 
             recorder.mark("preRollback", ORIGINAL_REVISION);
-            try (final var storageEngineWriter = session.createStorageEngineWriter()) {
+            try (final var storageEngineWriter = session.beginStorageEngineWriter()) {
               storageEngineWriter.truncateTo(TARGET_REVISION);
             }
             recorder.mark("rollback", TARGET_REVISION);

@@ -9,6 +9,7 @@ import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.query.ImplicitRevisionResolver;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -30,6 +31,14 @@ public interface JsonDBStore extends JsonStore, AutoCloseable {
    */
   default Path databaseDirectory(final String name) {
     return null;
+  }
+
+  /**
+   * The revision a selection reads when the query names none (QRY-801): the most recent one unless
+   * this store was given another resolver.
+   */
+  default ImplicitRevisionResolver implicitRevisions() {
+    return ImplicitRevisionResolver.MOST_RECENT;
   }
 
   JsonDBStore addDatabase(JsonDBCollection jsonDBCollection, Database<JsonResourceSession> database);

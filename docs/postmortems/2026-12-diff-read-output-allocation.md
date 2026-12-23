@@ -16,6 +16,11 @@
   after writing UTF-8 chunks directly into the response Buffer. With fixed diff scratch chunk
   capacity, ordinary warm samples for the two record counts now allocate the same number of bytes
   (within small fixed request overhead); the ordinary read buffer policy is unchanged.
+- Follow-up: a single warm sample is not that figure. A cost paid once per worker thread or per JVM
+  (the JDK's per-thread I/O buffer cache, a fork-join submission queue, a method-handle
+  customization) lands in one window, which failed this regression test in five of 47 CI runs
+  between 2026-12-06 and 2026-12-09. It now measures both record counts alternately and compares
+  each one's least window ([write-up](2026-12-diff-read-allocation-one-time-costs.md)).
 - Lesson: a streaming writer does not make its downstream pipeline allocation-free. Audit every
   complete-body materialization, including byte-to-HTTP buffer conversion. Pin the marginal
   output-record cost on the real request path.

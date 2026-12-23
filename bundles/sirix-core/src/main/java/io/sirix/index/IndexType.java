@@ -1,5 +1,7 @@
 package io.sirix.index;
 
+import io.sirix.page.FormatReservations;
+
 /**
  * The index type.
  *
@@ -121,6 +123,10 @@ public enum IndexType {
     }
     BY_ID = new IndexType[max + 1];
     for (final IndexType t : all) {
+      // FMT-225: a reserved ID must never name an index type.
+      if (FormatReservations.isReservedIndexTypeId(t.id)) {
+        throw new ExceptionInInitializerError("IndexType ID " + t.id + " of " + t + " is reserved");
+      }
       BY_ID[t.id] = t;
     }
   }
@@ -133,12 +139,17 @@ public enum IndexType {
    */
   public static IndexType getType(final byte id) {
     if (id < 0 || id >= BY_ID.length) {
-      throw new IllegalStateException("Unknown IndexType id: " + id);
+      throw unknownType(id);
     }
     final IndexType indexType = BY_ID[id];
     if (indexType == null) {
-      throw new IllegalStateException("Unknown IndexType id: " + id);
+      throw unknownType(id);
     }
     return indexType;
+  }
+
+  /** The refusal of an ID no index type has; built off the lookup's hot path. */
+  private static IllegalStateException unknownType(final byte id) {
+    return new IllegalStateException(FormatReservations.refusedIndexTypeMessage(id, "Unknown IndexType id: " + id));
   }
 }

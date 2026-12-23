@@ -22,8 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * that sees nothing.
  *
  * <p>
- * Planned (step 3): the pool does not exist yet and is bound through {@link MemCompactSeam}. The
- * CONV-302 comparison on HOT read suites is a timed gate and is not part of this class.
+ * The CONV-302 comparison on HOT read suites is a timed gate and is not part of this class.
  */
 @MemPlanned(step = 3, value = {"MEM-301"})
 @Isolated

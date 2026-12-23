@@ -33,7 +33,7 @@ public class NullNodeTest {
   public void setUp() throws SirixException {
     JsonTestHelper.deleteEverything();
     database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
-    storageEngineWriter = database.beginResourceSession(JsonTestHelper.RESOURCE).createStorageEngineWriter();
+    storageEngineWriter = database.beginResourceSession(JsonTestHelper.RESOURCE).beginStorageEngineWriter();
   }
 
   @After
@@ -55,7 +55,7 @@ public class NullNodeTest {
     );
     check(node);
 
-    final var config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+    final var config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
 
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();
     NodeKind.NULL_VALUE.serialize(data, node, config);

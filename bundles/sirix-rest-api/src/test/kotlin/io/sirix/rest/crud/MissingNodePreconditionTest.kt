@@ -11,6 +11,7 @@ import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.crud.json.JsonUpdate
 import io.sirix.rest.crud.xml.XmlUpdate
@@ -27,7 +28,6 @@ import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
@@ -60,7 +60,7 @@ class MissingNodePreconditionTest {
         val target = createResource(format, HashType.ROLLING)
         serve(format) { client, port ->
             val response = client.delete(port, "localhost", "/db/res?nodeId=${target.key}").send().coAwait()
-            assertMissingHeaderRefusal(response)
+            assertHeaderRefusal(response, "missing")
         }
         assertUnchanged(format, target)
     }
@@ -72,7 +72,7 @@ class MissingNodePreconditionTest {
         serve(format) { client, port ->
             val response = client.post(port, "localhost", "/db/res?nodeId=${target.key}&insert=asFirstChild")
                 .sendBuffer(Buffer.buffer(if (format == Format.XML) "<b/>" else "{\"b\":2}")).coAwait()
-            assertMissingHeaderRefusal(response)
+            assertHeaderRefusal(response, "missing")
         }
         assertUnchanged(format, target)
     }
@@ -88,7 +88,20 @@ class MissingNodePreconditionTest {
         }
     }
 
-    /** A supplied, matching hash passes in both header forms; a stale one stays the 400 it always was. */
+    @ParameterizedTest
+    @EnumSource(Format::class)
+    fun staleLegacyHashOnUpdateIdentifiesIfMatchAndCommitsNothing(format: Format) = runBlocking {
+        val target = createResource(format, HashType.ROLLING)
+        serve(format) { client, port ->
+            val response = client.post(port, "localhost", "/db/res?nodeId=${target.key}&insert=asFirstChild")
+                .putHeader("ETag", (target.hash + 1).toString())
+                .sendBuffer(Buffer.buffer(if (format == Format.XML) "<b/>" else "{\"b\":2}")).coAwait()
+            assertHeaderRefusal(response, "does not match")
+        }
+        assertUnchanged(format, target)
+    }
+
+    /** A stale hash leaves the same node available for a retry with its current hash. */
     @ParameterizedTest
     @EnumSource(Format::class)
     fun suppliedHashKeepsItsExistingOutcome(format: Format) = runBlocking {
@@ -97,8 +110,7 @@ class MissingNodePreconditionTest {
             val path = "/db/res?nodeId=${target.key}"
             val stale = client.delete(port, "localhost", path)
                 .putHeader("If-Match", "\"${target.hash + 1}\"").send().coAwait()
-            assertEquals(400, stale.statusCode(), stale.bodyAsString())
-            assertTrue(stale.bodyAsJsonObject().getString("message").contains("changed the resource"), stale.bodyAsString())
+            assertHeaderRefusal(stale, "does not match")
             assertUnchanged(format, target)
 
             val matching = client.delete(port, "localhost", path)
@@ -107,14 +119,16 @@ class MissingNodePreconditionTest {
         }
     }
 
-    private fun assertMissingHeaderRefusal(response: HttpResponse<Buffer>) {
+    private fun assertHeaderRefusal(response: HttpResponse<Buffer>, reason: String) {
         assertEquals(400, response.statusCode(), response.bodyAsString())
         assertEquals("application/json", response.getHeader("Content-Type"))
         val body = response.bodyAsJsonObject()
-        assertEquals(400, body.getInteger("statusCode"))
+        assertEquals(400, body!!.getInteger("statusCode"))
         val message = body.getString("message")
         assertTrue(message.contains("If-Match"), message)
-        assertNotEquals("Internal server error", message)
+        assertTrue(message.contains(reason), message)
+        assertTrue(message.contains("decimal"), "the accepted form is missing: $message")
+        assertTrue(message.contains("ETag response header"), message)
     }
 
     /** The resource still has its single revision and the target node still exists. */
@@ -137,7 +151,7 @@ class MissingNodePreconditionTest {
         val config = DatabaseConfiguration(location.resolve("db"))
         if (format == Format.XML) Databases.createXmlDatabase(config) else Databases.createJsonDatabase(config)
         return openDatabase(format).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hashType).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hashType).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { trx ->
                     val cursor = trx as NodeCursor
@@ -171,7 +185,7 @@ class MissingNodePreconditionTest {
 
     private suspend fun serve(format: Format, block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx)
         try {
             val user = NoneAuth.createUser()
             val scope = CoroutineScope(vertx.dispatcher())

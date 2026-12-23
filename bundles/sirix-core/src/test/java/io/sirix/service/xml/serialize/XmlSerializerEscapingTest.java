@@ -64,7 +64,7 @@ final class XmlSerializerEscapingTest {
               final String output = serialize(session, 0, mode);
               final Element actual =
                   (Element) parse(output).getElementsByTagNameNS(expected.getNamespaceURI(), "root").item(0);
-              assertElement(expected, actual, mode.metadata);
+              assertElement(expected, actual, mode.syntheticAttributes);
               if (i == 0 && mode == Mode.PLAIN) {
                 // Baseline serialization keeps the persistent attribute order chosen by the shredder.
                 assertEquals(input.replace("value=\"plain\" p:value=\"plain\"", "p:value=\"plain\" value=\"plain\""),
@@ -74,7 +74,7 @@ final class XmlSerializerEscapingTest {
               final Element expectedChild = (Element) expected.getFirstChild();
               final Element actualChild =
                   (Element) parse(detached).getElementsByTagNameNS(expectedChild.getNamespaceURI(), "child").item(0);
-              assertElement(expectedChild, actualChild, mode.metadata);
+              assertElement(expectedChild, actualChild, mode.syntheticAttributes);
               assertDecoded(reader, value);
               assertEquals(rootKey, reader.getNodeKey());
             }
@@ -131,10 +131,14 @@ final class XmlSerializerEscapingTest {
 
     private final boolean rest;
     private final boolean metadata;
+    private final int syntheticAttributes;
 
     Mode(final boolean rest, final boolean metadata) {
       this.rest = rest;
       this.metadata = metadata;
+      this.syntheticAttributes = metadata
+          ? 3
+          : 0;
     }
   }
 }

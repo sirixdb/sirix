@@ -702,8 +702,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDSTR_PREV_REVISION, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.OBJNAMEDSTR_PREV_REVISION, revision);
       return;
     }
     this.previousRevision = revision;
@@ -721,8 +720,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDSTR_LAST_MOD_REVISION, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.OBJNAMEDSTR_LAST_MOD_REVISION, revision);
       return;
     }
     this.lastModifiedRevision = revision;
@@ -747,7 +745,6 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
          .writeLong(getLeftSiblingKey())
-         .writeLong(getRightSiblingKey())
          .writeInt(getNameKey());
     // Hash uncompressed page-backed UTF-8 directly, without materializing a value array.
     if (page != null) {

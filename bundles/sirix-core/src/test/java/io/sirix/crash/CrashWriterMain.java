@@ -25,15 +25,15 @@ import java.nio.file.StandardOpenOption;
  * point and then verifies that every acknowledged commit survived intact. Run only by
  * {@link CrashRecoveryInjectionTest}.
  *
- * <p>Revision content is deterministic: revision 1 creates the root array; every commit inserts
- * one {@code {"i": N}} object as the array's first child. After the commit for revision R, the
- * array has exactly {@code R - 1} children (the creating commit is revision 1 with 0 children).
- * The ack line is {@code R <childCount>}, written and fsync'd strictly AFTER commit() returns.
+ * <p>
+ * Revision content is deterministic: revision 1 creates the root array; every commit inserts one
+ * {@code {"i": N}} object as the array's first child. After the commit for revision R, the array
+ * has exactly {@code R - 1} children (the creating commit is revision 1 with 0 children). The ack
+ * line is {@code R <childCount>}, written and fsync'd strictly AFTER commit() returns.
  */
 public final class CrashWriterMain {
 
-  private CrashWriterMain() {
-  }
+  private CrashWriterMain() {}
 
   public static void main(final String[] args) throws Exception {
     final Path dbPath = Paths.get(args[0]);
@@ -42,18 +42,18 @@ public final class CrashWriterMain {
 
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(dbPath);
-         final FileChannel ack = FileChannel.open(ackPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                                                  StandardOpenOption.APPEND)) {
+        final FileChannel ack =
+            FileChannel.open(ackPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
       database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                                    .buildPathSummary(true)
                                                    .storeChildCount(true)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .build());
 
       try (final JsonResourceSession session = database.beginResourceSession(resource);
-           final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
         // Revision 1: the root array.
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[]"));
         ackCommit(ack, wtx.getRevisionNumber() - 1, 0);
@@ -65,8 +65,7 @@ public final class CrashWriterMain {
         while (true) {
           wtx.moveToDocumentRoot();
           wtx.moveToFirstChild(); // the array
-          wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"i\":" + n + "}"),
-                                        JsonNodeTrx.Commit.NO);
+          wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"i\":" + n + "}"), JsonNodeTrx.Commit.NO);
           wtx.commit();
           n++;
           ackCommit(ack, wtx.getRevisionNumber() - 1, n);

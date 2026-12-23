@@ -9,6 +9,7 @@ import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.crud.json.JsonGet
 import io.sirix.rest.crud.json.JsonHead
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -56,12 +58,93 @@ class ReadNodeKindMatrixTest {
 
     private data class Target(val key: Long, val expected: String, val page: String = expected)
 
+    @Test
+    fun fullJsonMetadataFollowsTheSelectedRevision() = runBlocking {
+        val path = location.resolve("db")
+        Databases.createJsonDatabase(DatabaseConfiguration(path))
+        Databases.openJsonDatabase(path).use { db ->
+            db.createResource(ResourceConfiguration.newBuilder("res").build())
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""{"a":1}"""))
+                    assertTrue(writer.moveTo(2))
+                    writer.setObjectKeyName("b")
+                    writer.commit()
+                }
+            }
+        }
+        serve { client, port ->
+            for (option in listOf("", "&maxLevel=3", "&nextTopLevelNodes=1")) {
+                for (revision in 1..2) {
+                    val url = "/json/db/res?revision=$revision&withMetaData=all$option"
+                    val response = client.get(port, "localhost", url).send().coAwait()
+                    assertEquals(200, response.statusCode(), response.bodyAsString())
+                    val root = requireNotNull(response.bodyAsJsonObject())
+                    assertEquals(1, root.getJsonObject("metadata").getInteger("lastModifiedRevision"))
+                    val field = root.getJsonArray("value").getJsonObject(0).getJsonObject("metadata")
+                    assertEquals(revision, field.getInteger("lastModifiedRevision"))
+                    assertEquals(if (revision == 1) -1 else 1, field.getInteger("previousRevision"))
+                }
+            }
+            for (option in listOf("", "&withMetaData=nodeKey", "&withMetaData=nodeKeyAndChildCount")) {
+                val body = client.get(port, "localhost", "/json/db/res?revision=2$option").send().coAwait().bodyAsString()!!
+                assertFalse(body.contains("lastModifiedRevision") || body.contains("previousRevision"), body)
+            }
+        }
+    }
+
+    @Test
+    fun fullXmlMetadataIncludesElementsAndAddressedAttributes() = runBlocking {
+        val path = location.resolve("db")
+        Databases.createXmlDatabase(DatabaseConfiguration(path))
+        Databases.openXmlDatabase(path).use { db ->
+            db.createResource(ResourceConfiguration.newBuilder("res").build())
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("""<r a="one"/>"""), XmlNodeTrx.Commit.No)
+                    writer.commit()
+                    assertTrue(writer.moveTo(2))
+                    writer.setValue("two")
+                    writer.commit()
+                }
+            }
+        }
+        serve { client, port ->
+            for (key in 0..2) {
+                var baseline: String? = null
+                for (mode in listOf("", "false", "true", "all", "nodeKey", "nodeKeyAndChildCount")) {
+                    val suffix = if (mode.isEmpty()) "" else "&withMetaData=$mode"
+                    val response = client.get(port, "localhost", "/xml/db/res?nodeId=$key$suffix").send().coAwait()
+                    val body = response.bodyAsString()!!
+                    assertEquals(200, response.statusCode(), body)
+                    if (mode.isEmpty()) baseline = body
+                    if (mode == "false") assertEquals(baseline, body)
+                    val root = parseXml(body)
+                    val item = root.getElementsByTagNameNS("https://sirix.io/rest", "item").item(0) as Element
+                    val element = if (key == 2) item else item.getElementsByTagName("r").item(0) as Element
+                    val full = mode == "true" || mode == "all"
+                    if (full) {
+                        assertEquals(if (key == 2) "2" else "1", element.getAttributeNS("https://sirix.io/rest", "lastModifiedRevision"))
+                        assertEquals(if (key == 2) "1" else "-1", element.getAttributeNS("https://sirix.io/rest", "previousRevision"))
+                    } else {
+                        assertFalse(body.contains("lastModifiedRevision") || body.contains("previousRevision"), body)
+                    }
+                    if (key != 2) {
+                        assertEquals("1", element.getAttributeNS("https://sirix.io/rest", "id"))
+                        assertFalse(item.hasAttributeNS("https://sirix.io/rest", "lastModifiedRevision"))
+                        assertFalse(item.hasAttributeNS("https://sirix.io/rest", "previousRevision"))
+                    }
+                }
+            }
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(value = HashType::class, names = ["NONE", "ROLLING"])
     fun deletingOnlyTopLevelNodeLeavesReadableNullDocument(hash: HashType) = runBlocking {
         Databases.createJsonDatabase(DatabaseConfiguration(location.resolve("db")))
         val topKey = Databases.openJsonDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""{"a":1}"""), JsonNodeTrx.Commit.NO)
@@ -153,7 +236,7 @@ class ReadNodeKindMatrixTest {
         Databases.createJsonDatabase(DatabaseConfiguration(location.resolve("db")))
         val targets = mutableListOf<Target>()
         Databases.openJsonDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), JsonNodeTrx.Commit.NO)
@@ -229,7 +312,7 @@ class ReadNodeKindMatrixTest {
         Databases.createXmlDatabase(DatabaseConfiguration(location.resolve("db")))
         val targets = mutableListOf<Target>()
         Databases.openXmlDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No)
@@ -362,7 +445,7 @@ class ReadNodeKindMatrixTest {
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx, mounts = setOf("/json", "/xml"))
         try {
             val keycloak = Mockito.mock(OAuth2Auth::class.java)
             val scope = CoroutineScope(vertx.dispatcher())

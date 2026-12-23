@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "crash-harnesses",
+      "kind": "command",
+      "commit": "23d5553491c5571bf308fdc2625847dc4b2ae0c2",
+      "argv": [
+        "./gradlew",
+        "--no-daemon",
+        "--max-workers=4",
+        "--no-build-cache",
+        ":sirix-core:durabilityTest",
+        "--rerun",
+        "-Dsirix.crash.run=true"
+      ],
+      "exit": 0,
+      "rerun": false
+    },
+    {
+      "id": "crash-results",
+      "kind": "command",
+      "commit": "23d5553491c5571bf308fdc2625847dc4b2ae0c2",
+      "argv": [
+        "python3",
+        ".github/scripts/durability.py",
+        "bundles/sirix-core/build/test-results/durabilityTest"
+      ],
+      "exit": 0,
+      "rerun": false
+    }
+  ]
+}

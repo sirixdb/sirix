@@ -1,23 +1,24 @@
 # Bug: an automatic arena per compact HOT-leaf decode
 
-> **Status (2026-11-26): the defect is OPEN and the fix is withdrawn.** This change carries the
-> measurement, this write-up and the lessons; it carries none of the pooled-storage implementation
-> the sections below describe. Read the review and CI sections before "Outcome" as the history of a
-> withdrawn attempt: the pool, its admission and accounting, the reclaimer and the pool regression suites
-> are not in the tree, and every sentence written in the present tense there described that attempt,
-> not the engine. What *is* in this change, besides the documents: the removal of
-> `MemorySegmentAllocator.resetSegment` and the virtual-memory layer's `discardToZeros`, a contract
-> the POSIX implementation could not honour on macOS and nothing in the engine called. The timestamp
-> allocation-fork correction also remains; [Verification](../VERIFICATION.md#running-the-layers)
-> owns its current execution guidance. The per-decode arena will be fixed by
-> the unified memory-pool work (step 3), specification first; the accounting design and the five
-> review rounds behind it are carried by
+> **Status (2026-12-05): the defect is FIXED by step 3 of the unified memory pool**
+> ([MEM-301 and MEM-302](../../spec/MEM-memory-pool.md#requirements--step-3-compact-image-pool-as-a-reservation));
+> see [Resolution](#resolution-one-account-in-the-allocator-budget). The sections from "Review" to
+> "Outcome" are the history of the attempt withdrawn on 2026-11-26: every sentence written in the
+> present tense there described that attempt, not the engine. That change kept the measurement,
+> this write-up and the lessons, and removed `MemorySegmentAllocator.resetSegment` and the
+> virtual-memory layer's `discardToZeros`, a contract the POSIX implementation could not honour on
+> macOS and nothing in the engine called. The timestamp allocation-fork correction also remains;
+> [Verification](../VERIFICATION.md#running-the-layers) owns its current execution guidance. The
+> accounting design and the five review rounds behind it are carried by
 > [issue #1503](https://github.com/sirixdb/sirix/issues/1503).
 
-- Fix: **none yet.** The pooled-storage fix this document describes was withdrawn before merge — see
+- Fix: step 3 of the unified memory pool decodes every compact image into a block of one
+  compact-image pool whose slabs are reserved from the allocator budget; see
+  [Resolution](#resolution-one-account-in-the-allocator-budget). The first pooled-storage fix was
+  withdrawn before merge — see
   [the outcome section](#outcome-the-pool-is-withdrawn-and-the-defect-stays-open) — and
-  [issue #1503](https://github.com/sirixdb/sirix/issues/1503) carries the accounting design the next
-  attempt needs. The defect was found while
+  [issue #1503](https://github.com/sirixdb/sirix/issues/1503) carried the accounting design the
+  second attempt needed. The defect was found while
   fixing the HOT leaf-codec gate's allocation fixture (PR #1454's evidence round).
 - Symptom: every compact HOT-leaf fragment decode allocated Java heap for the *ownership* of its
   native image. `GcOwnedNativeMemory.allocate` is `Arena.ofAuto().allocate(used, 8)`, so each decode
@@ -43,23 +44,31 @@
   suites count engine work (reads, slots, records), not heap bytes, and the only allocation budgets
   were on other paths. A JMH allocation profile found it, and only because an A/A comparison of two
   legs of identical code disagreed.
-- Regression test (**withdrawn with the fix**; recorded because the next attempt needs the same
-  witnesses):
+- Regression test: `io.sirix.page.CompactImageOwnershipTest` covers the landed lifetime — one block
+  per image, an exact view of that image, the block returned when the last guard goes, and a
+  recycled block no optimistic reader can certify — with `io.sirix.cache.CompactImagePoolTest` and
+  `io.sirix.cache.CompactImageAccountTest` on the pool and its account, and
+  `io.sirix.cache.CompactImageAllocationBudgetTest` on the warm lease, release and decode.
+  [MEM-301](../../spec/MEM-memory-pool.md#mem-301--one-account-for-the-compact-images) owns what each
+  of them claims.
+  The witnesses of the **withdrawn first attempt**, recorded because they shaped these and none of
+  them is in the tree:
   `:sirix-core:dictionaryReadViewAllocationTest --tests 'io.sirix.budget.CompactImageStorageAllocationBudgetTest'`
-  bounds a warmed lease/release cycle at 0 bytes (100,000 rounds, smallest of three legs) and keeps
-  the automatic arena as the positive control, which allocates; a third case ties the bound to the
+  bounded a warmed lease/release cycle at 0 bytes (100,000 rounds, smallest of three legs) and kept
+  the automatic arena as the positive control, which allocates; a third case tied the bound to the
   decode by asserting that a compact fragment decode leases exactly one block and returns it on
-  close. `io.sirix.page.CompactImageOwnershipTest` covers the lifetime: one block per image, a
-  guarded image keeps its block until the last guard goes, a closed image whose block has been
-  re-leased can no longer certify an optimistic reader's stamp (with the pool's poison-on-release
-  switch on, so a stale read is certain rather than lucky), and the pool's refusal still answers the
-  read. `io.sirix.cache.CompactImageStoreTest` covers the pool: the class table holds every legal
-  image size with bounded slack under `CompactImageStore.blockBytesFor`, a released block is leased
-  again rather than carved, a release of an unleased block is refused, and eight threads never receive
-  the same block twice.
-  On the parent commit the new tests fail (no lease exists to count); the two existing exact-size
-  assertions in `HOTCompactFragmentReadTest` and `HOTCompactFragmentBatchReadTest` are now bounds on
-  the slack instead, because a pooled block is its image rounded up to a class.
+  close. That attempt's `io.sirix.page.CompactImageOwnershipTest` covered the lifetime: one block
+  per image, a guarded image keeps its block until the last guard goes, a closed image whose block
+  has been re-leased can no longer certify an optimistic reader's stamp (with that attempt's
+  poison-on-release switch on, so a stale read is certain rather than lucky), and the pool's refusal
+  still answers the read. `io.sirix.cache.CompactImageStoreTest` covered its pool: the class table
+  holds every legal image size with bounded slack under `CompactImageStore.blockBytesFor`, a released
+  block is leased again rather than carved, a release of an unleased block is refused, and eight
+  threads never receive the same block twice.
+  On that attempt's parent commit its new tests failed (no lease existed to count), and it turned the
+  two exact-size assertions in `HOTCompactFragmentReadTest` and `HOTCompactFragmentBatchReadTest`
+  into bounds on the slack, because it handed the page its whole block; the landed fix hands the page
+  an exact view instead, so both assertions stand unchanged.
 - Lesson: when a decoder knows exactly when its memory dies, it must own that memory explicitly; an
   automatic arena per element turns a known lifetime into GC work and makes the path's allocation
   depend on whether escape analysis fires. See
@@ -476,3 +485,35 @@ the positive control.
   (11 of 12 JMH forks at 994.5 B/op, one at 1018.4 — identical code, different compilation), and
   ±1 B/op of jitter that follows GC timing through the `Cleaner`. Evidence:
   `task-data/sirix-fp-s1-leaf-codec/packed-049/gate-4pct/compactmaterialize-alloc.md`.
+
+## Resolution: one account in the allocator budget
+
+- Shape (MEM-301): the compact-image pool is a reservation in the allocator's one budget. It maps
+  slabs in 256 KiB units only after `FrameSlotAllocator` admitted the bytes against the content
+  limit, never above the `HOT_IMAGES` share, and a refused reservation makes it refuse the lease. A
+  block is carved per size class (512 B to 256 KiB: multiples of 512 B up to 4 KiB, then eight
+  classes per octave) and returned to a lock-free per-class free list, so a warm lease and release
+  allocate and reserve nothing. The fragment cache keeps charging each image its exact bytes against
+  its own heap-derived ceiling, as every page does; the pool's slabs, class slack included, are the
+  separate account in the allocator budget, so no share is granted twice and nothing outside the
+  budget is mapped.
+- Slabs are not elastic (MEM-302): they stay mapped and charged until the allocator shuts down, and
+  frame relief never takes budget from them. There is no reclaimer: the defect of rounds 2 to 4 has
+  no code to live in. Allocator shutdown refuses while an image still holds a block and otherwise
+  refunds the pool once.
+- A full account: the decoder asks the fragment cache's compact half to evict one unguarded image
+  of the same block class, retries the lease once, and otherwise decodes into a scratch lease that
+  the cache never retains. Nothing is GC-owned any more.
+- Safety of a recycled block: the page publishes itself closed and makes its stamp binding odd
+  before its teardown returns the block, so an optimistic reader of the old image cannot certify
+  bytes the next lease wrote; the page reads through an exact-size view of its block, so a short
+  image cannot read the slack an earlier image left behind. `CompactImageOwnershipTest` pins both.
+- Measured with `HOTLeafCodecAllocationTest`'s compact fragment operation in the drained top-tier
+  lane, 4,096 decodes per window: 1,112 B per decode before (4,554,800 to 4,587,568 B per window,
+  jittering with GC timing through the `Cleaner`) and 920 B after (3,768,320 B, an exact multiple
+  in every window). The 192 B removed are the automatic arena, its session and its `Cleaner`
+  registration; the 920 B left are the decoded page and its directory, which escape to the reader
+  or the cache in both arms.
+- Known limit of 1.0: a slab keeps its size class, so a class that finds no free block and no room
+  to grow evicts within its own class and then falls back to scratch, even when another class holds
+  idle blocks. Re-carving idle slabs is not part of 1.0 (MEM-302's note).

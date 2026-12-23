@@ -117,7 +117,7 @@ final class ArrayPageRangeSequence extends LazySequence {
       }
       if (rtx == null) {
         rtx = session.beginNodeReadOnlyTrx(revision);
-        reader = session.createStorageEngineReader(revision);
+        reader = session.beginStorageEngineReader(revision);
       }
       while (true) {
         // An element that is itself a sequence rather than a single item — drain it first.

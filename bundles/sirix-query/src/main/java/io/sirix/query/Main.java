@@ -28,6 +28,7 @@
 
 package io.sirix.query;
 
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
@@ -298,19 +299,22 @@ public final class Main {
   /**
    * Runs one query of an interactive session. Whatever runtime failure the query raises while it is
    * compiled, evaluated, applied or serialized ends only that query: it is reported with an error
-   * code and the session continues with the next query. Errors are not caught.
+   * code and the session continues with the next query, which finds neither pending updates nor open
+   * read transactions of the failed one (QRY-802). Errors are not caught.
    *
    * @return true if the query succeeded
    */
   private static boolean executeInteractively(Config config, CompileChain compileChain, QueryContext ctx,
       String query) {
+    final ReadTransactionScope readers = new ReadTransactionScope();
     try {
-      executeQuery(config, compileChain, ctx, query);
+      readers.run(() -> executeQuery(config, compileChain, ctx, query));
       return true;
     } catch (final RuntimeException failure) {
       // The session reuses one context: a failed query's pending updates must never be applied
       // by a later query.
       ctx.setUpdateList(null);
+      readers.release(failure);
       handleQueryException(config, asQueryException(failure));
       return false;
     }

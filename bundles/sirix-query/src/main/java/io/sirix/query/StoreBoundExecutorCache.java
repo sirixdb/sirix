@@ -105,7 +105,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
   }
 
   /** A literal {@code jn:doc}/{@code jn:open} lifted from the parsed AST. */
-  record DocumentSource(String database, String resource, int revision) {
+  record DocumentSource(String database, String resource, int revision, boolean bootstrap) {
   }
 
   StoreBoundExecutorCache(final JsonDBStore store, final SirixVectorizedExecutor.ExecutionLifecycle executorLifecycle) {
@@ -175,7 +175,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     if (ref == null || ref.kind() != SourceRef.Kind.DOCUMENT) {
       return null;
     }
-    return resolve(new DocumentSource(ref.databaseName(), ref.resourceName(), ref.revision()));
+    return resolve(new DocumentSource(ref.databaseName(), ref.resourceName(), ref.revision(), false));
   }
 
   /** Open {@code source}'s resource through the store and bind (or reuse) an executor for it. */
@@ -193,9 +193,12 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     // compile: an executor built before a commit memoises aggregates, path statistics and decoded
     // columns for the revision it was pinned to, so reusing it afterwards answers from before the
     // write. Re-resolving here is what keeps an auto-wired chain honest across commits.
-    final int revision = source.revision() == LATEST_REVISION
+    // QRY-801: a source that names no revision reads the store's implicit revision.
+    final int revision = source.bootstrap()
         ? mostRecent
-        : source.revision();
+        : source.revision() == LATEST_REVISION
+            ? store.implicitRevisions().revision(session)
+            : source.revision();
     if (revision < 0 || revision > mostRecent) {
       return null;
     }
@@ -211,6 +214,7 @@ final class StoreBoundExecutorCache implements AutoCloseable {
         return cached;
       }
       built = new SirixVectorizedExecutor(session, revision, executorLifecycle);
+      built.useImplicitRevisions(store.implicitRevisions());
       executors.put(key, built);
       evicted = evictEldestOnOverflow();
     }
@@ -342,7 +346,8 @@ final class StoreBoundExecutorCache implements AutoCloseable {
           session.getResourceConfig().getResource().getFileName().toString(),
           revision == session.getMostRecentRevisionNumber()
               ? LATEST_REVISION
-              : revision);
+              : revision,
+          false);
     } catch (final RuntimeException e) {
       // A closed transaction, a store shutting down: the binding simply does not name a document
       // this cache can reach, and the query compiles the generic pipeline as it always did.
@@ -360,11 +365,6 @@ final class StoreBoundExecutorCache implements AutoCloseable {
       return null;
     }
     final String localName = name.getLocalName();
-    // Only the single-document openers. jn:collection and the multi-revision openers span more
-    // than one resource or revision, which no single bound executor can serve. The bitemporal
-    // opener names one resource too: its revision is resolved per evaluation by the index-routed
-    // serving expression, which acquires the executor of THAT revision through the per-source
-    // resolver — binding the latest here only installs the provider it resolves through.
     final boolean bitemporal = "open-bitemporal".equals(localName) && call.getChildCount() == 4;
     if (!"doc".equals(localName) && !"open".equals(localName) && !bitemporal) {
       return null;
@@ -378,15 +378,16 @@ final class StoreBoundExecutorCache implements AutoCloseable {
       // A computed database or resource name — nothing to bind to at compile time.
       return null;
     }
-    if (call.getChildCount() == 2 || bitemporal) {
-      return new DocumentSource(database, resource, LATEST_REVISION);
+    if (bitemporal || "open".equals(localName) && call.getChildCount() == 3) {
+      return new DocumentSource(database, resource, LATEST_REVISION, true);
+    }
+    if (call.getChildCount() == 2) {
+      return new DocumentSource(database, resource, LATEST_REVISION, false);
     }
     final Integer revision = literalRevision(call.getChild(2));
     return revision == null
-        ? "open".equals(localName)
-            ? new DocumentSource(database, resource, LATEST_REVISION)
-            : null
-        : new DocumentSource(database, resource, revision);
+        ? null
+        : new DocumentSource(database, resource, revision, false);
   }
 
   /**

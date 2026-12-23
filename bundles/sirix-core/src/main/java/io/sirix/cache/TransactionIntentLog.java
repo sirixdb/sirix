@@ -976,8 +976,8 @@ public final class TransactionIntentLog implements AutoCloseable {
    * A {@link HOTLeafPage} instance can be referenced by both a {@link PageContainer} in this log and
    * the {@code hotLeafPageCache}. Once a page is in the log it is transaction-private and must
    * survive — unevicted — until commit serializes it. The eviction paths ({@code ClockSweeper.sweep},
-   * {@code ShardedPageCache.evictUnderPressure}) only gate on guard count, so a cache-resident dirty
-   * leaf would otherwise have its off-heap slot reclaimed under memory pressure, corrupting the
+   * {@code ShardedPageCache.evictBytesUnderPressure}) only gate on guard count, so a cache-resident
+   * dirty leaf would otherwise have its off-heap slot reclaimed under memory pressure, corrupting the
    * committed page. This mirrors the record-page-cache removal already performed above for
    * {@link KeyValueLeafPage}s.
    * </p>

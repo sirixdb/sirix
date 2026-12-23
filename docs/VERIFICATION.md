@@ -15,7 +15,8 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Structural-invariant fuzzing | Every mutation keeps sibling/parent/child links, childCount, descendantCount and hashes mutually consistent | `sirix-core/src/test/java/io/sirix/access/node/json/JsonStructuralFuzzTest.java` |
 | Fixed-corpus sweeps | Adversarial shapes (control chars, astral pairs, 2^128 numbers, …) round-trip and serialize valid metadata | `JsonCorrectnessSweepTest`, `JsonUnicodeTest`, `JsonNumberEdgeCaseTest` |
 | Concurrency invariant harnesses | Eviction watermark safety, slot-allocation exclusivity, guard/close protocol, cache weight accounting and page-to-key cache ownership under contention | `RevisionEpochTrackerWatermarkSafetyTest`, `ShardedPageCacheInvariantStressTest` |
-| Crash injection / soak | Durability across simulated crashes; leak-free long-running bitemporal workloads | `crash/CrashRecoveryInjectionTest`, `stress/BitemporalSoakStressTest`, `stress.yml` workflow |
+| Crash recovery | Acknowledged revisions survive, visible revisions are complete, and derived indexes recover | `PowerLossSimulationTest`, `CrashRecoveryInjectionTest`, `DerivedIndexCrashRecoveryTest` in [durability.yml](../.github/workflows/durability.yml) |
+| Bitemporal soak | Long-running bitemporal workloads stay within the heap growth bound | `BitemporalSoakStressTest` in [stress.yml](../.github/workflows/stress.yml) |
 | Work-budget tests | A load or query does **no materially more work** than it should (leaves read, route taken, pages left pinned), where its answer would be identical either way | `sirix-query/src/test/java/io/sirix/query/budget/`, `sirix-core/.../index/projection/*WorkBudgetTest.java`; rules in `sirix-core/src/test/java/io/sirix/budget/README.md` |
 | Mutation testing (PIT) | The tests **assert** on behavior instead of merely executing it — a surviving mutant is a code change no test noticed | `:sirix-core:pitest`, `verification.yml` workflow |
 | REST authorization guards | Refused mutations through query entry points (execute/evaluate/serialize/paginate) and function calls preserve revision counts, pending edits, index catalogues, projection metadata and derived aggregate headers. Database-scoped roles use the full collection name; the permission contract is in the [OpenAPI specification](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) | `sirix-rest-api/src/test/kotlin/io/sirix/rest/**` (`QueryMutationAuthorizationTest`, `PermissionCheckingQueryTest`); `:sirix-rest-api:offlineTest` selects tests needing no Docker or Keycloak, and `gradle.yml`'s `TestRestApi` job gates `:sirix-rest-api:test` |
@@ -23,12 +24,35 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
+### Durability release checklist
+
+- [ ] Check the latest **Commit durability** run. Investigate any failure before releasing.
+      It runs on Sundays at 05:17 UTC. Use **Run workflow** to check a candidate branch or tag.
+- [ ] Require a successful **Crash recovery (TXN-302 and TXN-303)** job on the exact release
+      commit. [release.yml](../.github/workflows/release.yml) calls the same workflow before
+      signing or publishing on tag pushes, release branches and manual releases. A previous
+      weekly pass cannot substitute for this run.
+- [ ] If the job fails, inspect the uploaded reports. Missing or skipped cases block release,
+      including an absent opt-in flag. Fix the issue and rerun the gate before publishing.
+
+To reproduce the job locally with JDK 25, run both commands from the repository root.
+
+```bash
+./gradlew --no-daemon --max-workers=4 --no-build-cache :sirix-core:durabilityTest --rerun -Dsirix.crash.run=true
+python3 .github/scripts/durability.py bundles/sirix-core/build/test-results/durabilityTest
+```
+
+The [report checker](../.github/scripts/durability.py) defines the required harnesses and
+minimum case counts. These tests remain opt-in in the normal test task and exercise specific
+recovery scenarios. The remaining coverage gaps are listed
+under [TXN-302 and TXN-303](../spec/TXN-transactions-durability.md#txn-302--revision-record-commit-point-and-acknowledgement).
+
 ### Diff-annotated resource read
 
 The REST offline suite runs the byte-compatibility check and the available conformance cases.
-`DiffReadFeature.implemented()` is enabled; cases requiring the independent CONF-110 count
-option remain separately gated for the approved staged delivery.
-The existing large-subtree HTTP allocation prototype also remains gated; the core
+`DiffReadFeature.implemented()` is enabled, and the cases that need the independent CONF-110
+count option run since the count-source integration.
+The existing large-subtree HTTP allocation prototype remains gated; the core
 scoped-work budgets and the dedicated UTF-8 writer allocation fork run independently.
 Rename operations run unconditionally, in the generated histories and in the two
 rename-specific tests.
@@ -209,11 +233,22 @@ The independent `Python mutation tooling` job discovers all `test_*.py` suites u
 `.github/scripts/tests/`, covering mutation tooling and changelog/lesson fragments, with branch
 coverage (85% minimum) and uploads `coverage-python`. Sonar requires this lane, downloads
 its XML to `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
-through `sonar.python.coverage.reportPaths`. The root Python test directory is explicitly
-classified with `sonar.tests` and test-inclusion patterns that also preserve module Java/Kotlin
-tests. Python production source remains in analysis; tests are analyzed as tests and do not count
-toward production coverage. This small Python lane does not change the existing test lanes'
-dependencies or run a local JVM.
+through `sonar.python.coverage.reportPaths`. The root Python test directories
+`.github/scripts/tests` and `tests/release` are explicitly classified with `sonar.tests` and
+test-inclusion patterns that also preserve module Java/Kotlin tests. Python production source
+remains in analysis; tests are analyzed as tests and do not count toward production coverage. This
+small Python lane does not change the existing test lanes' dependencies or run a local JVM: a suite
+that needs a JVM belongs in a Gradle-capable job instead, as
+[`tests/release/test_release_dependencies.py`](../tests/release/test_release_dependencies.py) does.
+That suite runs one step of the `Compile and package` job, which already pins JDK 25 and caches
+Gradle; it builds a throwaway two-module fixture against
+[`release-dependencies.gradle`](../gradle/release-dependencies.gradle) and asserts the guard's own
+refusal message and that nothing was published. It contributes no coverage to the Python lane's
+85% branch-coverage minimum, which measures `.github/scripts` alone. Run it locally with:
+
+```bash
+python3 -B -m unittest discover -s tests/release -p 'test_*.py'
+```
 
 The core XML report merges all core lanes' raw execution data, including the isolated test forks,
 using `:sirix-core:jacocoMergedReport`. Merging probes before generating XML preserves the union of
@@ -261,7 +296,7 @@ artifact reads or the next module. Every invocation uses `--no-daemon`: its fres
 Gradle daemon is a descendant of that invocation's launcher. Daemon reuse was tried and dropped
 because a reused daemon could perform work outside the terminating launcher's ownership, including
 before publishing its identity during startup. The statuses of every class analysed before the kill
-survive: the lane's controlling-JVM agent drains PIT 1.25.5 analysis units in completion order,
+survive: the lane's controlling-JVM agent drains PIT 1.30.2 analysis units in completion order,
 then its `STREAM` listener flushes each delivered class. Without that adapter, PIT waits for
 earlier submitted units before invoking any result listener, even when later units have finished.
 Result interceptors and listeners still run serially on the reporting thread; the module remains
@@ -282,6 +317,25 @@ before Git runs. Diff paths must be canonical relative paths and selected source
 the head commit. Literal pathspecs follow `--`; source symlinks cannot escape the module. Every
 subprocess uses an argument list with `shell=False`.
 
+A Java source in that diff whose edits are **only comments and white space** is left out of the
+**pull-request lane's** selection: it is not mutated and selects no test, so a documentation edit
+cannot widen an analysis
+([CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)). The selector
+compares the tokens of the file at the merge base with those of the working tree. White space
+inside a string, character literal or text block is part of its token, Unicode escapes are
+translated first, and an added, renamed, unreadable or lexically incomplete source counts as
+changed code, as every Kotlin source does. One changed token keeps the whole source selected with all
+its tests. A comment edited at the end of a code line therefore no longer brings that line's
+existing mutants into the verdict, unless the file also changes code. Its dispositions entries are
+judged exactly as before, except that only a class whose generated set this run completed can be
+told its mutant is gone: neither an entry of a class the lane did not mutate nor one of a module
+whose evidence the run rejected is directed to remap or delete it (rule 5 of
+[CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)). The job
+summary lists each comment-only source with its number of changed lines, and a module with no other
+changed source is not analysed. The
+[scheduled full-scope report](#scheduled-full-scope-mutation-report) keeps mutating such a source,
+so its pre-existing debt stays measured.
+
 Changed **lines** come from a second diff, `git diff -U0 --merge-base <base> -- bundles/`, whose
 base side is the merge base of `<base>` and the checked-out revision and whose new side is the
 **working tree** - the exact content `Build` compiled and PIT mutates - so every mapped line
@@ -292,7 +346,8 @@ file (`+++ /dev/null`, excluded from the selection anyway) contributes nothing. 
 attributed through their `+++ b/<path>` header and kept only for already selected sources; a hunk
 that precedes any file header, an unparsable hunk header and a path Git had to quote all fail
 selection instead of silently reporting a file as untouched. `selection.json` records `modules`
-(what to mutate), `changed_lines` (what to judge, one entry per selected source), and
+(what to mutate), `changed_lines` (what to judge, one entry per selected source and per
+comment-only source, which `modules` omits), and
 `dispositions_base` (the dispositions file at the merge base, or null when absent); `run` refuses
 a manifest that does not map every selected source rather than judging nothing.
 
@@ -334,13 +389,14 @@ Mutants are generated **only on the PR's own lines**. The lane writes each modul
 map and activates `+CHANGEDLINES(file[...])`, the interceptor in
 [`tools/pit-changed-lines`](../tools/pit-changed-lines) on PIT's tool classpath, which removes
 every mutant of the analysed classes whose source file and line that map does not list. The
-feature takes that one parameter: PIT 1.25.5's parser reads a feature's first parameter and
-silently ignores the rest, so the census location is derived (`census.jsonl`, beside the map)
-rather than configured, and a test pins the parser behaviour that forced it. It runs
-before any sampling - PIT sorts a compound interceptor pipeline by `InterceptorType` and runs its
-`CLASSLIMIT` limit as a `FILTER`, and a test asserts that ordering against the pinned release - and
-the lane configures no per-class limit at all, so every mutant on a changed line is analysed and
-the changed-line counts are a complete measurement rather than a sample.
+feature takes that one parameter: CONV-205 derives the census location (`census.jsonl`, beside
+the map) rather than configuring a second one, so reporter and interceptor share one path. PIT
+1.30.2's parser reads comma-separated feature parameters, and a test pins that behaviour; the
+feature still does not take a census parameter. It runs before any sampling - PIT sorts a compound
+interceptor pipeline by `InterceptorType` and runs its `CLASSLIMIT` limit as a `FILTER`, and a
+test asserts that ordering against the pinned release - and the lane configures no per-class limit
+at all, so every mutant on a changed line is analysed and the changed-line counts are a complete
+measurement rather than a sample.
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns these rules.
 
 The interceptor records what it removed in `census.jsonl`, beside the map - identity, class,
@@ -400,16 +456,18 @@ Keycloak its Docker Compose fixture starts. The weekly curated core PIT task is 
 
 The `pr-mutation` artifact (`pr-mutation-rest` for the REST job) contains source selection with its changed-line map, exact targets and
 test filters, every undetected mutant in `results.json`, HTML/XML reports, logs and `summary.md`.
-The job summary shows, per module, the state, the number of mutated classes and test patterns, the
-unmapped sources, the changed-line counts that decide the outcome (changed lines, mutants on them,
-killed, survived, no coverage), the whole-report killed/total separately from PIT's detected/total
-score (which includes timed-out mutants), status counts, up to 100 failing changed-line mutants
-and - separately and never as a score - how many mutants the restriction removed, with a pointer to
-the [scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
+The job summary lists the comment-only sources left out of the analysis and shows, per module, the
+state, the number of mutated classes and test patterns, the unmapped sources, the changed-line
+counts that decide the outcome (changed lines, mutants on them, killed, survived, no coverage), the
+whole-report killed/total separately from PIT's detected/total score (which includes timed-out
+mutants), status counts, up to 100 failing changed-line mutants and - separately and never as a
+score - how many mutants the restriction removed, with a pointer to the
+[scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
 artifact retains the full census. `results.json` holds `modules` (one
 result per module, with that split under `changed` and `unchanged`, its `generated` per-shape counts,
 `excluded_tags` and `services`), `dispositions` (with `elsewhere`, the entries the other job judges),
-`associations` and `partition` (the modules this job analyses, or null for an unsplit run); each module's `changed` lists its `failing`, `dispositioned_equivalent` and
+`associations`, `comment_only` (changed-line counts of the sources left out, per module) and
+`partition` (the modules this job analyses, or null for an unsplit run); each module's `changed` lists its `failing`, `dispositioned_equivalent` and
 `dispositioned_out_of_lane` mutants. Each module's `unattributed` counts mutants whose source file
 never mapped to a changed source (normally zero, since `targetClasses` holds only changed classes).
 Setup failures, malformed XML, timeouts and unexplained empty or missing reports are incomplete,
@@ -444,7 +502,7 @@ mutants to a changed source is never clean - an empty attribution judges nothing
 read as a pass. One case is not incomplete: a run that executed, generated mutants for its target
 classes and had **none of them on a changed line**. Its census proves that, so the module is
 complete with zero mutants judged and claims nothing - the case of a diff that touches only
-comments, declarations or lines PIT does not mutate. Zero mutants with an empty census is still a
+declarations, Kotlin comments or lines PIT does not mutate. Zero mutants with an empty census is still a
 broken run. The Gradle `mutationThreshold`/`coverageThreshold` stay at 0, so PIT itself never
 decides the outcome.
 
@@ -471,7 +529,8 @@ rules.
 It reuses the lane's selection and reporting with the changed-line restriction disabled and no
 per-class limit: its base is the last first-parent commit on the default branch before the window
 (`--window-days`, 7 by default), its head is `HEAD`, so its scope is the sources the branch changed
-in that window, resolved by exactly the rules above. Its budget is its own and the PR lane's limits
+in that window, resolved by exactly the rules above, except that a comment-only source stays in
+scope here and is mutated with its tests. Its budget is its own and the PR lane's limits
 are untouched. The job summary and the `full-scope-mutation` artifact carry, per class, the mutants
 no test detected, and - advisory only - the dispositions entries this complete report proves stale,
 which the PR lane's restricted scope cannot judge. A run that did not finish says so; an incomplete
@@ -814,7 +873,7 @@ why, and its instrument refuses any other JVM, so a suite run outside its fork f
 For only the HOT commit allocation checks, add
 `:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
 the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their
-allocation contract. The zero-allocation fork also selects the planned MEM allocation suite; the
+allocation contract. The zero-allocation fork also selects the MEM allocation suite; the
 [MEM chapter](../spec/MEM-memory-pool.md) owns its evidence status and
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns its enablement.
 Both forks' JVM arguments pin the object layout required by
@@ -899,10 +958,10 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # either task alone to isolate it. See CONV-306 for the lane each budget names and checks.
 # It also runs the planned QRY-502 RegionPredicatedAggregateAllocationBudgetTest in a clean JVM
 # with escape analysis and the Graal JIT off, via :sirix-query:regionPredicatedAggregateAllocationTest.
-# The core test task runs the planned TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
-# way, via :sirix-core:descendantCountAllocationTest. The descendant-count work budgets
-# (DescendantCountWorkBudgetTest, StreamingImportReReadBudgetTest) are planned until their
-# CountSteps step lands; -Dsirix.counts.planned=run runs them now.
+# The core test task runs the TXN-907 clause 5 DescendantCountAllocationBudgetTest the same
+# way, via :sirix-core:descendantCountAllocationTest, and DescendantCountWorkBudgetTest with the
+# other count tests. StreamingImportReReadBudgetTest (TXN-904) is planned until step 3 of
+# CountSteps lands; -Dsirix.counts.planned=run runs it now.
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
@@ -915,6 +974,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
           :sirix-query:bitemporalLoaderAllocationTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
+./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'
 
 # Timed acceptance verdict, results ledger, nightly trend and the kits' run record (CONV-302 to
 # CONV-304). Standard-library Python, nothing timed; the `Benchmark protocol tooling` CI job runs it.
@@ -939,7 +999,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 
 CI: the `Deep verification` workflow (`.github/workflows/verification.yml`) runs PIT and Error
 Prone weekly and on demand; the soak workflow (`stress.yml`) runs the bitemporal leak-detecting
-soak weekly and on demand.
+soak weekly and on demand. Crash recovery has a separate
+[durability release gate](#durability-release-checklist).
 
 ## Bugs found by these layers (evidence they work)
 

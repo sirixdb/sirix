@@ -1,7 +1,6 @@
 package io.sirix.service.json.replay;
 
 import io.sirix.utils.ReplayWorkDiagnostics;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
@@ -56,7 +55,7 @@ public final class JsonReplayTransitionValidator {
     this.delta = delta;
     final var config = target.getResourceSession().getResourceConfig();
     childCounts = config.storeChildCount();
-    descendantCounts = config.hashType != HashType.NONE;
+    descendantCounts = config.hasDescendantCounts();
     deweyIDs = config.areDeweyIDsStored;
   }
 

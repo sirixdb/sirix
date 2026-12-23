@@ -388,4 +388,9 @@ public interface ForwardingJsonNodeReadOnlyTrx extends JsonNodeReadOnlyTrx, Prim
   default int getPreviousRevisionNumber() {
     return nodeReadOnlyTrxDelegate().getPreviousRevisionNumber();
   }
+
+  @Override
+  default int getLastModifiedRevisionNumber() {
+    return nodeReadOnlyTrxDelegate().getLastModifiedRevisionNumber();
+  }
 }

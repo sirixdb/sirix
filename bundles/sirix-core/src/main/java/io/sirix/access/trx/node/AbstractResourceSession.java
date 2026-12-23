@@ -1,6 +1,7 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.page.StoreFeatures;
+import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.ResourceAccessScope;
 
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
@@ -104,7 +105,7 @@ import static java.util.Objects.requireNonNull;
  */
 @SuppressWarnings("ConstantValue")
 public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
-    implements ResourceSession<R, W>, InternalResourceSession<R, W> {
+    implements ResourceSession<R, W>, InternalResourceSession<R, W>, ReadTransactionScope.Participant {
 
   private volatile @Nullable ValidTimeReadCache validTimeReadCache;
 
@@ -1263,7 +1264,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    */
   private RevisionInfo loadRevisionInfo(final RevisionInfoKey key) {
     final int revision = key.revision();
-    try (final StorageEngineReader reader = createStorageEngineReader(revision)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(revision)) {
       final CommitCredentials commitCredentials = reader.getCommitCredentials();
       return new RevisionInfo(commitCredentials.getUser(), revision,
           CommitTimestamps.toInstant(reader.getActualRevisionRootPage().getRevisionTimestampMicros()),
@@ -1289,7 +1290,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
     // RECORD_TO_REVISIONS is itself versioned; reading it at the most recent revision yields the
     // complete set of revisions in which the record was ever created or modified.
-    try (final StorageEngineReader reader = createStorageEngineReader(newest)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(newest)) {
       final DataRecord record = reader.getRecord(nodeKey, IndexType.RECORD_TO_REVISIONS, 0);
       if (record instanceof RevisionReferencesNode revisionReferences) {
         final int[] revisions = revisionReferences.getRevisions();
@@ -1329,7 +1330,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    * the callback so the record remains valid.
    */
   private void visitRecord(final long nodeKey, final int revision, final RecordHistoryVisitor visitor) {
-    try (final StorageEngineReader reader = createStorageEngineReader(revision)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(revision)) {
       final DataRecord record = reader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
       if (record != null) {
         visitor.visit(revision, record);
@@ -1374,7 +1375,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    */
   private void visitRun(final long nodeKey, final int fromRevision, final int toRevision,
       final RecordRunVisitor visitor) {
-    try (final StorageEngineReader reader = createStorageEngineReader(fromRevision)) {
+    try (final StorageEngineReader reader = beginStorageEngineReader(fromRevision)) {
       final DataRecord record = reader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
       if (record != null) {
         visitor.visit(fromRevision, toRevision, record);
@@ -1409,7 +1410,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   private R beginNodeReadOnlyTrx(final int revision, final boolean sessionOwned) {
     assertAccess(revision);
 
-    final StorageEngineReader storageEngineReader = createStorageEngineReader(revision);
+    final StorageEngineReader storageEngineReader = beginStorageEngineReader(revision);
 
     // Every failure after the reader exists must close it: it holds an epoch ticket, a page
     // reader and an entry in storageEngineReaderMap, none of which anything else would reclaim
@@ -1418,8 +1419,15 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     try {
       final Node documentNode = getDocumentNode(storageEngineReader);
       reader = createNodeReadOnlyTrx(trxIDCounter.incrementAndGet(), storageEngineReader, documentNode);
+      final ReadTransactionScope scope = sessionOwned
+          ? ReadTransactionScope.current()
+          : null;
       synchronized (this) {
         assertNotClosed();
+        if (scope != null) {
+          ((AbstractNodeReadOnlyTrx<?, ?, ?>) reader).setScope(scope);
+          scope.enlist(this);
+        }
         if (sessionOwned && nodeTrxMap.put(reader.getId(), reader) != null) {
           throw new SirixUsageException(ID_GENERATION_EXCEPTION);
         }
@@ -1439,6 +1447,25 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
       }
       throw failure;
+    }
+  }
+
+  @Override
+  public void closeReadOnlyTrxs(final ReadTransactionScope scope, final Throwable failure) {
+    final List<R> begun = new ArrayList<>();
+    synchronized (this) {
+      for (final R trx : nodeTrxMap.values()) {
+        if (trx instanceof AbstractNodeReadOnlyTrx<?, ?, ?> reader && reader.isBegunIn(scope)) {
+          begun.add(trx);
+        }
+      }
+    }
+    for (final R trx : begun) {
+      try {
+        trx.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
     }
   }
 
@@ -2085,19 +2112,19 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
       if (borrowed.isClosed() || borrowed.getRevisionNumber() != revision) {
         currentPool.returnObject(borrowed);
-        storageEngineReader = createStorageEngineReader(revision);
+        storageEngineReader = beginStorageEngineReader(revision);
       } else {
         storageEngineReader = borrowed;
       }
     } else {
-      storageEngineReader = createStorageEngineReader(revision);
+      storageEngineReader = beginStorageEngineReader(revision);
     }
 
     return PathSummaryReader.getInstance(storageEngineReader, this);
   }
 
   @Override
-  public StorageEngineReader createStorageEngineReader(final int revision) {
+  public StorageEngineReader beginStorageEngineReader(final int revision) {
     assertAccess(revision);
 
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
@@ -2113,13 +2140,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
-  public StorageEngineWriter createStorageEngineWriter() {
+  public StorageEngineWriter beginStorageEngineWriter() {
     assertNotInCommitCallback();
-    return createStorageEngineWriter(getMostRecentRevisionNumber());
+    return InternalResourceSession.super.beginStorageEngineWriter();
   }
 
   @Override
-  public StorageEngineWriter createStorageEngineWriter(final int revision) {
+  public StorageEngineWriter beginStorageEngineWriter(final int revision) {
     assertNotInCommitCallback();
     synchronized (this) {
       ResourceAccessScope.checkWrite(this);
@@ -2137,7 +2164,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       throw new SirixThreadedException(e);
     }
 
-    LOGGER.debug("Lock: lock acquired (createStorageEngineWriter)");
+    LOGGER.debug("Lock: lock acquired (beginStorageEngineWriter)");
 
     boolean success = false;
     try {
@@ -2160,7 +2187,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     } finally {
       if (!success) {
         writeLock.release();
-        LOGGER.debug("Lock: lock released (createStorageEngineWriter failed)");
+        LOGGER.debug("Lock: lock released (beginStorageEngineWriter failed)");
       }
     }
   }
@@ -2334,7 +2361,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public synchronized R getOrCreateSharedReadOnlyTrx(final int revision) {
     assertNotClosed();
     final var key = new SharedTrxKey(Thread.currentThread().threadId(), revision);
-    return sharedTrxMap.computeIfAbsent(key, k -> beginNodeReadOnlyTrx(revision));
+    // Shared by every query that reads this revision on this thread, so it outlives any one of them.
+    return sharedTrxMap.computeIfAbsent(key, k -> ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision)));
   }
 
   @Override

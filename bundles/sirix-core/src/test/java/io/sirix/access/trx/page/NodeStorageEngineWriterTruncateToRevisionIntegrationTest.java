@@ -86,7 +86,7 @@ public final class NodeStorageEngineWriterTruncateToRevisionIntegrationTest {
 
   @Test
   public void test_when_sirix_is_setup_with_3_revisions_truncate_to_first_revision() throws IOException {
-    try (final var storageEngineWriter = resourceSession.createStorageEngineWriter()) {
+    try (final var storageEngineWriter = resourceSession.beginStorageEngineWriter()) {
       // StorageEngineWriter.truncateTo documents "this storage engine writer instance" as its
       // result, so a caller may chain on it.
       assertSame(storageEngineWriter, storageEngineWriter.truncateTo(1), "truncateTo returns itself");
@@ -119,7 +119,7 @@ public final class NodeStorageEngineWriterTruncateToRevisionIntegrationTest {
    */
   @Test
   public void test_truncate_survives_process_death_before_next_commit() {
-    try (final var storageEngineWriter = resourceSession.createStorageEngineWriter()) {
+    try (final var storageEngineWriter = resourceSession.beginStorageEngineWriter()) {
       storageEngineWriter.truncateTo(1);
     }
 

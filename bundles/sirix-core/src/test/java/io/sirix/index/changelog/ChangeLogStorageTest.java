@@ -83,7 +83,7 @@ final class ChangeLogStorageTest {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("data");
-        StorageEngineReader reader = session.createStorageEngineReader(1)) {
+        StorageEngineReader reader = session.beginStorageEngineReader(1)) {
       final ChangeLogSlab decoded = ChangeLogStorage.read(reader, 0, 1);
       assertEquals(0, decoded.projection());
       assertEquals(1, decoded.revision());

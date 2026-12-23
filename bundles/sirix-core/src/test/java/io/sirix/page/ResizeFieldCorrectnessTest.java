@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
 import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.DescendantCountCodec;
 import io.sirix.node.json.ObjectNode;
 import io.sirix.settings.Fixed;
 import net.openhft.hashing.LongHashFunction;
@@ -53,7 +54,7 @@ class ResizeFieldCorrectnessTest {
   void setUp() {
     arena = Arena.ofConfined();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT,
-        new ResourceConfiguration.Builder("testResource").hashKind(HashType.ROLLING).build(), 1,
+        new ResourceConfiguration.Builder("testResource").hashType(HashType.ROLLING).build(), 1,
         arena.allocate(SIXTYFOUR_KB), null);
 
     objectNode = new ObjectNode(NODE_KEY, PARENT_KEY, PREV_REVISION, LAST_MOD_REVISION, RIGHT_SIB_KEY, LEFT_SIB_KEY,
@@ -124,7 +125,7 @@ class ResizeFieldCorrectnessTest {
         Arguments.of(NodeFieldLayout.OBJECT_PREV_REVISION, 100_000L, "previousRevision"),
         Arguments.of(NodeFieldLayout.OBJECT_LAST_MOD_REVISION, 100_000L, "lastModifiedRevision"),
         // Hash: fixed 8 bytes, no width change — test that it survives resize of OTHER field
-        // childCount/descendantCount: signed long varint
+        // childCount: signed long varint; descendantCount: unsigned LEB128
         Arguments.of(NodeFieldLayout.OBJECT_CHILD_COUNT, 100_000L, "childCount"),
         Arguments.of(NodeFieldLayout.OBJECT_DESCENDANT_COUNT, 100_000L, "descendantCount"));
   }
@@ -404,8 +405,11 @@ class ResizeFieldCorrectnessTest {
         DeltaVarIntCodec.writeLongToSegment(target, offset, newValue);
         return Long.BYTES;
       };
-      case NodeFieldLayout.OBJECT_CHILD_COUNT, NodeFieldLayout.OBJECT_DESCENDANT_COUNT ->
+      case NodeFieldLayout.OBJECT_CHILD_COUNT ->
         (target, offset) -> DeltaVarIntCodec.writeSignedLongToSegment(target, offset, newValue);
+      // The descendant count is an unsigned LEB128 field (FMT-501), not a signed varint.
+      case NodeFieldLayout.OBJECT_DESCENDANT_COUNT ->
+        (target, offset) -> DescendantCountCodec.write(target, offset, newValue);
       default -> throw new IllegalArgumentException("Unknown field index: " + fieldIndex);
     };
   }

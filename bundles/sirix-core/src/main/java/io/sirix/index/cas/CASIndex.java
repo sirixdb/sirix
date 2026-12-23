@@ -350,7 +350,7 @@ public interface CASIndex<B, L extends ChangeListener, R extends NodeReadOnlyTrx
     int kept = 0;
     try (final StorageEngineReader separateReader = storageEngineReader.hasTrxIntentLog()
         ? null
-        : storageEngineReader.getResourceSession().createStorageEngineReader(storageEngineReader.getRevisionNumber())) {
+        : storageEngineReader.getResourceSession().beginStorageEngineReader(storageEngineReader.getRevisionNumber())) {
       final StorageEngineReader records = separateReader == null
           ? storageEngineReader
           : separateReader;
@@ -486,7 +486,7 @@ public interface CASIndex<B, L extends ChangeListener, R extends NodeReadOnlyTrx
     int kept = 0;
     try (final StorageEngineReader separateReader = storageEngineReader.hasTrxIntentLog()
         ? null
-        : storageEngineReader.getResourceSession().createStorageEngineReader(storageEngineReader.getRevisionNumber())) {
+        : storageEngineReader.getResourceSession().beginStorageEngineReader(storageEngineReader.getRevisionNumber())) {
       final StorageEngineReader records = separateReader == null
           ? storageEngineReader
           : separateReader;

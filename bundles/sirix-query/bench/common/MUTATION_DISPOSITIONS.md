@@ -283,3 +283,75 @@ GitHub's documented JSON content type and API version). 75 remain:
 - **Untouched lines matched by text, 9.** `nightly_window.main`'s `check` duration and its error print
   (5), `nightly_analysis.analyse`'s unit default, re-wrapped onto its own line without change (3), and
   `render`'s current-level line (1); none is new behaviour.
+
+## Workload dashboard (CONV-304 Dashboard, 2026-12-09)
+
+mutmut 3.8.1 over the whole of `nightly_dashboard.py`, `test_nightly_dashboard.py` as the oracle. The
+change that rewrote the page shipped the same day with 1914 mutants, 1471 killed and 443 survived. The
+maintainer decided that the survivors in logic and layout are closed with tests and that the wording
+ones are accepted. After that follow-up: 1917 mutants, 1773 killed, 144 survived, none of them logic or
+layout over what the ledger or the manifest says. Of the 443, 295 are now killed by behaviour tests of
+the Dashboard paragraph (grouping and claiming, series order, the judged state, the summary and the
+latest-night panel, value range, units and colours, chart geometry, pending and empty series, manifest
+refusals, the command and the files it writes) and 4 went with a local of `_card` that nothing read.
+
+One behaviour the tests exposed was wrong and is fixed
+([write-up](../../../../docs/postmortems/2026-12-09-dashboard-change-links-to-undrawn-charts.md)):
+the changes table linked to the chart of a metric that the workload's group does not draw.
+
+**Equivalent, 26.**
+
+- **The axis tick, 7** (`_Frame.axes`: `rsplit` without a limit, with limit 2, or `split`; `per` dropped
+  from `format_value` there, and `None` passed for it by `chart_svg` and `class_chart_svg`). The tick is
+  the formatted value up to the slash. A value in `ns/op` or `B/op` has one slash and any other unit is
+  printed without `per`, so every variant cuts at the same place. This holds while no operation name
+  holds a slash, which is so for every `unit` of `dashboard.json`.
+- **Letter case that HTML ignores, 5**: the closing tags `</g></svg>`, `</g>`, `</header>` and
+  `</body></html>`, and the doctype, `html`, `head` and `meta charset` line, in capitals.
+- **`_summary`'s join of the pending part, 1**: with no judged series there is one part, so no separator
+  is written.
+- **The same value, 4**: `class_colours` `night <= first[...]` replaces a pair with an equal one; `_slug`
+  strips `X` from text that was just lower-cased; `_run_time` `run or "XXXX"` matches no run id either;
+  `_series_order` `3 +` moves every rank after the work counters alike.
+- **Codec alias `UTF-8`, 5**: `load_manifest`, `main` and the three writes of `write_site`.
+- **Bytes that do not depend on the encoding, 4**: `analysis.json` is written with `ensure_ascii`, so it
+  is ASCII, and `.nojekyll` is empty; dropping `encoding` or passing `None` writes the same bytes.
+
+**Wording and static markup, accepted, 118.** Presentation text, not pinned by tests: `site_footer` 64,
+the page's lead, banner, legend, navigation, headings and notes in `render` 27, `_lead` 4,
+`_changes_table` 3, `_card` 2 and `_latest_panel` 1, the `argparse` help and the wording of the
+`--repository` refusal in `main` 15, and two manifest refusal messages wrapped in extra characters. Each
+changes the characters of a constant string and nothing computed from data. 37 of them put a whole
+literal in capitals or change it so that a tag, a class name, a style value or a footer link address
+changes with the text: **no test would notice a mistyped footer address or class name**, and the
+screenshot review of a page change remains the check for them.
+
+## Query legs of the nightly set (CONV-305 Query legs, 2026-12-09)
+
+The AST driver and operators of *How the run was made*, over the whole of the new `nightly_queries.py`
+(oracle: `test_nightly_queries`, `test_nightly_run`, `test_nightly_scripts`) and the changed lines of
+`nightly_run.py` (oracle: `test_nightly_run`, `test_nightly_scripts`). The first round left 28 and 4
+survivors; the behaviour they exposed got tests derived from the paragraph (the executor every step
+runs through, `threads` 1, a one-nanosecond reading, a second source for one kit, a corpus directory
+the cache did not restore, `prepare` without its paths, a `queries` value that is not a list, one
+benchmark over two datasets). The second round:
+
+| Module | Mutants | Killed | Equivalent |
+|---|---:|---:|---:|
+| `nightly_queries.py` | 211 | 200 | 11 |
+| `nightly_run.py` (changed lines) | 34 | 33 | 1 |
+
+- `nightly_queries.py:292-293` (3): the `spec is None or spec.loader is None` guard of `_load_tool`.
+  `importlib.util.spec_from_file_location` returns a spec with a loader for every path ending in
+  `.py`, and the two paths are constants of the module that name committed files; the guard cannot fire.
+- `nightly_queries.py:106`: `frozen=True` of `QueryEntry`. No code assigns to an entry, so making it
+  mutable changes nothing observable.
+- `nightly_queries.py:166` (2), `:221`, `:222`: the wording of messages (the index range a refusal
+  quotes, an OS error's text, the line number of a malformed probe line). The refusals themselves are
+  asserted.
+- `nightly_queries.py:321`: `verbose` of the JSONBench differential only stops it from cutting its
+  list of differences after three; the leg reports the first difference, so the answer is the same.
+- `nightly_queries.py:351` (2): the block size `sha256` reads the corpus in; any size gives the same
+  digest.
+- `nightly_run.py:317`: whether the output directories of the legs count from 0 or 1; they only need
+  to be distinct.

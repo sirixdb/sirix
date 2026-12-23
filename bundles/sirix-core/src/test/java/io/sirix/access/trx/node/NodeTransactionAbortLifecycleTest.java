@@ -313,7 +313,7 @@ final class NodeTransactionAbortLifecycleTest {
           ? null
           : fixture.first.beginNodeTrx();
       final StorageEngineWriter writer = unbound
-          ? fixture.first.createStorageEngineWriter(1)
+          ? fixture.first.beginStorageEngineWriter(1)
           : transaction.getStorageEngineWriter();
       final IllegalStateException failure = new IllegalStateException("backend cleanup failed");
       flushHook = field(writer.getClass(), "asyncFlushFaultHook");
@@ -1068,7 +1068,7 @@ final class NodeTransactionAbortLifecycleTest {
           ? null
           : fixture.first.beginNodeTrx(0, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
       final StorageEngineWriter page = unbound
-          ? fixture.first.createStorageEngineWriter()
+          ? fixture.first.beginStorageEngineWriter()
           : transaction.getStorageEngineWriter();
       flushHook = field(page.getClass(), "asyncFlushFaultHook");
       flushHook.set(null, (BiConsumer<StorageEngineWriter, String>) (owner, stage) -> {
@@ -1153,13 +1153,12 @@ final class NodeTransactionAbortLifecycleTest {
     assertTrue(assertThrows(IllegalStateException.class, fixture.first::close).getMessage().contains("callback"));
     assertTrue(
         assertThrows(IllegalStateException.class, fixture.first::beginNodeTrx).getMessage().contains("callback"));
+    assertTrue(assertThrows(IllegalStateException.class, fixture.first::beginStorageEngineWriter).getMessage()
+                                                                                                 .contains("callback"));
     assertTrue(
-        assertThrows(IllegalStateException.class, fixture.first::createStorageEngineWriter).getMessage()
-                                                                                           .contains("callback"));
-    assertTrue(
-        assertThrows(IllegalStateException.class, () -> fixture.first.createStorageEngineWriter(1)).getMessage()
-                                                                                                   .contains(
-                                                                                                       "callback"));
+        assertThrows(IllegalStateException.class, () -> fixture.first.beginStorageEngineWriter(1)).getMessage()
+                                                                                                  .contains(
+                                                                                                      "callback"));
     assertTrue(
         assertThrows(IllegalStateException.class, () -> transaction.revertTo(1)).getMessage().contains("callback"));
     assertTrue(
@@ -1301,7 +1300,7 @@ final class NodeTransactionAbortLifecycleTest {
       final boolean pageAdmission, final boolean closeSession) throws Exception {
     try (Fixture fixture = new Fixture(format, directory)) {
       final AutoCloseable owner = pageOwner
-          ? fixture.first.createStorageEngineWriter(fixture.first.getMostRecentRevisionNumber())
+          ? fixture.first.beginStorageEngineWriter(fixture.first.getMostRecentRevisionNumber())
           : fixture.first.beginNodeTrx();
       final AbstractResourceSession<?, ?> session = (AbstractResourceSession<?, ?>) fixture.first;
       final CompletableFuture<AutoCloseable> admitted = new CompletableFuture<>();
@@ -1309,7 +1308,7 @@ final class NodeTransactionAbortLifecycleTest {
       final Thread admission = new Thread(() -> {
         try {
           admitted.complete(pageAdmission
-              ? fixture.first.createStorageEngineWriter(fixture.first.getMostRecentRevisionNumber())
+              ? fixture.first.beginStorageEngineWriter(fixture.first.getMostRecentRevisionNumber())
               : fixture.first.beginNodeTrx());
         } catch (final Throwable failure) {
           admitted.completeExceptionally(failure);
@@ -1570,7 +1569,7 @@ final class NodeTransactionAbortLifecycleTest {
       firstDatabase.createResource(ResourceConfiguration.newBuilder("resource")
                                                         .storageType(storageType)
                                                         .storeDiffs(false)
-                                                        .hashKind(HashType.NONE)
+                                                        .hashType(HashType.NONE)
                                                         .buildPathSummary(false)
                                                         .build());
       first = firstDatabase.beginResourceSession("resource");

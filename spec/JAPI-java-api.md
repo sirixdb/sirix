@@ -104,12 +104,77 @@ commit, rollback, revertTo and truncateTo MUST have the distinct semantics in TX
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginTransaction`; [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java):`beginTransaction`
-- **Verified by:** No existing test mapped. **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads.
-- **Evidence class:** code-only (implementation inspected)
+- **Code:** [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginTransaction`; [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java):`beginTransaction`; [TransactionImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/TransactionImpl.java); [TransactionManagerImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/TransactionManagerImpl.java); [TransactionCommitException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/TransactionCommitException.java)
+- **Verified by:** [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads.
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** LocalDatabase currently throws UnsupportedOperationException. The manifest classifies beginTransaction and Transaction/TransactionManager as internal; public presence does not add a stable multi-resource guarantee.
 
 The 1.0 embedded baseline MUST NOT advertise implemented multi-resource atomic transactions through Database.beginTransaction. The current unsupported entry point MUST fail explicitly; resource-local beginNodeTrx retains the TXN guarantees. The internal Transaction/TransactionManager declarations MUST NOT imply a stable or implemented cross-resource coordinator.
+
+For the internal sequential coordinator with independent, synchronous, reusable writers,
+`Transaction.commit()` MUST return the same transaction only when every participant commits.
+On a participant commit failure it MUST throw an unchecked `TransactionCommitException`
+(a `SirixException`) with the zero-based failed participant index in enlistment order, the
+outcome, and the original commit exception as its cause. The exception requires a non-negative
+index, a non-null outcome and a non-null cause. A fatal `Error` MUST propagate
+unwrapped, carrying that `TransactionCommitException` as a suppressed exception so the index and
+the outcome reach the caller; no throwable may be suppressed onto itself.
+
+For a proven pre-publication failure, the coordinator MUST roll back the failed and
+unattempted writers in enlistment order, then truncate successful participants in reverse
+order to their respective pre-commit heads. It MUST continue independent safe cleanup after
+individual cleanup failures, retaining secondary failures as suppressed exceptions with
+participant index and operation details. The outcome MUST distinguish:
+
+- `COMPENSATED`: the failure preceded publication and every required cleanup succeeded.
+- `INCOMPLETE`: the failure preceded publication and cleanup failed, without proof of a split.
+- `MIXED`: there is positive evidence that at least one participant's commit survives and
+  at least one did not commit or was compensated.
+- `UNKNOWN`: the failed participant's commit might have become durable. This takes precedence
+  over the other outcomes, even if independent cleanup succeeds or fails. The coordinator MUST
+  use explicit knowledge of the publication phase, never exception-message matching or a
+  successful rollback as evidence of non-publication. It MUST leave the uncertain participant
+  to resource recovery, avoiding cleanup that could retry the write or discard recovery evidence.
+  The other independent participants still receive safe cleanup.
+
+A normal participant return includes known durable success with cleanup trouble under TXN-307.
+Ordinary truncation errors do not establish that the earlier revision survived, as truncation
+can throw after it changes the durable head. Compensation cannot retract earlier observations
+or notifications. This is local cleanup, with no distributed crash guarantee. The resource
+recovery API remains governed by JAPI-106 and TXN-705.
+
+`Transaction.rollback()` MUST attempt the rollback of every participant once, in enlistment
+order, and continue after a participant whose rollback fails. It MUST return the same transaction
+only when every participant rolled back. Otherwise it MUST throw an unchecked `SirixException`
+whose message names the zero-based index of the first failed participant and the operation, and
+whose cause is that participant's original exception; every later failure MUST be retained as a
+suppressed exception with its participant index and operation details. A fatal `Error` MUST
+propagate unwrapped, carrying the report of the first failed participant as a suppressed
+exception; no throwable may be suppressed onto itself. A participant that is already closed, or
+terminal under TXN-307, fails its own rollback and MUST NOT keep its siblings from being rolled
+back. The pending changes of a participant whose rollback failed remain with its resource owner.
+`Transaction.close()` MUST behave as `rollback()`.
+
+Once a rollback attempt starts, the facade MUST clear its participants and deregister, whether or
+not a participant fails. An aborted facade MUST NOT commit afterwards: neither a repeated `close()`
+nor `TransactionManager.close()`, including a retried one, may commit any of its participants or
+fail because of them, and no revision is published for them, not even the empty revision that an
+idle writer would publish under JAPI-107. Only a callback lifecycle refusal, which precedes the
+first participant rollback, leaves the facade pending. A closed participant takes part in no
+callback, so neither `rollback()` nor `commit()` may report its closed state as such a refusal;
+the operation that follows the callback check reports it instead.
+
+Callback lifecycle refusal MUST precede mutation and leave the facade pending, as MUST every
+refusal before the first participant commit is attempted, including reading the pre-commit heads:
+no participant is committed, no writer's state changes, and the facade keeps both its participants
+and its manager registration. A closed participant is reported where its pre-commit head is read,
+which is such a refusal. Once a commit attempt starts, the
+facade MUST clear its participants and deregister in terminal cleanup, including after
+compensation failure or a fatal error. Subsequent close or manager shutdown MUST
+NOT replay the attempt. `TransactionManager.close()` MUST preserve commit-on-close, snapshot
+its pending transactions, attempt each once, and throw the first failure with later failures
+suppressed. A failed manager close does not undo successful independent transactions, and a
+retry MUST NOT replay completed attempts.
 
 ### JAPI-109 — Stable, expert and internal tiers
 
@@ -141,7 +206,7 @@ From 1.0, default CI MUST enforce the stable manifest with a signature-compatibi
 - **Status:** proposed
 - **Since:** 1.0
 - **Code:** [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java); [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java); [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java)
-- **Verified by:** No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected against an interleaved foreign commit, JSON and XML, with hashing on and off and identical verdicts; a concurrent reorder and a same-depth move, which a hash comparison would have missed; XML attribute/namespace insertion and removal on a non-root element and edits to retained attribute/namespace records, rejecting stale subtree replacements in both hash modes; XML insertion-context membership changes; every insertion mode, unchanged child positions, empty containers, disjoint opposite-end edits and opposite-side context-link changes; a mismatched incarnation id; the exception's incarnation id, revision, head, target and kind fields; unchanged head and reusable transaction after a rejection; rejection on a closed writer; after a mutation and a successful rollback on the same writer, a conditional check with a current token succeeds and the guarded mutation commits; invalid arguments separated from stale tokens, including acceptance of zero and high-bit-set unsigned incarnation ids; the guarded mutation and commit after an accepted check.
+- **Verified by:** No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected against an interleaved foreign commit, JSON and XML, with hashing on and off and identical verdicts; a concurrent reorder and a same-depth move; XML attribute/namespace insertion and removal on a non-root element and edits to retained attribute/namespace records, rejecting stale subtree replacements in both hash modes; XML insertion-context membership changes; every insertion mode, unchanged child positions, empty containers, disjoint opposite-end edits and opposite-side context-link changes; a mismatched incarnation id; the exception's incarnation id, revision, head, target and kind fields; unchanged head and reusable transaction after a rejection; rejection on a closed writer; after a mutation and a successful rollback on the same writer, a conditional check with a current token succeeds and the guarded mutation commits; invalid arguments separated from stale tokens, including acceptance of zero and high-bit-set unsigned incarnation ids; the guarded mutation and commit after an accepted check.
 - **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
 - **Gap/note:** No such method exists at this baseline; REST's `checkHashCode` is the only optimistic guard and compares node hashes, which the 1.0 default `HashType.NONE` leaves unavailable. The exact method and type descriptors are pending implementation and are recorded as a required addition in the manifest, like the JAPI-106 commit-outcome API.
 
@@ -150,12 +215,12 @@ The write transaction MUST expose exactly one stable-tier conditional check impl
 ### JAPI-112 — Descendant-count option and honest refusal
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder`; [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java):`getDescendantCount`; [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getDescendantCount`; [ForwardingNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/ForwardingNodeReadOnlyTrx.java); [JsonReplayGraphValidator.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayGraphValidator.java); [JsonReplayTransitionValidator.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayTransitionValidator.java)
-- **Verified by:** Written ahead of the implementation and disabled until descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java): [DescendantCountApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/DescendantCountApiConformanceTest.java); [DescendantCountReplayValidatorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/replay/DescendantCountReplayValidatorConformanceTest.java). No enabled test is mapped yet. **Planned:** DescendantCountApiConformance. It exercises `Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` with the default, true, false and the refused hash combination (CONF-110). On JSON and XML resources without counts, `getDescendantCount()` is called on the document root, on a container and on a leaf, from a read-only transaction on an old revision, from the writer, and through a forwarding transaction. Each call must throw `UnsupportedOperationException` naming the resource and `descendantCounts`. The cursor must stay where it was, and the next navigation call must succeed. On resources with counts, the call must return the TXN-901 count for containers and 0 for leaves, attributes and namespaces. The JSON replay validators must still check counts where they exist and must not call the refusing method where they do not. The stable manifest must list both new members.
-- **Evidence class:** doc-only (unverified); decided target has unverified implementation gaps
-- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A). Today `getDescendantCount()` answers 0 when the resource keeps no counts (its Javadoc), so a caller cannot tell an empty container from a resource without counts. The JSON replay validators decide whether counts exist from `hashKind`. Refusing on leaves as well as containers, so that the outcome depends on the resource and never on the node, was accepted in the maintainer's review of 2026-11-28.
+- **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder`, `hasDescendantCounts`; [DescendantCountSupport.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/DescendantCountSupport.java):`refusedCombination`, `refusal`; [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java):`getDescendantCount`; [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`getDescendantCount`; [ForwardingNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/ForwardingNodeReadOnlyTrx.java); [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`getDescendantCount`; [JsonReplayGraphValidator.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayGraphValidator.java); [JsonReplayTransitionValidator.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayTransitionValidator.java)
+- **Verified by:** [DescendantCountApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/DescendantCountApiConformanceTest.java):`builderAndAccessorReportTheSetting`, `buildRefusesHashesWithoutCounts`, `stableManifestListsBothMembers`, `refusesOnEveryNodeKindWithoutCounts`, `returnsExactCountsWithCounts`, `rootAndEmptyContainerCounts`; [DescendantCountReplayValidatorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/replay/DescendantCountReplayValidatorConformanceTest.java):`validatorsAreGatedOnTheAccessor`; enabled since descendant-count step 2 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). `rollingWithoutCountsIsRefusedBeforeAnythingIsCreated` of [DescendantCountSettingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DescendantCountSettingConformanceTest.java) (CONF-110) and `coldReopenRoundTrip` of [DescendantCountRecordLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/DescendantCountRecordLayoutConformanceTest.java) (FMT-501) also carry this requirement. `Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` are exercised with the default, true, false and the refused hash combination (CONF-110). On JSON and XML resources without counts, `getDescendantCount()` is called on every node, attributes and namespaces included, from a read-only transaction on the latest and on an old revision, from the writer, and through a forwarding transaction. Each call throws `UnsupportedOperationException` naming the resource and `descendantCounts`. The cursor stays where it was, and the next navigation call succeeds. On resources with counts, the call returns the TXN-901 count for containers and 0 for leaves, attributes and namespaces. The JSON replay validators check counts where they exist and do not call the refusing method where they do not. The stable manifest lists both new members.
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Decided by the maintainer on 2026-11-28 (Q4 A). Since descendant-count step 2 `getDescendantCount()` throws `UnsupportedOperationException` on a resource without counts, on every node kind and on the path-summary reader too. Before, it answered 0, so a caller could not tell an empty container from a resource without counts. The JSON replay validators decide whether counts exist from `hasDescendantCounts()`. `Builder.descendantCounts` and `hasDescendantCounts()` are in the stable manifest. Refusing on leaves as well as containers, so that the outcome depends on the resource and never on the node, was accepted in the maintainer's review of 2026-11-28.
 
 `ResourceConfiguration.Builder` MUST offer `descendantCounts(boolean)` and `ResourceConfiguration`
 MUST offer `hasDescendantCounts()`. Both are in the stable tier (JAPI-109) and report the
@@ -183,16 +248,18 @@ stable signature; its documented contract changes from "0 when unavailable" to t
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java):`fromString`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder.hashKind`
-- **Verified by:** [HashKindApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashKindApiConformanceTest.java):`enumValuesAreExactlyNoneAndRolling`, `clientsCreateAndReopenWithEachKind`, `fromStringReturnsSupportedKinds`, `fromStringRefusesUnsupportedNames`, `refusalChangesNothingAndASupportedRetrySucceeds`, `manifestExposesOnlySupportedConstants`, enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The public enum values are exactly NONE and ROLLING. A client selects each through `Builder.hashKind`, creates JSON and XML resources and reads the persisted choice after cold reopen. `HashType.fromString` returns each supported kind and throws `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals leave an existing resource unchanged and allow a subsequent supported creation. The stable manifest exposes only the two supported constants.
+- **Code:** [HashType.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/HashType.java):`fromString`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`Builder.hashType`
+- **Verified by:** [HashKindApiConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashKindApiConformanceTest.java):`enumValuesAreExactlyNoneAndRolling`, `clientsCreateAndReopenWithEachKind`, `builderNamesTheChoiceOnce`, `diagnosticsNameTheChoiceUnderHashType`, `fromStringReturnsSupportedKinds`, `fromStringRefusesUnsupportedNames`, `refusalChangesNothingAndASupportedRetrySucceeds`, `manifestExposesOnlySupportedConstants`, enabled since descendant-count step 1 of [CountSteps.java](../bundles/sirix-core/src/test/java/io/sirix/counts/CountSteps.java). The public enum values are exactly NONE and ROLLING. A client selects each through `Builder.hashType`, creates JSON and XML resources and reads the persisted choice after cold reopen. The configuration and the builder render the chosen type under `hashType` and no longer under `HashKind`. `HashType.fromString` returns each supported kind and throws `IllegalArgumentException` for POSTORDER and an unknown name, naming the rejected input and both supported kinds. Parsing refusals leave an existing resource unchanged and allow a subsequent supported creation. The stable manifest exposes only the two supported constants.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** CONF-111 records the maintainer's decision of 2026-11-28. POSTORDER is removed from the enum, its parser and the candidate manifest. The manifest itself is still a draft inventory (JAPI-101), so the frozen-artifact check of this requirement waits for that freeze.
 
-`HashType` MUST expose exactly NONE and ROLLING. `ResourceConfiguration.Builder.hashKind` MUST
-accept only these kinds and MUST NOT offer POSTORDER. `HashType.fromString("POSTORDER")` and
+`HashType` MUST expose exactly NONE and ROLLING. `ResourceConfiguration.Builder.hashType` MUST
+accept only these kinds, MUST NOT offer POSTORDER and MUST be the builder's only name for the choice. `HashType.fromString("POSTORDER")` and
 parsing any other unsupported name MUST throw IllegalArgumentException with a clear message
 naming the rejected input and the supported kinds, NONE and ROLLING. No resource MAY be created
-or changed by that refusal. When the implementation lands, the stable manifest MUST drop the
+or changed by that refusal. `ResourceConfiguration` and its builder MUST name the choice
+`hashType` in their diagnostic rendering as well, so that only the persisted settings member keeps
+the name `hashKind` (CONF-102). When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
 ### JAPI-201 — Hook API guarantees
@@ -246,7 +313,6 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 - Revision-N success receipt, CommitOutcomeUnknownException fields and recovered-outcome API signatures; the exception name and three outcome behaviors are decided.
 - Conditional-write precondition method, precondition value type (incarnation id, revision) and precondition-failure exception for JAPI-111/TXN-311; the single-method shape, the three target kinds, the hash-independence and the error separation are decided, the descriptors are not.
 - Dispatcher registration/removal/resume signatures and timeout/queue configuration keys/ranges; view ownership, replay, exception/no-retry policy and 5-second/10,000 defaults are decided.
-- JAPI-112: add `ResourceConfiguration.Builder.descendantCounts(boolean)` and `ResourceConfiguration.hasDescendantCounts()` to the stable manifest with the implementation; the refusal behaviour of `getDescendantCount()` is decided.
 - Pin externally exposed query-library signatures and complete the expert support/deprecation window. Low-level page/storage/index/cursor internals are decided internal; no JPMS export lockdown is planned for 1.0.
 
 ## Traceability
@@ -260,11 +326,11 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-105 | [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged. | partial |
 | JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** JavaCommitOutcomeConformance: verify ordinary failure with rollback/retry, normal revision-N receipt after each cleanup fault, CommitOutcomeUnknownException for uncertain I/O, preserved causes, closed/fenced writer state and explicit recovered result; ensure legacy durable-failure classification is absent. | designed |
 | JAPI-107 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** JavaTransactionStateConformance: compare writer/session/read-only revision numbers before/after all control operations. | partial |
-| JAPI-108 | No existing test mapped. **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
+| JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
 | JAPI-109 | No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled. | designed |
 | JAPI-110 | No existing test mapped. **Planned:** JavaApiSignatureGateConformance: fixture jars with removed/changed stable members, inherited breakage and exposed-type changes fail; compatible additions and expert/internal-only changes pass; external client links and executes against the candidate. Confirm the gate runs in default CI without module-export lockdown. | designed |
 | JAPI-111 | No existing test mapped. **Planned:** JavaConditionalWriteConformance: each precondition kind accepted and rejected in both hash modes with identical verdicts, concurrent reorder and same-depth move, all insertion modes and context-boundary cases including XML membership changes, XML attribute/namespace membership and retained-record edits rejecting stale subtree replacements, mismatched incarnation id, exception fields, unchanged head, reusable transaction, closed-writer rejection, a mutation followed by successful rollback on the same writer then a successful current-token check and guarded commit, argument-versus-precondition separation and the guarded commit. | proposed |
-| JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | proposed |
+| JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |

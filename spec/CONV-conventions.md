@@ -55,7 +55,7 @@ A feature or behavioral fix MUST state behavior, invariants and errors before pr
 - **Code:** [CONTRIBUTING.md](../CONTRIBUTING.md); [VERIFICATION.md](../docs/VERIFICATION.md)
 - **Verified by:** No existing test mapped. **Planned:** SpecTraceContractTest plus fixtures for each failure, annotation discovery, default-lane versus opt-in evidence and PIT selection by requirement.
 - **Evidence class:** doc-only (unverified automation); decided target has unverified implementation gaps
-- **Gap/note:** spec_trace.py, @Verifies, traceability CI wiring and test annotations remain planned follow-up work.
+- **Gap/note:** The core crash harnesses use `@Verifies`. The repository-wide migration, spec_trace.py and traceability CI wiring remain planned.
 
 The traceability tool MUST report unmapped MUSTs, unknown or retired test IDs, stale generated mappings, skipped-only evidence, duplicate IDs and dangling citations. `@Verifies` MUST name the requirement and evidence kind. Initial rollout MUST be report-only; making checks blocking requires the staged adoption described below, without silently waiving old gaps.
 
@@ -173,16 +173,22 @@ The module's analysis MAY run in a job of its own with its own deadline. Coverag
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ChangedLineInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptor.java), [ChangedLineInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptorFactory.java), [ChangedLineMap.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineMap.java), [RestrictionCensus.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/RestrictionCensus.java), [KotlinGeneratedInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptor.java), [KotlinGeneratedShape.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedShape.java), [KotlinGeneratedInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptorFactory.java); [pr-mutation.gradle](../gradle/pr-mutation.gradle); [pr_mutation.py](../.github/scripts/pr_mutation.py) `write_changed_lines`, `prepare_analysis`, `read_census`, `read_generated`, `attach_generated`, `format_generated`
-- **Verified by:** [ChangedLineInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineInterceptorTest.java) (every changed-line mutant kept and every other removed, for a source the map does not list and for lines between, before and after the mapped ones; a map the feature cannot read fails the analysis instead of filtering; the declared interceptor type sorts before the type the installed release gives `CLASSLIMIT`, and no `FILTER` of a compound pipeline ever sees an off-diff mutant; census contents, deduplication across passes and durability per class) and [ChangedLineMapTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineMapTest.java) (lookup by package and file name; absent, wrongly headed, empty, short, duplicate and non-positive records rejected); [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `CensusVerdictTest`; [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `LaneCommandTest` (map written and passed, census requested, no per-class limit, a single-use daemon with a bounded heap, one PIT invocation per module); `SelectionTest` (single-pass selection equals the former partition union, preserving individual source limits); `ReportingTest` (real single-use descendant termination during startup and analysis, before artifacts and later modules; models Gradle process topology without launching Gradle); [CompletionOrderAnalysisTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/CompletionOrderAnalysisTest.java) (interrupted waits propagate failure with cancellation still observable); [KotlinGeneratedInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/KotlinGeneratedInterceptorTest.java) (fixture sources compiled by the pinned Kotlin release and mutated by PIT's own engine: every shape removed, each control kept, no mutant of a class compiled from Java removed, one census record per removed mutant with its shape, the filter sorted after the restriction, the feature refusing a missing census path); [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `GeneratedCensusTest` (the lane asks for the census and a focused rerun does not; counts per shape; an absent census removes nothing; a record outside the table or a malformed one fails the run; the summary claims no score).
+- **Code:** [ChangedLineInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptor.java), [ChangedLineInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptorFactory.java), [ChangedLineMap.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineMap.java), [RestrictionCensus.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/RestrictionCensus.java), [KotlinGeneratedInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptor.java), [KotlinGeneratedShape.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedShape.java), [KotlinGeneratedInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptorFactory.java); [pr-mutation.gradle](../gradle/pr-mutation.gradle); [pr_mutation.py](../.github/scripts/pr_mutation.py) `write_changed_lines`, `java_tokens`, `is_comment_only`, `comment_only_sources`, `prepare_analysis`, `read_census`, `read_generated`, `attach_generated`, `format_generated`
+- **Verified by:** [ChangedLineInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineInterceptorTest.java) (every changed-line mutant kept and every other removed, for a source the map does not list and for lines between, before and after the mapped ones; a map the feature cannot read fails the analysis instead of filtering; the declared interceptor type sorts before the type the installed release gives `CLASSLIMIT`, and no `FILTER` of a compound pipeline ever sees an off-diff mutant; the installed PIT release's feature parser reads comma-separated parameters while the feature still declares only `file`; census contents, deduplication across passes and durability per class) and [ChangedLineMapTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineMapTest.java) (lookup by package and file name; absent, wrongly headed, empty, short, duplicate and non-positive records rejected); [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `CensusVerdictTest`; [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `LaneCommandTest` (map written and passed, census requested, no per-class limit, a single-use daemon with a bounded heap, one PIT invocation per module); `SelectionTest` (single-pass selection equals the former partition union, preserving individual source limits); `ReportingTest` (real single-use descendant termination during startup and analysis, before artifacts and later modules; models Gradle process topology without launching Gradle); [CompletionOrderAnalysisTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/CompletionOrderAnalysisTest.java) (interrupted waits propagate failure with cancellation still observable); [KotlinGeneratedInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/KotlinGeneratedInterceptorTest.java) (fixture sources compiled by the pinned Kotlin release and mutated by PIT's own engine: every shape removed, each control kept, no mutant of a class compiled from Java removed, one census record per removed mutant with its shape, the filter sorted after the restriction, the feature refusing a missing census path); [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `GeneratedCensusTest` (the lane asks for the census and a focused rerun does not; counts per shape; an absent census removes nothing; a record outside the table or a malformed one fails the run; the summary claims no score); [test_pr_mutation_comment_only.py](../.github/scripts/tests/test_pr_mutation_comment_only.py) (real Git histories: comment, white-space, line-terminator and escape-spelling edits select nothing, every token and token-boundary edit and every undecidable or Kotlin source stays selected, generated token sequences with fixed seeds, the other sources' targets and tests unchanged, the listing in `selection.json`, `results.json` and the lane summary, the scheduled report still mutating such a source, unchanged re-confirmation with no remap hint for an unmutated class).
 - **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
-- **Gap/note:** Replaces per-class sampling as the lane's cost control, measured on [PR 1353](https://github.com/sirixdb/sirix/pull/1353): 1,098 of 1,132 test-case executions served mutants that could not change the verdict, and three `SURVIVED` return-value mutants on the unchanged `commit()` default methods of `io.sirix.api.NodeTrx` and `io.sirix.api.xml.XmlNodeTrx` took 959 of them. Ordering is asserted against the installed PIT release because PIT documents no interceptor contract: 1.25.5 sorts a compound pipeline by `InterceptorType` ordinal and runs `CLASSLIMIT` as a `FILTER`. The single-parameter rule is asserted the same way, against the release's own feature parser. Removing the limit removes the lane's only bound on mutant count; the bound is now the diff itself, and a diff whose changed-line mutants still exceed the budget reports incomplete analysis rather than a silently narrowed scope. The commercial `+git(scope[line])` add-on provides the same restriction under a licence and is not used. Measured on PR 1552 (run 47611207777): 66 of the REST module's 123 undetected changed-line mutants have these shapes (K1 53, K2 3, K3 6, K4 4), and none of the core module's do. PIT 1.25.5 already filters javac's equivalents (`ImplicitNullCheckFilter`, `InlinedFinallyBlockFilter`, `TryWithResourcesFilter`). Its own Kotlin filter (`FKOTLIN`) removes only `.kt` mutants with no line number, so it reaches none of these shapes. A commercial Kotlin plugin that filters them exists; it is not used, for the same licence reason as `+git`. Decided by the maintainer on 2026-12-06 (PR 1552, survivors in the REST module's diff handlers): log-only calls leave the mutation domain under a narrow named shape (L1) with a census, instead of log-capture tests or deleting the log lines. The L1 filter is not yet implemented.
+- **Gap/note:** Replaces per-class sampling as the lane's cost control, measured on [PR 1353](https://github.com/sirixdb/sirix/pull/1353): 1,098 of 1,132 test-case executions served mutants that could not change the verdict, and three `SURVIVED` return-value mutants on the unchanged `commit()` default methods of `io.sirix.api.NodeTrx` and `io.sirix.api.xml.XmlNodeTrx` took 959 of them. Ordering is asserted against the installed PIT release because PIT documents no interceptor contract: 1.30.2 still sorts a compound pipeline by `InterceptorType` ordinal and runs `CLASSLIMIT` as a `FILTER`. The interceptor test pins that this release reads comma-separated feature parameters; the census still follows from the map, and the feature still declares only `file`. Removing the limit removes the lane's only bound on mutant count; the bound is now the diff itself, and a diff whose changed-line mutants still exceed the budget reports incomplete analysis rather than a silently narrowed scope. The commercial `+git(scope[line])` add-on provides the same restriction under a licence and is not used. Measured on PR 1552 (run 47611207777): 66 of the REST module's 123 undetected changed-line mutants have these shapes (K1 53, K2 3, K3 6, K4 4), and none of the core module's do. PIT 1.30.2 already filters javac's equivalents (`ImplicitNullCheckFilter`, `InlinedFinallyBlockFilter`, `TryWithResourcesFilter`). Its own Kotlin filter (`FKOTLIN`) removes only `.kt` mutants with no line number, so it reaches none of these shapes. A commercial Kotlin plugin that filters them exists; it is not used, for the same licence reason as `+git`. Decided by the maintainer on 2026-12-06 (PR 1552, survivors in the REST module's diff handlers): log-only calls leave the mutation domain under a narrow named shape (L1) with a census, instead of log-capture tests or deleting the log lines. The L1 filter is not yet implemented. Comment-only sources: on [PR 1352](https://github.com/sirixdb/sirix/pull/1352) a comment-only edit of `ScaleBenchMain` added 23 benchmark tests to the query analysis (21 to 44 patterns), which then exceeded its 941 s share. A comment edited on a code line made that line a changed line, so its mutants were judged; they no longer are when no token of the file changed, because such an edit cannot introduce a surviving mutant.
 
 The PR mutation lane MUST generate mutants only on the lines the PR changed. For every module it analyses, the lane MUST supply that module's changed-line map, as the blocking criterion defines it, to a mutant restriction on PIT's tool classpath. The restriction MUST keep a generated mutant exactly when the map lists its source file together with its line, and MUST remove every other mutant of the analysed classes, including every mutant of a source file the map does not list. A map that is absent, empty, unreadable or malformed MUST fail the analysis: keeping the whole mutant set would spend the budget on mutants no verdict reads, and keeping none would prove nothing while reporting success.
 
 The restriction MUST be applied before any per-class mutant sampling, and a test MUST assert that ordering against the PIT release the lane pins rather than inferring it from documentation. The lane MUST NOT apply a per-class mutant limit at all, so every mutant it generates on a changed line is analysed and a changed-line count is a complete measurement rather than a sample. A focused local rerun MUST disable the restriction by omitting the changed-line map and obtain every mutant of the same classes, including those on unchanged lines; no second override control applies.
 
-For every mutant it removes, the restriction MUST record that mutant's identity (CONV-201) together with its mutated class, source file and line, and MUST record nothing else; that record is the run's restriction census. Where the census is written MUST follow from the changed-line map the lane supplied, not from a second configuration value, and the reporter MUST read it from there: PIT 1.25.5 reads only a feature's first parameter and ignores the rest without an error, so a configured census path would be silently dropped and the verdict would lose its existence evidence. The verdict MUST derive each census entry's attribution from its own changed-line index and MUST fail the run when an entry lies on a changed line, so that a defect in the restriction cannot silently drop a judged mutant. A census entry MUST NOT be reported or counted as a mutant status, and a census count MUST NOT be presented as a mutation score.
+For every mutant it removes, the restriction MUST record that mutant's identity (CONV-201) together with its mutated class, source file and line, and MUST record nothing else; that record is the run's restriction census. Where the census is written MUST follow from the changed-line map the lane supplied, not from a second configuration value, and the reporter MUST read it from there: reporter and interceptor then share one path, so they cannot disagree about where the existence evidence lives. PIT 1.30.2's feature parser reads comma-separated parameters (pinned by ChangedLineInterceptorTest), but a configured census path is still not used. The verdict MUST derive each census entry's attribution from its own changed-line index and MUST fail the run when an entry lies on a changed line, so that a defect in the restriction cannot silently drop a judged mutant. A census entry MUST NOT be reported or counted as a mutant status, and a census count MUST NOT be presented as a mutation score.
+
+**Comment-only sources.** A changed `.java` source is *comment-only* when its text at the merge base of the PR's base and checked-out revisions and its text in the checked-out tree have the same sequence of tokens: the two texts differ, if at all, only in comments, in white space and line terminators between tokens, and in the spelling of a character as a Unicode escape (Java Language Specification, chapter 3). White space inside a string literal, a character literal or a text block belongs to its token. A comment-only source changes no statement of the program, so the lane MUST NOT mutate its classes, and it MUST NOT contribute a test to the selection. A module whose changed sources are all comment-only MUST NOT be analysed. Adding a comment-only source to a PR MUST leave the target classes and tests selected for its other sources unchanged.
+
+The lane MUST treat every other changed source as changed code, and so MUST NOT call a source comment-only when any token was added, removed, altered or reordered, however small the edit. Whenever token equality is not established, the source is changed code: when it has no regular file at its own path at the merge base (an added, renamed or copied source), when either text is not valid UTF-8, when either text ends inside a comment or a literal, or when it is not a `.java` file. Kotlin sources are always changed code, because a line terminator can end a Kotlin statement.
+
+A comment-only source MUST stay visible: the selection manifest MUST keep its changed lines, and the lane's summary and `results.json` MUST list it per module with its number of changed lines, apart from the changed-line counts of the analysed sources and never as a mutant count or a score. The summary MAY stop listing after a fixed number when it says how many it left out; `results.json` MUST NOT. Excluding it MUST NOT change how CONV-202 judges a dispositions entry of its classes by changed method, and MUST NOT make such an entry's action claim that its mutant is gone or direct the author to remap or delete it: under CONV-202 rule 5 only a class this run mutated can show a mutant absent. This exclusion is the pull-request lane's alone; the scheduled full-scope report (CONV-206) mutates every source its window changed.
 
 **Compiler-generated Kotlin instructions.** The lane MUST exclude from its mutation domain the mutants of the following instruction shapes, and only these. The Kotlin compiler emits them as null-safety and coroutine machinery, not as an expression of the program's behaviour:
 
@@ -195,18 +201,18 @@ For every mutant it removes, the restriction MUST record that mutant's identity 
 
 A mutant MUST be removed only when its class's `SourceFile` attribute names a `.kt` file and every instruction index of its identity (CONV-201) lies on one listed shape. Every other mutant MUST be kept. This includes mutants in an inlined library body whose effect the source states, such as the close call of `use` or the unlock of `withLock`. The `!!` operator compiles to the same call as the compiler's own K1 checks and is removed with them; its mutant changes only where a null that the asserted contract excludes fails. The filter MUST run after the changed-line restriction, and it MUST record each mutant it removes in a census of its own, beside the restriction census, giving the mutant's identity, line and shape. The reporter MUST list that census per module and per shape. It MUST NOT count those mutants as detected or present them as a mutation score. It MUST fail the run when a census record names no listed shape or lies in a class not compiled from Kotlin. The shapes are pinned to the Kotlin compiler release the build uses. A test MUST compile fixture sources with that release and assert two things: every shape is removed, and a control for each neighbouring source construct is kept (an explicit `if (x == null)` check, a lambda that returns an object, a `use` close, a `throwOnFailure` after a resumption). A shape not listed stays in the domain until this table is amended.
 
-**Logging calls.** The lane MUST also exclude from its mutation domain the mutant that removes a call to a logging method, and only that mutant: a call to `trace`, `debug`, `info`, `warn` or `error`, any overload, of `org.slf4j.Logger` or of `io.sirix.utils.LogWrapper`, which only forwards to it (shape L1). The arguments are still evaluated, so the mutant's only effect is a missing log line, and no requirement specifies log output. Mutants of the arguments' own computation, of the logger's construction and of an `is…Enabled` test are kept. The filter MUST record each mutant it removes in its census with shape L1, under the same rules as the Kotlin shapes above, and it applies to classes compiled from Java and from Kotlin alike. A logging method of any other type stays in the domain until this paragraph names it.
+**Logging calls.** The lane MUST also exclude from its mutation domain the mutant that removes a call to a logging method, and only that mutant: a call to `trace`, `debug`, `info`, `warn` or `error`, any overload, of `org.slf4j.Logger` or of `io.sirix.utils.LogWrapper`, which only forwards to it (shape L1). The arguments are still evaluated, so the mutant's only effect is a missing log line; a requirement that does specify log output, such as TXN-904's exhaustion warning or NATIVE-508's single ERROR line, is verified by its own check rather than by this lane. Mutants of the arguments' own computation, of the logger's construction and of an `is…Enabled` test are kept. The filter MUST record each mutant it removes in its census with shape L1, under the same rules as the Kotlin shapes above, and it applies to classes compiled from Java and from Kotlin alike. A logging method of any other type stays in the domain until this paragraph names it.
 
 A zero-exit run MAY resolve an empty changed-line scope only when its report is absent, zero-byte, or well-formed XML with zero mutation elements, and its census is non-empty and fully readable. Malformed or unreadable report data MUST remain an error even when the census contains off-diff identities. Recovery MUST decode stream and census records independently so a torn UTF-8 tail preserves earlier complete records; unreadable census records MUST retain their refusal reasons.
 
 A PR mutation job consuming the Build job's compiled output MUST use matching compiler inputs, including Error Prone configuration, and restore the producer's project-local task history alongside those outputs. The scheduled job MAY compile its own output without consuming that cache.
 
-Test selection for one invocation MUST equal the union of the per-source selections, preserving named, related and package resolution, the package fallback limit and the per-source candidate limit with its over-limit marking. No limit MUST truncate that union. Each Gradle invocation MUST use `--no-daemon` and `-Dorg.gradle.jvmargs=-Xmx3g`, so its single-use daemon belongs to that launcher. On a deadline, the executor MUST terminate the launcher's process group and detached descendants and wait for termination before reading artifacts or starting another module. Daemon reuse MUST NOT be enabled: it breaks that ownership during startup. One invocation per module and reuse of Build outputs with matching compiler inputs MUST remain intact.
+Test selection for one invocation MUST equal the union of the per-source selections of the sources that are not comment-only, preserving named, related and package resolution, the package fallback limit and the per-source candidate limit with its over-limit marking. No limit MUST truncate that union. Each Gradle invocation MUST use `--no-daemon` and `-Dorg.gradle.jvmargs=-Xmx3g`, so its single-use daemon belongs to that launcher. On a deadline, the executor MUST terminate the launcher's process group and detached descendants and wait for termination before reading artifacts or starting another module. Daemon reuse MUST NOT be enabled: it breaks that ownership during startup. One invocation per module and reuse of Build outputs with matching compiler inputs MUST remain intact.
 
 Completed mutation analysis units MUST reach the result stream without waiting for earlier submitted units. A deadline that interrupts an unfinished unit MUST preserve the statuses of later units that already finished, without duplicating records or marking the module complete.
 If the completion adapter's wait is interrupted, it MUST propagate failure with the calling thread's interrupt status restored; a failed analysis unit MUST propagate failure without marking the run complete.
 
-Coverage MUST be collected at most once per module per run: the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
+Coverage MUST be collected at most once per module per run: the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
 
 ### CONV-206 — Scheduled full-scope mutation report
 
@@ -494,19 +500,19 @@ machines.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `series_conditions`, `is_machine_independent`, `is_pooled`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `series_labels`, `nightly_window.py` `verdict`, `scheduled_night`, `publish_context`, `nightly_publish.py` `merge_pending`, `dispatch_site`, `download-pending.sh`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py` `is_shown`; the workflows [nightly-bench.yml](../.github/workflows/nightly-bench.yml) and [nightly-publish.yml](../.github/workflows/nightly-publish.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
-- **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`, `PooledSeriesTest` (on the recorded ledger of 2026-12-06); in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py`, `test_nightly_analysis.py` (`CpuClassTest`, `ChangeTest`, `LabelTest`), `test_nightly_window.py` (`NightTest`; `WorkflowScheduleTest`, the publication path against the window on every day of three years with every start delay up to 20 hours), `test_nightly_publish.py` (`PendingNightTest` on the recorded artifacts of the two deferred nights, `SiteDispatchTest`), `test_nightly_issues.py`, `test_nightly_dashboard.py` (including `DashboardLabelTest` for label and anchor compatibility).
+- **Code:** [bench_trend.py](../bundles/sirix-query/bench/common/bench_trend.py) `nightly_series`, `series_conditions`, `is_machine_independent`, `is_pooled`, `state_of`, `is_informational`, `report`; the nightly recorder and publisher in [bench/nightly](../bundles/sirix-query/bench/nightly/README.md): `nightly_run.py` `run_night`, `nightly_analysis.py` `analyse`, `actionable`, `series_labels`, `nightly_window.py` `verdict`, `scheduled_night`, `publish_context`, `nightly_publish.py` `merge_pending`, `publication_needed`, `dispatch_site`, `download-pending.sh`, `nightly_issues.py` `open_issues`, `nightly_dashboard.py` `is_shown`, `parse_manifest`, `assign`, `value_bounds`, `class_chart_svg` and its manifest `dashboard.json`; the workflows [nightly-bench.yml](../.github/workflows/nightly-bench.yml) and [nightly-publish.yml](../.github/workflows/nightly-publish.yml); [DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-nightly-tier).
+- **Verified by:** [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py) `QuartileTest`, `StateTest`, `SeriesTest`, `ReportTest`, `ZeroLevelTest`, `HostedRunnerTest`, `PooledSeriesTest` (on the recorded ledger of 2026-12-06); in [bench/nightly](../bundles/sirix-query/bench/nightly): `test_nightly_run.py` (`HotFixtureLifetimeTest` for recorder-owned trial storage), `test_nightly_analysis.py` (`CpuClassTest`, `ChangeTest`, `LabelTest`), `test_nightly_window.py` (`NightTest`; `WorkflowScheduleTest`, the publication path against the window on every day of three years with every start delay up to 20 hours), `test_nightly_publish.py` (`PendingNightTest` on the recorded artifacts of the two deferred nights, `PublicationDecisionTest` on interrupted publication and stale dashboards, `SiteDispatchTest`), `test_nightly_issues.py`, `test_nightly_dashboard.py` (including `DashboardLabelTest` for label and anchor compatibility, `ManifestTest` and `WorkloadTest` for the workload page and the shipped manifest).
 - **Evidence class:** code+test (local execution on constructed histories, historical mutation results and pending remeasurement recorded in [MUTATION_DISPOSITIONS.md](../bundles/sirix-query/bench/common/MUTATION_DISPOSITIONS.md); the `Benchmark protocol tooling` CI job arrives with the same change and has not reported for this baseline)
-- **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them. Decided by the maintainer on 2026-12-06, superseding the 2026-11-28 decision for allocation: the first nights (2026-11-28 to 2026-12-06) drew three CPU classes in six published nights, so no per-class series could reach its window for weeks, and on one CPU model (AMD EPYC 7763, three nights) the night-to-night spread of CPU time was 0.5-20 % (median 2.5 %, 12 of 24 series above 2 %) and about that of wall-clock time; allocation was identical on all three classes (spread at most 2 % for 18 of 22 series over all six nights). On a hosted runner the machine-independent metrics are therefore judged, pooled over the CPU classes, and CPU time is informational per class; hosted wall-clock time is no longer drawn. GitHub starts the scheduled run 5 to 20 hours late (observed 2026-11-28 to 2026-12-06), so the schedule cannot keep a run out of the window; the Window paragraph keeps the guard in code and requires that a deferred night is not lost. Two nights, 2026-11-30 and 2026-12-01, were deferred and are recovered from their artifacts by the same mechanism while those artifacts last (until 2026-12-30). The engine's work counters are named here as machine-independent but no nightly records one yet.
+- **Gap/note:** A scheduled workflow now runs the nightly on GitHub-hosted runners (stage 1): CPU time and allocation per operation of a curated JMH set, judged here; wall-clock time recorded as information. No night had been recorded when this text was written, so the constants below have not met real nightly data; they are to be re-examined, in a change of their own, once the first window of nights exists. Wall-clock time on a dedicated benchmark machine (stage 2) is not scheduled by this requirement: it will be a second runner kind and its own conditions. Apache Otava runs beside the rule and is advisory; adopting it as the judge needs a decision recorded here and is not made. The workflow has not yet run on `main`, so the CPU-time noise of a hosted runner against the 2% bound is unmeasured. Decided by the maintainer on 2026-11-26: a hosted runner is fingerprinted by its class (CONV-303), not by its kernel or image. Decided by the maintainer on 2026-11-28: each CPU class of the hosted pool is a series of its own (CONV-303 automatic class baseline); the dashboard draws the classes separately and never joins them. Decided by the maintainer on 2026-12-06, superseding the 2026-11-28 decision for allocation: the first nights (2026-11-28 to 2026-12-06) drew three CPU classes in six published nights, so no per-class series could reach its window for weeks, and on one CPU model (AMD EPYC 7763, three nights) the night-to-night spread of CPU time was 0.5-20 % (median 2.5 %, 12 of 24 series above 2 %) and about that of wall-clock time; allocation was identical on all three classes (spread at most 2 % for 18 of 22 series over all six nights). On a hosted runner the machine-independent metrics are therefore judged, pooled over the CPU classes, and CPU time is informational per class; hosted wall-clock time is no longer drawn. GitHub starts the scheduled run 5 to 20 hours late (observed 2026-11-28 to 2026-12-06), so the schedule cannot keep a run out of the window; the Window paragraph keeps the guard in code and requires that a deferred night is not lost. Two nights, 2026-11-30 and 2026-12-01, were deferred and are recovered from their artifacts by the same mechanism while those artifacts last (until 2026-12-30). The engine's work counters are named here as machine-independent but no nightly records one yet. Changed on 2026-12-09 with the stage-1c benchmark set (CONV-305): a night needs 10 accepted processes, not 20. The 20 were chosen for a CPU-time judgement that a hosted runner cannot support; the judged allocation figure is exact (its process-to-process spread was 0.0-0.3 % for the settled series of the first nights), so the second ten bought nothing for it, and halving them pays for the added entries within the same budget. The change needs the maintainer's confirmation before it is merged.
 
 **Run.** A nightly run measures one arm, `head`: the default branch's build at that night's commit,
-with at least 20 accepted fresh processes for every benchmark, under the machine rules of the
+with at least 10 accepted fresh processes for every benchmark, under the machine rules of the
 benchmark protocol. It records tier `nightly` and its `night` in the ledger (CONV-303).
 
 A nightly run on a hosted runner (CONV-303 `runner`) cannot have the quiet machine those rules ask
 for, and records it: its judged figures are the *machine-independent* ones, which neither a neighbour
 nor the CPU model moves: the allocation per operation measured as CONV-302 defines it
-(`alloc_bytes_per_op`) and every engine work counter recorded per operation (a metric named
+(`alloc_bytes_per_op`; a query leg's, under the same JVM conditions, as CONV-305 defines it) and every engine work counter recorded per operation (a metric named
 `work_<counter>_per_op`). The process CPU time per operation (`cpu_ns_per_op`) and the wall-clock time
 are recorded beside them and are informational. One night is one run: a second run with accepted
 measurements for the same night is refused before it measures. A scheduled run's night is the UTC
@@ -514,14 +520,26 @@ date after the cron firing it belongs to, however late the run starts, so that a
 hours late and the next firing's run never claim one night; a manually dispatched run's night is the
 UTC date it starts on.
 
+**Fixture lifetime.** For a HOT in-memory read invocation the nightly recorder MUST own a
+new private temporary directory until the JVM exits and remove it before accepting a result, also
+on a nonzero exit or execution failure. It MUST refuse to start the invocation if its private
+directory cannot be represented as a single JMH JVM argument. The fixture MUST reject an explicitly
+owned directory unless it is absolute and exists as a directory. It MUST close its handles during
+trial teardown and may leave this recorder-owned directory to the recorder only on successful
+teardown. A failed setup and a trial without an explicitly recorder-owned directory retain
+immediate fixture cleanup.
+This prevents JMH's allocation snapshots (which include the final trial teardown) from counting
+disposal of the database as work per lookup, without dropping any measurement iteration or changing
+the allocation calculation.
+
 **Series and level.** A series is the set of accepted measurements that share conditions id, kit,
 benchmark, params, metric, binary kind, runtime and runner kind. For a machine-independent metric of a
 hosted run the conditions id in this key is the runner pool's, `pooled-<provider>-<label>` (lowercased,
 every run of other characters one hyphen, as CONV-303 names a class), so the series holds the nights of
 every CPU class of that pool; the run's own conditions id stays in the ledger and is shown per night.
 A night's level *L* in a series is the median
-of that night's accepted values. A night with fewer than 20 of them is not a recorded night of that
-series, and two runs with accepted measurements for one night and series MUST make the analysis
+of that night's accepted values. A night with fewer than 10 of them is not a recorded night of that
+series (a night recorded with more, such as the 20 the tier asked for until 2026-12-09, is recorded), and two runs with accepted measurements for one night and series MUST make the analysis
 fail, naming both.
 
 **Drift.** For night *t* with at least 14 earlier recorded nights, the window is the 14 most recent
@@ -584,6 +602,23 @@ keep their existing title and body format:
   tooltip or a detail row on the page), and the label MUST NOT replace it
   in `analysis.json`.
 
+**Dashboard.** The page is organised by workload. The manifest `dashboard.json` lists the groups and,
+for each workload, its group, a title, the unit of one operation, the metrics it is judged by and the
+JMH method (and any parameters) whose series it claims; a series is claimed by the first workload in
+manifest order that names its method and whose parameters it records with the same values. A workload
+whose series have no recorded night MUST be shown as pending, by its title and benchmark name, and not
+as an empty chart, so that a benchmark added to the set appears with its first night. A shown series
+that no workload claims MUST still be shown, under its label, in a group of its own; a manifest that is
+not valid (an unknown group, a repeated id, a field of the wrong type) MUST make the page fail to render
+rather than drop a series. A group MAY be collapsed and MAY limit the metrics it draws. A hosted
+runner's CPU-time series of one benchmark, one per CPU class, share one chart with one colour per
+class and no line joining two classes. The visible value range of a chart spans at least 10 % of its
+midpoint, so that a change smaller than that is never drawn as a cliff. A link within the page MUST
+land on an element of it: a listed change of a metric its group does not draw links to the card of its
+workload. The page runs no script and requests nothing from another site; it MAY load the stylesheet,
+images and icon of the site that serves it, by root-relative paths, so that it looks like the rest of
+that site.
+
 **Window.** Nothing public MUST be committed, pushed, deployed or opened by the nightly tier between
 04:00 and 17:30 Europe/Berlin on Monday to Friday, local time, whatever the offset from UTC. GitHub
 may start a scheduled run many hours late (5 to 20 hours have been observed), so the schedule cannot
@@ -591,24 +626,46 @@ keep a run out of that window: the code that pushes, deploys or opens MUST itsel
 and when it could not finish before it opens. A night whose publication is refused MUST NOT be lost:
 its rows MUST be kept where the next run finds them, every later run MUST merge them into the ledger
 it records into and publishes, by appending whole runs only, and a run MUST try to publish them at
-least every six hours, so that whatever delay GitHub adds some try falls outside the window. A refused
-publication MUST be shown on the run as a warning that names the deferral, not as a plain success.
-After the dashboard is published, the run MUST ask the site that serves it to deploy it; without the
-credential for that it MUST say so and MUST NOT fail.
+least every six hours. Scheduled attempts can be independently delayed or dropped; the deferred
+publisher schedules an attempt every hour, not just every six hours. It MUST check the window before
+doing the publication work, and again at the public actions. A refused publication MUST be shown on
+the run as a warning that names the deferral, not as a plain success.
+
+The night's date MUST be derived from the workflow run's creation instant and daily cron, not from
+the instant after checkout, compilation, store loading or artifact gathering. A scheduled run names
+the UTC date after the last daily firing at or before creation; a manual dispatch names its UTC
+creation date (CONV-303). A retry MUST consider the dashboard stale if it has no SHA-256 digest of
+the exact ledger to publish, or that digest differs, even if no new runs were gathered: pushing the ledger
+does not prove the dashboard was pushed. An empty ledger needs no dashboard. An explicit deferred
+publication dispatch MAY regenerate a current dashboard to retry the site deployment without measuring.
+After the dashboard is published, the run MUST ask the site that serves it to deploy it. The
+deployment uses a short-lived installation token of the sirix-bot GitHub App, minted only after
+publication and scoped to the website repository with Actions write permission. It MUST NOT use
+a personal access token. Without either of the App credentials it MUST name the missing setup
+and MUST NOT fail.
 
 ### CONV-305 — Nightly benchmark set and the document-read benchmark
 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_night`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java).
-- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once and opts out of allocation only where it says); the setup checks of `JsonDocumentReadBenchmark`, which refuse a fixture of the wrong size and a node key that does not resolve. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added.
+- **Code:** [benchmarks.json](../bundles/sirix-query/bench/nightly/benchmarks.json); [nightly_run.py](../bundles/sirix-query/bench/nightly/nightly_run.py) `parse_manifest`, `timed_command`, `allocation_command`, `run_query_legs`, `run_night`; [nightly_queries.py](../bundles/sirix-query/bench/nightly/nightly_queries.py) `parse_entry`, `command`, `read_probe`, `rows`, `check_answers`, `corpus`, `prepare` and the references in [references/](../bundles/sirix-query/bench/nightly/references/README.md); [QueryTryProbe.java](../bundles/sirix-query/src/main/java/io/sirix/query/bench/QueryTryProbe.java) and the `--probe` option of `JsonBenchRunMain` and `ClickBenchRunMain`; [JsonDocumentReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/JsonDocumentReadBenchmark.java); [HotIndexReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/HotIndexReadBenchmark.java).
+- **Verified by:** [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest` (the shipped set parses, names each series once, opts out of allocation only where it says and puts every entry in a group, the component micro-benchmarks in `storage-components`); [test_nightly_dashboard.py](../bundles/sirix-query/bench/nightly/test_nightly_dashboard.py) `test_every_entry_of_the_nightly_set_names_the_group_of_the_workload_that_claims_it`; the setup checks of `JsonDocumentReadBenchmark` and `HotIndexReadBenchmark`, which refuse a fixture of the wrong shape; `:sirix-benchmarks:verifyNightlyReadBenchmarks` (`NightlyReadBenchmarksSmoke`), which runs the read methods added on 2026-12-09 once each on small fixtures. No automated test runs a JMH benchmark; each entry is run once in a short smoke mode when it is added. Query legs: [test_nightly_queries.py](../bundles/sirix-query/bench/nightly/test_nightly_queries.py) (`EntryTest`, `CommandTest`, `ProbeTest`, `RowsTest`, `AnswerTest` against the committed references with the kits' own differentials, `PrepareTest`); [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `QueryLegTest` (both legs in every process, a wrong answer recorded rejected, a failed leg, a missing store, the budget); [QueryTryProbeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/bench/QueryTryProbeTest.java); `JsonBenchRunMainProbeTest` and `ClickBenchRunMainProbeTest` (one probe line per try of each selected query on a small store, none for a failed try, no file without `--probe`). No automated test runs a query leg against a loaded store of the nightly's size; the legs were run against the stores the workflow loads when they were added.
 - **Evidence class:** code-only (the smoke run of each added entry is recorded in its pull request)
-- **Gap/note:** Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
+- **Gap/note:** Extended on 2026-12-09 (stage 1d of the nightly redesign) with the query legs below, at the maintainer's request for point reads, range reads, query results of JSONBench and ClickBench and insert speed on the dashboard (2026-12-06). The JSONBench references were computed with DuckDB 1.5.2 from the pinned cleaned corpus, not with ClickHouse, whose 26.7 build the kit's own differential uses; the ClickBench references with the kit's `duckdb_reference.py` (DuckDB 1.5.2) from `ClickBenchGenerateMain`'s file of the same 1,000,000 rows and seed; SirixDB's answers equalled both when they were committed, and no LIMIT query of the set has a tie at its boundary. Measured on 2026-12-09 on four cores of a workstation, two to three fresh processes each, the last try's allocation repeated within 0.7 % for every query except ClickBench Q12 (top 10 search phrases, 0.03-6 %), Q23 (0.004-1.7 %) and Q15 (up to 1 %), whose parallel partial aggregates follow the scheduling of the query threads; with the default compiler and escape analysis on, JSONBench Q2 differed by a factor of two between processes, which is why the allocation leg measures as CONV-302 does. The night's length with the legs on a hosted runner is measured by a dispatched run before merge (its pull request). Extended on 2026-12-09 (stage 1c of the nightly redesign): the entries are grouped by workload, the child and following axis scans, the HOT index-read benchmark and the existing commit, time-travel, diff, point-read and typed-CAS benchmarks were added, and the recorder's budget was raised from 130 to 220 minutes for them. The insert-and-commit entries keep their allocation batch of 20: their allocation differs by about 10 % between fresh processes, and a batch of 200 did not narrow that (four processes each, 2026-12-09), so the spread is not the batch's. Adding them found that `VersionedDocWorkloadBenchmark.w4FieldHistoryAxis` left open every transaction its temporal axis handed it and failed at its fourteenth call; it now closes each, and `NightlyReadBenchmarksSmoke` runs it 16 times in one trial ([postmortem](../docs/postmortems/2026-12-09-field-history-benchmark-open-transactions.md)). Whether the component micro-benchmarks stay on the dashboard is open; until it is decided they keep running, marked by their group. Added on 2026-11-28 at the maintainer's request: the HOT point lookup, hot-key lookup and lower-bound seek, the HOT writer's append-and-commit shot, the three JSON inserts with commit, the Chicago import and the document-read benchmark below. None of them has history: each forms new series per CPU class (CONV-303) and is `insufficient-history` until it has the recorded nights CONV-304 requires. The nightly HOT writer series runs about a second of shots per iteration, far below the 120 warm-up shots its gate needs to reach the put path's compiled plateau, so it is a trend figure of its own and not comparable with a gate figure. The per-node cursor cost work that the document-read benchmark measures (192 ns per move when it was specified) is follow-up work and is not specified here.
 
-**The set.** The curated set is the file `benchmarks.json`. An entry names one JMH method
+**The set.** The curated set is the file `benchmarks.json`: its JMH entries and its query legs (below).
+An entry names one JMH method
 (`Class.method`) and MUST pin every parameter of its state that declares more than one value, so
-that one entry is exactly one series per metric. The recorder runs every entry in two modes, and an
+that one entry is exactly one series per metric. An entry MUST name its `group`, the workload the
+dashboard shows it under, one of `point-reads`, `range-reads`, `index`, `writes`,
+`time-travel`, `diff` and `storage-components`; the recorder refuses a set with an entry without one
+or with another value. Each is a group of the dashboard manifest (`dashboard.json`, CONV-304), and an
+entry's group MUST be the group of the workload that claims its series there. `storage-components` holds the micro-benchmarks of single storage components
+(codecs, variable-length integers, page serialisation, reference merges, bitmap and HOT inner-page
+lookups, the string dictionary), whose allocation is judged like any other series. The group is
+presentation only: it is not part of a series' identity, and moving an entry to another group
+continues its series. The recorder runs every entry in two modes, and an
 entry's operation MUST mean the same work in both: average time with iterations of
 `iteration_seconds` (the CPU and wall-clock legs) and single-shot batches of `batch` calls (the
 allocation leg, CONV-302). A call MUST therefore leave the state valid for the next call of the same
@@ -618,7 +675,7 @@ figure of an entry with an invocation-level fixture includes that fixture's work
 figure does not; the entry's comment MUST say so. A fixture MUST be generated in setup or read from a
 file of the repository, named by a plain parameter value or a default the benchmark resolves itself.
 
-**Budget.** One process of the whole set, every timed and allocation leg, MUST fit a twentieth of the
+**Budget.** One process of the whole set, every timed and allocation leg, MUST fit a tenth of the
 recorder's time budget (`--budget-seconds` of the workflow): the recorder stops a night whose first
 process would not. A change that adds entries MUST state the estimated length of one process with
 them and the measured length before them. In the allocation leg nothing is collected, so everything
@@ -644,8 +701,10 @@ from I/O.
   resource with the default resource configuration and read through one read-only transaction on
   that revision, opened once per trial.
 - *Setup.* Setup MUST refuse to measure, with an exception that names the cause, when `records` is
-  below 1, when a full descendant scan does not count 2 + 11 · `records` nodes, or when a node key
-  the scan collected does not resolve with `moveTo`. That scan and one `moveTo` of every key leave
+  below 2, when a full descendant scan does not count 2 + 11 · `records` nodes, when a node key
+  the scan collected does not resolve with `moveTo`, when the document root's child is not the
+  array, when a child axis of the array does not return `records` nodes, or when a following axis of
+  the object of record ⌊`records`/2⌋ does not return 11 · (`records` − 1 − ⌊`records`/2⌋) nodes. That scan and one `moveTo` of every key leave
   every page of the revision resident before the first iteration.
 - *Operations.* Each method's operation is one cursor move; none allocates by design.
   - `moveToNodeKey`: one `moveTo` of the next node key from all keys of the document except the
@@ -656,7 +715,90 @@ from I/O.
     otherwise to the parent. On reaching the document root by moving up it starts again from there.
   - `descendantScan`: one node returned by a descendant axis started at the document root, which does
     not return the root; at the end of the document the same axis is reset to the document root.
+  - `childAxisScan`: one node returned by a child axis started at the array, so one record object in
+    document order; after the last record the same axis is reset to the array.
+  - `followingAxisScan`: one node returned by a following axis started at the object of record
+    ⌊`records`/2⌋, so one node of the records after it in document order; at the end of the document
+    the same axis is reset to that object.
 - *Nightly entry.* `records` = 10 000, an allocation batch of 100 000 operations.
+
+**The HOT index-read benchmark.** `HotIndexReadBenchmark` measures what reading a HOT secondary
+index costs when every page is resident: a range scan, a path scan and a point lookup, each through
+the reader a query uses for that index and its lookup cache.
+
+- *Fixture.* The repository's `bundles/sirix-core/src/test/resources/json/movies.json` (the system
+  property `sirix.bench.corpus` names another file), stored as revision 1 of a resource with the
+  default resource configuration. Revision 2 adds the one index the measured method reads: for
+  `casRangeScan` a CAS index of string values on the path `/[]/title`, for `pathIndexScan` a PATH
+  index on `/[]/title`, for `nameIndexPointGet` a NAME index of every name. It is read through one
+  read-only transaction on revision 2, opened once per trial. `scanKeys` (parameter, default 1 000)
+  is the number of keys one range scan reads.
+- *Setup.* Setup MUST refuse to measure, with an exception that names the cause, when `scanKeys` is
+  below 1 or the corpus is not a file; for `casRangeScan`, when the index holds fewer than `scanKeys`
+  keys, or when a scan from its lowest key or from the highest key that leaves `scanKeys` keys does
+  not return `scanKeys` keys in strictly ascending order, starting at that key, each with a non-empty
+  posting; for `pathIndexScan`, when the index does not hold exactly one key or its posting is empty
+  or names a node whose path node key is not that key; for `nameIndexPointGet`, when the index is
+  empty or a stored name's lookup returns no posting. These reads leave every key the method uses
+  resident before the first iteration.
+- *Operations.*
+  - `casRangeScan`: one range scan: an inclusive lower-bound seek for the next start key, from the
+    stored keys that leave at least `scanKeys` keys from themselves up, in an order shuffled once with
+    a fixed seed, cycling; then `scanKeys` keys read in ascending order with the size of each posting.
+  - `pathIndexScan`: one lookup of the path's posting by its key, then every node key of the posting
+    in ascending order.
+  - `nameIndexPointGet`: one lookup of the next name of the stored names, shuffled once with a fixed
+    seed, cycling, with the exact-name residual of a NAME lookup.
+- *Nightly entries.* One per method, in group `index`.
+
+**Query legs.** The set's `queries` list holds whole-query workloads, each one leg of one kit's runner
+(`kit` `jsonbench`, `JsonBenchRunMain`, or `clickbench`, `ClickBenchRunMain`) over one stored dataset.
+A leg names its `benchmark` (the name the ledger records for each of its queries, such as
+`JsonBench.query`), the dataset's identity as `params` (plain values; not `query` or `threads`), the
+`source` it is loaded from (a JSONBench corpus tier whose cleaned corpus has a pinned SHA-256, or
+ClickBench's `generate:ROWS:SEED`), the directory of its reference answers under `references/`, its
+`queries` (distinct indexes of the kit: 1-5 for JSONBench, 0-42 for ClickBench), `tries` (at least 2),
+the runner's query `threads` and the `heap` of a query process. Its group MUST be `queries`, which no
+JMH entry may name; no leg may share its benchmark name with a JMH entry or another leg of the same
+params. The recorder refuses a set that breaks any of these before it measures.
+
+- *Series.* One series per query and metric: the leg's benchmark with its params, `query` (`q1`… for
+  JSONBench, the zero-based two-digit `q00`… for ClickBench) and `threads`. One operation is one
+  execution of the query, its result serialised in full.
+- *Stores.* Before the night, `nightly_queries.py prepare` loads one store per kit into a fresh
+  directory with the kit's loader: JSONBench from the cleaned corpus of its tier, which is used from
+  the cache when its SHA-256 is the pinned one, otherwise fetched and cleaned with the kit's scripts and
+  refused when its checksum still differs; ClickBench from its generator. A store that cannot be
+  prepared is named, the other kits' stores are still loaded, and the night is recorded without the
+  legs of that kit.
+- *Legs.* In every process of the night, after the JMH entries, each query leg runs twice, each time
+  in a fresh JVM that runs every query of the leg `tries` times in a row and writes, through
+  `--probe`, one line per try, on disk when the try ends, with its wall-clock time, its process CPU time (the C library's
+  `CLOCK_PROCESS_CPUTIME_ID` in nanoseconds where it exists, the platform MXBean otherwise) and the
+  bytes all threads allocated on the heap, read before and after the try with the allocation
+  counter read inside the two clocks. The *timed leg* runs with the runtime's defaults and records
+  `cpu_ns_per_op` and `ns_per_op`, each the smallest of the later tries (all but the first), with the
+  count, minimum and maximum of those tries; both are informational on a hosted runner (CONV-304).
+  The *allocation leg* measures as CONV-302 asks of an allocation leg (escape analysis off, HotSpot
+  C2, a collector that never collects, so everything the process allocates MUST fit the leg's heap)
+  and records `alloc_bytes_per_op`, the bytes of the last try, when the pages and compiled methods the
+  query needs exist already; it is judged like every allocation figure. A query whose tries did not
+  all run records nothing for that leg, and a time of zero is below the clock's resolution and is not
+  recorded; an allocation of zero bytes is.
+- *Answers.* Each leg writes every query's answer of its last try, and each answer MUST be compared
+  with the committed reference by the kit's own differential (`compare-results.py`), which accepts
+  exactly the row orders SQL leaves free. A query whose answer is missing or differs has its rows of
+  that leg and process recorded with `accepted` false and the reason, so that its series is short of
+  its processes that night and the recorder ends with status 4. A reference that is missing refuses
+  the check.
+- *Failures.* A leg whose store is missing, whose runner exits with an error or whose probe is not
+  well-formed records nothing for that process and is named among the night's failures; the JMH
+  entries and the other legs are recorded all the same.
+- *Budget.* The legs are part of the process the Budget paragraph times.
+- *Nightly entries.* JSONBench Q1-Q5 on the 1M-event Bluesky tier (`tier` `1m`) and ClickBench Q0,
+  Q2, Q4, Q7, Q12, Q15, Q20, Q23, Q29 and Q36 on 1,000,000 synthetic rows (`dataset`
+  `synthetic-1m-seed42`, source `generate:1000000:42`), each with 5 tries, 4 query threads and a
+  4 GB heap, in group `queries`.
 
 ### CONV-306 — Exact-zero allocation budgets
 
@@ -750,10 +892,13 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `DiffReadWorkObservationAllocationTest` | unobserved diff cursor position accounting | no top tier |
 | `sirix-core` `DiffReadWireAllocationBudgetTest` | output of unescaped and escaped UTF-8 diff values | no top tier |
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion | no top tier |
+| `sirix-core` `OwnHashAllocationBudgetTest` | own hash of a bound XML element, text, comment and processing instruction | no top tier |
+| `sirix-core` `XmlHashFoldAllocationBudgetTest` | XML rolling import fold and inverse carry on writable records | no top tier |
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
-| `sirix-core` `CompactImageAllocationBudgetTest` (planned, MEM step 3) | warm pool lease, release and decode | no top tier |
+| `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |
+| `sirix-core` `PressureReliefAllocationBudgetTest` | relieving a byte shortfall from the record-page cache, and from the two fragment caches, inside a clock revolution that has already started | no top tier |
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
@@ -989,8 +1134,8 @@ a passing assertion.
 
 ## Deferred work
 
-No new choice is needed to preserve the adopted process. Tool delivery, annotation migration
-and a weekly/RC crash lane are required follow-up work, not completed by Markdown.
+No new choice is needed to preserve the adopted process. Tool delivery and repository-wide
+annotation migration remain required follow-up work.
 
 ## Traceability
 
@@ -1011,7 +1156,7 @@ and a weekly/RC crash lane are required follow-up work, not completed by Markdow
 | CONV-302 | [test_timed_gate.py](../bundles/sirix-query/bench/common/test_timed_gate.py): pinned thresholds, scale invariance, the 2026-11-23 A/A control, shifted arms, the stop rule, allocation and the error cases; [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): allocation legs refused unless measured with escape analysis off, the Graal JIT disabled (HotSpot C2), a non-collecting collector and a fixed batch, and their figure per operation; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py) `ClickBenchColdRoundsTest`. | partial |
 | CONV-303 | [test_bench_ledger.py](../bundles/sirix-query/bench/common/test_bench_ledger.py): capture, fingerprint, hosted runner class (`RunnerTest`), CPU leg (`CpuLegTest`), conditions record, row schema, append-only file, run directory, importers; [test_kit_recording.py](../bundles/sirix-query/bench/common/test_kit_recording.py). | partial |
 | CONV-304 | [test_bench_trend.py](../bundles/sirix-query/bench/common/test_bench_trend.py): steady, step, slow drift, unconfirmed outlier, speedup, unstable series, short history, conditions boundary, report, zero levels, hosted informational series, hosted allocation pooled over CPU classes (on the recorded ledger); [bench/nightly](../bundles/sirix-query/bench/nightly/README.md) tests: recorder, analysis and merge of the two detectors, window and schedule with start delays up to 20 hours, night naming, deferred nights merged from recorded artifacts, site dispatch, publisher, issues, dashboard. | partial |
-| CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the document-read benchmark's setup checks; a smoke run of each added entry, recorded in its pull request. | partial |
+| CONV-305 | [test_nightly_run.py](../bundles/sirix-query/bench/nightly/test_nightly_run.py) `ManifestTest`; the setup checks of the document-read and HOT index-read benchmarks; `:sirix-benchmarks:verifyNightlyReadBenchmarks`; a smoke run of each added entry, recorded in its pull request. | partial |
 | CONV-306 | [Exact-zero allocation budget evidence mapping](#conv-306--exact-zero-allocation-budgets), and the inventory of suites measured on that instrument. | enforced |
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |

@@ -388,7 +388,7 @@ final class ScratchBufferWorkBudgetTest {
     database.createResource(ResourceConfiguration.newBuilder(resource)
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .useDeweyIDs(false)
-                                                 .hashKind(HashType.NONE)
+                                                 .hashType(HashType.NONE)
                                                  .storeNodeHistory(false)
                                                  .build());
   }

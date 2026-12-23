@@ -95,8 +95,9 @@ public enum SerializationType {
       try {
         final BitSet bitmap = deserializeBitSet(in);
         if (bitmap.length() > referenceCount) {
-          throw new IllegalStateException(
-              "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")");
+          throw new IllegalStateException(FormatReservations.refusedReferenceSlotMessage(referenceCount,
+              bitmap.get(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG),
+              "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")"));
         }
         final int length = bitmap.cardinality();
         final GapList<PageReference> references = new GapList<>(length);
@@ -177,12 +178,21 @@ public enum SerializationType {
     }
   };
 
+  /** Hash form of a page reference that carries no hash (FMT-207). */
+  public static final int HASH_FORM_NONE = 0;
+
+  /**
+   * Hash form of a page reference that carries an eight-byte XXH3-64 hash (FMT-207). Form 2 is
+   * {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every other form is unknown.
+   */
+  public static final int HASH_FORM_XXH3_64 = 1;
+
   private static void writeHash(BytesOut<?> out, PageReference pageReference) throws IOException {
-    // Hash form 0 is absent; form 1 is XXH3-64. Other forms must not be interpreted as an 8-byte hash.
+    // Other forms must not be interpreted as an 8-byte hash.
     if (!pageReference.hasHash()) {
-      out.writeByte((byte) 0);
+      out.writeByte((byte) HASH_FORM_NONE);
     } else {
-      out.writeByte((byte) 1);
+      out.writeByte((byte) HASH_FORM_XXH3_64);
       // BytesOut primitives are little-endian, while the established checksum wire is the
       // canonical big-endian representation produced by HashAlgorithm.longToBytes().
       out.writeLong(Long.reverseBytes(pageReference.getHashAsLong()));
@@ -191,11 +201,11 @@ public enum SerializationType {
 
   private static void readHash(final BytesIn<?> in, final PageReference reference) throws IOException {
     final int hashForm = in.readByte() & 0xFF;
-    if (hashForm == 1) {
+    if (hashForm == HASH_FORM_XXH3_64) {
       reference.setHash(Long.reverseBytes(in.readLong()));
-    } else if (hashForm != 0) {
-      throw new IllegalStateException(
-          "Unknown page reference hash form " + hashForm + " — supported forms are 0 (none) and 1 (XXH3-64)");
+    } else if (hashForm != HASH_FORM_NONE) {
+      throw new IllegalStateException(FormatReservations.refusedHashFormMessage(hashForm,
+          "Unknown page reference hash form " + hashForm + " — supported forms are 0 (none) and 1 (XXH3-64)"));
     }
   }
 

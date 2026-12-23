@@ -53,7 +53,7 @@ public final class AllTimes extends AbstractFunction {
           @Override
           public Item next() {
             if (stream == null) {
-              stream = TemporalNavigation.range(TemporalNavigation.Range.ALL_TIMES, item, false);
+              stream = TemporalNavigation.range(TemporalNavigation.Range.ALL_TIMES, item, false, ctx);
             }
             return stream.next();
           }

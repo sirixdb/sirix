@@ -51,6 +51,8 @@ internal class DiffReadTreeTest : DiffReadFixture() {
                 val ghost = records[1 + 2 * index]
                 val replacement = records[2 + 2 * index]
                 ghost.assertFields("value" to oldValue)
+                ghost.meta.assertFields("lastModifiedRevision" to 1, "previousRevision" to -1)
+                replacement.meta.assertFields("lastModifiedRevision" to 2, "previousRevision" to -1)
                 ghost.meta.assertFields("replacedBy" to replacement.key, "oldSize" to 1, "oldValue" to oldValue,
                     "oldParentKey" to rootKey, "oldLeftSiblingKey" to old[index], "exact" to true)
                 replacement.meta.assertFields("replaces" to ghost.key, "oldType" to ghost.meta.getString("type"),

@@ -76,7 +76,7 @@ final class AsyncAutoCommitTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .buildPathSummary(true)
                                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                                    .storageType(StorageType.FILE_CHANNEL)
@@ -107,7 +107,7 @@ final class AsyncAutoCommitTest {
     try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(databasePath)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(true)
                                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                                    .storageType(StorageType.FILE_CHANNEL)
@@ -140,7 +140,7 @@ final class AsyncAutoCommitTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(storageType)
@@ -245,7 +245,7 @@ final class AsyncAutoCommitTest {
       final String document, final AfterCommitState afterCommitState) {
     db.createResource(ResourceConfiguration.newBuilder(resource)
                                            .storeDiffs(false)
-                                           .hashKind(HashType.ROLLING)
+                                           .hashType(HashType.ROLLING)
                                            .buildPathSummary(true)
                                            .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                            .storageType(StorageType.MEMORY_MAPPED)
@@ -301,7 +301,7 @@ final class AsyncAutoCommitTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.MEMORY_MAPPED)
@@ -324,7 +324,7 @@ final class AsyncAutoCommitTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                              .storeDiffs(false)
-                                             .hashKind(HashType.NONE)
+                                             .hashType(HashType.NONE)
                                              .buildPathSummary(false)
                                              .versioningApproach(VersioningType.FULL)
                                              .storageType(StorageType.FILE_CHANNEL)

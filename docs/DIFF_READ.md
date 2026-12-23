@@ -21,6 +21,9 @@ last child bounds. Include the side of **each** bound; a moved key can occur
 both as an old ghost and as a new record. Do not reuse the ordinary read's
 exclusive-start paging semantics for a diff range.
 
+For per-node history fields and their snapshot selection, see
+[REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).
+
 Records retain the metadata-mode representation, with `change`, four
 `changeCounts`, `changes`, `size`, `oldSize` where applicable, `mods`,
 `descs`, `exact` and `collapsed`. The root's diff envelope carries scope
@@ -64,10 +67,12 @@ scoped reads compare their endpoints without scanning unrelated document pages.
 
 Count availability is decided once per request by
 `DiffReadSerializer.countsAvailable`, then shared by candidate sizing, both endpoint
-sizes, display exactness and descendant metadata. At this staged baseline counts
-are available on ROLLING resources; NONE resources report explicit lower bounds.
-CONF-110 step 2 must switch that one predicate to the independent persisted count
-option. Hash fields and the envelope's `hashed` flag continue to describe hashing.
+sizes, display exactness and descendant metadata. The predicate is
+`ResourceConfiguration.hasDescendantCounts()` (CONF-110): a resource that stores counts
+reports exact sizes whether or not it is hashed, and only a resource created with
+`descendantCounts` false reports the explicit lower bounds
+([REST-304](../spec/REST-api.md#rest-304--diff-metadata-change-type-counts-and-sizes)).
+Hash fields and the envelope's `hashed` flag continue to describe hashing.
 
 ## Hot-path allocation audit
 
@@ -101,11 +106,11 @@ is allocation-free.
 
 ## Verification
 
-This delivery exposes all three sources for the currently persisted hash/count
-configurations. The independent descendant-count option (CONF-110), its
-remaining count-reuse conformance cases and measured REST-311
-acceptance remain follow-up gates; do not treat the partial evidence as a
-timed or full conformance verdict.
+This delivery exposes all three sources for every legal hash/count configuration
+and reads sizes from the independent descendant-count option (CONF-110, persisted
+since descendant-count step 2). The large-subtree HTTP allocation prototype and
+measured REST-311 acceptance remain follow-up gates; do not treat the partial
+evidence as a timed or full conformance verdict.
 
 The [REST chapter's pending work](../spec/REST-api.md#deferred-endpoint-conformance-work)
 records the approved staged delivery and the gates required before GUI visibility
@@ -116,8 +121,8 @@ and 1.0.
 - `DiffReadScopedWorkBudgetTest` checks zero positioning of hidden descendants
   and constant record work across 1,000/10,000-child no-op fixtures, for document
   and subtree roots on both sides and child ranges. Changed-endpoint controls
-  assert independently known old/new values and range totals. Both hash modes
-  and FILE_CHANNEL/MEMORY_MAPPED are covered.
+  assert independently known old/new values and range totals. All three legal
+  hash/count configurations and FILE_CHANNEL/MEMORY_MAPPED are covered.
 - `DiffReadWireTest` asserts ordinary lexical escaping and numeric wire boundaries in
   the ordinary and mutation lanes. `DiffReadWireAllocationBudgetTest` asserts
   zero warmed per-value writer scratch, using the CONV-306 instrument with its planted-allocation

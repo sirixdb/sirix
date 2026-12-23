@@ -159,7 +159,7 @@ final class BackupManagerInMemoryResourcesTest {
       final StorageType type) {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder(name)
                                                             .storageType(type)
-                                                            .hashKind(HashType.NONE)
+                                                            .hashType(HashType.NONE)
                                                             .buildPathSummary(false)
                                                             .build()));
   }

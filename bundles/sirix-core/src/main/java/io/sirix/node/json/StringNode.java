@@ -33,7 +33,6 @@ import io.sirix.utils.ToStringHelper;
 import java.util.Arrays;
 import java.util.Objects;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.node.HashType;
 import io.sirix.api.visitor.JsonNodeVisitor;
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.node.Bytes;
@@ -85,8 +84,6 @@ public final class StringNode extends AbstractFlyweightNode
   private int previousRevision;
   private int lastModifiedRevision;
 
-  // Mutable hash (computed on demand for value nodes)
-  private long hash;
 
   // String value (stored as bytes)
   private byte[] value;
@@ -110,9 +107,8 @@ public final class StringNode extends AbstractFlyweightNode
   // Two-stage lazy parsing: metadata (cheap) vs value (expensive byte[] allocation)
   private Object lazySource; // Source for lazy parsing (MemorySegment or byte[])
   private long lazyOffset; // Offset where lazy metadata fields start
-  private boolean metadataParsed; // Whether prevRev, lastModRev, hash are parsed
+  private boolean metadataParsed; // Whether prevRev and lastModRev are parsed
   private boolean valueParsed; // Whether value byte[] is parsed
-  private boolean hasHash; // Whether hash is stored (from config)
   private long valueOffset; // Offset where value starts (after metadata)
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
@@ -131,7 +127,7 @@ public final class StringNode extends AbstractFlyweightNode
 
   /**
    * Upper bound on the serialized size of everything except the value payload (kind byte + offset
-   * table + delta varints + hash + flags + payload-length varint). Used by
+   * table + delta varints + flags + payload-length varint). Used by
    * {@link #estimateSerializedSize()}.
    */
   private static final int SERIALIZED_METADATA_UPPER_BOUND = 55;
@@ -171,7 +167,7 @@ public final class StringNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyID;
@@ -205,7 +201,7 @@ public final class StringNode extends AbstractFlyweightNode
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.sirixDeweyID = deweyID;
@@ -224,7 +220,6 @@ public final class StringNode extends AbstractFlyweightNode
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
-    this.hash = 0;
     this.metadataParsed = true;
     this.valueParsed = false; // Payload still needs lazy parsing from page
     this.lazySource = null;
@@ -592,9 +587,7 @@ public final class StringNode extends AbstractFlyweightNode
   }
 
   private void resizePreviousRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.STRVAL_PREV_REVISION,
-        NodeFieldLayout.STRING_VALUE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.STRVAL_PREV_REVISION, revision);
   }
 
   @Override
@@ -616,31 +609,25 @@ public final class StringNode extends AbstractFlyweightNode
   }
 
   private void resizeLastModifiedRevision(final int revision) {
-    ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.STRVAL_LAST_MOD_REVISION,
-        NodeFieldLayout.STRING_VALUE_FIELD_COUNT,
-        (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+    resizeRevisionField(NodeFieldLayout.STRVAL_LAST_MOD_REVISION, revision);
   }
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
   public long computeHash(final BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
 
     final byte[] rawValue = getRawValue();
     if (rawValue != null) {
@@ -970,19 +957,17 @@ public final class StringNode extends AbstractFlyweightNode
     this.lazyOffset = source.position();
     this.metadataParsed = false;
     this.valueParsed = false;
-    this.hasHash = config.hashType != HashType.NONE;
     this.valueOffset = 0;
 
     // Initialize lazy fields to defaults (will be populated on demand)
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
-    this.hash = 0;
     this.value = null;
   }
 
   /**
-   * Parse metadata fields on demand (cheap - just varints and optionally a long). Called by getters
-   * that access prevRev, lastModRev, or hash.
+   * Parse metadata fields on demand (cheap - just varints). Called by getters that access prevRev or
+   * lastModRev.
    */
   private void parseMetadataFields() {
     if (metadataParsed) {
@@ -999,9 +984,6 @@ public final class StringNode extends AbstractFlyweightNode
 
     this.previousRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
     this.lastModifiedRevision = DeltaVarIntCodec.decodeSigned(bytesIn);
-    if (hasHash) {
-      bytesIn.readLong(); // skip legacy hash field
-    }
     // Store position where value starts (for separate value parsing)
     this.valueOffset = bytesIn.position();
     this.metadataParsed = true;
@@ -1068,7 +1050,7 @@ public final class StringNode extends AbstractFlyweightNode
           readSignedField(NodeFieldLayout.STRVAL_PREV_REVISION),
           readSignedField(NodeFieldLayout.STRVAL_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.STRVAL_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.STRVAL_LEFT_SIB_KEY, nodeKey), hash, value != null
+          readDeltaField(NodeFieldLayout.STRVAL_LEFT_SIB_KEY, nodeKey), 0L, value != null
               ? value.clone()
               : null,
           hashFunction, getDeweyIDAsBytes() != null
@@ -1086,7 +1068,7 @@ public final class StringNode extends AbstractFlyweightNode
       parseValueField();
     }
     return new StringNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
-        hash, value != null
+        0L, value != null
             ? value.clone()
             : null,
         hashFunction, getDeweyIDAsBytes() != null

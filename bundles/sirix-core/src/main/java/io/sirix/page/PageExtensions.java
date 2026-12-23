@@ -67,8 +67,8 @@ public final class PageExtensions {
       }
       // This generic reader knows no entries; kind-specific readers decode their assigned tags.
       if ((tag & REQUIRED) != 0) {
-        throw new IllegalStateException(
-            "Unknown required page extension " + tag + " — page written by a newer version");
+        throw new IllegalStateException(FormatReservations.refusedPageExtensionMessage(tag,
+            "Unknown required page extension " + tag + " — page written by a newer version"));
       }
       source.skip(length);
     }
@@ -116,8 +116,8 @@ public final class PageExtensions {
               "Corrupt last-revert revision " + Integer.toUnsignedString(lastRevertRevision));
         }
       } else if ((tag & REQUIRED) != 0) {
-        throw new IllegalStateException(
-            "Unknown required page extension " + tag + " — page written by a newer version");
+        throw new IllegalStateException(FormatReservations.refusedPageExtensionMessage(tag,
+            "Unknown required page extension " + tag + " — page written by a newer version"));
       } else {
         source.skip(length);
       }
@@ -174,6 +174,7 @@ public final class PageExtensions {
       if (tag < 0 || tag > 255 || tag <= previousTag) {
         throw new IllegalArgumentException("Page extension tags must be unsigned, unique and ascending: " + tag);
       }
+      FormatReservations.refuseWritingReservedPageExtension(tag);
       final int lengthBytes = payload.length < 128
           ? 1
           : 2;

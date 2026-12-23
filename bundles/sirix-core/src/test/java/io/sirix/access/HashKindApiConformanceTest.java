@@ -17,9 +17,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -59,19 +61,40 @@ final class HashKindApiConformanceTest {
   @ParameterizedTest
   @EnumSource(CountModel.class)
   @CountPlanned(step = CountSteps.HASH_KINDS, value = "JAPI-113")
-  @DisplayName("JAPI-113: a client selects each supported kind through Builder.hashKind and reads it after cold reopen")
+  @DisplayName("JAPI-113: a client selects each supported kind through Builder.hashType and reads it after cold reopen")
   void clientsCreateAndReopenWithEachKind(final CountModel model) throws Exception {
     for (final HashType kind : HashType.values()) {
       final Path directory = Files.createDirectories(temporary.resolve(model + "-" + kind));
       final Path database = model.create(directory,
           ResourceConfiguration.newBuilder(CountModel.RESOURCE)
-                               .hashKind(kind)
+                               .hashType(kind)
                                .storageType(StorageType.FILE_CHANNEL)
                                .build());
       Databases.clearGlobalCaches();
       try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
         assertEquals(kind, session.getResourceConfig().hashType);
       }
+    }
+  }
+
+  @Test
+  @DisplayName("JAPI-113: the resource builder offers the hash choice under one name, hashType")
+  void builderNamesTheChoiceOnce() {
+    final Set<String> names = Arrays.stream(ResourceConfiguration.Builder.class.getMethods())
+                                    .filter(method -> List.of(method.getParameterTypes()).contains(HashType.class))
+                                    .map(Method::getName)
+                                    .collect(Collectors.toSet());
+    assertEquals(Set.of("hashType"), names);
+  }
+
+  @ParameterizedTest
+  @EnumSource(HashType.class)
+  @DisplayName("JAPI-113: the builder and the configuration render the choice under hashType")
+  void diagnosticsNameTheChoiceUnderHashType(final HashType kind) {
+    final ResourceConfiguration.Builder builder = ResourceConfiguration.newBuilder(CountModel.RESOURCE).hashType(kind);
+    for (final String rendering : List.of(builder.toString(), builder.build().toString())) {
+      assertTrue(rendering.contains("hashType=" + kind.name()), "names the chosen type under hashType: " + rendering);
+      assertFalse(rendering.contains("HashKind"), "offers no second name for the choice: " + rendering);
     }
   }
 
@@ -105,12 +128,12 @@ final class HashKindApiConformanceTest {
     final Path settings = database.resolve("resources").resolve(CountModel.RESOURCE).resolve("ressetting.obj");
     final byte[] before = Files.readAllBytes(settings);
     assertThrows(IllegalArgumentException.class,
-        () -> ResourceConfiguration.newBuilder("second").hashKind(HashType.fromString("POSTORDER")).build());
+        () -> ResourceConfiguration.newBuilder("second").hashType(HashType.fromString("POSTORDER")).build());
     assertArrayEquals(before, Files.readAllBytes(settings), "the existing resource is unchanged");
     try (final Database<?> db = model.open(database)) {
       assertFalse(db.existsResource("second"), "nothing was created by the refusal");
       assertTrue(db.createResource(ResourceConfiguration.newBuilder("second")
-                                                        .hashKind(HashType.fromString("ROLLING"))
+                                                        .hashType(HashType.fromString("ROLLING"))
                                                         .storageType(StorageType.FILE_CHANNEL)
                                                         .build()));
     }

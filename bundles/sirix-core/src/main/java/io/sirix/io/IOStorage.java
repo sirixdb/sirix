@@ -212,6 +212,13 @@ public interface IOStorage {
    */
   int REVISION_RECORD_TAIL_LOG_ENTRY_BYTES = 48;
 
+  /**
+   * Offset, inside a tail-log entry, of its reserved 32-bit word (FMT-226). The word carries no
+   * meaning: a writer stores zero and an entry with any other value is invalid. It is not an
+   * extension point.
+   */
+  int REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET = 4;
+
   /** Number of entries in the ring — the salvage window, in commits. */
   int REVISION_RECORD_TAIL_LOG_CAPACITY = 16;
 
@@ -261,7 +268,7 @@ public interface IOStorage {
       final long recordChecksum, final long pageHash) {
     final ByteBuffer scratch = TailLogScratch.BUFFER.get();
     scratch.putInt(0, revision);
-    scratch.putInt(4, 0);
+    scratch.putInt(REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET, 0);
     scratch.putLong(8, offset);
     scratch.putLong(16, timestampMicros);
     scratch.putLong(24, recordChecksum);
@@ -281,7 +288,7 @@ public interface IOStorage {
    */
   static boolean tailLogEntryValidAt(final ByteBuffer slot, final int base) {
     final int revision = slot.getInt(base);
-    if (revision < 0 || slot.getInt(base + Integer.BYTES) != 0) {
+    if (revision < 0 || slot.getInt(base + REVISION_RECORD_TAIL_LOG_RESERVED_WORD_OFFSET) != 0) {
       return false;
     }
     final long offset = slot.getLong(base + 8);
@@ -427,28 +434,37 @@ public interface IOStorage {
     }
 
     if (exists()) {
-      // try-with-resources: reader.close() used to live INSIDE the Caffeine getAll mapping
-      // function, which never runs when revisionNumber == 0 (every resource holding only the
-      // bootstrap revision) or when all keys are already cached — leaking two file channels per
-      // storage initialization. getAll's mapping runs synchronously here, so closing after the
-      // call is safe in all cases.
+      // Keep outstanding async placeholders bounded. With the direct cache executor a single
+      // history-sized getAll repeatedly walks the not-yet-completed entries during eviction.
       try (final Reader reader = createReader()) {
         final UberPage uberPage = openingUberPage != null
             ? openingUberPage
             : (UberPage) reader.readUberPageReference().getPage();
-
-        final var revisionNumber = uberPage.getRevisionNumber();
-        final var revisionNumbers = new ArrayList<Integer>(revisionNumber);
-
-        for (int i = 1; i <= revisionNumber; i++) {
-          revisionNumbers.add(i);
+        final int last = uberPage.getRevisionNumber();
+        final int window = 256;
+        final var revisions = new ArrayList<Integer>(window);
+        int loaded = 0;
+        while (loaded < last) {
+          final int first = loaded + 1;
+          final int count = Math.min(window, last - loaded);
+          revisions.clear();
+          for (int i = 0; i < count; i++) {
+            revisions.add(first + i);
+          }
+          cache.getAll(revisions, missing -> {
+            final RevisionFileData[] records = reader.getRevisionFileData(first, count);
+            final Map<Integer, RevisionFileData> result = HashMap.newHashMap(missing.size());
+            for (final Integer revision : missing) {
+              result.put(revision, records[revision - first]);
+            }
+            return result;
+          }).join();
+          loaded += count;
         }
-
-        cache.getAll(revisionNumbers, keys -> {
-          final Map<Integer, RevisionFileData> result = new HashMap<>();
-          keys.forEach(key -> result.put(key, reader.getRevisionFileData(key)));
-          return result;
-        }).join();
+      } catch (final RuntimeException failure) {
+        // An earlier batch would make the next open mistake this partial preload for a warm cache.
+        cache.synchronous().invalidateAll();
+        throw failure;
       }
     }
   }
@@ -470,6 +486,11 @@ public interface IOStorage {
    * @return the RevisionIndexHolder for this storage
    */
   RevisionIndexHolder getRevisionIndexHolder();
+
+  /** Whether opening this storage keeps the validated root hashes in the revision index. */
+  default boolean retainRootHashes() {
+    return false;
+  }
 
   /**
    * Build and load the RevisionIndex from disk.
@@ -522,22 +543,33 @@ public interface IOStorage {
         return;
       }
 
-      holder.update(readRevisionIndex(reader, lastRevisionNumber));
+      holder.update(readRevisionIndex(reader, lastRevisionNumber, retainRootHashes()));
     }
   }
 
   static RevisionIndex readRevisionIndex(final Reader reader, final int lastRevisionNumber) {
+    return readRevisionIndex(reader, lastRevisionNumber, false);
+  }
+
+  private static RevisionIndex readRevisionIndex(final Reader reader, final int lastRevisionNumber,
+      final boolean retainHashes) {
     final int revisionCount = Math.addExact(lastRevisionNumber, 1);
+    final long[] hashes = retainHashes
+        ? new long[revisionCount]
+        : new long[0];
     final long[] timestamps = new long[revisionCount];
     final long[] offsets = new long[revisionCount];
     final RevisionFileData[] data = reader.getRevisionFileData(0, revisionCount);
     for (int i = 0; i < revisionCount; i++) {
       timestamps[i] = CommitTimestamps.toEpochMicros(data[i].timestamp());
       offsets[i] = data[i].offset();
+      if (retainHashes) {
+        hashes[i] = data[i].pageHash();
+      }
     }
     data[0].requireReadable(0);
     data[lastRevisionNumber].requireReadable(lastRevisionNumber);
-    return RevisionIndex.create(timestamps, offsets);
+    return RevisionIndex.fromOwnedArrays(timestamps, offsets, hashes);
   }
 
 }

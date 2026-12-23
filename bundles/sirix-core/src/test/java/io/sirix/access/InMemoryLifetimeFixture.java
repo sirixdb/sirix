@@ -56,7 +56,7 @@ final class InMemoryLifetimeFixture {
       final StorageType storageType) {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder(name)
                                                             .storageType(storageType)
-                                                            .hashKind(HashType.NONE)
+                                                            .hashType(HashType.NONE)
                                                             .buildPathSummary(false)
                                                             .build()),
         "resource " + name + " must be creatable");

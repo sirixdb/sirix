@@ -457,6 +457,7 @@ sirix/bundles/
 ├── sirix-kotlin-cli/    # Command-line interface
 ├── sirix-kotlin-api/    # Kotlin extensions
 ├── sirix-mcp/           # Model Context Protocol server for AI agents
+├── sirix-native/        # libsirix, the JVM-free shared library (C ABI, preview)
 ├── sirix-distributed/   # Distributed features (experimental)
 └── sirix-examples/      # Usage examples
 ```
@@ -550,6 +551,10 @@ Every document is stored as a tree of **nodes**, where each node has:
 
 This is the symmetry the design now enforces: **the object key and its value are stored the same way whether the value is a scalar or a nested object/array.** The scalar variants carry the value inline; the `OBJECT_NAMED_OBJECT`/`OBJECT_NAMED_ARRAY` variants additionally carry the container's structural pointers (`firstChildKey`, `lastChildKey`, `childCount`, `descendantCount`) so the nested children hang directly off the fused node. The previous indirection node — a standalone "object key" node whose only job was to hold the field name and point at a single value child — has been removed entirely. Eliminating it removes one node, one slot, and one pointer hop per object field.
 
+Node revision-field semantics are defined by
+[VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping),
+including the synthetic document node exception.
+
 Array *elements* are unnamed (positional, not keyed), so they remain standalone value nodes (`STRING_VALUE`, `NUMBER_VALUE`, `BOOLEAN_VALUE`, `NULL_VALUE`) or plain `OBJECT`/`ARRAY` containers. Only *object fields* — which always carry a name — use the fused `OBJECT_NAMED_*` records.
 
 ```
@@ -563,8 +568,8 @@ Array *elements* are unnamed (positional, not keyed), so they remain standalone 
 │  ┌─────────────────────────────────────────────────────────────────────┐  │
 │  │ nodeKey           (64-bit)  Unique identifier, stable across time   │  │
 │  │ parentKey         (64-bit)  Parent node's key                       │  │
-│  │ previousRevision  (32-bit)  When node was created                   │  │
-│  │ lastModRevision   (32-bit)  When node was last modified             │  │
+│  │ previousRevision  (32-bit)  See VER-206                             │  │
+│  │ lastModRevision   (32-bit)  See VER-206                             │  │
 │  └─────────────────────────────────────────────────────────────────────┘  │
 │                                                                           │
 │  Structural Node Fields (tree nodes & fused object/array fields):         │
@@ -601,7 +606,7 @@ Array *elements* are unnamed (positional, not keyed), so they remain standalone 
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-Hash storage and primitive-leaf hash derivation follow the
+Hash storage and leaf hash derivation follow the
 [on-disk format contract](DISK_FORMAT.md#2-pages).
 
 ### Node Types
@@ -1804,7 +1809,8 @@ record PageFragmentKey(
 
 During commit, the storage engine:
 1. Serializes the modified page (full or delta based on strategy)
-2. Compresses using LZ4 or Zstd
+2. Compresses with the page's body codec and the configured byte-handler pipeline
+   (the [page codecs and their reserved ids](DISK_FORMAT.md#2-pages) are authoritative)
 3. Writes to append-only data file
 4. Creates `PageFragmentKey` pointing to new fragment
 5. Links to previous fragments in `PageReference.pageFragments`
@@ -1831,7 +1837,7 @@ When reading a page, fragments must be **fetched** from storage and **recombined
 │  Fetching (NodeStorageEngineReader.getRecordPage):                        │
 │  ─────────────────────────────────────────────────                        │
 │  1. Read current fragment from offset 12345                               │
-│  2. Decompress (LZ4/Zstd)                                                 │
+│  2. Decompress (body codec, byte pipeline)                                │
 │  3. Deserialize into KeyValueLeafPage                                     │
 │  4. If delta page, fetch previous fragments from pageFragments chain      │
 │  5. Repeat until full page found or chain exhausted                       │
@@ -2203,7 +2209,7 @@ graph TB
     end
 
     subgraph "Eviction"
-        CLOCK[ClockSweeper<br/>Background thread]
+        CLOCK[Allocator pressure relief<br/>proportional, on the refused thread]
     end
 
     READ[Read Path] --> RPC
@@ -2238,7 +2244,7 @@ graph TB
 │   3. Reader releases guard:                                                 │
 │      page.releaseGuard();    // guardCount--                                │
 │                                                                             │
-│   4. ClockSweeper checks:                                                   │
+│   4. Eviction checks:                                                       │
 │      if (guardCount == 0 && !hotBit) {                                      │
 │          evict(page);                                                       │
 │      }                                                                      │
@@ -2251,12 +2257,13 @@ graph TB
 ### Cache Hierarchy
 
 Capacities, units and startup overrides are owned by
-[Cache budgets](operations.md#4-cache-budgets).
+[Cache budgets](operations.md#4-cache-budgets); frame-cache reclamation by
+[MEM-202](../spec/MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall).
 
 | Cache | Purpose | Eviction Policy |
 |-------|---------|-----------------|
-| **RecordPageCache** | Hot data pages | Clock sweep |
-| **RecordPageFragmentCache** | Version fragments | Clock sweep |
+| **RecordPageCache** | Hot data pages | Clock with second chance, on allocator pressure |
+| **RecordPageFragmentCache** | Version fragments | Clock with second chance, on allocator pressure |
 | **PageCache** | Metadata pages | Caffeine LRU |
 | **RevisionRootPageCache** | Revision roots | Caffeine LRU |
 | **PathSummaryCache** | Path summary data | Caffeine LRU |
@@ -2329,7 +2336,7 @@ Since SirixDB is append-only with CoW:
 ResourceConfiguration.newBuilder("myresource")
     .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
     .revisionsToRestore(8)
-    .hashKind(HashType.ROLLING)   // opt-in; the default is HashType.NONE
+    .hashType(HashType.ROLLING)   // opt-in; the default is HashType.NONE
     .useTextCompression(true)
     .buildPathSummary(true)
     .build();
@@ -2344,7 +2351,7 @@ per-resource backend selector.
 |--------|--------|---------|-------------|
 | `versioningApproach` | FULL, INCREMENTAL, DIFFERENTIAL, SLIDING_SNAPSHOT | SLIDING_SNAPSHOT | Page versioning strategy |
 | `revisionsToRestore` | 1-N | 3 | Max page fragments to combine for reconstruction |
-| `hashKind` | NONE, ROLLING | **NONE** | Per-node subtree hashing. These are the only kinds in 1.0; any other value is refused ([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)); see [configuration and trade-offs](ERASURE_PREPARATION.md). |
+| `hashType` | NONE, ROLLING | **NONE** | Per-node subtree hashing. These are the only kinds in 1.0; any other value is refused ([CONF-111](../spec/CONF-configuration.md#conf-111--supported-hash-kinds)); see [configuration and trade-offs](ERASURE_PREPARATION.md). |
 | `buildPathSummary` | true/false | true | Enable path summary |
 
 ---

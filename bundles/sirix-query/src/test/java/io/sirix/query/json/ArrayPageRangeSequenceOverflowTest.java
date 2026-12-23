@@ -56,7 +56,7 @@ final class ArrayPageRangeSequenceOverflowTest {
     // below the 512-byte per-record threshold, but together they exceed the bounded 256-KiB page;
     // the tail therefore proves the dense-page, reference-only fallback rather than large-value
     // overflow in isolation.
-    try (final var reader = array.getResourceSession().createStorageEngineReader(revision)) {
+    try (final var reader = array.getResourceSession().beginStorageEngineReader(revision)) {
       final var result = reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision));
       assertNotNull(result);
       final KeyValueLeafPage page = assertInstanceOf(KeyValueLeafPage.class, result.page());

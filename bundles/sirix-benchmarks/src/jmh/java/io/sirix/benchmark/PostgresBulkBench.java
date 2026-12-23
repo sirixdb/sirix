@@ -256,7 +256,7 @@ public final class PostgresBulkBench {
       // The features PostgreSQL's plain table has no equivalent for. Reporting only the tuned
       // configuration would overstate SirixDB; reporting only the defaults would hide the fact
       // that the comparison is not feature-for-feature either way.
-      b = b.hashKind(HashType.NONE).buildPathSummary(false).storeDiffs(false).storeNodeHistory(false);
+      b = b.hashType(HashType.NONE).buildPathSummary(false).storeDiffs(false).storeNodeHistory(false);
     }
     // Path statistics default to false (ResourceConfiguration.Builder#pathStatistics), and the
     // published comparison never turned them on — which means every scan number in
@@ -636,6 +636,13 @@ public final class PostgresBulkBench {
     final String only = args.length > 4
         ? args[4]
         : null;
+
+    // Size the process allocator before the store opens the database. A database persists the
+    // allowance it was created with, and opening one initializes the allocator from that persisted
+    // request, so a launcher's -Dsirix.allocator.maxSize would never be read here. The first
+    // initialization wins: this one takes the launcher's allowance, the figure a memory regime of
+    // docs/bench/run-postgres-bulk.sh sets.
+    Databases.getGlobalBufferManager();
 
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(location).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);

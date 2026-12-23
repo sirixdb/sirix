@@ -492,10 +492,9 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             // because the client toggles maxLevel/maxChildren/maxNodes. (Historically this
             // collapsed to the legacy "OBJECT_KEY" label.)
             appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(rtx.getKind()));
-            // Mirror legacy OBJECT_KEY: emit descendantCount when a hash is present.
-            // Fused record's descendantCount equals the inner OBJECT/ARRAY's descendantCount —
-            // the fusion collapses one OBJECT_KEY level so the count drops by 1 vs legacy.
-            if (hash != 0L) {
+            appendRevisions(rtx);
+            // The fused record is the container: its count is the inner OBJECT/ARRAY's.
+            if (storesDescendantCounts(rtx)) {
               appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
                   String.valueOf(rtx.getDescendantCount()));
             }
@@ -595,6 +594,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             // because the client toggles maxLevel/maxChildren/maxNodes. (Historically this
             // collapsed to the legacy "OBJECT_KEY" label.)
             appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(rtx.getKind()));
+            appendRevisions(rtx);
           }
           appendObjectEnd(true).appendSeparator();
           appendObjectKey(JsonLiterals.QUOTED_VALUE);
@@ -666,6 +666,15 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       default:
         throw new IllegalStateException("Node kind not known: " + rtx.getKind());
     }
+  }
+
+  /**
+   * REST-215: a container's {@code descendantCount} is emitted exactly when its resource stores
+   * counts, whatever its hash kind. Asked of the transaction's own resource, because a query result
+   * can come from another resource than the serializer's.
+   */
+  private static boolean storesDescendantCounts(final JsonNodeReadOnlyTrx rtx) {
+    return rtx.getResourceSession().getResourceConfig().hasDescendantCounts();
   }
 
   /**
@@ -759,7 +768,8 @@ public final class JsonLimitedSerializer implements Callable<Void> {
           appendSeparator();
         }
         appendObjectKeyValue(JsonLiterals.QUOTED_TYPE, JsonLiterals.quotedKind(kind));
-        if (hash != 0L && isStructural) {
+        appendRevisions(rtx);
+        if (isStructural && storesDescendantCounts(rtx)) {
           appendSeparator().appendObjectKeyValue(JsonLiterals.QUOTED_DESCENDANT_COUNT,
               String.valueOf(rtx.getDescendantCount()));
         }
@@ -946,6 +956,16 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     }
     out.append(value);
     return this;
+  }
+
+  private void appendRevisions(final JsonNodeReadOnlyTrx rtx) throws IOException {
+    if (rtx.getNodeKey() == 0) {
+      return;
+    }
+    appendSeparator().appendObjectKey(JsonLiterals.QUOTED_LAST_MODIFIED_REVISION);
+    JsonRevisionMetadata.write(out, rtx.getLastModifiedRevisionNumber());
+    appendSeparator().appendObjectKey(JsonLiterals.QUOTED_PREVIOUS_REVISION);
+    JsonRevisionMetadata.write(out, rtx.getPreviousRevisionNumber());
   }
 
   private JsonLimitedSerializer appendSeparator() throws IOException {

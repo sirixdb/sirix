@@ -632,8 +632,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDNUM_PREV_REVISION, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.OBJNAMEDNUM_PREV_REVISION, revision);
       return;
     }
     this.previousRevision = revision;
@@ -651,8 +650,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      ownerPage.resizeRecordField(this, nodeKey, slotIndex, NodeFieldLayout.OBJNAMEDNUM_LAST_MOD_REVISION, FIELD_COUNT,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.OBJNAMEDNUM_LAST_MOD_REVISION, revision);
       return;
     }
     this.lastModifiedRevision = revision;
@@ -677,7 +675,6 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
          .writeLong(getParentKey())
          .writeByte(getKind().getId())
          .writeLong(getLeftSiblingKey())
-         .writeLong(getRightSiblingKey())
          .writeInt(getNameKey());
     // The inline number payload MUST participate in the hash — otherwise hash-based diff
     // cannot distinguish a value change (e.g. 10 → 99) on the same fused record, leading

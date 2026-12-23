@@ -1,6 +1,8 @@
 # REST API Compatibility
 
-This guide describes the current SirixDB REST surface and its caveats. The
+This guide describes the current SirixDB REST surface and its caveats, and, in
+[On-disk format: reader and writer guarantees](#on-disk-format-reader-and-writer-guarantees), what
+a reader and a writer promise for stored bytes. The
 [REST specification](../spec/REST-api.md#rest-101--one-rest-schema-baseline)
 owns the 1.0 release baseline and records unresolved schema contradictions;
 the current schema is not a frozen 1.0 conformance claim. The machine-readable contract is
@@ -16,17 +18,33 @@ The schema covers:
 
 * Database/resource CRUD (`PUT`/`GET`/`DELETE`/`HEAD` on `/{database}` and
   `/{database}/{resource}`, multipart bulk upload on `POST /{database}`),
-  including `hashType`, `useDeweyIDs`, `commitMessage`, `commitTimestamp`.
+  including `hashType`, `descendantCounts`, `useDeweyIDs`, `commitMessage`,
+  `commitTimestamp`, and the repeatable `nameIndex` of JSON resource creation
+  ([REST-221](../spec/REST-api.md#rest-221--name-indexes-built-by-the-creating-commit),
+  rejected with 400 on `POST /{database}` and on an XML body).
 * Query execution (`GET`/`POST /`, and resource-scoped queries) with
-  `startResultSeqIndex` / `endResultSeqIndex` pagination; the JSON result
-  wrapper `{"rest": […]}`.
+  `startResultSeqIndex` / `endResultSeqIndex` pagination, read from the query
+  string on every query route and from the JSON body on the `POST` ones;
+  `startResultSeqIndex` is what opens a window, alone running to the end of the
+  result sequence, and `endResultSeqIndex` bounds it, so the end bound requires
+  the start bound; a query that changes data or commits refuses a window with 400
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query));
+  the JSON result wrapper `{"rest": […]}`.
+* Paged query continuation: a windowed response carries `Sirix-Result-More` and
+  the opaque `Sirix-Snapshot` token, which the next window sends back as
+  `snapshot` (query string, or JSON body on the `POST` routes) so that every
+  revision the query does not name reads what the first window read; a token
+  whose resource or revision is gone answers 410, and `snapshot` without
+  `startResultSeqIndex` 400. A read without `query` ignores the parameter — see
+  [REST-401 to REST-404](../spec/REST-api.md#rest-401--query-result-window-and-continuation-signal),
+  which own the contract.
 * Revision selection (`revision`, `revision-timestamp`,
   `start-/end-revision`, `start-/end-revision-timestamp`) and the JSON
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,
-  `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`,
-  `withMetaData=true|nodeKey|nodeKeyAndChildCount`, `prettyPrint`).
+  `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`, `withMetaData`
+  (see the schema's parameter definition for its accepted values), `prettyPrint`).
 * The wire formats: the metadata-wrapped node
-  (`{"key", "metadata": {nodeKey, hash?, type, descendantCount?, childCount?}, "value"}`),
+  (see the schema's `NodeMetadata` definition),
   the multi-revision envelope
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
@@ -39,9 +57,24 @@ The schema covers:
   `Sirix-Diff-Source` response header and the aggregated-tree records — see the
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
-* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes,
-  and content negotiation (`application/json` default, `application/xml` via
-  `Accept`).
+* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
+  [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
+  owns the interim node-hash requirement, its error contract and the accepted form:
+  the decimal value of the `ETag` response header, not the hexadecimal `metadata.hash`.
+* Node hashes are off by default: a resource created without `hashType` gets
+  `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is
+  part of the persisted resource settings and is not changed by a later request.
+  A resource without node hashes has no hash `ETag` and no hash-based `If-Match`
+  ([REST-216](../spec/REST-api.md#rest-216--supported-hash-kind-creation-parameter)).
+* Content negotiation: a GET of a resource answers in the format it stores
+  unless `Accept` names only the other one; a query without a resource answers
+  in `application/json` by default and in `application/xml` via `Accept`.
+* Cross-origin access: every documented response header is listed in
+  `Access-Control-Expose-Headers`, and every documented request header — the
+  `If-Match`/`If-None-Match` preconditions above — in the preflight's
+  `Access-Control-Allow-Headers`, alongside the transport headers a request
+  needs anyway (`Authorization`, `Content-Type`, `Accept`)
+  ([REST-220](../spec/REST-api.md#rest-220--cross-origin-header-access)).
 * HTTP metric names on `/metrics` (`http_requests_total`,
   `http_request_duration_seconds*`, `http_active_requests`).
 
@@ -51,7 +84,10 @@ The schema identifies experimental capabilities; REST-102 owns their compatibili
 treatment. Other caveats below record implementation/schema conflicts rather than
 additional compatibility exemptions.
 
-* `GET /{database}/{resource}/pathSummary` — the whole endpoint.
+* `GET /{database}/{resource}/pathSummary` — the whole endpoint. The schema
+  describes the typed rows and refusals of
+  [REST-501 to REST-503](../spec/REST-api.md#rest-501--path-summary-request-and-revision-selection)
+  ahead of the handler; the chapter records where the served route diverges.
 * `plan` / `planStage` on queries, and especially the **plan JSON shape**,
   which serializes an internal compiler structure.
 * `maxNodes`, `validFromPath`, `validToPath`, `useConventionalValidTime` on
@@ -67,7 +103,7 @@ additional compatibility exemptions.
 * The current node-hash preconditions and their planned replacement are recorded in
   [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions);
   the conditional-write token is not implemented yet.
-* XML diff rejection and the conflicting schema description are recorded in
+* A diff of an XML resource is refused with 400; see
   [REST-208](../spec/REST-api.md#rest-208--json-only-diff).
 * The `sirix_*` and `jvm_*` gauge set on `/metrics` — names follow Prometheus
   conventions but track internals and may evolve.
@@ -94,8 +130,75 @@ Clients that send `lastTopLevelNodeKey` must send `startNodeKey` instead, retain
 `nextTopLevelNodes` as the page size. Verify that the client or SDK emits the new name
 before retrying.
 
+## Java source compatibility
+
+`NodeReadOnlyTrx.getLastModifiedRevisionNumber()` is abstract, like
+`getPreviousRevisionNumber()`. External implementations must implement the new
+accessor or inherit it from a reader implementation or forwarding reader.
+JSON and XML readers follow
+[VER-206](../spec/VER-versioning-bitemporal.md#ver-206--last-modified-revision-stamping);
+path-summary readers explicitly reject the operation with
+`UnsupportedOperationException`, as they do for the previous-revision accessor.
+
+`ResourceConfiguration.Builder.hashKind(HashType)` is renamed to `hashType(HashType)`, the name
+every other surface uses, without an alias. Code that calls `hashKind` must call `hashType`; the
+default (`HashType.NONE`) and the persisted settings are unchanged.
+
+## On-disk format: reader and writer guarantees
+
+The REST API and the Java API sit on stores, and an upgrade of either is also an upgrade of the
+engine that reads and writes them. These are the guarantees for the stored bytes, in the terms of
+the format guide ([DISK_FORMAT §6](DISK_FORMAT.md#6-compatibility-after-10)); the rules are owned
+by [FMT-403](../spec/FMT-disk-format.md#fmt-403--compatibility-after-10). *1.0* means any 1.0.x
+release and a *later release* any release after it that keeps format version 1.0. A store written
+before 1.0 is read by no release
+([FMT-401](../spec/FMT-disk-format.md#fmt-401--10-format-baseline)): move its data by export and
+import.
+
+**Reader guarantees.**
+
+* Every release from 1.0 on reads every store a 1.0 writer produced, in every revision, with no
+  conversion step.
+* A 1.0 reader reads a store that a later release wrote as long as the store carries no feature bit
+  it does not know. It skips what it is allowed to skip, an optional page-extension entry and the
+  settings `extensions` object, and nothing else.
+* A 1.0 reader never guesses. A store with an unknown `incompat` bit is refused when its resource
+  is opened; an unknown page kind, record kind, index type, page flag, required page-extension
+  entry, hash form, codec ID, settings member or format version is refused where it is read. A
+  refused feature bit raises `UnsupportedStoreFeatureException`, a refused format version (of a
+  file, a page or the settings) its subtype `UnsupportedFormatVersionException`, and another
+  refused value inside a page an `IllegalStateException`. Each names what was found, and for a
+  reserved value it says what the value is reserved for. A refused open changes no byte of the
+  store.
+* A store with an unknown `readOnlyCompat` bit opens for reading only: every revision reads, every
+  write is refused, including revert, truncate and index creation.
+
+**Writer guarantees.**
+
+* A 1.0 writer emits no reserved and no retired value
+  ([reserved values](DISK_FORMAT.md#2-pages)), and never changes the bytes of a committed revision.
+* A later release that writes to a 1.0 store leaves it readable and writable by 1.0 until the store
+  first uses a feature 1.0 does not have. It sets the feature bit for that feature in the commit
+  that first writes it, and never clears a bit.
+* A 1.0 writer refuses to write a store with an unknown `readOnlyCompat` or `incompat` bit, and it
+  keeps an unknown `compat` bit across its commits. A page it rewrites loses optional
+  page-extension entries it does not know; anything that has to survive such a rewrite is protected
+  by a `readOnlyCompat` bit instead.
+* Maintenance tools, backup and restore among them, refuse a store with any feature bit they do not
+  know, in any of the three words, and change nothing.
+
+**What this means for an upgrade.** Upgrading the engine does not change a store. A store becomes
+unreadable for an older engine only when a feature of the newer engine is first used on it, and
+from then on the older engine refuses it, or opens it read-only, with an error that names the bit.
+There is no downgrade conversion; to go back, restore a backup taken before the feature was used.
+The executable form of these guarantees is `io.sirix.format.FormatCompatibilityFixtureTest`.
+
 ## Recent wire-format changes (already in effect)
 
+* **Per-node history.** Full resource-read metadata now exposes the node revision
+  pair. See [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata)
+  for scope, history traversal and XML namespace/collision rules, including the
+  namespace change for standalone `emitMetaData()`.
 * **Concrete fused node-type names.** `withMetaData` now reports the stored
   node kind verbatim — object members fused with their value are
   `OBJECT_NAMED_OBJECT|ARRAY|STRING|NUMBER|BOOLEAN|NULL` (instead of the
@@ -110,9 +213,59 @@ before retrying.
 * **Multi-revision envelope.** Range reads (`start-revision`/`end-revision`
   and timestamp forms) wrap results in `{"sirix": […]}` (JSON) /
   `<sdb:sirix>` (XML); single-revision reads stay unwrapped.
-* **XML responses are `application/xml`.** Selecting the XML pipeline via
-  `Accept: application/xml` yields `<rest:item>`-wrapped output with
-  `rest:id` node keys.
+* **XML responses are `application/xml`.** The XML pipeline — selected by the
+  content negotiation above, owned by
+  [REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection) —
+  yields `<rest:item>`-wrapped output with `rest:id` node keys.
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).
+* **`descendantCount` follows the resource setting, not the node hash.**
+  With full `withMetaData` the field is emitted exactly when the resource was
+  created with `descendantCounts` on, and only on container nodes (objects,
+  arrays, fused named objects and arrays, the document root) — see
+  [REST-215](../spec/REST-api.md#rest-215--descendant-counts-in-serialized-metadata).
+  On the default settings — no node hashes, counts on — every container now
+  carries it where a response carried none before, because the field used to
+  follow a nonzero node hash and a resource without hashes has none. With
+  `hashType` ROLLING the field is gone from leaves: the wrapper metadata of a
+  paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
+  `"descendantCount":0` for a leaf node, which the unbounded and
+  `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no
+  response carries the field, at either hash kind. A diff-annotated read
+  (`diffAgainst`) now derives count availability from the same setting: on the
+  default settings every container carries `descendantCount`, and `size`,
+  `oldSize`, `descs` and `mods` are exact with `exact` true — `size` and
+  `oldSize` from the stored counts — where that read used to report lower bounds
+  with `exact` false and no `descendantCount` on an unhashed resource. Only
+  `descendantCounts` false still gives those lower bounds — see the
+  [count-source seam](DIFF_READ.md#sources-and-concurrency).
+* **`endResultSeqIndex` requires `startResultSeqIndex`.** The end bound alone
+  used to be ignored, so a query answered with its whole result sequence (and an
+  updating one committed once per request); it is now refused with 400 naming
+  both parameters. This tightens accepted input under
+  [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution), and only
+  a client that sends the end bound alone is affected: for a query that changes
+  nothing, sending both bounds, the start bound alone (a window to the end of
+  the sequence) or neither (the whole sequence) all behave as before. A query
+  that changes data refuses every window — see the next entry.
+* **A result window on a query that changes data or commits is refused.** Such
+  a query — updating, or calling a mutating function such as `jn:store`,
+  `jn:replace-resource`, `sdb:commit` or the index DDL — used to answer 200 for
+  each `startResultSeqIndex` window and apply its updates again per page, since
+  every page re-evaluates the query; a paging client therefore committed one
+  revision per page it fetched. It now fails with 400 naming
+  `startResultSeqIndex`, before any effect. This too tightens accepted input
+  under [REST-102](../spec/REST-api.md#rest-102--compatible-rest-evolution):
+  send such a query without a window, and page only queries that read
+  ([REST-219](../spec/REST-api.md#rest-219--no-result-window-on-a-mutating-query)).
+* **A result window in the JSON body is honoured on the resource-scoped query
+  route too.** `startResultSeqIndex`/`endResultSeqIndex` sent in the body of
+  `POST /{database}/{resource}` used to be discarded, so the response carried
+  the whole result sequence; that route now reads the body after the query
+  string, as `POST /` already did. A client that sent a body window to it now
+  gets the window it asked for — or the refusal above, when its query changes
+  data. A body value that is not a JSON integer answers 400 naming the
+  parameter instead of 500, and a fraction is no longer truncated into a
+  different window
+  ([REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection)).

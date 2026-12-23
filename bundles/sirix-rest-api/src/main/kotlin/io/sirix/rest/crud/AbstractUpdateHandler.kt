@@ -47,12 +47,14 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         }
     }
     /**
-     * Optimistic-concurrency guard. KNOWN DESIGN GAP (tracked for an API revision):
-     * the standard "If-Match" header is now accepted (the legacy request-"ETag" form remains for
-     * compatibility), but the check is still silently skipped for document-root targets and for
-     * resources with hashType NONE, and the JSONiq query path (POST /) has no protocol field to
-     * carry a hash at all — so concurrent whole-document or query-based edits remain
-     * last-writer-wins with no 412. Closing those requires an API design decision.
+     * Optimistic-concurrency guard (REST-218; REST-212 records its scope). KNOWN DESIGN GAP
+     * (tracked for an API revision): the standard "If-Match" header is now accepted (the legacy
+     * request-"ETag" form remains for compatibility), but the check is still silently skipped for
+     * resources with hashType NONE and for an empty document root — the callers re-target a
+     * document root that has a child to that child, so only an empty one reaches this branch —
+     * and the JSONiq query path (POST /) has no protocol field to carry a hash at all, so
+     * concurrent whole-document or query-based edits remain last-writer-wins with no 412. Closing
+     * those requires an API design decision.
      */
     protected fun checkHashCode(ctx: RoutingContext, wtx: NodeTrx, resourceConfig: ResourceConfiguration) {
         if (resourceConfig.hashType != HashType.NONE && !wtx.isDocumentRoot) {

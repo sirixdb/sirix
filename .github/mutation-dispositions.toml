@@ -684,7 +684,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [19]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "6dcef79b897bf35be99aef75331873f5bbef21e4"
+checked_at = "a297554c255b97b248b9c4a8640fb7902088625b"
 justification = """storedLength <= 0 becomes storedLength < 0; the only input that changes arm is a stored length of zero.
 The mutant reads no frame bytes. validateOverflowHeader refuses a stale scratch marker mismatch,
 an invalid count or a size that differs from decodedLength. If the stale header matches, a payload
@@ -1071,29 +1071,93 @@ frames take identical steps. Cost differs only on such corrupt frames, by the fe
 inside the frame before the refusal. Same bound and same argument as the SirixLZ77Codec entries
 above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
-# PR #1527: individually reviewed resumed-state checks at the staged publication boundary.
+# PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
+# RoutingContext.currentRoute() as Route rather than Route?.
 
 [[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$3$result$1"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [47]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [65]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
 kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-217 / TXN-405 generic writer result and Kotlin Result protocol: this exact resumed-state check is immediately followed by returning the same resume value from a private runBlocking adapter, with no intervening mutation, publication, cleanup or cast. A successful resume value is returned unchanged. At the sole differing protocol boundary input, Result.Failure, the original throws its existing exception and BaseContinuationImpl catches it and reboxes the same failure; the mutant forwards that same boxed failure to the blocking continuation, which unwraps and throws the identical exception before createAndWriteResource can publish or return. Creation cleanup and replacement use/close remain outside runBlocking and therefore execute on the same exception. This is CONV-201's constant boundary-step exception: only that failure input can differ in cost, by at most one constant-time reboxing step; success costs and storage/cache/IO work are unchanged. This is not a waiver for resumed checks that discard or consume their result. The deterministic suspended writer tests observe original exception identity, old history, creation cleanup and returned values for both branches. The complete 99-mutant REST report measured this exact identity."
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.AbstractCreateHandler$Companion$createAndWriteResource$2$2"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [43]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [124]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
 kind = "equivalent"
-checked_at = "854a709bf3dfdfa397789bf5ee05db075c62a6e4"
-justification = "REST-217 / TXN-405 generic writer result and Kotlin Result protocol: this exact resumed-state check is immediately followed by returning the same resume value from a private runBlocking adapter, with no intervening mutation, publication, cleanup or cast. A successful resume value is returned unchanged. At the sole differing protocol boundary input, Result.Failure, the original throws its existing exception and BaseContinuationImpl catches it and reboxes the same failure; the mutant forwards that same boxed failure to the blocking continuation, which unwraps and throws the identical exception before createAndWriteResource can publish or return. Creation cleanup and replacement use/close remain outside runBlocking and therefore execute on the same exception. This is CONV-201's constant boundary-step exception: only that failure input can differ in cost, by at most one constant-time reboxing step; success costs and storage/cache/IO work are unchanged. This is not a waiver for resumed checks that discard or consume their result. The deterministic suspended writer tests observe original exception identity, old history, creation cleanup and returned values for both branches. The complete 99-mutant REST report measured this exact identity."
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [229]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [363]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
+
+[[mutant]]
+class = "io.sirix.rest.Auth"
+method = "handle"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [387]
+description = "replaced return value with null for io/sirix/rest/Auth::handle"
+kind = "equivalent"
+checked_at = "422a1d9352b8f9639548752c235cd7fb034e1e4f"
+justification = """Auth.handle returns the matched Vert.x Route only to satisfy the Handler-shaped
+signature. Every call site (SirixVerticle.coroutineHandler and AuthBodyHandlerTest) discards that
+value and chains RoutingContext.next itself. The specified effects are the user stored on the
+context, ctx.fail status codes, and pause/resume of the request stream. Replacing the unused Route
+with null cannot change those effects or the HTTP response. The complete REST PIT report on
+422a1d9352b8f9639548752c235cd7fb034e1e4f recorded SURVIVED for this identity with AuthNegativeTest
+and AuthBodyHandlerTest in the baseline. This is not a waiver for a Route a caller observes."""
 
 [[mutant]]
 class = "io.sirix.cache.FrameSlotAllocator"
@@ -1160,3 +1224,310 @@ JsonDiffSidecarRemovalTest#aDirectoryTheRemovalCannotReadDoesNotFailTheOperation
 update-operations unreadable through POSIX permissions, assumes the listing really fails so the
 case cannot pass vacuously, and requires that the sidecar survive and the caller not be failed. No
 result, error, persisted state, allocation, IO or traversal differs."""
+
+# CONF-110 / REST-214 / FMT-501 (descendant counts as a resource setting). The three setParentKey
+# entries are on lines the formatter joined; the layout constant they add is zero and was not
+# changed.
+[[mutant]]
+class = "io.sirix.node.json.ArrayNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.ARRAY_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.ObjectNamedObjectNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.ObjectNamedArrayNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDARR_PARENT_KEY, the index of
+the parent key in the offset table of this kind. The parent key is the first field of the record,
+so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
+is then found, measured and rewritten at the same place for every record, so no stored byte,
+result, error, allocation or page access differs. The other addition of the expression,
+recordBase + 1, is a different mutant and is killed. The line is on the diff only because the
+formatter joined it; this change does not touch the field order. ContainerRecordFieldUpdateTest
+rewrites the parent key of this kind beside every other field and reads all of them back."""
+
+# TXN-906 / TXN-308: revertTo discards the count state a failed operation may have left collected.
+# Both discards are redundant under an invariant of today's code and are kept on purpose as a guard
+# on a data-safety path (a maintainer's decision, 2026-12-08), which is why they are recorded here
+# and not removed as CONV-201's last sentence would otherwise ask.
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertTo"
+descriptor = "(I)Lio/sirix/api/NodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [133]
+description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
+kind = "equivalent"
+checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
+bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
+Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
+closed and empty when the operation returns or throws. Only the two removals leave it open when
+they fail half-way, and both then mark the transaction rollback-only in the same catch block.
+revertTo does not end the rollback-only state (TXN-308: a rollback-only writer refuses mutation and
+commit until a successful rollback), so after such a failure every further mutation and commit is
+refused until rollback(), and rollback() discards the count state itself; that discard is killed by
+AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded. On a transaction that is not rollback-only the
+bracket is closed and empty when revertTo runs, and discard() then sets a zero depth to zero and
+clears an empty list. So no stored count, result, error, allocation or record access differs for
+any call sequence the transaction admits. The call is kept deliberately: it is on a data-safety
+path, and it guards a later bracket site that fails without marking the transaction rollback-only.
+A comment at the call site says so."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertTo"
+descriptor = "(I)Lio/sirix/api/NodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [138]
+description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
+kind = "equivalent"
+checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
+the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
+own brackets end in finally blocks. The argument is that of the document counts: every operation
+but a removal that failed half-way leaves the bracket closed and empty, both removals mark the
+transaction rollback-only when they fail, revertTo does not end the rollback-only state (TXN-308),
+and the rollback that has to follow discards this state itself, which
+AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded detects. On a transaction that is not
+rollback-only discard() sets a zero depth to zero and clears an empty list, so no stored count,
+result, error, allocation or record access differs for any call sequence the transaction admits.
+The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
+without marking the transaction rollback-only; a comment at the call site says so."""
+
+# MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "blockBytesFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: `byteSize <= SUBDIVIDED_FROM` versus `<` differs only at 4,096 B, where the subdivided-octave branch computes octave 11, step 256 and rounds 4,096 to 4,096, the same block the 512-byte-step branch returns. Every other size takes the same branch. Computing both forms for every size from 1 to 262,144 gives 0 differences, so results, errors and allocation are identical."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "blockBytesFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [24]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: the octave is read from `byteSize - 1`; reading it from `byteSize + 1` changes it only for a power of two or one below it, and those sizes are multiples of the step of both octaves, so the rounding returns the same block. Computing both forms for every size from 1 to 262,144 gives 0 differences, while the other subtractions of this method each differ on 96 or more sizes and are killed by CompactImagePoolTest."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "classIndexFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: at 4,096 B both branches name class 7 (4,096 / 512 - 1, and 8 * 0 + 4,096 / 256 - 9). Computing both forms for every size from 1 to 262,144 gives 0 differences, so results, errors and allocation are identical."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "classIndexFor"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [21]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: as in blockBytesFor, reading the octave from `byteSize + 1` instead of `byteSize - 1` moves only a power of two or one below it into the next octave, where its block is the first multiple of the doubled step and so the class index is the same. Computing both forms for every size from 1 to 262,144 gives 0 differences."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool"
+method = "blockBytesOfClass"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [5]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 size classes: `index < CLASSES_PER_OCTAVE` versus `<=` differs only for class 8, which both branches size at 4,608 B (512 * 9, and 512 * (9 + 0)). Computing both forms for all 56 classes gives 0 differences."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool$SizeClass"
+method = "leasedBlockCount"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [30]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 leased-block gauge, documented as exact only when the class is quiescent: `free < blockCount` is a cycle guard for a walk racing pushes and pops. On a quiescent stack every free block appears once and the walk ends at the bottom marker with free <= blockCount, so `<=` could take an extra step only on a stack with more entries than blocks, which a consistent stack never has. The count, and the allocator shutdown check that reads it, are unchanged."""
+
+[[mutant]]
+class = "io.sirix.cache.CompactImagePool$SizeClass"
+method = "nextHead"
+descriptor = "(JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [5]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
+justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
+
+# QRY-801: jn:last-existing reads the record's revision list at the resolved revision.
+[[mutant]]
+class = "io.sirix.query.function.jn.temporal.LastExisting"
+method = "execute"
+descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [126]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a9512dcb88484b3f44c35e5a191cd55840d3c8ef"
+justification = """Boundary exception of CONV-201. The revision list is read through a
+storage reader opened at the resolved revision, so its last entry is never above it: the
+mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
+single boundary input revision == mostRecent with the record present. There the original
+branch moves its open read transaction (at revision == mostRecent) to the item's node key
+and returns JsonItemFactory.getSequence(that transaction, item.getCollection()); the mutant
+closes it and getJsonItem opens a read transaction at mostRecent, moves to the same node key
+and returns getSequence of it with the same collection. Both answer the same node of the
+same revision with the same collection; no error or persisted state differs. The only
+difference is one extra read-only transaction close and open at that one boundary input,
+which reads the revision root and costs the same at any data size: one extra constant-time
+step."""
+
+# TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
+# formatter joined when computeHash of the record changed; the layout constant they add is zero and
+# was not changed.
+[[mutant]]
+class = "io.sirix.node.json.BooleanNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "73080a8e943756537192c5c99fd54992aa965062"
+justification = """Record field table of the JSON boolean value: the mutated addition adds
+NodeFieldLayout.BOOLVAL_PARENT_KEY, the index of the parent key in the offset table of this kind.
+The parent key is the first field of the record, so the constant is 0, and adding or subtracting 0
+reads the same offset-table byte. The parent key is then found, measured and rewritten at the same
+place for every record, so no stored byte, result, error, allocation or page access differs. The
+other addition of the expression, recordBase + 1, is a different mutant and is killed. The line is
+on the diff only because the formatter joined it; this change does not touch the field order.
+ScalarRecordFieldUpdateTest rewrites the parent key of this kind beside every other field and reads
+all of them back."""
+
+[[mutant]]
+class = "io.sirix.node.json.NullNode"
+method = "setParentKey"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [16]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "73080a8e943756537192c5c99fd54992aa965062"
+justification = """Record field table of the JSON null value: the mutated addition adds
+NodeFieldLayout.NULLVAL_PARENT_KEY, the index of the parent key in the offset table of this kind.
+The parent key is the first field of the record, so the constant is 0, and adding or subtracting 0
+reads the same offset-table byte. The parent key is then found, measured and rewritten at the same
+place for every record, so no stored byte, result, error, allocation or page access differs. The
+other addition of the expression, recordBase + 1, is a different mutant and is killed. The line is
+on the diff only because the formatter joined it; this change does not touch the field order.
+ScalarRecordFieldUpdateTest rewrites the parent key of this kind beside every other field and reads
+all of them back."""
+
+# VER-206 / REST-222: exact identities reviewed from the completed PR PIT report.
+[[mutant]]
+class = "io.sirix.service.json.serialize.JsonRevisionMetadata"
+method = "write"
+descriptor = "(Ljava/lang/Appendable;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [16]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
+justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
+
+# VER-206 / REST-222: exact identities reviewed from the completed PR PIT report.
+[[mutant]]
+class = "io.sirix.service.xml.serialize.XmlSerializer"
+method = "writeSignedDecimal"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [20]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
+justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
+
+# FMT-106: the reused-slot probe of the lazy revision record.
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelWriter"
+method = "slotHoldsValidRecord"
+descriptor = "(Ljava/nio/ByteBuffer;J)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [33]
+description = "replaced boolean return with true for io/sirix/io/filechannel/FileChannelWriter::slotHoldsValidRecord"
+kind = "equivalent"
+checked_at = "18fb89c426ee5d6ab5e3f28a34d3bc758b45d4cd"
+justification = """The mutated return is the loop's end-of-data exit, taken only when a positional read
+returns 0 or -1 before the 32-byte slot is complete. The probe runs only in the lazy profile, which
+requires preallocation, and ensureRevisionsCapacity has already extended the regular file past the
+slot's end before the record is written, so every positional read of the slot is inside the file and
+makes progress: the loop always fills the buffer and the mutated return is unreachable for any input
+the contract admits. The legal short read the loop does admit resumes at the offset already reached
+and completes the record, so it does not reach the mutated return either. No result, error, persisted
+state or cost differs on a regular file."""
+
+# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+[[mutant]]
+class = "io.sirix.index.path.summary.PathSummaryWriter"
+method = "adaptPathForRenamedOrMovedNode"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [64]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7bd034bb283e88983962348a34445181a3d3ae49"
+justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
+-1 for no child or the key of a child path node from the child lookup, and only path nodes
+below the document root are children: the document root has key 0 and is nobody's child. The
+lookup therefore never returns 0, and both comparisons take the same branch for every input."""

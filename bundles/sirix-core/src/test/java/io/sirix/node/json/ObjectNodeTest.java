@@ -58,7 +58,7 @@ public class ObjectNodeTest {
     JsonTestHelper.deleteEverything();
     database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
     assert database != null;
-    storageEngineWriter = database.beginResourceSession(JsonTestHelper.RESOURCE).createStorageEngineWriter();
+    storageEngineWriter = database.beginResourceSession(JsonTestHelper.RESOURCE).beginStorageEngineWriter();
   }
 
   @After
@@ -86,7 +86,7 @@ public class ObjectNodeTest {
     check(node);
 
     // Use a simplified ResourceConfiguration without optional fields
-    final var config = ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).storeChildCount(false).build();
+    final var config = ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).storeChildCount(false).build();
 
     // Serialize and deserialize node.
     final BytesOut<?> data = Bytes.elasticOffHeapByteBuffer();

@@ -99,6 +99,9 @@ final class DescendantCountGoldenImages {
       case PATH -> codec(kind, settings, count);
       case STRING_VALUE -> "1e0001020304050200000000000278";
       case BOOLEAN_VALUE -> "1b000102030405020000000001";
+      // The 02 before the last byte is the tag FMT-219 freezes for an Integer. This image was first
+      // written against the earlier slotted-heap tag table, which tagged an Integer 0, and changed
+      // with FMT-219.
       case NUMBER_VALUE -> "1c00010203040502000000000200";
       case NULL_VALUE -> "1d00010203040200000000";
       case OBJECT_NAMED_BOOLEAN -> "3000010203040506070200000002000001";

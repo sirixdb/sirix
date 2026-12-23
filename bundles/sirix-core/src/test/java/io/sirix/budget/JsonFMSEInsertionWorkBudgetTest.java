@@ -101,7 +101,7 @@ final class JsonFMSEInsertionWorkBudgetTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder("doc")
                                                               .storageType(StorageType.FILE_CHANNEL)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .buildPathSummary(false)
                                                               .useDeweyIDs(false)
                                                               .build()));

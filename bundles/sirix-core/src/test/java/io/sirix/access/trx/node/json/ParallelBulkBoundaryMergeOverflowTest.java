@@ -55,7 +55,7 @@ final class ParallelBulkBoundaryMergeOverflowTest {
   @Test
   void saturatedBoundaryMergePublishesCompleteFusedSideCarrier() throws ReflectiveOperationException {
     final ResourceConfiguration config =
-        ResourceConfiguration.newBuilder("parallel-boundary-overflow").hashKind(HashType.ROLLING).build();
+        ResourceConfiguration.newBuilder("parallel-boundary-overflow").hashType(HashType.ROLLING).build();
     final KeyValueLeafPage target = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, REVISION, null, null);
     final KeyValueLeafPage source = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, REVISION, null, null);
     KeyValueLeafPage roundTripped = null;
@@ -169,7 +169,6 @@ final class ParallelBulkBoundaryMergeOverflowTest {
                .writeLong(PARENT_KEY)
                .writeByte(NodeKind.OBJECT_NAMED_BOOLEAN.getId())
                .writeLong(LEFT_SIBLING_KEY)
-               .writeLong(RIGHT_SIBLING_KEY)
                .writeInt(NAME_KEY)
                .writeBoolean(true);
       assertEquals(hashInput.hashDirect(HASH_FUNCTION), node.getHash());

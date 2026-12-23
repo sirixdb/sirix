@@ -62,6 +62,7 @@ import io.sirix.node.xml.NamespaceNode;
 import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
+import io.sirix.page.FormatReservations;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -114,15 +115,13 @@ public enum NodeKind implements DeweyIdSerializer {
       final long childCount = config.storeChildCount()
           ? DeltaVarIntCodec.decodeSignedLong(source)
           : 0;
-      final long hash;
-      final long descendantCount;
-      if (config.hashType != HashType.NONE) {
-        hash = source.readLong();
-        descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
-      } else {
-        hash = 0L;
-        descendantCount = 0L;
-      }
+      final long hash = config.hashType != HashType.NONE
+          ? source.readLong()
+          : 0L;
+      // FMT-501: the count field follows the setting alone, never the hash kind.
+      final long descendantCount = config.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0L;
 
       // Attribute keys.
       final int attrCount = DeltaVarIntCodec.decodeSigned(source);
@@ -171,7 +170,9 @@ public enum NodeKind implements DeweyIdSerializer {
       }
       if (config.hashType != HashType.NONE) {
         writeHash(sink, node.getHash());
-        DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      }
+      if (config.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
 
       // Attribute keys.
@@ -271,9 +272,7 @@ public enum NodeKind implements DeweyIdSerializer {
   },
 
   /**
-   * Node kind is text. Note: Hash is NOT serialized for text nodes because sibling keys affect the
-   * hash, and sibling key changes don't trigger hash recalculation. The hash is computed on-the-fly
-   * when needed.
+   * Node kind is text. Its hash is derived, never serialized (TXN-909 clause 3).
    */
   TEXT((byte) 3) {
     @Override
@@ -343,12 +342,8 @@ public enum NodeKind implements DeweyIdSerializer {
       final long childCount = config.storeChildCount()
           ? DeltaVarIntCodec.decodeSignedLong(source)
           : 0;
-      final long descendantCount;
-      if (config.hashType != HashType.NONE) {
-        descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
-      } else {
-        descendantCount = 0;
-      }
+      // A processing instruction is a leaf (FMT-501): its image never carries a descendant count.
+      final long descendantCount = 0;
 
       final boolean isCompressed = source.readByte() == (byte) 1;
       final byte[] value = new byte[DeltaVarIntCodec.decodeSigned(source)];
@@ -381,9 +376,6 @@ public enum NodeKind implements DeweyIdSerializer {
       if (config.storeChildCount()) {
         DeltaVarIntCodec.encodeSignedLong(sink, node.getChildCount());
       }
-      if (config.hashType != HashType.NONE) {
-        DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
-      }
 
       sink.writeByte(node.isCompressed()
           ? (byte) 1
@@ -395,9 +387,7 @@ public enum NodeKind implements DeweyIdSerializer {
   },
 
   /**
-   * Node kind is comment. Note: Hash is NOT serialized for comment nodes because sibling keys affect
-   * the hash, and sibling key changes don't trigger hash recalculation. The hash is computed
-   * on-the-fly when needed.
+   * Node kind is comment. Its hash is derived, never serialized (TXN-909 clause 3).
    */
   COMMENT((byte) 8) {
     @Override
@@ -458,15 +448,12 @@ public enum NodeKind implements DeweyIdSerializer {
           ? 0
           : 1;
 
-      final long hash;
-      final long descendantCount;
-      if (resourceConfiguration.hashType != HashType.NONE) {
-        hash = source.readLong();
-        descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
-      } else {
-        hash = 0;
-        descendantCount = 0;
-      }
+      final long hash = resourceConfiguration.hashType != HashType.NONE
+          ? source.readLong()
+          : 0;
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0;
 
       final XmlDocumentRootNode node = new XmlDocumentRootNode(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(),
           firstChildKey, Fixed.NULL_NODE_KEY.getStandardProperty(), // lastChildKey not stored for XML doc root
@@ -482,7 +469,9 @@ public enum NodeKind implements DeweyIdSerializer {
       DeltaVarIntCodec.encodeDelta(sink, node.getFirstChildKey(), node.getNodeKey());
       if (resourceConfiguration.hashType != HashType.NONE) {
         writeHash(sink, node.getHash());
-        DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      }
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
     }
   },
@@ -607,7 +596,8 @@ public enum NodeKind implements DeweyIdSerializer {
       final int lastModifiedRevision = source.readInt();
 
       // Inlined StructNodeDelegate fields. PATH is never a value-node, so firstChild/lastChild
-      // are always present on the wire; childCount and descendantCount are gated on config.
+      // are always present on the wire; childCount is gated on storeChildCount and the descendant
+      // count on descendantCounts alone (FMT-501).
       final long rightSibling = source.readLong();
       final long leftSibling = source.readLong();
       final long firstChild = source.readLong();
@@ -615,8 +605,8 @@ public enum NodeKind implements DeweyIdSerializer {
       final long childCount = resourceConfiguration.storeChildCount()
           ? source.readLong()
           : 0L;
-      final long descendantCount = resourceConfiguration.hashType != HashType.NONE
-          ? source.readLong()
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
           : 0L;
 
       // Inlined NameNodeDelegate fields.
@@ -660,8 +650,8 @@ public enum NodeKind implements DeweyIdSerializer {
       if (resourceConfiguration.storeChildCount()) {
         sink.writeLong(node.getChildCount());
       }
-      if (resourceConfiguration.hashType != HashType.NONE) {
-        sink.writeLong(node.getDescendantCount());
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
 
       // Inlined NameNodeDelegate fields.
@@ -741,12 +731,12 @@ public enum NodeKind implements DeweyIdSerializer {
       long childCount = resourceConfiguration.storeChildCount()
           ? DeltaVarIntCodec.decodeSignedLong(source)
           : 0;
-      long hash = 0;
-      long descendantCount = 0;
-      if (resourceConfiguration.hashType != HashType.NONE) {
-        hash = source.readLong();
-        descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
-      }
+      final long hash = resourceConfiguration.hashType != HashType.NONE
+          ? source.readLong()
+          : 0;
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0;
       return new ObjectNode(recordID, parentKey, prevRev, lastModRev, rightSiblingKey, leftSiblingKey, firstChildKey,
           lastChildKey, childCount, descendantCount, hash, resourceConfiguration.nodeHashFunction, deweyID);
     }
@@ -770,7 +760,9 @@ public enum NodeKind implements DeweyIdSerializer {
       }
       if (resourceConfiguration.hashType != HashType.NONE) {
         sink.writeLong(node.getHash());
-        DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      }
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
     }
 
@@ -806,12 +798,12 @@ public enum NodeKind implements DeweyIdSerializer {
       long childCount = resourceConfiguration.storeChildCount()
           ? DeltaVarIntCodec.decodeSignedLong(source)
           : 0;
-      long hash = 0;
-      long descendantCount = 0;
-      if (resourceConfiguration.hashType != HashType.NONE) {
-        hash = source.readLong();
-        descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
-      }
+      final long hash = resourceConfiguration.hashType != HashType.NONE
+          ? source.readLong()
+          : 0;
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0;
       return new ArrayNode(recordID, parentKey, pathNodeKey, prevRev, lastModRev, rightSiblingKey, leftSiblingKey,
           firstChildKey, lastChildKey, childCount, descendantCount, hash, resourceConfiguration.nodeHashFunction,
           deweyID);
@@ -837,7 +829,9 @@ public enum NodeKind implements DeweyIdSerializer {
       }
       if (resourceConfiguration.hashType != HashType.NONE) {
         sink.writeLong(node.getHash());
-        DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      }
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
       }
     }
 
@@ -859,7 +853,8 @@ public enum NodeKind implements DeweyIdSerializer {
   /**
    * JSON fused object-key + boolean value (single record per {@code {"name": true|false}}). On-wire
    * layout mirrors {@link ObjectNamedBooleanNode}'s flyweight serialization: structural fields first
-   * (parent, siblings), then nameKey + pathNodeKey, then revisions + hash + value.
+   * (parent, siblings), then nameKey + pathNodeKey, then revisions + value: a fused leaf stores no
+   * hash (TXN-909 clause 3).
    */
   OBJECT_NAMED_BOOLEAN((byte) 48) {
     @Override
@@ -1074,7 +1069,7 @@ public enum NodeKind implements DeweyIdSerializer {
    *   8 lastModifiedRev   (signed varint)
    *   9 hash              (fixed 8 bytes)
    *  10 childCount        (signed long varint)
-   *  11 descendantCount   (signed long varint)
+   *  11 descendantCount   (unsigned LEB128, only with descendantCounts; FMT-501)
    * </pre>
    */
   OBJECT_NAMED_OBJECT((byte) 52) {
@@ -1095,7 +1090,9 @@ public enum NodeKind implements DeweyIdSerializer {
         hash = source.readLong();
       }
       final long childCount = DeltaVarIntCodec.decodeSignedLong(source);
-      final long descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0;
       return new ObjectNamedObjectNode(recordID, parentKey, rightSiblingKey, leftSiblingKey, firstChildKey,
           lastChildKey, nameKey, pathNodeKey, prevRev, lastModRev, hash, childCount, descendantCount,
           resourceConfiguration.nodeHashFunction, deweyID);
@@ -1119,7 +1116,9 @@ public enum NodeKind implements DeweyIdSerializer {
         sink.writeLong(node.getHash());
       }
       DeltaVarIntCodec.encodeSignedLong(sink, node.getChildCount());
-      DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
+      }
     }
 
     @Override
@@ -1163,7 +1162,9 @@ public enum NodeKind implements DeweyIdSerializer {
         hash = source.readLong();
       }
       final long childCount = DeltaVarIntCodec.decodeSignedLong(source);
-      final long descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0;
       return new ObjectNamedArrayNode(recordID, parentKey, rightSiblingKey, leftSiblingKey, firstChildKey, lastChildKey,
           nameKey, pathNodeKey, prevRev, lastModRev, hash, childCount, descendantCount,
           resourceConfiguration.nodeHashFunction, deweyID);
@@ -1187,7 +1188,9 @@ public enum NodeKind implements DeweyIdSerializer {
         sink.writeLong(node.getHash());
       }
       DeltaVarIntCodec.encodeSignedLong(sink, node.getChildCount());
-      DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
+      }
     }
 
     @Override
@@ -1407,7 +1410,9 @@ public enum NodeKind implements DeweyIdSerializer {
       final long childCount = firstChildKey == Fixed.NULL_NODE_KEY.getStandardProperty()
           ? 0
           : 1;
-      final long descendantCount = DeltaVarIntCodec.decodeSignedLong(source);
+      final long descendantCount = resourceConfiguration.hasDescendantCounts()
+          ? DescendantCountCodec.decode(source)
+          : 0;
 
       return new JsonDocumentRootNode(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), firstChildKey, firstChildKey, // lastChildKey
                                                                                                                    // same
@@ -1423,7 +1428,9 @@ public enum NodeKind implements DeweyIdSerializer {
         final ResourceConfiguration resourceConfiguration) {
       final JsonDocumentRootNode node = (JsonDocumentRootNode) record;
       DeltaVarIntCodec.encodeDelta(sink, node.getFirstChildKey(), node.getNodeKey());
-      DeltaVarIntCodec.encodeSignedLong(sink, node.getDescendantCount());
+      if (resourceConfiguration.hasDescendantCounts()) {
+        DescendantCountCodec.encode(sink, node.getDescendantCount());
+      }
     }
   },
 
@@ -1656,37 +1663,27 @@ public enum NodeKind implements DeweyIdSerializer {
       final long forwardRootKey = source.readLong();
       final long reverseRootKey = source.readLong();
       final int generation = source.readInt();
-      // The ordering trailer is APPENDED and read DEFENSIVELY: the slot is exactly sized
+      // The ordering trailer is all or nothing (FMT-404). The slot is exactly sized
       // (PageLayout#allocateHeap allocates precisely `size`; getRecordOnlyLength returns the record's
-      // own byte length), so a header written without the trailer leaves remaining() == 0 here and
-      // every trailer field reads as its semantically correct zero -- a streaming mint's ids are in
-      // intern order, so its ordered prefix is genuinely empty, and no table, no separator array.
-      // The trailer has TWO shapes. The pair (orderedPrefixCount, blockIndexKey) is what every
-      // header before the segment lane's rank table carried (the 100M artefact db100m-ovf, whose
-      // rebuild is disk-blocked, holds only pairs); the triple appends the rank table key. A shape
-      // is recognised by its LENGTH, never by a zero value inside it, because reading fields one at a
-      // time would misparse a zero prefix count followed by a non-zero key -- that pairing has
-      // already earned itself once, declining loudly on the header invariant instead of reporting an
-      // intern-ordered dictionary as fully ordered.
+      // own byte length), so a header the writer left without a trailer has remaining() == 0 here
+      // and every trailer field reads as its semantically correct zero -- a streaming mint's ids are
+      // in intern order, so its ordered prefix is genuinely empty, and no table, no separator array.
+      // The shape is recognised by its LENGTH, never by a zero value inside it. Any other length is
+      // a torn or foreign record image, and reading it by prefix would return a header whose fields
+      // came from the wrong offsets -- refuse instead of interpreting.
       final long remaining = source.remaining();
-      // Exactly three lengths are legal: none, the pair, the triple. Anything else is a torn or
-      // foreign record image, and reading it by prefix would return a header whose fields came from
-      // the wrong offsets -- refuse instead of interpreting.
-      final boolean hasRankTrailer = remaining == ValueDictionaryHeaderNode.PAIR_TRAILER_BYTES
-          || remaining == ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES;
+      final boolean hasRankTrailer = remaining == ValueDictionaryHeaderNode.RANK_TRAILER_BYTES;
       if (remaining != 0L && !hasRankTrailer) {
         throw new IllegalStateException("value dictionary header " + recordID + " carries a trailer of " + remaining
-            + " bytes; legal lengths are 0, " + ValueDictionaryHeaderNode.PAIR_TRAILER_BYTES + " and "
-            + ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES);
+            + " bytes; legal lengths are 0 and " + ValueDictionaryHeaderNode.RANK_TRAILER_BYTES);
       }
-      final boolean hasRankTableKey = remaining == ValueDictionaryHeaderNode.TRIPLE_TRAILER_BYTES;
       final int orderedPrefixCount = hasRankTrailer
           ? source.readInt()
           : 0;
       final long blockIndexKey = hasRankTrailer
           ? source.readLong()
           : 0L;
-      final long rankTableKey = hasRankTableKey
+      final long rankTableKey = hasRankTrailer
           ? source.readLong()
           : 0L;
       return new ValueDictionaryHeaderNode(recordID, version, entryCount, forwardRootKey, reverseRootKey, generation,
@@ -1707,10 +1704,9 @@ public enum NodeKind implements DeweyIdSerializer {
       sink.writeLong(node.getForwardRootKey());
       sink.writeLong(node.getReverseRootKey());
       sink.writeInt(node.getGeneration());
-      // The trailer is written as the TRIPLE whenever the dictionary has something to say and
-      // omitted entirely otherwise, so a header the rank pass and the segment lane never touched is
-      // byte-for-byte what this arm wrote before either existed. Old data is short and reads as 0
-      // (see the deserializer); this is the only reader.
+      // The trailer is written whole whenever the dictionary has something to say and omitted
+      // entirely otherwise, so a header the rank pass and the segment lane never touched carries
+      // no trailer and reads as 0 (see the deserializer); this is the only reader.
       if (node.getOrderedPrefixCount() != 0 || node.getBlockIndexKey() != 0L || node.getRankTableKey() != 0L) {
         sink.writeInt(node.getOrderedPrefixCount());
         sink.writeLong(node.getBlockIndexKey());
@@ -2427,6 +2423,11 @@ public enum NodeKind implements DeweyIdSerializer {
 
   static {
     for (final NodeKind node : values()) {
+      // FMT-224, FMT-225: a retired or reserved ID must never name a record kind.
+      if (FormatReservations.isReservedNodeKindId(node.id & 0xFF)) {
+        throw new ExceptionInInitializerError(
+            "NodeKind ID " + (node.id & 0xFF) + " of " + node + " is retired or reserved");
+      }
       INSTANCEFORID[node.id & 0xFF] = node;
     }
   }
@@ -2466,8 +2467,8 @@ public enum NodeKind implements DeweyIdSerializer {
   }
 
   private static IllegalStateException unknownKind(final byte id) {
-    return new IllegalStateException("Unknown NodeKind id: " + (id & 0xFF)
-        + " — record written by a newer version of the storage format, or corrupt data");
+    return new IllegalStateException(FormatReservations.refusedNodeKindMessage(id & 0xFF, "Unknown NodeKind id: "
+        + (id & 0xFF) + " — record written by a newer version of the storage format, or corrupt data"));
   }
 
   /**
@@ -2558,22 +2559,6 @@ public enum NodeKind implements DeweyIdSerializer {
   // nodeDel.getNodeKey(), config);
   // }
 
-  private static void serializeJsonObjectOrArrayStructDelegate(BytesOut<?> sink, StructNode node,
-      ResourceConfiguration config) {
-    final boolean storeChildCount = config.storeChildCount();
-
-    sink.writeLong(node.getRightSiblingKey());
-    sink.writeLong(node.getLeftSiblingKey());
-    sink.writeLong(node.getFirstChildKey());
-    sink.writeLong(node.getLastChildKey());
-    if (storeChildCount) {
-      sink.writeLong(node.getChildCount());
-    }
-    if (config.hashType != HashType.NONE) {
-      sink.writeLong(node.getDescendantCount());
-    }
-  }
-
   private static NodeDelegate deserializeNodeDelegateWithoutIDs(final BytesIn<?> source, final long recordID,
       final ResourceConfiguration resourceConfiguration) {
     // Read variable-length encoded offset value
@@ -2634,71 +2619,6 @@ public enum NodeKind implements DeweyIdSerializer {
     // Advance the source position by the node size
     source.position(source.position() + size);
     return slice;
-  }
-
-  private static void serializeStructDelegate(final NodeKind kind, final StructNodeDelegate nodeDel,
-      final BytesOut<?> sink, final ResourceConfiguration config) {
-    final var isValueNode = kind == NodeKind.NUMBER_VALUE || kind == NodeKind.STRING_VALUE
-        || kind == NodeKind.BOOLEAN_VALUE || kind == NodeKind.NULL_VALUE;
-
-    final boolean storeChildCount = config.storeChildCount();
-
-    sink.writeLong(nodeDel.getRightSiblingKey());
-    sink.writeLong(nodeDel.getLeftSiblingKey());
-
-    if (!isValueNode) {
-      sink.writeLong(nodeDel.getFirstChildKey());
-      sink.writeLong(nodeDel.getLastChildKey());
-      if (storeChildCount) {
-        sink.writeLong(nodeDel.getChildCount());
-      }
-
-      if (config.hashType != HashType.NONE) {
-        sink.writeLong(nodeDel.getDescendantCount());
-      }
-    }
-  }
-
-  private static StructNodeDelegate deserializeStructDel(final NodeKind kind, final NodeDelegate nodeDel,
-      final BytesIn<?> source, final ResourceConfiguration config) {
-    final boolean storeChildNodes = config.storeChildCount();
-
-    final var isValueNode = kind == NodeKind.NUMBER_VALUE || kind == NodeKind.STRING_VALUE
-        || kind == NodeKind.BOOLEAN_VALUE || kind == NodeKind.NULL_VALUE;
-
-    final long rightSibling;
-    final long leftSibling;
-    final long firstChild;
-    final long lastChild;
-    final long childCount;
-    final long descendantCount;
-
-    // Read fixed-size longs directly instead of variable-length values
-    rightSibling = source.readLong();
-    leftSibling = source.readLong();
-
-    if (isValueNode) {
-      firstChild = Fixed.NULL_NODE_KEY.getStandardProperty();
-      lastChild = Fixed.NULL_NODE_KEY.getStandardProperty();
-      childCount = 0;
-      descendantCount = 0;
-    } else {
-      firstChild = source.readLong();
-      lastChild = source.readLong();
-      if (!storeChildNodes) {
-        childCount = 0;
-      } else {
-        childCount = source.readLong();
-      }
-      if (config.hashType == HashType.NONE) {
-        descendantCount = 0;
-      } else {
-        descendantCount = source.readLong();
-      }
-    }
-
-    return new StructNodeDelegate(nodeDel, firstChild, lastChild, rightSibling, leftSibling, childCount,
-        descendantCount);
   }
 
 

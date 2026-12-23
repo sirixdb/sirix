@@ -7,6 +7,7 @@ import io.brackit.query.node.stream.ArrayStream
 import io.brackit.query.jsonitem.`object`.ArrayObject
 import io.brackit.query.atomic.QNm
 import io.brackit.query.jdm.Sequence
+import io.brackit.query.sequence.ItemSequence
 import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.io.StorageType
 import io.brackit.query.jdm.Stream
@@ -22,6 +23,7 @@ import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
@@ -29,6 +31,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import java.nio.file.Path
 import java.nio.file.Files
+import java.time.Instant
 import org.junit.jupiter.api.io.TempDir
 
 /**
@@ -84,7 +87,7 @@ class JsonSessionDBStoreAuthTest {
         @Suppress("UNCHECKED_CAST")
         val strStream = Mockito.mock(Stream::class.java) as Stream<Str>
 
-        val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view"), authz)
+        val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view"), authz, resultWindow = false)
 
         assertForbidden { store.create(DB) }
         assertForbidden { store.create(DB, "path") }
@@ -121,7 +124,7 @@ class JsonSessionDBStoreAuthTest {
         val strStream = ArrayStream(arrayOf(Str("{}")))
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { delegate ->
             delegate.create(DB, "records", "{\"preserved\":true}")
-            val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view", "$DB-create"), authz)
+            val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view", "$DB-create"), authz, resultWindow = false)
             assertForbidden { store.create(DB, "{}") }
             assertForbidden { store.create(DB, "{}", options) }
             assertThrows(QueryException::class.java) { store.create(DB, path) }
@@ -154,7 +157,7 @@ class JsonSessionDBStoreAuthTest {
         val looked = stubCollection()
         Mockito.`when`(delegate.lookup(DB)).thenReturn(looked)
 
-        val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view"), authz)
+        val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view"), authz, resultWindow = false)
 
         val collection = assertDoesNotThrow<JsonDBCollection?> { store.lookup(DB) }
         assertInstanceOf(AuthCheckingJsonDBCollection::class.java, collection)
@@ -169,7 +172,7 @@ class JsonSessionDBStoreAuthTest {
         val path = Mockito.mock(Path::class.java)
         val wrapped = stubCollection()
 
-        val guarded = AuthCheckingJsonDBCollection(wrapped, userWith("$DB-view"), authz)
+        val guarded = AuthCheckingJsonDBCollection(wrapped, userWith("$DB-view"), authz, resultWindow = false)
 
         assertForbidden { guarded.delete() }
         assertForbidden { guarded.remove(1L) }
@@ -186,6 +189,22 @@ class JsonSessionDBStoreAuthTest {
     }
 
     @Test
+    @DisplayName("A VIEW token reads a revision range straight through the guarded collection")
+    fun guardedCollectionDelegatesRevisionRanges() {
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        val wrapped = stubCollection()
+        val from = Instant.parse("2021-01-01T00:00:00Z")
+        val to = from.plusSeconds(2)
+        val expected: Sequence = ItemSequence()
+        Mockito.`when`(wrapped.openRevisions("res", from, to)).thenReturn(expected)
+
+        val guarded = AuthCheckingJsonDBCollection(wrapped, userWith("$DB-view"), authz, resultWindow = false)
+
+        assertSame(expected, guarded.openRevisions("res", from, to))
+        Mockito.verify(wrapped).openRevisions("res", from, to)
+    }
+
+    @Test
     @DisplayName("The store-level check still authorizes a CREATE token and reaches the delegate")
     fun createTokenIsAuthorizedAtStoreLevel() {
         val delegate = Mockito.mock(JsonDBStore::class.java)
@@ -194,7 +213,7 @@ class JsonSessionDBStoreAuthTest {
         val created = stubCollection()
         Mockito.`when`(delegate.create(DB)).thenReturn(created)
 
-        val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-create"), authz)
+        val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-create"), authz, resultWindow = false)
 
         val collection = assertDoesNotThrow<JsonDBCollection> { store.create(DB) }
         assertInstanceOf(AuthCheckingJsonDBCollection::class.java, collection)
@@ -207,7 +226,7 @@ class JsonSessionDBStoreAuthTest {
         val authz = Mockito.mock(AuthorizationProvider::class.java)
         val wrapped = stubCollection()
 
-        val guarded = AuthCheckingJsonDBCollection(wrapped, userWith("$DB-delete"), authz)
+        val guarded = AuthCheckingJsonDBCollection(wrapped, userWith("$DB-delete"), authz, resultWindow = false)
 
         assertDoesNotThrow { guarded.remove(1L) }
         Mockito.verify(wrapped).remove(1L)

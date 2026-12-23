@@ -35,7 +35,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertEquals(200, response.statusCode(), path)
             assertEquals(source, response.getHeader("Sirix-Diff-Source"), path)
             monitor.awaitFinished()
-            val root = response.bodyAsJsonObject()
+            val root = response.bodyAsJsonObject()!!
             fun records(node: JsonObject): Int = 1 + node.children.sumOf(::records)
             val work = monitor.snapshot()
             assertTrue(work.recordReads > 0, "inactive record counter for $path")
@@ -48,7 +48,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             }
             assertEquals(work.positions, positions, "every positioning must have one purpose")
             assertEquals(work.recordReads, positions.values.sum(), "every record read must be observed")
-            return Sample(work, records(root), response.body().length(), root)
+            return Sample(work, records(root), response.body()!!.length(), root)
         }
     }
 
@@ -170,7 +170,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
     /** REST-303/304/309: child widths are exact even when descendant sizes are unknown. */
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Requires CONF-110 and revised REST-309 count-reuse coverage")
     fun omittedChildCountsRecoverOnlyDirectLists(storage: StorageType) {
         for ((hash, withCounts) in listOf(HashType.ROLLING to true, HashType.NONE to true, HashType.NONE to false)) {
             for (storedChildren in listOf(false, true)) {
@@ -526,7 +525,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Requires CONF-110 independent counts")
     fun cappedAndGroupedIndependentlyCountedEditsKeepClassificationWithinWorkBounds(storage: StorageType) =
         assertCappedAndGroupedEditsKeepClassification(storage, independentlyCountedConfiguration)
 
@@ -637,7 +635,6 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
 
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
-    @Disabled("Requires CONF-110 independent counts")
     fun netZeroIndependentlyCountedHistoryAllowsOnlyClassificationBelowUnchangedCollapse(storage: StorageType) =
         assertNetZeroHistoryAllowsOnlyClassification(storage, independentlyCountedConfiguration)
 
@@ -715,6 +712,20 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
         }
     }
 
+    /**
+     * REST-309 allocation: one more unchanged collapsed child costs only its own output.
+     *
+     * A window counts everything its request's server worker allocates, and some of that belongs to
+     * the worker thread or to the JVM rather than to the request: the first request a pooled IO
+     * thread serves allocates the JDK's per-thread temporary I/O buffers and, once a Caffeine cache
+     * schedules its maintenance from that thread, a fork-join submission queue; the JDK rewrites the
+     * method handle behind the digest's provider lookup after a fixed number of calls; a compile
+     * request can land anywhere. Each such cost is paid once, in one window, and only adds bytes,
+     * while warm-up cannot choose the thread a later request runs on. So both widths are measured
+     * alternately, in pairs, and each width's figure is its least window: a one-time cost cannot
+     * raise it, and an allocation per emitted record is paid in every window of the wider resource,
+     * so it raises that figure too.
+     */
     @ParameterizedTest
     @EnumSource(value = StorageType::class, names = ["FILE_CHANNEL", "MEMORY_MAPPED"])
     fun additionalCollapsedChildCostsOnlyItsOutput(storage: StorageType) {
@@ -724,15 +735,23 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             }
         }
         http {
-            val samples = (1..2).map { width ->
-                val path = "/db/w$width?diffAgainst=1&withMetaData=all"
-                repeat(8) { measure(path, "recorded") }
-                measure(path, "recorded")
+            val paths = (1..2).map { width -> "/db/w$width?diffAgainst=1&withMetaData=all" }
+            repeat(8) { for (path in paths) measure(path, "recorded") }
+            val windows = paths.map { mutableListOf<Sample>() }
+            repeat(8) { for ((index, path) in paths.withIndex()) windows[index].add(measure(path, "recorded")) }
+            for ((index, width) in windows.withIndex()) {
+                val outputs = width.map { it.records to it.bytes }
+                assertEquals(1, outputs.toSet().size,
+                    "w${index + 1} has one output per request, saw (records, bytes) $outputs")
             }
-            val (small, large) = samples
+            val (small, large) = windows.map { it.first() }
+            val (smallBytes, largeBytes) = windows.map { width -> width.minOf { it.work.allocatedBytes } }
             assertEquals(small.records + 1, large.records)
-            assertTrue(large.bytes > small.bytes && small.work.allocatedBytes > 0)
-            assertTrue(large.work.allocatedBytes - small.work.allocatedBytes <= large.bytes - small.bytes)
+            assertTrue(large.bytes > small.bytes && smallBytes > 0,
+                "output ${small.bytes} and ${large.bytes} bytes, least allocated $smallBytes and $largeBytes")
+            assertTrue(largeBytes - smallBytes <= large.bytes - small.bytes,
+                "allocated ${windows.map { width -> width.map { it.work.allocatedBytes } }}, " +
+                    "output ${small.bytes} and ${large.bytes} bytes")
         }
     }
 }

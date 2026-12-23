@@ -1,11 +1,17 @@
 package io.sirix.cli.commands
 
 import io.sirix.access.ResourceConfiguration
+import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import kotlin.system.exitProcess
 
 
-abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val dataOptions: DataCommandOptions?) : CliCommand(options) {
+abstract class AbstractCreate(
+    options: io.sirix.cli.CliOptions,
+    private val dataOptions: DataCommandOptions?,
+    private val descendantCounts: Boolean = true,
+    private val hashType: HashType? = null
+) : CliCommand(options) {
 
 
     protected abstract fun createDatabase(): Boolean
@@ -15,6 +21,7 @@ abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val data
     @Throws(IllegalStateException::class)
     override fun execute() {
         requireSupportedHashKind()
+        requireCountsWithHashes(chosenHashType(hashType), descendantCounts)
 
         if (createDatabase()) {
             cliPrinter.prnLnV("Database '${options.location}' created.")
@@ -30,10 +37,13 @@ abstract class AbstractCreate(options: io.sirix.cli.CliOptions, private val data
     }
 
 
-    protected fun createOrRemoveAndCreateResource(database: Database<*>) {
-        val resConfig = ResourceConfiguration.Builder(dataOptions!!.resourceName).build()
+    protected fun createOrRemoveAndCreateResource(database: Database<*>, resourceName: String) {
+        val resConfig = ResourceConfiguration.Builder(resourceName)
+            .hashType(chosenHashType(hashType))
+            .descendantCounts(descendantCounts)
+            .build()
         if (!database.createResource(resConfig)) {
-            database.removeResource(dataOptions.resourceName)
+            database.removeResource(resourceName)
             database.createResource(resConfig)
         }
     }

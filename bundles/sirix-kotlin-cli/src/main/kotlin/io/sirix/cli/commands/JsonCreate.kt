@@ -3,12 +3,17 @@ package io.sirix.cli.commands
 import com.google.gson.stream.JsonReader
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.HashType
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.service.json.shredder.JsonShredder
 import java.nio.file.Paths
 
-class JsonCreate(options: io.sirix.cli.CliOptions, private val dataOptions: DataCommandOptions?) :
-    AbstractCreate(options, dataOptions) {
+class JsonCreate(
+    options: io.sirix.cli.CliOptions,
+    private val dataOptions: DataCommandOptions?,
+    descendantCounts: Boolean = true,
+    hashType: HashType? = null
+) : AbstractCreate(options, dataOptions, descendantCounts, hashType) {
 
     override fun createDatabase(): Boolean {
         return Databases.createJsonDatabase(
@@ -22,7 +27,7 @@ class JsonCreate(options: io.sirix.cli.CliOptions, private val dataOptions: Data
         if (dataOptions != null) {
             val database = openJsonDatabase(dataOptions.user)
 
-            createOrRemoveAndCreateResource(database)
+            createOrRemoveAndCreateResource(database, dataOptions.resourceName)
             val manager = database.beginResourceSession(dataOptions.resourceName)
             manager.use {
                 val wtx = manager.beginNodeTrx()

@@ -105,6 +105,12 @@ public final class BulkJsonTreeAssembler {
   /** The key the NEXT sink creation must mint; every creation asserts and advances it. */
   private long expectedNextKey;
 
+  /**
+   * Records this run created so far. A container's descendant count is what was created between its
+   * opening and its close (TXN-903); it is counted, never derived from node keys.
+   */
+  private long recordsCreated;
+
   // One frame per open container (document = frame 0). Parallel arrays, grown by doubling.
   private byte[] levelKind = new byte[INITIAL_DEPTH_CAPACITY];
   private long[] levelContainerKey = new long[INITIAL_DEPTH_CAPACITY];
@@ -112,6 +118,8 @@ public final class BulkJsonTreeAssembler {
   private long[] levelFirstChild = new long[INITIAL_DEPTH_CAPACITY];
   private long[] levelLastChild = new long[INITIAL_DEPTH_CAPACITY];
   private long[] levelChildCount = new long[INITIAL_DEPTH_CAPACITY];
+  /** {@link #recordsCreated} when the level's container opened, the container itself included. */
+  private long[] levelRecordsAtOpen = new long[INITIAL_DEPTH_CAPACITY];
   private int depth;
 
   /** Field name consumed from the reader, pending until its value token arrives. */
@@ -270,6 +278,7 @@ public final class BulkJsonTreeAssembler {
   }
 
   void run() throws IOException {
+    recordsCreated = 0;
     expectedNextKeyAtRunStart = expectedNextKey;
     memberStartKey = expectedNextKey;
     if (memberMode) {
@@ -406,6 +415,7 @@ public final class BulkJsonTreeAssembler {
     final long firstChild = levelFirstChild[depth];
     final long lastChild = levelLastChild[depth];
     final long childCount = levelChildCount[depth];
+    final long descendantCount = recordsCreated - levelRecordsAtOpen[depth];
     depth--;
     recordChildInParent(containerKey);
 
@@ -421,14 +431,15 @@ public final class BulkJsonTreeAssembler {
     if (childCount == 0 && rightSibKey == NULL_KEY) {
       return; // the sink already wrote NULL child pointers and NULL rightSib — nothing changed
     }
-    sink.fixupContainer(containerKey, firstChild, lastChild, childCount, rightSibKey);
+    // Every record created since the container opened is below it; none is read for the count.
+    sink.fixupContainer(containerKey, firstChild, lastChild, childCount, descendantCount, rightSibKey);
   }
 
   private void fixupDocument() {
     if (levelChildCount[0] == 0) {
       return;
     }
-    sink.fixupDocument(levelContainerKey[0], levelFirstChild[0], levelLastChild[0], levelChildCount[0]);
+    sink.fixupDocument(levelContainerKey[0], levelFirstChild[0], levelLastChild[0], levelChildCount[0], recordsCreated);
   }
 
   // ==== leaves ================================================================================
@@ -665,6 +676,7 @@ public final class BulkJsonTreeAssembler {
           "bulk key prediction violated: expected " + expectedNextKey + " but the sink minted " + mintedKey);
     }
     expectedNextKey++;
+    recordsCreated++;
     return mintedKey;
   }
 
@@ -709,6 +721,7 @@ public final class BulkJsonTreeAssembler {
       levelFirstChild = Arrays.copyOf(levelFirstChild, grown);
       levelLastChild = Arrays.copyOf(levelLastChild, grown);
       levelChildCount = Arrays.copyOf(levelChildCount, grown);
+      levelRecordsAtOpen = Arrays.copyOf(levelRecordsAtOpen, grown);
     }
     levelKind[depth] = kind;
     levelContainerKey[depth] = containerKey;
@@ -716,5 +729,6 @@ public final class BulkJsonTreeAssembler {
     levelFirstChild[depth] = NULL_KEY;
     levelLastChild[depth] = NULL_KEY;
     levelChildCount[depth] = 0;
+    levelRecordsAtOpen[depth] = recordsCreated;
   }
 }

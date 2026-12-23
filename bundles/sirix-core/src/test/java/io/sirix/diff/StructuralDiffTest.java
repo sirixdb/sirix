@@ -105,7 +105,9 @@ public final class StructuralDiffTest {
   public void testStructuralDiffOptimizedThird() throws SirixException, IOException {
     DiffTestHelper.setUpThird(holder);
     DiffTestHelper.checkStructuralDiff(holder, observer, DiffOptimized.HASHED);
-    DiffTestHelper.verifyOptimizedThird(observer);
+    // Every surviving element either lost a child or gained a different left sibling (TXN-909).
+    // No subtree can be skipped, so both modes must report the same sequence.
+    DiffTestHelper.verifyDiffThird(observer);
   }
 
   @Test

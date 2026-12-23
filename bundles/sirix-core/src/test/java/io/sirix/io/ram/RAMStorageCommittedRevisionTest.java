@@ -295,7 +295,7 @@ final class RAMStorageCommittedRevisionTest {
                                                               .storageType(StorageType.IN_MEMORY)
                                                               .customCommitTimestamps(true)
                                                               .storeDiffs(false)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .buildPathSummary(false)
                                                               .build()));
       try (ResourceSession<?, ?> session = database.beginResourceSession("resource")) {
@@ -379,7 +379,7 @@ final class RAMStorageCommittedRevisionTest {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                               .storageType(StorageType.IN_MEMORY)
                                                               .byteHandlerPipeline(pipeline)
-                                                              .hashKind(HashType.NONE)
+                                                              .hashType(HashType.NONE)
                                                               .build()));
       final long first;
       try (ResourceSession<?, ?> session = database.beginResourceSession("resource")) {
@@ -431,7 +431,7 @@ final class RAMStorageCommittedRevisionTest {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                             .storageType(StorageType.IN_MEMORY)
                                                             .storeDiffs(false)
-                                                            .hashKind(HashType.NONE)
+                                                            .hashType(HashType.NONE)
                                                             .buildPathSummary(false)
                                                             .build()));
   }

@@ -2,13 +2,18 @@ package io.sirix.cli.commands
 
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.HashType
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.FileInputStream
 import java.nio.file.Paths
 import javax.xml.stream.XMLEventReader
 
-class XmlCreate(options: io.sirix.cli.CliOptions, private val dataOptions: DataCommandOptions?) :
-    AbstractCreate(options, dataOptions) {
+class XmlCreate(
+    options: io.sirix.cli.CliOptions,
+    private val dataOptions: DataCommandOptions?,
+    descendantCounts: Boolean = true,
+    hashType: HashType? = null
+) : AbstractCreate(options, dataOptions, descendantCounts, hashType) {
 
     override fun createDatabase(): Boolean {
         return Databases.createXmlDatabase(
@@ -21,7 +26,7 @@ class XmlCreate(options: io.sirix.cli.CliOptions, private val dataOptions: DataC
     override fun insertData() {
         val database = openXmlDatabase(dataOptions!!.user)
 
-        createOrRemoveAndCreateResource(database)
+        createOrRemoveAndCreateResource(database, dataOptions.resourceName)
         val manager = database.beginResourceSession(dataOptions.resourceName)
         manager.use {
             val wtx = manager.beginNodeTrx()

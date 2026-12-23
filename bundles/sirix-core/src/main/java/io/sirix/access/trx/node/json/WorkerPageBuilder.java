@@ -66,6 +66,12 @@ final class WorkerPageBuilder implements BulkRecordSink {
   private final int revisionNumber;
   private final LongHashFunction hashFunction;
   private final boolean storeChildCount;
+
+  /**
+   * The resource's descendantCounts setting: container records get their count field only with it
+   * (FMT-501).
+   */
+  private final boolean storeDescendantCounts;
   private final Object2IntOpenHashMap<String> nameKeys;
   private final long firstKey;
   private final long lastKey;
@@ -128,6 +134,7 @@ final class WorkerPageBuilder implements BulkRecordSink {
     this.revisionNumber = revisionNumber;
     this.hashFunction = hashFunction;
     this.storeChildCount = storeChildCount;
+    this.storeDescendantCounts = resourceConfig.hasDescendantCounts();
     this.nameKeys = nameKeys;
     this.firstKey = firstKey;
     this.lastKey = lastKey;
@@ -289,7 +296,7 @@ final class WorkerPageBuilder implements BulkRecordSink {
     }
     final int recordBytes = ObjectNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         scratchObjectNode.getHeapOffsets(), nodeKey, parentKey, NULL_KEY, leftSibKey, NULL_KEY, NULL_KEY,
-        Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0);
+        Constants.NULL_REVISION_NUMBER, revisionNumber, 0, 0, 0, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.OBJECT.getId(), nodeKey, slotOf(nodeKey), recordBytes, null);
     return nodeKey;
   }
@@ -310,7 +317,7 @@ final class WorkerPageBuilder implements BulkRecordSink {
     }
     final int recordBytes = ArrayNode.writeNewRecord(kvl.getSlottedPage(), absOffset, scratchArrayNode.getHeapOffsets(),
         nodeKey, parentKey, NULL_KEY, leftSibKey, NULL_KEY, NULL_KEY, arrayPcr, Constants.NULL_REVISION_NUMBER,
-        revisionNumber, 0, 0, 0);
+        revisionNumber, 0, 0, 0, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.ARRAY.getId(), nodeKey, slotOf(nodeKey), recordBytes, null);
     return nodeKey;
   }
@@ -336,7 +343,7 @@ final class WorkerPageBuilder implements BulkRecordSink {
     }
     final int recordBytes = ObjectNamedObjectNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         scratchNamedObjectNode.getHeapOffsets(), nodeKey, parentKey, NULL_KEY, leftSibKey, NULL_KEY, NULL_KEY, nameKey,
-        pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L);
+        pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.OBJECT_NAMED_OBJECT.getId(), nodeKey, slotOf(nodeKey), recordBytes, null);
     return nodeKey;
   }
@@ -363,7 +370,7 @@ final class WorkerPageBuilder implements BulkRecordSink {
     }
     final int recordBytes = ObjectNamedArrayNode.writeNewRecord(kvl.getSlottedPage(), absOffset,
         scratchNamedArrayNode.getHeapOffsets(), nodeKey, parentKey, NULL_KEY, leftSibKey, NULL_KEY, NULL_KEY, nameKey,
-        pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L);
+        pathNodeKey, Constants.NULL_REVISION_NUMBER, revisionNumber, 0L, 0L, 0L, storeDescendantCounts);
     kvl.completeDirectWrite(NodeKind.OBJECT_NAMED_ARRAY.getId(), nodeKey, slotOf(nodeKey), recordBytes, null);
     return nodeKey;
   }
@@ -673,13 +680,16 @@ final class WorkerPageBuilder implements BulkRecordSink {
 
   @Override
   public void fixupContainer(final long containerKey, final long firstChildKey, final long lastChildKey,
-      final long childCount, final long rightSibKey) {
+      final long childCount, final long descendantCount, final long rightSibKey) {
     final StructNode container = bindOwnContainer(containerKey);
     if (childCount > 0) {
       container.setFirstChildKey(firstChildKey);
       container.setLastChildKey(lastChildKey);
       if (storeChildCount) {
         container.setChildCount(childCount);
+      }
+      if (storeDescendantCounts) {
+        container.setDescendantCount(descendantCount);
       }
     }
     if (rightSibKey != NULL_KEY) {
@@ -689,7 +699,7 @@ final class WorkerPageBuilder implements BulkRecordSink {
 
   @Override
   public void fixupDocument(final long documentKey, final long firstChildKey, final long lastChildKey,
-      final long childCount) {
+      final long childCount, final long addedDescendants) {
     throw new IllegalStateException("a worker chunk never owns the document node");
   }
 

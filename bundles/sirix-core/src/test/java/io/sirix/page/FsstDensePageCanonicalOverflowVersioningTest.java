@@ -133,7 +133,7 @@ final class FsstDensePageCanonicalOverflowVersioningTest {
         assertEquals(2, session.getMostRecentRevisionNumber());
         assertLatestPhysicalFragmentIsInlineAndReferenceFree(session, 2, fixture.targetNodeKey());
 
-        updateTarget(session, fixture.targetNodeKey(), NEWER_TARGET_VALUE);
+        writeDenseDelta(session, fixture);
         assertEquals(3, session.getMostRecentRevisionNumber());
         assertLatestPhysicalFragmentIsInlineAndReferenceFree(session, 3, fixture.targetNodeKey());
 
@@ -155,12 +155,15 @@ final class FsstDensePageCanonicalOverflowVersioningTest {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storeDiffs(false)
                                 .storeNodeHistory(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .useDeweyIDs(false)
                                 .stringCompressionType(StringCompressionType.FSST)
                                 .versioningApproach(versioningType)
-                                .maxNumberOfRevisionsToRestore(3)
+                                // Revision three must be a delta so this fixture exercises a merge.
+                                .maxNumberOfRevisionsToRestore(versioningType == VersioningType.DIFFERENTIAL
+                                    ? 4
+                                    : 3)
                                 .storageType(StorageType.FILE_CHANNEL)
                                 .build();
   }
@@ -169,7 +172,7 @@ final class FsstDensePageCanonicalOverflowVersioningTest {
     return ResourceConfiguration.newBuilder(RESOURCE)
                                 .storeDiffs(false)
                                 .storeNodeHistory(false)
-                                .hashKind(HashType.NONE)
+                                .hashType(HashType.NONE)
                                 .buildPathSummary(false)
                                 .useDeweyIDs(false)
                                 .stringCompressionType(StringCompressionType.FSST)
@@ -304,11 +307,16 @@ final class FsstDensePageCanonicalOverflowVersioningTest {
     return remaining;
   }
 
-  private static void updateTarget(final JsonResourceSession session, final long targetNodeKey, final String value) {
+  private static void writeDenseDelta(final JsonResourceSession session, final LatestShadowFixture fixture) {
     try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-      assertTrue(wtx.moveTo(targetNodeKey));
+      assertTrue(wtx.moveTo(fixture.targetNodeKey()));
       assertEquals(NodeKind.OBJECT_NAMED_STRING, wtx.getKind());
-      wtx.setStringValue(value);
+      wtx.setStringValue(NEWER_TARGET_VALUE);
+      // A normal single-value delta now leaves all fillers in the base. Stage the preceding
+      // slots in this fragment too, so decoding this physical page still exhausts the heap.
+      for (long key = fixture.touchNodeKey(); key < fixture.targetNodeKey(); key++) {
+        wtx.getStorageEngineWriter().prepareRecordForModificationDocument(key);
+      }
       wtx.commit();
     }
   }

@@ -35,14 +35,14 @@ final class HashDefaultOffTest {
     assertSame(HashType.NONE, ResourceConfiguration.DEFAULT_HASH_TYPE,
         "the 1.0 default is no node hashing; see ResourceConfiguration.DEFAULT_HASH_TYPE");
     assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").build().hashType,
-        "a resource built without hashKind(...) must not maintain hashes");
+        "a resource built without hashType(...) must not maintain hashes");
   }
 
   @Test
   void explicitHashKindStillWins() {
     assertSame(HashType.ROLLING,
-        ResourceConfiguration.newBuilder("resource").hashKind(HashType.ROLLING).build().hashType);
-    assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").hashKind(HashType.NONE).build().hashType);
+        ResourceConfiguration.newBuilder("resource").hashType(HashType.ROLLING).build().hashType);
+    assertSame(HashType.NONE, ResourceConfiguration.newBuilder("resource").hashType(HashType.NONE).build().hashType);
   }
 
   /**
@@ -67,10 +67,12 @@ final class HashDefaultOffTest {
    * because a container's hash is the aggregate that depends on its descendants' values.
    *
    * <p>
-   * A primitive leaf is different: {@code getHash()} <em>derives</em> a hash from the record's own
-   * content when none is stored (see {@code StringNode#getHash}), so it answers non-zero even here.
-   * That derivation is computed from the value a caller already holds, so it stores nothing and
-   * aggregates nothing; only the container's stored hash can confirm a guess at a deleted descendant.
+   * A record that cannot have children is different: it carries no hash field at all and
+   * {@code getHash()} <em>derives</em> one from its present fields on every read (TXN-909 clause 3;
+   * see {@code StringNode#getHash}). Every resource holds the node hash function whatever its hash
+   * kind, so such a record answers non-zero even here. That derivation is computed from the value a
+   * caller already holds, so it stores nothing and aggregates nothing; only the container's stored
+   * hash can confirm a guess at a deleted descendant.
    */
   @Test
   void noneResourceStoresNoHash() {
@@ -88,8 +90,10 @@ final class HashDefaultOffTest {
         try (final var reader = session.beginNodeReadOnlyTrx()) {
           assertTrue(reader.moveToFirstChild());
           assertEquals(0L, reader.getHash(), "the container of a hashless resource must store no hash");
-          assertEquals(0L, reader.getDescendantCount(),
-              "descendant counts are stored only with hashes, so a hashless container keeps none");
+          // Counts no longer follow the hash kind (CONF-110): the default resource stores them
+          // without hashes. A count is a number of records and confirms no guess at a value.
+          assertEquals(2L, reader.getDescendantCount(),
+              "the object's two members are counted although the resource stores no hashes");
         }
       }
     }
@@ -106,7 +110,7 @@ final class HashDefaultOffTest {
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("resource")
                                                    .storageType(StorageType.FILE_CHANNEL)
-                                                   .hashKind(HashType.ROLLING)
+                                                   .hashType(HashType.ROLLING)
                                                    .build());
       try (final var session = database.beginResourceSession("resource"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(DOCUMENT), JsonNodeTrx.Commit.NO);

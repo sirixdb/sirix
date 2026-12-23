@@ -110,14 +110,39 @@ History MUST be returned newest-first over its requested revision range and pres
 ### VER-206 — Last-modified revision stamping
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeDelegate.java](../bundles/sirix-core/src/main/java/io/sirix/node/delegates/NodeDelegate.java):`setLastModifiedRevision`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java); [JsonNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeFactoryImpl.java); [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`adaptForInsert`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`adaptForRemove`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`adaptForMove`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java)
-- **Verified by:** No existing test mapped. **Planned:** LastModifiedRevisionStampingConformance: for JSON and XML, apply every mutation kind (scalar value update, same-kind and type-changing replace, insert as first child/last child/left sibling/right sibling, remove, move, name change, attribute and namespace mutation, bulk insert, copy-subtree) and assert, after cold reopen, that every record whose value, name, listed structural links or attribute/namespace membership changed carries the writing revision and its preceding last-modified revision, including affected parents and siblings, while records with only hash/count bookkeeping changes keep both revision fields. Derive expected semantic changes from the mutation and an independent tree model, rather than a byte comparison. On a non-root XML element, insert and remove an attribute and a namespace separately; assert the owning element receives the writing revision and its previous stamp, and a conditional subtree replacement with a token from before each membership change is rejected in both hash modes. Also change the value/name of a retained attribute or namespace record and assert that scanning those records rejects the stale subtree replacement; an unchanged subtree and an edit outside it remain accepted. Run the same insert after a scalar-descendant update under an anchor container with ROLLING and NONE and assert identical insertion verdicts; also cover hash-only ancestor updates, count-only updates, reads and empty commits.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** Value-update paths stamp (`setStringValueFused` and the sibling setters, `updateObjectRecordValue`, the XML value path) and new records receive the writing revision from the node factories. The structural adaptation paths do not: `adaptForInsert` rebinds the parent child count and the first/last-child and sibling links, and `adaptForRemove`/`adaptForMove` relink neighbours, all without touching `setLastModifiedRevision`. XML attribute and namespace removal changes the surviving element's membership lists without stamping it; the deleted record is absent from a head-revision scan. A deletion, relinking or membership change is therefore invisible to a stamp-based reader at this baseline, which is exactly the missed-conflict case TXN-311 must not have. `storeNodeHistory` controls the separate record-to-revisions index, not this field; the field is serialized unconditionally by [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java).
+- **Verified by:** [NodeRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeRevisionTest.java), [NodeRevisionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/NodeRevisionPropertyTest.java), [JsonIdentityImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityImportTest.java).
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Conditional verdicts with both hash modes and the subtree scan remain under TXN-311.
 
-Every document record whose value, name, structural links (parent, left sibling, right sibling, first child or last child), or attribute or namespace membership a commit changes MUST carry that commit's revision number in its last-modified revision field, and MUST carry its previous last-modified revision in the previous-revision field. A record created in revision N MUST carry N. Structural mutations MUST stamp every record whose listed links change, including affected parents, siblings and records at both ends of a move. Inserting or removing an XML attribute or namespace MUST stamp its owning element because that element's membership changes, even when none of the listed links changes. Derived bookkeeping changes alone — node hash, descendant count and child count — MUST NOT bump either revision field, including when those fields share a document record with the semantic fields. Reading a record MUST NOT stamp it, and an empty commit MUST NOT stamp anything. Thus TXN-311 MUST yield identical verdicts with hashing on or off. Derived structures (path summary, secondary indexes, projections) are out of this requirement's scope; TXN-311 consults document records rather than those structures.
+In JSON and XML, the first semantic mutation of a surviving ordinary node record in a writing revision N MUST copy its last-modified revision into its previous revision and set its last-modified revision to N.
+Further mutations in N MUST leave that pair alone, even if they undo an earlier edit.
+A newly allocated record MUST start at (N, -1), including revision 1 and records edited before their first commit.
+Synthetic document node key 0 is excluded: its base getters return zero and it has no modification chain. Its compact bytes and slotted zero placeholders MUST remain unchanged; ordinary root elements and objects are included. RevisionRootPage retains resource snapshot information.
+A predecessor other than -1 MUST be strictly earlier than the last modification.
+The same pair MUST be readable after commit and cold reopen, independently of `storeNodeHistory`.
+
+Value changes, renames, changes of parent, left/right sibling or first/last child, and changes in direct child membership or order MUST stamp the affected records.
+This includes the moved node, its old and new parents and relinked neighbours, even for an interior edit with child counts off.
+Inserting or removing an XML attribute or namespace MUST stamp its owner.
+Changing a retained attribute or namespace MUST stamp that record.
+A replacement retaining the key continues its chain.
+Deletion leaves no live record and a fresh replacement key starts a separate chain.
+Reads, empty commits and derived bookkeeping alone (hashes, path keys, child and descendant counts) MUST NOT stamp a node.
+A rollback discards its changes along with the records.
+Revert preserves the restored snapshot's pairs (TXN-311 separately checks the revert boundary).
+
+Ordinary inserts, subtree copies, bulk loads and intermediate import commits follow the same rules.
+Identity replay MUST preserve source pairs in destination revision numbers.
+For a copied suffix, live records already present start at destination revision 1 and earlier predecessors become -1. Document-node replay preserves the existing zero semantics.
+Stamping MUST use the writable record directly, without a per-record allocation or history lookup.
+
+For a page-bound record, updating either revision field without changing its encoded width
+MUST reuse its existing page-heap space. [LeafRevisionRepresentationTest](../bundles/sirix-core/src/test/java/io/sirix/node/LeafRevisionRepresentationTest.java) checks this work
+budget for boolean, null and namespace records with and without Dewey IDs, alongside exact
+values through widening, shrinking and materialization.
 
 ### VER-301 — Versioning-strategy equivalence
 
@@ -131,9 +156,60 @@ Every document record whose value, name, structural links (parent, left sibling,
 
 FULL, INCREMENTAL, DIFFERENTIAL and SLIDING_SNAPSHOT MUST produce the same logical retained revisions for the same operation stream and settings. Fragment reconstruction MUST include overflow values, deletions, side references, dictionaries and compression metadata; a page boundary or fragment-window transition MUST NOT change content.
 
+A DIFFERENTIAL record page between full dumps MUST retain the same full base and publish a
+cumulative delta. A sparse edit MUST NOT add a store feature requirement.
+An edit of one scalar MUST NOT copy unrelated slots from the full base into
+the delta. A full dump MUST be self-contained. Reopening any retained revision must reproduce
+its values, including changes made earlier in the interval. See
+[DifferentialPageHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DifferentialPageHistoryTest.java).
+
 Renaming a JSON object member preserves its node key, value and descendants in the new revision.
 The operation stream may rename several records or edit a sibling before the rename in the same
 transaction. Each retained revision must still expose its own member names and values (VER-102).
+
+A read-only pin may follow an earlier retained revision's own document root and tree height
+within its snapshot ceiling. [DocumentLongColumn](../bundles/sirix-core/src/main/java/io/sirix/page/pax/DocumentLongColumn.java)
+may return detached slot/value pairs from the newest checksummed fragment only if a single
+integer tag covers every occupied slot in order. Unsupported, incomplete or misaligned columns
+require ordinary reconstruction. An omitted slot does not imply deletion. A failed read clears
+all previous results. [DocumentLongColumnTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/DocumentLongColumnTest.java)
+compares historical columns with ordinary snapshot reads in non-monotonic revision order.
+
+A prepared integer reader MUST respect the pin's ceiling and the requested revision's visibility.
+Exact mode MUST resolve an omitted slot through ordinary reconstruction: from the caller's pin
+itself at the pinned revision, and from a snapshot released before the read returns for any
+earlier revision. Missing nodes and
+nonintegral values MUST invalidate the previous result. For explicitly bound permanent integer
+members of one name and path, a caller guaranteeing value-only edits and complete change lists
+may additionally reuse values at their last visible change. The reader MUST use the requested
+snapshot when no usable history fits its primitive payload budget. A mixed fragment is eligible
+only when the matching name slots align with the numeric group. See
+[PreparedLongReaderTest](../bundles/sirix-core/src/test/java/io/sirix/page/pax/PreparedLongReaderTest.java).
+
+The optional FileChannel window (`-Dsirix.filechannel.revisionRootWindow=true`) reads up to
+2,304 preceding bytes by default and a 512-byte prefix at the root. The mode is resolved once per
+storage and carried by each reader it creates, so a reader with the window off MUST NOT compute a
+look-behind at all and MUST fetch nothing but the length header and the root body. Speculative
+bytes MUST NOT select a page, weaken checksum verification, hide truncation or change the on-disk
+format.
+
+- **Verified by:** [RevisionRootWindowTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/RevisionRootWindowTest.java),
+  which reads every retained root through `readRevisionRootPage` with the window on and compares it
+  with the ordinary read, and measures what each mode fetches at the storage/reader boundary against
+  the published revision offsets and the root's own length header.
+
+FileChannel may opt into a single revision-directory pass with
+`-Dsirix.filechannel.compactRevisionIndex=true`. Opening MUST retain validated root hashes
+alongside the existing offsets. Missing hashes, including appended records, MUST use normal
+record lookup. Truncation MUST discard the old checksum suffix. Pruned roots remain unreadable.
+With the root window enabled, adjacent live offsets may extend the look-behind to 16 KiB; without
+them it stays at the default. Speculative bytes MUST NOT change record selection, length checks or
+checksum verification.
+
+A prepared JSON scalar reader MUST use the requested snapshot for arbitrary node keys and
+edits, including deletion and replacement. It MUST distinguish JSON null from absence, preserve
+numeric types and text, reject unreadable snapshots even on reuse, and release owned readers
+on close without closing the caller's pin. No change list or stable field assumption is required.
 
 ### VER-302 — Restore window is not retention
 
@@ -183,11 +259,57 @@ Revert MUST stage retained historical state for a new commit and preserve interv
 
 Transaction-time revision selection MUST use commit history. Enabling valid-time configuration MUST NOT redefine commit timestamps, revision numbering or transaction-time lookup. Valid-time indexing MUST preserve the selected source revision; source/derived revision IDs MUST be mapped explicitly.
 
+A valid-time point lookup MAY omit virtual interval-tree levels only when the selected revision
+proves that none of their fork nodes can have registrations. A missing proof, including an
+unvalidated leaf or a gap crossing two leaves, MUST retain ordinary traversal. The optimization
+MUST preserve exact matches, endpoint ties requiring verification, and the half-open result.
+The proof is local to one lookup. A write transaction MUST see its own updates.
+A decoding failure on a stable leaf MUST surface. If eviction invalidated the bytes, ignore
+the probe and perform the ordinary traversal instead. Always release the probe's reader guard.
+
+- **Verified by:** [HotOrderedStoreRangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/interval/HotOrderedStoreRangeTest.java).
+
+An explicit JSON revision range MUST be one collection operation, so every collection answers it
+alike: the standard collection borrows one resource session for the invocation and resolves both
+timestamps against the same revision ceiling, and a decorator that guards mutations delegates the
+range like every other read, keeping its access checks and never reaching past itself to the
+database. Emit each selected revision once, in ascending order, with an independent reader. A
+revision committed after its top-level object or array was removed holds no JSON document: it MUST
+contribute no item, its reader MUST be released, and a range of only such revisions MUST succeed
+with the empty sequence. A genuine JSON null, an empty container and an unchanged commit remain
+documents. Fail with the existing query error only when no revision exists at the start instant,
+and propagate access, pruning and I/O failures unchanged. On failure release readers opened by the
+invocation without closing the borrowed session. Allocate by the selected range, never by the
+absolute revision number. No session is cached across requests. An end instant before the start
+instant MUST be rejected before any session is borrowed; equal instants remain a one-document range
+on the collection, while the query function keeps its own strictly ascending bounds.
+
+- **Verified by:** [OpenRevisionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/io/OpenRevisionsTest.java);
+  `JsonSessionDBStoreAuthTest.guardedCollectionDelegatesRevisionRanges` for the REST decorator.
+
+An explicitly prepared half-open lookup MAY reuse the interval bounds and member node keys of
+an exact, ordered, disjoint JSON root array. Preparation MUST respect the caller's record limit.
+The reader MUST belong to the same session, array, committed catalogue span and cache generation.
+Both the interval and companion HOT roots MUST match, resolved through the one definition of the
+paired-root mapping. Preparation MUST skip index IDs outside the paired-root capacity before
+reading either root. A declined candidate MUST leave the next one the root array, so preparation
+sees the same shape whichever definition it reaches first. Missing proof MUST decline the shortcut,
+distinct from a proven gap. No stored value or transaction is retained. The caller reads the
+matched node from the selected transaction. Ordinary queries and mutable reads remain unchanged.
+
+- **Verified by:** [PreparedValidTimeLookupTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/PreparedValidTimeLookupTest.java).
+
+A single sparse candidate run MUST avoid allocating chunk-sized merge and removal buffers.
+Multiple runs, dense promotion and strict-start removal MUST retain identical sorted keys and
+verification flags.
+
+- **Verified by:** [ValidTimeSortedRunTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSortedRunTest.java).
+
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
 - VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate now has the decided fail-fast reader protection in TXN-404.
-- VER-206: complete structural stamping is a decided target with a recorded implementation mismatch. It is the precondition the revision-based conditional check of TXN-311 depends on, and it is not delivered by this specification change.
+- VER-206: see TXN-311 for the outstanding conditional checks.
 - Storage amplification is strategy-dependent. No unmeasured constant-factor or globally minimal storage promise is introduced; CONV-301 preserves existing work budgets.
 
 ## Traceability
@@ -202,7 +324,7 @@ Transaction-time revision selection MUST use commit history. Enabling valid-time
 | VER-203 | See [VER-203 verification and gaps](#ver-203--ceiling-bounded-point-in-time-lookup) above. | partial |
 | VER-204 | [RevisionIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexTest.java) **Planned:** StrictTimestampLookupConformance: constant/regressing live clocks; imported equal/decreasing/increasing sequences and cascades; exact/between-timestamp floor lookup for adjusted times, separate original metadata queries, search threshold/tail/cold-rebuild and both overloads; independent strict-sequence oracle with the stated four-revision example. | designed |
 | VER-205 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`restoresJsonAndXmlAndPreservesHistoryAfterColdReopen` **Planned:** HistoryMetadataConformance: range/limit/invalid bounds, author/message escaping, microsecond-separated timestamps and tombstones; adjusted imports expose original and effective timestamps separately after cold reopen and backup/restore; timestamp-only history matches effective full-history values. | partial |
-| VER-206 | No existing test mapped. **Planned:** LastModifiedRevisionStampingConformance: every mutation kind in JSON and XML; assert stamps and previous stamps for value/name/listed-link and attribute/namespace membership changes against an independent tree model after cold reopen, including insertion/removal on a non-root XML element and stale subtree replacement refusal, retained attribute/namespace edits found by the subtree scan, unchanged fields for hash/count-only bookkeeping, and identical insertion verdicts under ROLLING and NONE after a descendant update. | designed |
+| VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
 | VER-302 | [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |

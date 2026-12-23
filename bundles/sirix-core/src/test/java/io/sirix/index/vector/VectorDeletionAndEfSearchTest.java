@@ -62,8 +62,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests for tombstone-based vector deletion, query-time efSearch tuning,
- * and serialization format versioning.
+ * Tests for tombstone-based vector deletion, query-time efSearch tuning, and serialization format
+ * versioning.
  */
 class VectorDeletionAndEfSearchTest {
 
@@ -73,7 +73,7 @@ class VectorDeletionAndEfSearchTest {
 
   /** Lightweight ResourceConfiguration for serialization tests. */
   private static final ResourceConfiguration CONFIG =
-      ResourceConfiguration.newBuilder("test").hashKind(HashType.NONE).build();
+      ResourceConfiguration.newBuilder("test").hashType(HashType.NONE).build();
 
   @BeforeEach
   void setUp() {
@@ -96,11 +96,11 @@ class VectorDeletionAndEfSearchTest {
     final var graph = new HnswGraph(store, params);
 
     // Insert 5 vectors: origin, unit vectors along each axis, one far away.
-    final long k0 = store.createNode(0L, new float[]{0f, 0f, 0f, 0f}, 0);
-    final long k1 = store.createNode(1L, new float[]{1f, 0f, 0f, 0f}, 0);
-    final long k2 = store.createNode(2L, new float[]{0f, 1f, 0f, 0f}, 0);
-    final long k3 = store.createNode(3L, new float[]{0f, 0f, 1f, 0f}, 0);
-    final long k4 = store.createNode(4L, new float[]{10f, 10f, 10f, 10f}, 0);
+    final long k0 = store.createNode(0L, new float[] {0f, 0f, 0f, 0f}, 0);
+    final long k1 = store.createNode(1L, new float[] {1f, 0f, 0f, 0f}, 0);
+    final long k2 = store.createNode(2L, new float[] {0f, 1f, 0f, 0f}, 0);
+    final long k3 = store.createNode(3L, new float[] {0f, 0f, 1f, 0f}, 0);
+    final long k4 = store.createNode(4L, new float[] {10f, 10f, 10f, 10f}, 0);
     graph.insert(k0);
     graph.insert(k1);
     graph.insert(k2);
@@ -129,8 +129,8 @@ class VectorDeletionAndEfSearchTest {
   @DisplayName("InMemoryVectorStore markDeleted/isDeleted lifecycle")
   void testInMemoryVectorStoreDeleteLifecycle() {
     final var store = new InMemoryVectorStore(4);
-    final long k0 = store.createNode(0L, new float[]{1f, 2f, 3f, 4f}, 0);
-    final long k1 = store.createNode(1L, new float[]{5f, 6f, 7f, 8f}, 0);
+    final long k0 = store.createNode(0L, new float[] {1f, 2f, 3f, 4f}, 0);
+    final long k1 = store.createNode(1L, new float[] {5f, 6f, 7f, 8f}, 0);
 
     assertFalse(store.isDeleted(k0));
     assertFalse(store.isDeleted(k1));
@@ -152,15 +152,15 @@ class VectorDeletionAndEfSearchTest {
     final var params = HnswParams.defaults(dim, VectorDistanceType.L2);
     final var graph = new HnswGraph(store, params);
 
-    final long k0 = store.createNode(0L, new float[]{1f, 0f, 0f, 0f}, 0);
-    final long k1 = store.createNode(1L, new float[]{0f, 1f, 0f, 0f}, 0);
+    final long k0 = store.createNode(0L, new float[] {1f, 0f, 0f, 0f}, 0);
+    final long k1 = store.createNode(1L, new float[] {0f, 1f, 0f, 0f}, 0);
     graph.insert(k0);
     graph.insert(k1);
 
     store.markDeleted(k0);
     store.markDeleted(k1);
 
-    final long[] results = graph.searchKnn(new float[]{0.5f, 0.5f, 0f, 0f}, 5);
+    final long[] results = graph.searchKnn(new float[] {0.5f, 0.5f, 0f, 0f}, 5);
     assertEquals(0, results.length, "All deleted should yield empty result");
   }
 
@@ -175,9 +175,9 @@ class VectorDeletionAndEfSearchTest {
 
     final var store = new InMemoryVectorStore(dim);
     final var params = HnswParams.builder(dim, VectorDistanceType.L2)
-        .efConstruction(200)
-        .efSearch(10) // Low default
-        .build();
+                                 .efConstruction(200)
+                                 .efSearch(10) // Low default
+                                 .build();
     final var graph = new HnswGraph(store, params);
 
     final float[][] vectors = new float[n][dim];
@@ -208,8 +208,7 @@ class VectorDeletionAndEfSearchTest {
   @Test
   @DisplayName("IndexDef hnswEfSearch field roundtrips through materialize/init")
   void testIndexDefEfSearchRoundtrip() throws Exception {
-    final IndexDef original = IndexDefs.createVectorIdxDef(
-        128, "L2", Set.of(), 16, 200, 75, 5, IndexDef.DbType.JSON);
+    final IndexDef original = IndexDefs.createVectorIdxDef(128, "L2", Set.of(), 16, 200, 75, 5, IndexDef.DbType.JSON);
 
     assertEquals(75, original.getHnswEfSearch());
 
@@ -231,8 +230,7 @@ class VectorDeletionAndEfSearchTest {
   @Test
   @DisplayName("Default IndexDef has hnswEfSearch = 50")
   void testIndexDefDefaultEfSearch() {
-    final IndexDef indexDef = IndexDefs.createVectorIdxDef(
-        128, "L2", Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
+    final IndexDef indexDef = IndexDefs.createVectorIdxDef(128, "L2", Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
     assertEquals(50, indexDef.getHnswEfSearch());
   }
 
@@ -261,11 +259,10 @@ class VectorDeletionAndEfSearchTest {
     final float[] vector = {1.0f, 2.0f, 3.0f};
     final long[][] neighbors = new long[1][];
     final int[] neighborCounts = new int[1];
-    neighbors[0] = new long[]{5L, 10L};
+    neighbors[0] = new long[] {5L, 10L};
     neighborCounts[0] = 2;
 
-    final VectorNode original = new VectorNode(100L, 50L, vector, 0,
-        neighbors, neighborCounts, 3, true);
+    final VectorNode original = new VectorNode(100L, 50L, vector, 0, neighbors, neighborCounts, 3, true);
     assertTrue(original.isDeleted());
 
     final VectorNode deserialized = serializeAndDeserializeVectorNode(original);
@@ -286,8 +283,7 @@ class VectorDeletionAndEfSearchTest {
   @Test
   @DisplayName("VectorIndexMetadataNode serialization roundtrip with version byte")
   void testMetadataNodeSerializationVersionByte() {
-    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(
-        0L, 42L, 3, 128, "L2", 1000L, 5);
+    final VectorIndexMetadataNode original = new VectorIndexMetadataNode(0L, 42L, 3, 128, "L2", 1000L, 5);
 
     final VectorIndexMetadataNode deserialized = serializeAndDeserializeMetadataNode(original);
 
@@ -309,20 +305,17 @@ class VectorDeletionAndEfSearchTest {
     neighbors[0] = new long[0];
     neighborCounts[0] = 0;
 
-    final VectorNode notDeleted = new VectorNode(1L, 1L, vector, 0,
-        neighbors, neighborCounts, 0, false);
-    final VectorNode deleted = new VectorNode(1L, 1L, vector, 0,
-        new long[][]{new long[0]}, new int[]{0}, 0, true);
+    final VectorNode notDeleted = new VectorNode(1L, 1L, vector, 0, neighbors, neighborCounts, 0, false);
+    final VectorNode deleted = new VectorNode(1L, 1L, vector, 0, new long[][] {new long[0]}, new int[] {0}, 0, true);
 
-    assertFalse(notDeleted.equals(deleted),
-        "VectorNodes with different deleted flags should not be equal");
+    assertFalse(notDeleted.equals(deleted), "VectorNodes with different deleted flags should not be equal");
     // They might have the same hashCode (collision is allowed), but likely different.
   }
 
   @Test
   @DisplayName("VectorNode markDeleted mutates the deleted flag")
   void testVectorNodeMarkDeleted() {
-    final VectorNode node = new VectorNode(1L, 1L, new float[]{1f}, 0, 0);
+    final VectorNode node = new VectorNode(1L, 1L, new float[] {1f}, 0, 0);
     assertFalse(node.isDeleted());
     node.markDeleted();
     assertTrue(node.isDeleted());
@@ -333,17 +326,13 @@ class VectorDeletionAndEfSearchTest {
   @Test
   @DisplayName("Delete vector via JsonVectorIndexImpl, verify excluded from search after commit")
   void testPageBackedDeletionIntegration() {
-    final IndexDef indexDef = IndexDefs.createVectorIdxDef(
-        DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
+    final IndexDef indexDef =
+        IndexDefs.createVectorIdxDef(DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
 
     final VectorIndex vectorIndex = new JsonVectorIndexImpl();
 
     // Known vectors: v0 at origin, v1 unit x, v2 far away.
-    final float[][] vectors = {
-        {0.0f, 0.0f, 0.0f, 0.0f},
-        {1.0f, 0.0f, 0.0f, 0.0f},
-        {10.0f, 10.0f, 10.0f, 10.0f}
-    };
+    final float[][] vectors = {{0.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {10.0f, 10.0f, 10.0f, 10.0f}};
 
     final var database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
 
@@ -371,19 +360,16 @@ class VectorDeletionAndEfSearchTest {
       final StorageEngineReader reader = rtx.getStorageEngineReader();
 
       // Diagnostic: verify the deleted flag is persisted for HNSW node key 2.
-      final VectorNode deletedNode = reader.getRecord(
-          2L, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
+      final VectorNode deletedNode = reader.getRecord(2L, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
       assertNotNull(deletedNode, "VectorNode at key 2 should exist");
-      assertTrue(deletedNode.isDeleted(),
-          "VectorNode at key 2 should be marked as deleted after commit");
+      assertTrue(deletedNode.isDeleted(), "VectorNode at key 2 should be marked as deleted after commit");
 
       final float[] query = {0.0f, 0.0f, 0.0f, 0.0f};
       final VectorSearchResult result = vectorIndex.searchKnn(reader, indexDef, query, 3);
 
       assertNotNull(result);
       for (int i = 0; i < result.count(); i++) {
-        assertTrue(result.nodeKeyAt(i) != 100L,
-            "Deleted vector (docKey=100) should not appear in search results");
+        assertTrue(result.nodeKeyAt(i) != 100L, "Deleted vector (docKey=100) should not appear in search results");
       }
     }
   }
@@ -394,8 +380,8 @@ class VectorDeletionAndEfSearchTest {
   void testCreateDeletedVectorNodePersistence() {
     final var database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
 
-    final IndexDef indexDef = IndexDefs.createVectorIdxDef(
-        DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
+    final IndexDef indexDef =
+        IndexDefs.createVectorIdxDef(DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
     final VectorIndex vectorIndex = new JsonVectorIndexImpl();
 
     try (final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
@@ -404,7 +390,7 @@ class VectorDeletionAndEfSearchTest {
       vectorIndex.createIndex(writer, indexDef, DatabaseType.JSON);
 
       // Create a VectorNode with deleted=true directly.
-      final VectorNode deletedNode = new VectorNode(2L, 100L, new float[]{1f, 2f, 3f, 4f}, 0, 0);
+      final VectorNode deletedNode = new VectorNode(2L, 100L, new float[] {1f, 2f, 3f, 4f}, 0, 0);
       deletedNode.markDeleted();
       assertTrue(deletedNode.isDeleted());
       writer.createRecord(deletedNode, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
@@ -415,25 +401,20 @@ class VectorDeletionAndEfSearchTest {
     try (final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
         final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
       final StorageEngineReader reader = rtx.getStorageEngineReader();
-      final VectorNode node = reader.getRecord(
-          2L, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
+      final VectorNode node = reader.getRecord(2L, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
       assertNotNull(node, "VectorNode at key 2 should exist");
-      assertTrue(node.isDeleted(),
-          "VectorNode created with deleted=true should persist across commit/read");
+      assertTrue(node.isDeleted(), "VectorNode created with deleted=true should persist across commit/read");
     }
   }
 
   @Test
   @DisplayName("Deletion via markDeleted persists within same transaction commit")
   void testDirectMarkDeletedPersistence() {
-    final IndexDef indexDef = IndexDefs.createVectorIdxDef(
-        DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
+    final IndexDef indexDef =
+        IndexDefs.createVectorIdxDef(DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
 
     final VectorIndex vectorIndex = new JsonVectorIndexImpl();
-    final float[][] vectors = {
-        {0.0f, 0.0f, 0.0f, 0.0f},
-        {1.0f, 0.0f, 0.0f, 0.0f},
-    };
+    final float[][] vectors = {{0.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f},};
 
     final var database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
 
@@ -456,28 +437,22 @@ class VectorDeletionAndEfSearchTest {
     try (final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
         final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
       final StorageEngineReader reader = rtx.getStorageEngineReader();
-      final VectorNode node = reader.getRecord(
-          2L, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
+      final VectorNode node = reader.getRecord(2L, io.sirix.index.IndexType.VECTOR, INDEX_DEF_NO);
       assertNotNull(node);
-      assertTrue(node.isDeleted(),
-          "VectorNode deleted flag should persist after commit");
+      assertTrue(node.isDeleted(), "VectorNode deleted flag should persist after commit");
     }
   }
 
   @Test
   @DisplayName("efSearch override through full page-backed integration stack")
   void testPageBackedEfSearchOverrideIntegration() {
-    final IndexDef indexDef = IndexDefs.createVectorIdxDef(
-        DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
+    final IndexDef indexDef =
+        IndexDefs.createVectorIdxDef(DIMENSION, DISTANCE_TYPE, Set.of(), INDEX_DEF_NO, IndexDef.DbType.JSON);
 
     final VectorIndex vectorIndex = new JsonVectorIndexImpl();
 
-    final float[][] vectors = {
-        {0.0f, 0.0f, 0.0f, 0.0f},
-        {1.0f, 0.0f, 0.0f, 0.0f},
-        {0.0f, 1.0f, 0.0f, 0.0f},
-        {0.0f, 0.0f, 1.0f, 0.0f},
-    };
+    final float[][] vectors =
+        {{0.0f, 0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f},};
 
     final var database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
 
@@ -500,14 +475,12 @@ class VectorDeletionAndEfSearchTest {
       final StorageEngineReader reader = rtx.getStorageEngineReader();
 
       // Search with default efSearch.
-      final VectorSearchResult defaultResult = vectorIndex.searchKnn(
-          reader, indexDef, vectors[0], 2);
+      final VectorSearchResult defaultResult = vectorIndex.searchKnn(reader, indexDef, vectors[0], 2);
       assertNotNull(defaultResult);
       assertTrue(defaultResult.count() > 0);
 
       // Search with explicitly high efSearch.
-      final VectorSearchResult highEfResult = vectorIndex.searchKnn(
-          reader, indexDef, vectors[0], 2, 200);
+      final VectorSearchResult highEfResult = vectorIndex.searchKnn(reader, indexDef, vectors[0], 2, 200);
       assertNotNull(highEfResult);
       assertTrue(highEfResult.count() > 0);
 
@@ -524,17 +497,15 @@ class VectorDeletionAndEfSearchTest {
     NodeKind.VECTOR_NODE.serialize(sink, original, CONFIG);
 
     final BytesIn<?> source = sink.asBytesIn();
-    return (VectorNode) NodeKind.VECTOR_NODE.deserialize(
-        source, original.getNodeKey(), null, CONFIG);
+    return (VectorNode) NodeKind.VECTOR_NODE.deserialize(source, original.getNodeKey(), null, CONFIG);
   }
 
-  private static VectorIndexMetadataNode serializeAndDeserializeMetadataNode(
-      final VectorIndexMetadataNode original) {
+  private static VectorIndexMetadataNode serializeAndDeserializeMetadataNode(final VectorIndexMetadataNode original) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
     NodeKind.VECTOR_INDEX_METADATA.serialize(sink, original, CONFIG);
 
     final BytesIn<?> source = sink.asBytesIn();
-    return (VectorIndexMetadataNode) NodeKind.VECTOR_INDEX_METADATA.deserialize(
-        source, original.getNodeKey(), null, CONFIG);
+    return (VectorIndexMetadataNode) NodeKind.VECTOR_INDEX_METADATA.deserialize(source, original.getNodeKey(), null,
+        CONFIG);
   }
 }

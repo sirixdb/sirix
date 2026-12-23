@@ -9,6 +9,8 @@ package io.sirix.query.scan;
 import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
+import io.sirix.access.ReadTransactionScope;
+import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
 import io.sirix.utils.ChildCounts;
@@ -512,7 +514,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
         if (cursor == null || cursor.isClosed() || cursorSession != session || cursorRevision != revision) {
           closeCursor();
-          cursor = session.beginNodeReadOnlyTrx(revision);
+          // Later queries on this thread reuse the cursor, whatever becomes of the one that opened it.
+          cursor = ReadTransactionScope.outside(() -> session.beginNodeReadOnlyTrx(revision));
           cursorSession = session;
           cursorRevision = revision;
         }
@@ -580,10 +583,26 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private final JsonResourceSession session;
   private final int revision;
 
+  /**
+   * QRY-801: the revision a source that names none reads. Set by the store-bound cache or the compile
+   * chain before the executor is published; the most recent revision otherwise.
+   */
+  private ImplicitRevisionResolver implicitRevisions = ImplicitRevisionResolver.MOST_RECENT;
+
   /** Omitted root count, resolved only when a route needs exact cardinality. */
   private volatile long unstoredTopLevelRecordCount = -1L;
   private final ExecutionLifecycle executionLifecycle;
   private final boolean ownsExecutionLifecycle;
+
+  /**
+   * Answer sources that name no revision through {@code implicitRevisions} (QRY-801). Call before the
+   * executor is published to other threads.
+   *
+   * @param implicitRevisions the resolver of the store whose queries this executor serves
+   */
+  public void useImplicitRevisions(final ImplicitRevisionResolver implicitRevisions) {
+    this.implicitRevisions = Objects.requireNonNull(implicitRevisions);
+  }
 
   /** The revision this executor is pinned to; its caches are only valid for that revision. */
   public int getRevision() {
@@ -1778,9 +1797,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether a concrete {@code jn:doc}/{@code jn:open} source matches this executor's bound resource.
+   * Whether a concrete {@code jn:doc}/{@code jn:open} source matches this executor's bound resource
+   * and the revision it is pinned to. A source that names no revision reads the store's implicit one
+   * (QRY-801), so {@link ImplicitDocumentRevision} resolves it first and one comparison decides both
+   * kinds of source. The resolution runs inside this guard's {@code try}, so a resolver that refuses
+   * declines the fast path exactly as any other resolution failure does.
    */
-  private boolean acceptsDocument(final SourceRef source) {
+  private boolean acceptsDocument(SourceRef source) {
     try {
       final Path resourcePath = session.getResourceConfig().getResource();
       final String resourceName = resourcePath.getFileName().toString();
@@ -1789,11 +1812,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (!databaseName.equals(source.databaseName()) || !resourceName.equals(source.resourceName())) {
         return false;
       }
-      if (source.opensLatestRevision()) {
-        // A bare jn:doc opens the most-recent revision, so a pinned executor may serve it only when it
-        // is itself bound to that most-recent revision (else it would answer with stale data).
-        return revision == session.getMostRecentRevisionNumber();
-      }
+      source = ImplicitDocumentRevision.resolve(source, implicitRevisions, session);
       return source.revision() == revision;
     } catch (final RuntimeException e) {
       // Never let the fast-path guard throw — an unresolvable binding simply declines (stays correct).

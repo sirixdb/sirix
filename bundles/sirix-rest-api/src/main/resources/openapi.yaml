@@ -3,7 +3,10 @@
 # Source of truth: the route definitions in io.sirix.rest.SirixVerticle and the
 # handler classes under io.sirix.rest.crud. Where behavior is unusual it is
 # documented as implemented, not as one might wish it were; anything uncertain
-# carries a TODO comment instead of an invented contract.
+# carries a TODO comment instead of an invented contract. One operation is
+# ahead of its handler by maintainer decision: getPathSummary states the typed
+# path summary of REST-501 to REST-503, and spec/REST-api.md lists how the
+# served route still diverges under "Deferred endpoint conformance work".
 #
 # Served at runtime via GET /openapi.yaml (unauthenticated, like /health and
 # /metrics — it is static documentation).
@@ -11,7 +14,8 @@ openapi: 3.1.0
 
 info:
   title: SirixDB REST API
-  version: 1.0.0-alpha22
+  # Replaced with the project version when the build processes this resource (REST-101).
+  version: '@projectVersion@'
   description: |
     Non-blocking REST API for SirixDB, a temporal, versioned document store for
     JSON and XML.
@@ -20,9 +24,10 @@ info:
     * A **database** contains **resources**; a resource is a versioned JSON or
       XML document. Every commit creates a new immutable **revision** (1-based).
     * Most endpoints work for both JSON and XML resources; the resource type is
-      fixed at creation by the request `Content-Type`, and reads negotiate the
-      response format via the `Accept` header (`application/json` is the
-      default, `application/xml` selects the XML pipeline).
+      fixed at creation by the request `Content-Type`. A GET of a resource is
+      answered in the format it stores unless `Accept` names only the other
+      one, which is not served. Queries without a resource answer in JSON
+      unless `Accept` contains `application/xml`.
     * Queries are JSONiq / XQuery, executed by the embedded Brackit engine.
       Updating queries auto-commit.
 
@@ -73,10 +78,21 @@ info:
     ## Errors
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
-    expressions (`err:` codes) and stale node-hash update/delete preconditions
-    map to 400; failed resource PUT existence preconditions map to 412;
+    expressions (`err:` codes), stale node-hash update/delete preconditions and
+    a result window on a query that changes data or commits map to 400; failed
+    resource PUT existence preconditions map to 412;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+
+    ## Cross-origin requests
+    A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
+    lists every response header declared in this schema in
+    `Access-Control-Expose-Headers`, so a browser client can read the `ETag`
+    and the `Sirix-*` headers. The preflight of such a request lists every
+    request header declared here as a header parameter in
+    `Access-Control-Allow-Headers`, so that client can send the `If-Match` and
+    `If-None-Match` preconditions back, together with the transport headers a
+    request needs anyway (`Authorization`, `Content-Type`, `Accept`).
   license:
     name: BSD 3-Clause
     url: https://github.com/sirixdb/sirix/blob/main/LICENSE
@@ -111,34 +127,48 @@ paths:
       tags: [server]
       summary: List databases, or execute a query
       description: |
-        Without `query`: lists all databases visible to the caller (filtered by
-        the caller's `view`/`{database}-view` roles), optionally with their
-        resources (`withResources=true`).
+        Without `query`, or with an empty one: lists all databases visible to
+        the caller (filtered by the caller's `view`/`{database}-view` roles),
+        optionally with their resources (`withResources=true`).
 
-        With `query` (or a JSON body containing `query`): compiles and executes
-        the JSONiq/XQuery expression against the whole store. The response
-        format follows the `Accept` header.
+        With a non-empty `query`: compiles and
+        executes the JSONiq/XQuery expression against the whole store. The
+        response format follows the `Accept` header.
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - name: withResources
           in: query
-          description: Include each database's resource names in the listing (ignored when `query` is given).
+          description: Include each database's resource names in the listing (ignored when a non-empty `query` is given).
           schema:
             type: boolean
             default: false
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/planStage'
+        - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
-            Database listing (no `query` given) or query result (`query` given).
+            Database listing (no `query`, or an empty one) or query result (a
+            non-empty `query`).
+            With `plan=true` the JSON result is wrapped as
+            `{"results": …, "plan": …}`, except on a windowed request, which
+            answers the plain result envelope.
+          headers:
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: '#/components/schemas/DatabaseList'
                   - $ref: '#/components/schemas/QueryResult'
+                  - $ref: '#/components/schemas/QueryResultWithPlan'
             application/xml:
               schema:
                 type: string
@@ -146,6 +176,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [server]
@@ -153,15 +184,31 @@ paths:
       description: |
         Executes the query in the JSON request body. Read-only queries return
         their result sequence; **updating queries auto-commit** (optionally
-        with `commitMessage` / `commitTimestamp`). Responses follow the
-        selected output format, as described below.
+        with `commitMessage` / `commitTimestamp`). A query that changes data or
+        commits cannot be paged: `startResultSeqIndex` on one is refused with
+        400 before any effect, because every window re-evaluates the query.
+        This covers an updating query and a mutating function call such as
+        `jn:store` or `sdb:commit`. Responses follow the selected output
+        format, as described below.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
 
+        Paging (REST-401 to REST-404): `startResultSeqIndex` /
+        `endResultSeqIndex` select a window of the result sequence; the
+        response tells in `Sirix-Result-More` whether an item follows it and
+        returns a `Sirix-Snapshot` token. Send the token as `snapshot` with
+        the next window: every `jn:doc` / `xn:doc` without a revision then
+        reads the revision the first window read, whatever was committed
+        since. The server keeps no state between pages. A token pins the
+        window it continues, so `snapshot` without `startResultSeqIndex` is
+        refused (400). Updating queries are refused (400) on paged requests.
+
         Quirk (as implemented): a missing or empty `query` falls back to the
         database listing, exactly like `GET /`.
       operationId: executeQuery
+      parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
       requestBody:
         required: true
         content:
@@ -179,6 +226,13 @@ paths:
                   query: 'jn:doc("mydb","myresource").items[]'
                   startResultSeqIndex: 0
                   endResultSeqIndex: 19
+              nextWindow:
+                summary: Next window, at the revisions the first one read
+                value:
+                  query: 'jn:doc("mydb","myresource").items[]'
+                  startResultSeqIndex: 20
+                  endResultSeqIndex: 39
+                  snapshot: 'eyJ2IjoxLCJ0IjoiMjAyNi0xMi0wOVQxNjozMDo0NS4xMjM0NTZaIiwiciI6eyJteWRiIjp7Im15cmVzb3VyY2UiOnsibiI6MywiaSI6IjVmMWMyZTlhN2IzZDRjNjAifX19fQ'
               plan:
                 summary: Include the compiled query plan (JSON output only)
                 value:
@@ -188,15 +242,25 @@ paths:
       responses:
         '200':
           description: |
-            Query result. With `plan=true` (JSON output only) the result is
-            wrapped as `{"results": …, "plan": …}`. See the referenced result
-            schemas for empty-result handling.
+            Query result, or the database listing when `query` is empty, as the
+            quirk in the description above says. With `plan=true` (JSON output
+            only) the result is wrapped as `{"results": …, "plan": …}`, except
+            on a windowed request: with `startResultSeqIndex` the plan
+            parameters are ignored and the response is the plain result
+            envelope. See the referenced result schemas for empty-result
+            handling.
+          headers:
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
                 oneOf:
                   - $ref: '#/components/schemas/QueryResult'
                   - $ref: '#/components/schemas/QueryResultWithPlan'
+                  - $ref: '#/components/schemas/DatabaseList'
             application/xml:
               schema:
                 type: string
@@ -204,6 +268,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [server]
@@ -430,11 +495,17 @@ paths:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
         failure remain.
+        This operation builds no name index, so a `nameIndex` query parameter
+        (REST-221) is rejected with 400 naming it, before any upload file is
+        staged and before the database is created, rather than silently
+        ignored; name indexes at creation are built only by
+        `PUT /{database}/{resource}`.
         See [REST-210](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-210--resource-creation-and-query-import-boundaries)
         for document validation and upload cleanup.
       operationId: createMultipleResources
       parameters:
         - $ref: '#/components/parameters/hashType'
+        - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
       requestBody:
         required: true
@@ -500,9 +571,9 @@ paths:
       tags: [resource]
       summary: Serialize a resource (or a subtree / revision range), or query it
       description: |
-        Without `query`: serializes the requested revision(s) of the resource,
-        optionally restricted to a subtree (`nodeId`) and bounded by the
-        pagination/limit parameters. Revision selection (mutually exclusive
+        Without `query`, or with an empty one: serializes the requested
+        revision(s) of the resource, optionally restricted to a subtree
+        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (mutually exclusive
         groups): `revision`, `revision-timestamp`,
         `start-revision`+`end-revision`,
         `start-revision-timestamp`+`end-revision-timestamp`; defaults to the
@@ -512,14 +583,19 @@ paths:
         XML: `<sdb:sirix xmlns:sdb="https://sirix.io/rest">` with
         `<sdb:sirix-item>` children).
 
-        With `query`: evaluates the expression with the resource (at the
-        selected single revision, positioned on `nodeId` if given) as the
+        With a non-empty `query`: evaluates the expression with the resource (at
+        the selected single revision, positioned on `nodeId` if given) as the
         initial context item; pagination via
-        `startResultSeqIndex`/`endResultSeqIndex`.
+        `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
+        revisions with `snapshot` (see `POST /`; without `revision` or
+        `revision-timestamp` the context item is pinned too). An empty `query`
+        counts as absent and the stored document is serialized as above, except
+        together with `diffAgainst`, which refuses `query` even when it is
+        empty.
 
-        JSON-only serialization parameters: `maxChildren`, `withMetaData`,
+        JSON-only serialization parameters: `maxChildren`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel` and `nodeId` only and is always
+        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
         pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
         node-key attributes).
         With `diffAgainst` and full `withMetaData`, returns the aggregated tree
@@ -560,6 +636,7 @@ paths:
           description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
           schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
         - $ref: '#/components/parameters/startRevision'
@@ -576,6 +653,9 @@ paths:
         - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/planStage'
+        - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
@@ -589,16 +669,28 @@ paths:
               schema: { type: string, enum: [recorded, accumulated, computed] }
             ETag:
               $ref: '#/components/headers/ETag'
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema:
-                oneOf:
+                description: |
+                  Which alternative a body follows depends on the request, not on
+                  the body: stored JSON has any shape, so it can look like one of
+                  the others. A plain or metadata read of an empty document
+                  reads as `null`; inside the multi-revision envelope the
+                  `revision` member is `null`, and an empty query result is
+                  `{"rest":[]}`.
+                anyOf:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
                   - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
+                  - $ref: '#/components/schemas/QueryResultWithPlan'
             application/xml:
               schema:
                 type: string
@@ -607,6 +699,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [resource]
@@ -636,6 +729,7 @@ paths:
       operationId: createResource
       parameters:
         - $ref: '#/components/parameters/hashType'
+        - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
@@ -659,6 +753,14 @@ paths:
           in: query
           description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
           schema: { type: boolean, default: true }
+        - name: nameIndex
+          in: query
+          description: 'JSON only (REST-221): repeatable; each value names one object field that gets a name index restricted to it, built in the same transaction as the document, so the revision that stores the document also stores its indexes. An empty or repeated value, or the parameter on an XML body, is a 400 and nothing is created or changed. A replacement builds exactly the indexes its request names.'
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, minLength: 1 }
         - name: If-None-Match
           in: header
           required: false
@@ -730,19 +832,27 @@ paths:
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
-          context item. Note `application/json` cannot be used for this — it
-          would match the update route.
+          context item. An empty `query` counts as absent: the stored resource
+          is serialized, exactly as a `GET` without `query`. Note
+          `application/json` cannot be used for this — it would match the
+          update route.
 
         Updates commit a new revision. Optimistic concurrency: when the
-        resource stores hashes (`hashType` ≠ `NONE`) and the target is not the
-        document root, the request **must** carry the node's current hash in
-        `If-Match` (legacy: a request `ETag` header). Either omission or a
-        stale hash fails with 400 without committing a revision. The missing-header
-        message names `If-Match`; a stale hash reports `"Someone might have
-        changed the resource in the meantime."`.
+        resource stores hashes (`hashType` ≠ `NONE`) the request **must** carry
+        the current hash of the node it updates in `If-Match` (legacy: a request
+        `ETag` header), in the decimal form of the `ETag` response header. That
+        node is the one `nodeId` addresses, re-targeted to the document root's
+        first child when `nodeId` is omitted or addresses the document root, so
+        only an update of an empty document root is accepted without the header.
+        A missing, malformed or stale hash fails with 400 without committing a
+        revision. The error message names `If-Match`, says what is wrong with it
+        and states the accepted form.
       operationId: updateOrQueryResource
       parameters:
+        - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/nodeId'
+        - $ref: '#/components/parameters/startResultSeqIndex'
+        - $ref: '#/components/parameters/endResultSeqIndex'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -751,9 +861,20 @@ paths:
             enum: [asFirstChild, asLeftSibling, asRightSibling, replace]
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
+        - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
-          description: The target node's hash (from a previous `ETag`); required for updates when the resource stores hashes.
+          description: |
+            Read only on this operation's update dispatch (`application/json` or
+            `application/xml`); the resource-scoped query dispatch never reads
+            it. Required there when the resource stores hashes: the current hash
+            of the node the update addresses — the one `nodeId` names,
+            re-targeted to the document root's first child when `nodeId` is
+            omitted or names the document root — exactly as a previous `ETag`
+            response header carried it, a signed decimal 64-bit integer, bare or
+            in double quotes. The hexadecimal `metadata.hash` of a JSON read is
+            not accepted (400). Only an update of an empty document root, or of
+            a resource with `hashType=NONE`, does not read the header at all.
           schema: { type: string }
       requestBody:
         required: true
@@ -771,10 +892,15 @@ paths:
           description: |
             Update committed (small resources are echoed back serialized,
             larger ones return an empty body with the new root hash in
-            `ETag`), or query result.
+            `ETag`), query result, or — when `query` is empty — the serialized
+            resource, exactly as a `GET` without `query`.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
+            Sirix-Result-More:
+              $ref: '#/components/headers/SirixResultMore'
+            Sirix-Snapshot:
+              $ref: '#/components/headers/SirixSnapshot'
           content:
             application/json:
               schema: {}
@@ -784,23 +910,39 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [resource]
       summary: Delete the resource, or a subtree of it
       description: |
         Without `nodeId`: removes the whole resource (history included). With
-        `nodeId`: removes that subtree in a new revision; subject to the same
-        `If-Match` precondition as updates when the resource stores hashes.
+        `nodeId`: removes that subtree in a new revision; subject to the
+        `If-Match` precondition of a non-root node on a resource with stored
+        hashes, which a delete reads for the node `nodeId` names and never
+        re-targets. In that case a missing, malformed or stale hash returns 400
+        with a message naming `If-Match` and its accepted form, and leaves the
+        subtree unchanged.
         A `nodeId` that is not a 64-bit integer is a 400 and one that is not a
         node of the most recent revision is a 404; neither removes anything,
         and a malformed `nodeId` never falls back to removing the resource.
+        `nodeId=0` addresses the document root, which cannot be removed: that
+        request reads no precondition and fails with 500.
       operationId: deleteResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
         - name: If-Match
           in: header
-          description: The target node's hash; required for node deletes when the resource stores hashes.
+          description: |
+            Required for non-root node deletes when the resource stores hashes,
+            and read only on those requests: the target node's hash, exactly as a
+            previous `ETag` response header carried it, a signed decimal 64-bit
+            integer, bare or in double quotes. On them the hexadecimal
+            `metadata.hash` of a JSON read is not accepted (400). On a resource
+            with `hashType=NONE` the header is not read at all and any value is
+            accepted. A delete addressed at the document root does not read it
+            either, but is not a supported delete: it fails with 500 whatever
+            the header carries.
           schema: { type: string }
       responses:
         '204':
@@ -927,8 +1069,8 @@ paths:
       summary: Diff two revisions of a JSON resource
       description: |
         Computes (or serves pre-computed) update operations transforming
-        `first-revision` into `second-revision`. JSON resources only — for an
-        XML resource the response is the literal string `null`.
+        `first-revision` into `second-revision`. JSON resources only: for an
+        XML resource the request is refused with 400 and a message saying so.
         Constraint: `1 ≤ first-revision < second-revision`.
 
         Diffs of consecutive revisions are cached server-side; `include-data=true`
@@ -976,24 +1118,46 @@ paths:
       - $ref: '#/components/parameters/resource'
     get:
       tags: [versioning]
-      summary: Path summary of a resource (EXPERIMENTAL)
+      summary: Typed path summary of a resource (EXPERIMENTAL)
       description: |
-        EXPERIMENTAL. The distinct paths present in the resource (the path
-        summary index), per revision. Resources built without a path summary
-        return an empty list.
+        EXPERIMENTAL. Read the stored path classes for one committed revision
+        of a JSON or XML resource. This operation requires VIEW access to the
+        database and always returns JSON. Rows are in path-summary preorder
+        and exclude the synthetic document root. Use typed segments for
+        structural identity. The path string is a Brackit display label.
+        If the index is disabled or has no classes at the selected revision,
+        the response still identifies the revision and contains an empty list.
       operationId: getPathSummary
+      security:
+        - bearerAuth: []
       parameters:
-        - $ref: '#/components/parameters/revision'
+        - name: revision
+          in: query
+          description: |
+            Select one readable revision. Use the committed head at selection
+            time when omitted. Supply one value consisting of decimal digits,
+            even if the summary index is disabled. Zero selects bootstrap.
+          schema: { type: integer, format: int32, minimum: 0, maximum: 2147483647 }
       responses:
         '200':
-          description: The path summary.
+          description: The selected revision and its typed path-summary rows.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PathSummary'
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400':
+          description: Invalid path component or invalid revision, including a revision greater than the head.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410':
+          description: The selected revision exists but its contents were pruned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '500': { $ref: '#/components/responses/ServerError' }
 
 components:
@@ -1005,13 +1169,36 @@ components:
       description: Keycloak-issued access token (`POST /token`).
 
   headers:
+    SirixResultMore:
+      description: |
+        Queries with `startResultSeqIndex` only (REST-401): `true` when the
+        result sequence has an item after `endResultSeqIndex`, `false`
+        otherwise (also without `endResultSeqIndex` and for a single-item
+        result). Request the next window from `endResultSeqIndex + 1`.
+      schema: { type: string, enum: ['true', 'false'] }
+    SirixSnapshot:
+      description: |
+        Queries with `startResultSeqIndex` only (REST-402): an opaque
+        token naming the revision each resource was read at. Send it
+        back as `snapshot` with the next window; it never expires and grants
+        no access. Unchanged when the request read no new resource.
+      schema: { type: string }
     ETag:
       description: |
         The stable hash of the serialized node — pass it back via `If-Match`
         for optimistic concurrency. Only present when the resource was created
-        with `hashType` ≠ `NONE` (a bare long, not RFC-7232-quoted; quoted
-        forms are accepted on `If-Match`).
-      schema: { type: string }
+        with `hashType` ≠ `NONE`.
+
+        The value is a signed decimal 64-bit integer, sent without the quotes of
+        RFC 9110; `If-Match` accepts it bare or in double quotes. The
+        `metadata.hash` of a JSON read is the same 64-bit value in another
+        encoding, 16 lowercase hexadecimal digits, and is not accepted where the
+        precondition is read: an update of such a resource whose document has
+        content, or a delete of a non-root node of it. On any other update or
+        delete `If-Match` is not read at all. `PUT /{database}/{resource}` reads
+        it under its own rule, as a precondition on the resource that accepts
+        only `*`.
+      schema: { type: string, pattern: '^-?[0-9]+$' }
 
   parameters:
     database:
@@ -1029,8 +1216,21 @@ components:
     query:
       name: query
       in: query
-      description: JSONiq / XQuery expression to evaluate.
+      description: |
+        JSONiq / XQuery expression to evaluate. An empty value (`?query=`, or a
+        valueless `?query`) counts as absent: the route answers its non-query
+        response instead. A diff-annotated read (`diffAgainst`) is the
+        exception: it refuses the parameter with 400, with or without a value.
       schema: { type: string }
+    nodeIdentity:
+      name: nodeIdentity
+      in: query
+      description: |
+        Include database, resource and nodeKey in each stored node's JSON query result wrapper,
+        including in paged results. On the `POST` routes, the first URL value takes precedence
+        over the JSON body member.
+        Only true enables it (case-insensitive in the URL). XML ignores this option.
+      schema: { type: boolean, default: false }
     revision:
       name: revision
       in: query
@@ -1076,7 +1276,10 @@ components:
     maxLevel:
       name: maxLevel
       in: query
-      description: Serialize at most this many levels below the start node (deeper structure is pruned).
+      description: |
+        Serialize at most this many levels, counting the start node as level 1.
+        Deeper structure is pruned, so `maxLevel=1` serializes the start node
+        alone.
       schema: { type: integer, format: int64 }
     maxChildren:
       name: maxChildren
@@ -1115,15 +1318,34 @@ components:
       name: withMetaData
       in: query
       description: |
-        JSON only: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
+        Full metadata adds two integers per node on resource reads without a
+        query. XML uses `rest:lastModifiedRevision` and `rest:previousRevision`
+        on ordinary elements and on the rest:item of an addressed ordinary non-element.
+        Synthetic document key 0 has no node modification chain and its wrapper
+        omits both fields. XML false behaves as omitted, retaining baseline IDs;
+        true/all enable full metadata in https://sirix.io/rest.
+        The two abbreviated modes keep the existing XML IDs alone.
+        JSON: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
-        value (canonically `true`) → full metadata `{nodeKey, hash?, type,
-        descendantCount?, childCount}` (`hash`/`descendantCount` only when the
-        resource stores hashes).
+        value, `false` and `all` among them (canonically `true`) → full
+        metadata `{nodeKey, hash?, type,
+        lastModifiedRevision, previousRevision, descendantCount?, childCount}`. `hash` on a container node — an object,
+        an array, a fused named object or array, or the document root — is the
+        stored subtree hash, and is present only when the resource stores
+        hashes (`hashType` ≠ `NONE`); on a leaf value node it is computed from
+        the node's own content as the node is read, so it is present at any
+        hash kind, also on a resource created with `hashType=NONE`.
+        `descendantCount` is present on the container nodes
+        (objects, arrays, the fused named objects and arrays
+        `OBJECT_NAMED_OBJECT` and `OBJECT_NAMED_ARRAY`, and the document root)
+        of a resource created with descendant counts
+        (`descendantCounts=true`, the default), whatever its hash kind; it is
+        never present on a leaf node, nor on any node of a resource created
+        without counts.
       schema:
         type: string
-        enum: ['true', nodeKey, nodeKeyAndChildCount]
+        enum: ['true', 'false', all, nodeKey, nodeKeyAndChildCount]
     prettyPrint:
       name: prettyPrint
       in: query
@@ -1133,13 +1355,38 @@ components:
     startResultSeqIndex:
       name: startResultSeqIndex
       in: query
-      description: 'Queries: 0-based index of the first result-sequence item to return.'
+      description: 'Queries: 0-based index of the first result-sequence item to return; it is what selects a window. Each window re-evaluates the query, so a query that changes data or commits is refused with 400 before any effect.'
       schema: { type: integer, format: int64, minimum: 0 }
     endResultSeqIndex:
       name: endResultSeqIndex
       in: query
-      description: 'Queries: 0-based inclusive index of the last result-sequence item to return (requires `startResultSeqIndex`).'
+      description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
+    plan:
+      name: plan
+      in: query
+      description: |
+        EXPERIMENTAL (queries, JSON output only): wrap the result as
+        `{"results": …, "plan": …}` with the compiled query plan. Only `true`
+        enables it (case-insensitive). Ignored without `query`, where the route
+        answers its ordinary database listing or resource body, and ignored
+        together with `startResultSeqIndex` and on the XML output path, each of
+        which answers the plain result envelope. On the `POST` routes, the first
+        URL value wins over a `plan` body member.
+      schema: { type: boolean, default: false }
+    planStage:
+      name: planStage
+      in: query
+      description: 'EXPERIMENTAL: which plan stage(s) `plan=true` includes (case-insensitive); an unknown value reads as `optimized`.'
+      schema:
+        type: string
+        enum: [parsed, optimized, both, candidates]
+        default: optimized
+    snapshot:
+      name: snapshot
+      in: query
+      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. On the `POST` routes, it wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
+      schema: { type: string }
     commitMessage:
       name: commitMessage
       in: query
@@ -1166,6 +1413,21 @@ components:
         type: string
         enum: [NONE, ROLLING]
         default: NONE
+    descendantCounts:
+      name: descendantCounts
+      in: query
+      description: |
+        Whether the new resource(s) store a descendant count in every container
+        node (object, array, element, document root). The count is exact, is
+        maintained on insert and delete, and is what `sdb:descendant-count` and
+        the `descendantCount` metadata field answer from. The value is fixed at
+        creation; a replacement through `PUT` takes the supplied or default
+        value and does not inherit the replaced resource's. `false` cannot be
+        combined with `hashType=ROLLING` (400), because node hashes require
+        descendant counts. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: true
     useDeweyIDs:
       name: useDeweyIDs
       in: query
@@ -1192,6 +1454,16 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
       description: Unknown database, resource or node.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    SnapshotGone:
+      description: |
+        The `snapshot` token names a resource that was replaced or removed
+        since, or the request reads a revision that retention pruned
+        (REST-403). Nothing was serialized. Starting a new snapshot recovers a
+        pruned pin; a revision the request named explicitly stays pruned, as it
+        does without a token.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1252,15 +1524,24 @@ components:
       properties:
         query:
           type: string
-          description: The JSONiq / XQuery expression.
+          description: |
+            The JSONiq / XQuery expression. An empty string counts as absent:
+            the route answers its non-query response instead.
+        nodeIdentity:
+          type: boolean
+          default: false
+          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Only a JSON boolean true enables it in the body.
         startResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based index of the first result item to serialize.
+          description: 0-based index of the first result item to serialize; it is what selects a window. Refused with 400 on a query that changes data or commits.
         endResultSeqIndex:
           type: integer
           format: int64
-          description: 0-based inclusive index of the last result item.
+          description: 0-based inclusive index of the last result item. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.
+        snapshot:
+          type: string
+          description: A `Sirix-Snapshot` token from an earlier response; see the `snapshot` parameter. Must be sent with `startResultSeqIndex`; refused with 400 on its own and on a query that changes data.
         commitMessage:
           type: string
           description: Commit message, when the query is updating.
@@ -1270,7 +1551,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only).'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Ignored together with `startResultSeqIndex`.'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]
@@ -1283,14 +1564,20 @@ components:
         JSON query results: the result-sequence items in serialization order.
         JSON document nodes are serialized from storage (annotated with
         `revisionNumber`/`revisionTimestamp` when they stem from a versioned
-        resource). Atomics are serialized as JSON scalars. Empty result
-        sequences, including excluded pagination windows and updating queries
-        with no result, produce `{"rest":[]}`.
+        resource). With `nodeIdentity=true`, these wrappers also include the
+        node's `database` and `resource` as strings and its `nodeKey` as an
+        integer, in that order between `revisionTimestamp` and `revision`.
+        The key is the value of `sdb:nodekey` for that item. Computed results
+        and array slices keep their existing shape. Atomics are serialized as
+        JSON scalars. Empty result
+        sequences, including a window that excludes every item of a query that
+        changes nothing, and an updating query with no result, produce
+        `{"rest":[]}`.
 
         XML nodes (including index-definition nodes returned by index-creation
         queries), function items and other unsupported result items cause a
-        400 error instead of a result envelope. For XML results, request
-        `Accept: application/xml`.
+        400 error instead of a result envelope. For XML results, run the query
+        on the XML pipeline; the API description above says how it is selected.
       required: [rest]
       properties:
         rest:
@@ -1301,10 +1588,17 @@ components:
             - revisionNumber: 1
               revisionTimestamp: '2024-01-09T15:30:00Z'
               revision: { foo: bar }
+        - rest:
+            - revisionNumber: 1
+              revisionTimestamp: '2024-01-09T15:30:00Z'
+              database: mydb
+              resource: myresource
+              nodeKey: 3
+              revision: { foo: bar }
 
     QueryResultWithPlan:
       type: object
-      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only).'
+      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only); not used for a windowed request, which answers with the plain result envelope.'
       required: [results, plan]
       properties:
         results:
@@ -1328,9 +1622,42 @@ components:
           type: integer
           format: int64
           description: The node's unique, stable key.
+        lastModifiedRevision:
+          type: integer
+          format: int32
+          minimum: 0
+          description: |
+            Revision of the latest change to this record at the selected snapshot,
+            including renames, moves, relinked siblings and direct child edits.
+            Diff ghosts use the old snapshot. Synthetic groups omit the pair.
+        previousRevision:
+          type: integer
+          format: int32
+          minimum: -1
+          description: |
+            Earlier revision in which the same key changed. Read the key at that
+            revision to continue its history. Stop at -1 (no earlier change).
+            Synthetic document key 0 has no modification chain and omits this field. Repeated edits in a commit
+            share one link.
         hash:
           type: string
-          description: Stable node hash (only when the resource stores hashes). Serialized as a string — it does not fit in a double.
+          pattern: '^[0-9a-f]{16}$'
+          description: |
+            The node's stable hash as 16 lowercase hexadecimal digits, a string
+            because it does not fit in a double. The `ETag` response header
+            carries the same 64-bit value as a signed decimal integer, and only
+            that form is accepted where `If-Match` is read as a precondition: an
+            update of a resource that stores hashes whose document has content,
+            or a delete of a non-root node of it. On a resource with
+            `hashType=NONE`, on an update of an empty document root and on a
+            delete addressed at the document root, no `If-Match` value is read,
+            so neither form is a precondition there.
+            On a container node (an object, an array, a fused
+            named object or array, or the document root) this is the stored
+            subtree hash, and is present only when the resource stores hashes
+            (`hashType` ≠ `NONE`). On a leaf value node it is computed from the
+            node's own content as the node is read, so it is present at any
+            hash kind, also on a resource created with `hashType=NONE`.
         type:
           type: string
           description: |
@@ -1340,11 +1667,19 @@ components:
             OBJECT_BOOLEAN_VALUE, OBJECT_NULL_VALUE); fused object members
             (key + value stored as ONE node): OBJECT_NAMED_OBJECT,
             OBJECT_NAMED_ARRAY, OBJECT_NAMED_STRING, OBJECT_NAMED_NUMBER,
-            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL.
+            OBJECT_NAMED_BOOLEAN, OBJECT_NAMED_NULL. JSON_DOCUMENT is the
+            document root, which appears as the parent wrapper of a
+            record-paginated read.
         descendantCount:
           type: integer
           format: int64
-          description: Number of descendant nodes (only with full metadata on hash-storing resources).
+          description: |
+            Number of descendant nodes of a container node (object, array,
+            fused named object or array — `OBJECT_NAMED_OBJECT`,
+            `OBJECT_NAMED_ARRAY` — or the document root), 0 for an empty
+            container. Present with full metadata on the container nodes of a
+            resource created with descendant counts; absent on leaf nodes and on
+            every node of a resource created without them.
         childCount:
           type: integer
           format: int64
@@ -1458,11 +1793,29 @@ components:
         metadata:
           $ref: '#/components/schemas/NodeMetadata'
         value:
-          description: Scalar value, or array of child `MetadataWrappedNode`s.
+          description: |
+            Scalar value, or array of child `MetadataWrappedNode`s. An array
+            without members is `[]` and an object without members is `{}`. In a
+            read with `maxLevel` or `maxChildren`, `[]` and `{}` also stand for
+            members that were cut off.
+
+            A read without either of the two writes the empty object of an
+            object member as `[{}]` rather than `{}`. The alternative below
+            accepts that form because the server emits it today; it is a known
+            serializer quirk, not a designed shape, and a client MUST NOT rely
+            on it ([REST-101](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-101--one-rest-schema-baseline)
+            records it beside the `numberOfNodes` defect).
           oneOf:
             - type: array
               items:
-                $ref: '#/components/schemas/MetadataWrappedNode'
+                oneOf:
+                  - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - title: 'The empty object of an object member (serializer quirk, not a contract)'
+                    type: object
+                    maxProperties: 0
+            - title: The empty or cut-off object
+              type: object
+              maxProperties: 0
             - type: string
             - type: number
             - type: boolean
@@ -1619,22 +1972,73 @@ components:
 
     PathSummary:
       type: object
-      required: [pathSummary]
+      required: [revision, pathSummary]
       properties:
+        revision:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+          description: The revision that supplied the rows, including for an empty list.
         pathSummary:
           type: array
           items:
             type: object
-            required: [nodeKey, path, references, level]
+            required: [nodeKey, path, references, level, segments]
             properties:
-              nodeKey: { type: integer, format: int64 }
+              nodeKey:
+                type: integer
+                format: int64
+                minimum: 1
+                maximum: 9223372036854775807
+                description: Index path-node key at this revision.
               path:
                 type: string
-                description: The distinct path (e.g. `/store/__array__/title`).
+                description: Brackit display label, for example `/store/[]/title`.
               references:
                 type: integer
-                description: Number of nodes in the resource on this path.
-              level: { type: integer, format: int32 }
+                format: int32
+                minimum: 1
+                maximum: 2147483647
+                description: Stored count of document occurrences represented by this row.
+              level:
+                type: integer
+                format: int32
+                minimum: 1
+                maximum: 2147483647
+                description: Index depth, starting at 1 for top-level rows.
+              segments:
+                type: array
+                minItems: 1
+                description: Root-to-leaf structural steps, one for each level.
+                items: { $ref: '#/components/schemas/PathSummarySegment' }
+
+    PathSummarySegment:
+      type: object
+      required: [kind]
+      not: { required: [index] }
+      oneOf:
+        - required: [name]
+          properties:
+            kind: { const: key }
+            name: { type: string, description: Exact JSON member name. }
+        - properties:
+            kind: { const: array }
+          not: { required: [name] }
+        - required: [name, namespaceUri]
+          properties:
+            kind: { enum: [element, attribute] }
+            name: { type: string, minLength: 1, description: XML local name. }
+            namespaceUri: { type: string, description: Empty for no namespace. }
+        - required: [name, namespaceUri]
+          properties:
+            kind: { const: namespace }
+            name: { type: string, description: Declared prefix (empty for the default binding). }
+            namespaceUri: { type: string, description: Bound namespace URI. }
+        - required: [name]
+          properties:
+            kind: { const: processingInstruction }
+            name: { type: string, minLength: 1, description: Processing-instruction target. }
 
     TokenRequest:
       type: object

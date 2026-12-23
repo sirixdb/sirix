@@ -60,7 +60,7 @@ final class ObjectNodeResizeEncoderTest {
 
   @BeforeEach
   void setUp() {
-    config = ResourceConfiguration.newBuilder("object-node-resize-encoder").hashKind(HashType.ROLLING).build();
+    config = ResourceConfiguration.newBuilder("object-node-resize-encoder").hashType(HashType.ROLLING).build();
     page = new KeyValueLeafPage(0L, IndexType.DOCUMENT, config, 1, null, null, false);
     objectNode = detachedNode(INITIAL_STATE);
     objectNode.setWriteSingleton(true);

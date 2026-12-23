@@ -136,7 +136,7 @@ final class JsonIdentityCopyIntegrationTest {
     database.createResource(ResourceConfiguration.newBuilder("resource")
                                                  .storageType(StorageType.FILE_CHANNEL)
                                                  .versioningApproach(version)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .useDeweyIDs(dewey)
                                                  .build());
     return database;

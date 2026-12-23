@@ -14,9 +14,12 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Independent XML parser oracle shared by core and query serialization regressions. */
 public final class XmlSerializationAssertions {
+  /** REST-222 emits the generated node metadata in this namespace. */
+  public static final String METADATA_URI = "https://sirix.io/rest";
   public static final List<String> ENCODED_VALUES =
       List.of("plain", "&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "a=1&amp;b=2&lt;tag&gt;&quot;&apos;é😀&amp;amp;");
   public static final List<String> DECODED_VALUES =
@@ -37,8 +40,20 @@ public final class XmlSerializationAssertions {
     return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
   }
 
+  /** REST-222: every emitted element carries a positive node id and its stored revision pair. */
+  public static void assertMetadata(final Element element) {
+    assertTrue(Long.parseLong(element.getAttributeNS(METADATA_URI, "id")) > 0);
+    assertEquals("1", element.getAttributeNS(METADATA_URI, "lastModifiedRevision"));
+    assertEquals("-1", element.getAttributeNS(METADATA_URI, "previousRevision"));
+    for (Node child = element.getFirstChild(); child != null; child = child.getNextSibling()) {
+      if (child instanceof Element nested) {
+        assertMetadata(nested);
+      }
+    }
+  }
+
   /** Compare names, effective namespace bindings, attributes and every text node. */
-  public static void assertElement(final Element expected, final Element actual, final boolean metadata) {
+  public static void assertElement(final Element expected, final Element actual, final int syntheticAttributes) {
     assertNotNull(actual);
     assertEquals(expected.getTagName(), actual.getTagName());
     assertEquals(expected.getNamespaceURI(), actual.getNamespaceURI());
@@ -67,16 +82,14 @@ public final class XmlSerializationAssertions {
         actualAttributes++;
       }
     }
-    assertEquals(persistentAttributes + (metadata
-        ? 1
-        : 0), actualAttributes);
+    assertEquals(persistentAttributes + syntheticAttributes, actualAttributes);
     Node expectedChild = expected.getFirstChild();
     Node actualChild = actual.getFirstChild();
     while (expectedChild != null) {
       assertNotNull(actualChild);
       assertEquals(expectedChild.getNodeType(), actualChild.getNodeType());
       if (expectedChild instanceof Element expectedElement) {
-        assertElement(expectedElement, (Element) actualChild, metadata);
+        assertElement(expectedElement, (Element) actualChild, syntheticAttributes);
       } else {
         assertEquals(expectedChild.getNodeValue(), actualChild.getNodeValue());
       }

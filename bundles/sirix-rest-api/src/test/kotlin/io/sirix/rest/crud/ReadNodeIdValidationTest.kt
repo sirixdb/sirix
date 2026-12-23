@@ -12,6 +12,7 @@ import io.sirix.api.xml.XmlResourceSession
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.crud.json.JsonGet
 import io.sirix.rest.crud.json.JsonHead
@@ -78,7 +79,7 @@ class ReadNodeIdValidationTest {
             val subtree = get(client, port, format, "?nodeId=${fixture.firstItemKey}")
             assertEquals(200, subtree.statusCode(), subtree.bodyAsString())
             val body = subtree.bodyAsString()
-            assertTrue(body.contains(format.firstItemText), body)
+            assertTrue(body!!.contains(format.firstItemText), body)
             assertFalse(body.contains(format.secondItemText), body)
             assertNotEquals(whole.bodyAsString(), body)
 
@@ -112,7 +113,7 @@ class ReadNodeIdValidationTest {
             for (nodeId in listOf("abc", "1.5", "", "9223372036854775808", "%0A", "%0D", "%09", "%00", "%01", "%08", "%0C", "%22", "%5C")) {
                 val response = get(client, port, format, "?nodeId=$nodeId")
                 assertError(response, 400, "nodeId='$nodeId'")
-                assertTrue(response.bodyAsJsonObject().getString("message").contains("nodeId"), response.bodyAsString())
+                assertTrue(response.bodyAsJsonObject()!!.getString("message").contains("nodeId"), response.bodyAsString())
             }
         }
     }
@@ -157,10 +158,10 @@ class ReadNodeIdValidationTest {
                             "?nodeId=${fixture.firstItemKey}&revision=$revision&query=$query$window")
                         assertEquals(200, response.statusCode(), response.bodyAsString())
                         if (query == "%24%24") {
-                            assertTrue(response.bodyAsString().contains("first"), response.bodyAsString())
-                            assertFalse(response.bodyAsString().contains("second"), response.bodyAsString())
+                            assertTrue(response.bodyAsString()!!.contains("first"), response.bodyAsString())
+                            assertFalse(response.bodyAsString()!!.contains("second"), response.bodyAsString())
                         } else {
-                            assertTrue(response.bodyAsString().contains("1"), response.bodyAsString())
+                            assertTrue(response.bodyAsString()!!.contains("1"), response.bodyAsString())
                         }
                         val expected = if (hash == HashType.NONE) null
                             else nodeHash(format, revision, fixture.firstItemKey).toString()
@@ -220,9 +221,9 @@ class ReadNodeIdValidationTest {
             val metadata = get(client, port, Format.JSON,
                 "?nodeId=${fixture.firstItemKey}&nextTopLevelNodes=2&withMetaData=nodeKey")
             assertEquals(200, metadata.statusCode(), metadata.bodyAsString())
-            assertEquals(fixture.firstItemKey, metadata.bodyAsJsonObject().getJsonObject("metadata").getLong("nodeKey"))
-            assertTrue(metadata.bodyAsString().contains("first"), metadata.bodyAsString())
-            assertFalse(metadata.bodyAsString().contains("second"), metadata.bodyAsString())
+            assertEquals(fixture.firstItemKey, metadata.bodyAsJsonObject()!!.getJsonObject("metadata").getLong("nodeKey"))
+            assertTrue(metadata.bodyAsString()!!.contains("first"), metadata.bodyAsString())
+            assertFalse(metadata.bodyAsString()!!.contains("second"), metadata.bodyAsString())
             val wholeContinuation = get(client, port, Format.JSON,
                 "?nextTopLevelNodes=2&startNodeKey=${fixture.firstItemKey}")
             assertEquals(200, wholeContinuation.statusCode(), wholeContinuation.bodyAsString())
@@ -240,7 +241,7 @@ class ReadNodeIdValidationTest {
         Databases.createJsonDatabase(config)
         val keys = linkedMapOf<String, Long>()
         Databases.openJsonDatabase(location.resolve("db")).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { trx ->
                     trx.insertSubtreeAsFirstChild(
@@ -341,7 +342,7 @@ class ReadNodeIdValidationTest {
         assertEquals(status, response.statusCode(), "$what: ${response.bodyAsString()}")
         val body = response.bodyAsJsonObject()
         assertNotNull(body, what)
-        assertEquals(status, body.getInteger("statusCode"), what)
+        assertEquals(status, body!!.getInteger("statusCode"), what)
         assertNotNull(body.getString("message"), what)
         assertNull(response.getHeader(HttpHeaders.ETAG.toString()), "$what must not carry an ETag")
     }
@@ -381,7 +382,7 @@ class ReadNodeIdValidationTest {
         val config = DatabaseConfiguration(location.resolve("db"))
         if (format == Format.XML) Databases.createXmlDatabase(config) else Databases.createJsonDatabase(config)
         return openDatabase(format).use { db ->
-            db.createResource(ResourceConfiguration.newBuilder("res").hashKind(hash).build())
+            db.createResource(ResourceConfiguration.newBuilder("res").hashType(hash).build())
             db.beginResourceSession("res").use { session ->
                 session.beginNodeTrx().use { trx ->
                     val wtx = trx as NodeCursor
@@ -423,7 +424,7 @@ class ReadNodeIdValidationTest {
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx, mounts = setOf("/json", "/xml"))
         try {
             val keycloak = Mockito.mock(OAuth2Auth::class.java)
             val user = NoneAuth.createUser()

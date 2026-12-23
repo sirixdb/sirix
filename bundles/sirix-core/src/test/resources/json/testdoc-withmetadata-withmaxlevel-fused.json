@@ -3,6 +3,8 @@
     "nodeKey": 1,
     "hash": "0000000000000000",
     "type": "OBJECT",
+    "lastModifiedRevision": 1,
+    "previousRevision": -1,
     "descendantCount": 16,
     "childCount": 4
   },
@@ -13,6 +15,8 @@
         "nodeKey": 2,
         "hash": "0000000000000000",
         "type": "OBJECT_NAMED_ARRAY",
+        "lastModifiedRevision": 1,
+        "previousRevision": -1,
         "descendantCount": 3,
         "childCount": 3
       },
@@ -24,6 +28,8 @@
         "nodeKey": 6,
         "hash": "0000000000000000",
         "type": "OBJECT_NAMED_OBJECT",
+        "lastModifiedRevision": 1,
+        "previousRevision": -1,
         "descendantCount": 2,
         "childCount": 2
       },
@@ -34,7 +40,9 @@
       "metadata": {
         "nodeKey": 9,
         "hash": "0000000000000000",
-        "type": "OBJECT_NAMED_STRING"
+        "type": "OBJECT_NAMED_STRING",
+        "lastModifiedRevision": 1,
+        "previousRevision": -1
       },
       "value": "hello"
     },
@@ -44,6 +52,8 @@
         "nodeKey": 10,
         "hash": "0000000000000000",
         "type": "OBJECT_NAMED_ARRAY",
+        "lastModifiedRevision": 1,
+        "previousRevision": -1,
         "descendantCount": 7,
         "childCount": 5
       },

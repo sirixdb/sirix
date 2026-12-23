@@ -51,7 +51,7 @@ final class DiffReadFixedPositionRunWorkBudgetTest {
         final int width = widths[i];
         final String resource = "width" + width;
         database.createResource(ResourceConfiguration.newBuilder(resource)
-                                                     .hashKind(HashType.ROLLING)
+                                                     .hashType(HashType.ROLLING)
                                                      .storageType(StorageType.FILE_CHANNEL)
                                                      .storeDiffs(true)
                                                      .build());

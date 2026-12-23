@@ -333,7 +333,7 @@ final class JsonIdentityValidTimeEpochTest {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
                                                             .storageType(StorageType.FILE_CHANNEL)
                                                             .versioningApproach(version)
-                                                            .hashKind(hash)
+                                                            .hashType(hash)
                                                             .useDeweyIDs(dewey)
                                                             .buildPathStatistics(true)
                                                             .validTimePaths("validFrom", "validTo")

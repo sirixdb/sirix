@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "nightly-tooling",
+      "kind": "command",
+      "commit": "6a8e70e57ca842e3bcd4d74d1c85e06808ac08fa",
+      "argv": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "bundles/sirix-query/bench/nightly",
+        "-p",
+        "test_*.py"
+      ],
+      "exit": 0,
+      "rerun": true
+    },
+    {
+      "id": "common-tooling",
+      "kind": "command",
+      "commit": "6a8e70e57ca842e3bcd4d74d1c85e06808ac08fa",
+      "argv": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "bundles/sirix-query/bench/common",
+        "-p",
+        "test_*.py"
+      ],
+      "exit": 0,
+      "rerun": true
+    },
+    {
+      "id": "hot-fixture-smoke",
+      "kind": "command",
+      "commit": "6a8e70e57ca842e3bcd4d74d1c85e06808ac08fa",
+      "argv": [
+        "/workspace/scratch/6b627447143b/verification/gradle-9.9.4/bin/gradle",
+        "--offline",
+        "--no-daemon",
+        "--console=plain",
+        "--max-workers=3",
+        "-Dorg.gradle.jvmargs=-Xmx3g -Djava.io.tmpdir=/workspace/scratch/6b627447143b/verification/tmp",
+        "-Porg.gradle.java.installations.auto-download=false",
+        ":sirix-benchmarks:jmhJar",
+        ":sirix-benchmarks:verifyHotSmallCorpus",
+        ":sirix-benchmarks:spotlessCheck",
+        "-x",
+        "test"
+      ],
+      "exit": 0,
+      "rerun": false
+    },
+    {
+      "id": "hot-alloc-ab",
+      "kind": "command",
+      "commit": "6a8e70e57ca842e3bcd4d74d1c85e06808ac08fa",
+      "argv": [
+        "python3",
+        "-B",
+        "docs/bench/compare-hot-fixture.py",
+        "--a",
+        ".",
+        "--b",
+        ".",
+        "--managed",
+        "b",
+        "--java",
+        "/workspace/scratch/6b627447143b/verification/jdk25/bin/java",
+        "--benchmark",
+        "pointGetHotKeys",
+        "--out",
+        "/workspace/scratch/6b627447143b/verification/commit-ab"
+      ],
+      "exit": 0,
+      "rerun": false
+    }
+  ]
+}

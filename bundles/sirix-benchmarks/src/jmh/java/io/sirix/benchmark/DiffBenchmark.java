@@ -41,13 +41,16 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Hash-guided diff cost under JMH. A document is ingested (ROLLING hash, storeDiffs off so the diff is
- * recomputed, not read from the stored delta), a revision changes {@code touches} scattered values, and
- * the per-call latency of recomputing the edit script is measured as the document size sweeps. Validates
- * (and, in the report, refines) the claim that a hash-guided diff costs the changed region not the
- * document: the prune is vertical (skip unchanged subtrees) but not horizontal (siblings are enumerated).
+ * Hash-guided diff cost under JMH. A document is ingested (ROLLING hash, storeDiffs off so the diff
+ * is recomputed, not read from the stored delta), a revision changes {@code touches} scattered
+ * values, and the per-call latency of recomputing the edit script is measured as the document size
+ * sweeps. Validates (and, in the report, refines) the claim that a hash-guided diff costs the
+ * changed region not the document: the prune is vertical (skip unchanged subtrees) but not
+ * horizontal (siblings are enumerated).
  *
- * <pre>./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*DiffBenchmark.*'</pre>
+ * <pre>
+ * ./gradlew :sirix-benchmarks:jmh -Pjmh.includes='.*DiffBenchmark.*'
+ * </pre>
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
@@ -93,8 +96,11 @@ public class DiffBenchmark {
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     database = Databases.openJsonDatabase(dbPath);
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-        .versioningApproach(VersioningType.SLIDING_SNAPSHOT).storageType(StorageType.FILE_CHANNEL)
-        .hashKind(HashType.ROLLING).storeDiffs(false).build());
+                                                 .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                                                 .storageType(StorageType.FILE_CHANNEL)
+                                                 .hashType(HashType.ROLLING)
+                                                 .storeDiffs(false)
+                                                 .build());
     session = database.beginResourceSession(RESOURCE);
     long maxKey;
     try (JsonNodeTrx w = session.beginNodeTrx()) {
@@ -161,8 +167,7 @@ public class DiffBenchmark {
       }
       k++;
       sb.append(String.format(Locale.ROOT,
-          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}",
-          k, k, k * 3, k, k % 2 == 0));
+          "{\"id\":%d,\"name\":\"item-%06d\",\"qty\":%d,\"price\":%d.25,\"active\":%s}", k, k, k * 3, k, k % 2 == 0));
     }
     sb.append("]}");
     return sb.toString();

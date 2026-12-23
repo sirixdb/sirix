@@ -5,6 +5,7 @@ package io.sirix.access.trx.node.json;
 
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -58,11 +60,16 @@ final class DensePageDirectCreationFallbackTest {
         ResourceConfiguration.newBuilder("dense-json-factory-fallback").useDeweyIDs(true).build();
     page = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, REVISION, null, null);
     saturatePageHeap(page);
-    factory = newFactory(page, FIRST_FREE_NODE_KEY);
+    factory = newFactory(page, config, FIRST_FREE_NODE_KEY);
   }
 
-  private static JsonNodeFactoryImpl newFactory(final KeyValueLeafPage targetPage, final long firstNodeKey) {
+  private static JsonNodeFactoryImpl newFactory(final KeyValueLeafPage targetPage, final ResourceConfiguration config,
+      final long firstNodeKey) {
     final StorageEngineWriter writer = mock(StorageEngineWriter.class);
+    // The factory asks the writer's session whether the resource stores descendant counts.
+    final ResourceSession<?, ?> session = mock(ResourceSession.class);
+    when(session.getResourceConfig()).thenReturn(config);
+    doReturn(session).when(writer).getResourceSession();
     final long[] nextNodeKey = {firstNodeKey};
     final long[] allocatedNodeKey = {Constants.NULL_ID_LONG};
     when(writer.getRevisionNumber()).thenReturn(REVISION);
@@ -168,7 +175,7 @@ final class DensePageDirectCreationFallbackTest {
     final ResourceConfiguration config = ResourceConfiguration.newBuilder("large-number-factory-fallback").build();
     final KeyValueLeafPage freshPage = new KeyValueLeafPage(0, IndexType.DOCUMENT, config, REVISION, null, null);
     try {
-      final JsonNodeFactoryImpl freshFactory = newFactory(freshPage, 1);
+      final JsonNodeFactoryImpl freshFactory = newFactory(freshPage, config, 1);
       // Magnitudes one byte past the inline record cap, so the encoded record can never fit inline
       // whatever the cap is: the premise of this test is the diversion, not a byte count.
       final BigInteger hugeInteger = BigInteger.ONE.shiftLeft(8 * (Constants.MAX_RECORD_SIZE + 1));

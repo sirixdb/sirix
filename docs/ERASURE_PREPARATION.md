@@ -1,17 +1,52 @@
-# Erasure preparation: what node hashes remember
+# Erasure preparation: how to prepare a resource, and what node hashes remember
 
-Status: **notes**, kept with the code. They record one decision taken for 1.0 and the consequence a
-caller has to weigh. They are not legal advice.
+Status: **notes**, kept with the code. They say how to create a resource so that a later erasure
+feature can work on it, record one decision taken for 1.0 and the consequence a caller has to weigh.
+They are not legal advice.
 
 SirixDB keeps every revision. That is the point of it, and it is also why removing a value is not a
 matter of overwriting it in place: the value, or something derived from it, can survive in more than
-one structure. This page covers one of those structures — the optional per-node subtree hash — and
-states what is and is not settled.
+one structure. This page starts with the choices to make at creation, then covers one of those
+structures in detail — the optional per-node subtree hash — and states what is and is not settled.
+
+## Preparing a resource for a later erasure feature
+
+1.0 has no eraser. What it has is a format in which one can be added later, and a set of creation
+choices that decide whether a value can then be removed without leaving something behind. A
+resource cannot be re-created in place, so make these choices when you create it.
+
+| Choice at creation | Keep it at | Why |
+|---|---|---|
+| Node hashes (`hashType`) | `NONE`, the default | A stored container hash lets a guessed value be confirmed after it is gone; see [the decision](#the-decision). |
+| Record-page salt (`saltRecordPages`) | `true`, the default | A page checksum in the parent is the same kind of oracle for anyone who can rebuild the page; the salt makes the page unreproducible, and an eraser destroys it with the data. Switch it off only for byte-reproducible test fixtures. |
+| String compression (`stringCompressionType`) | `NONE`, the default | FSST symbol tables hold substrings sampled from the stored strings, and the pages cannot be decoded without them. |
+| Path statistics (`buildPathStatistics`) | off, the builder's default; the query store turns them on unless `-DbuildPathStatistics=false` is given | They keep the raw smallest and largest value of a path, and a delete does not remove them. |
+
+Three more things are worth deciding before personal data goes in:
+
+* **Indexes copy values.** A CAS index stores the value as its key; a projection index, the change
+  log and temporal aggregates store columns and summaries of it. A first eraser will drop these
+  structures for old revisions and rebuild them for the current one, so analytical queries over old
+  revisions will be slower until they are rebuilt. Index only the fields you need.
+* **Commit messages and author names** are stored with every revision. Do not put personal data in
+  them.
+* **Copies outside the store** are yours to remove: backups, exports, logs, replicas.
+
+What a 1.0 resource already has, with nothing to configure: the identifiers, feature bits and
+page-extension tags an eraser will use are reserved
+([FMT-225](../spec/FMT-disk-format.md#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes)),
+so the release that adds one needs no new format. A store that an eraser has worked on carries a
+feature bit, and a 1.0 engine refuses to open it with an error that names the bit, instead of
+reading redacted pages as if they were ordinary ones
+([FMT-403](../spec/FMT-disk-format.md#fmt-403--compatibility-after-10)). Plan to upgrade every
+reader of a store before you erase from it.
+
+The rest of this page explains the first row of the table and states what is not settled.
 
 ## The decision
 
 **Node hashes are off by default since 1.0.** A resource created without an explicit
-`hashKind(...)` uses `HashType.NONE`:
+`hashType(...)` uses `HashType.NONE`:
 
 | Entry point | Default |
 |---|---|
@@ -20,8 +55,9 @@ states what is and is not settled.
 | Kotlin CLI (`create-resource`, `create`) | `NONE` |
 | REST (`?hashType=`) | `NONE` (unchanged — the REST server never defaulted to hashes) |
 
-Hashing stays available as an explicit, per-resource choice: `hashKind(HashType.ROLLING)`,
-the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
+Hashing stays available as an explicit, per-resource choice: `hashType(HashType.ROLLING)`,
+the `hashType` store option, `?hashType=ROLLING` on REST resource creation,
+`--hash-type ROLLING` on the CLI create commands, or
 `-Dsirix.hashType=ROLLING` to restore the old Java default for a whole JVM. The query stores
 also accept the legacy `-DhashType` override, which takes precedence over `sirix.hashType` there.
 REST still defaults to `NONE` unless its creation request explicitly supplies `hashType`.
@@ -37,7 +73,7 @@ maintaining them.
 
 ## Why off is the default
 
-A leaf's own hash is computed over its key, its parent's key, its kind, its neighbours, its
+A leaf's own hash is computed over its key, its parent's key, its kind, its left neighbour, its
 field-name key and its **raw value**. With `ROLLING`, a container's *stored* hash is its own hash
 plus 77081 times the sum of its children's hashes. So every ancestor up to the document root
 carries a term that depends on the leaf's value, in every revision in which that value existed.
@@ -54,12 +90,13 @@ every commit. For the current count behavior and the proposed independent choice
 [Descendant counts](#descendant-counts).
 
 **Stored versus derived.** What `HashType.NONE` removes is the *stored* hash. A container
-(`ObjectNode`, `ArrayNode`) then reads back `0`. A primitive leaf, and an XML element, instead
-*derive* a hash from the record's own content when none is stored (`StringNode#getHash`,
-`ElementNode#getHash`), so `getHash()` and `sdb:hash` can still answer non-zero there. That derivation
-is no residue: it is computed on demand from the value the caller already holds, it is not
-persisted with `HashType.NONE`, and it aggregates nothing. The oracle in the section above needs the *container's* stored
-aggregate, which is exactly what is gone.
+(`ObjectNode`, `ArrayNode`, `ElementNode`) then reads back `0`. A leaf — a JSON string, number,
+boolean or null, an XML text, comment, processing instruction or attribute — stores no hash in any
+mode and *derives* it from its present fields on every read (`StringNode#getHash`), so `getHash()`
+and `sdb:hash` can still answer non-zero there. That derivation is no residue: it is computed on
+demand from the value the caller already holds, it is not persisted with `HashType.NONE`, and it
+aggregates nothing. The oracle in the section above needs the *container's* stored aggregate, which
+is exactly what is gone.
 
 ## Capabilities and trade-offs
 
@@ -78,8 +115,15 @@ For the current REST precondition mechanism and its planned replacement, see the
 
 ## Descendant counts
 
-The 1.0 specification decouples stored descendant counts from node hashes. **Not implemented
-yet:** at this code baseline, counts are still stored and maintained only when hashes are on.
+Stored descendant counts do not depend on node hashes. A resource stores them when it is created
+with `descendantCounts` true, which is the default, with or without hashes; created with
+`descendantCounts` false it stores none, and a count read is refused instead of answered with 0.
+Hashes still require counts. Choose the value at creation: `descendantCounts(false)` on the
+resource builder, the `descendantCounts` store option, `?descendantCounts=false` on REST resource
+creation, or `--descendant-counts false` on the CLI create commands. It cannot be changed
+afterwards. The streaming-import part of the maintenance
+([TXN-903 to TXN-905](../spec/TXN-transactions-durability.md#txn-903--close-time-computation-during-streaming-imports))
+and the write-path measurement gate (TXN-908) are still to come.
 The creation option and its default belong to
 [CONF-110](../spec/CONF-configuration.md#conf-110--descendant-count-setting), the record layout to
 [FMT-501](../spec/FMT-disk-format.md#fmt-501--descendant-count-field-of-container-records), and the
@@ -98,9 +142,11 @@ eraser has to rewrite those ancestor counts as well as the records it removes.
 Without hashes the diff compares nodes. The existing differential fixtures
 (`JsonDiffHashEquivalenceTest`, `XmlDiffHashEquivalenceTest`) require byte-identical diffs
 with and without hashing, and `DiffFactoryHashKindTest` checks that a hashless resource
-refuses the hash shortcut. These fixtures do not establish equivalence for every edit:
-the [open hash-equality audit](../spec/TXN-transactions-durability.md#deferred-implementation-and-verification)
-records why rolling-hash equality cannot establish unchanged child order or placement.
+refuses the hash shortcut. Those fixtures generate no move and no rename, which is how the hashed
+diff came to miss a reorder ([write-up](postmortems/rolling-hash-position-blind-own-hashes.md));
+`HashedDiffEditSequenceTest` and the hashed-diff reorder matrices cover those edits since, and
+[TXN-909](../spec/TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers) states what a
+node's hash covers. An equal hash stays 64-bit, non-cryptographic evidence of equal content.
 
 These hashes never were a security control: they are XXH3-64, recomputable by anyone. See the
 [storage integrity limits](DISK_FORMAT.md#3-integrity) and the

@@ -53,7 +53,8 @@ final class CoreDiffReadPayloadTest extends CoreDiffReadFixture {
           final List<JsonObject> records = children(response);
           assertEquals(1, records.size());
           assertFields(records.getFirst(), "key", "new");
-          assertFields(meta(records.getFirst()), "change", "updated", "oldName", "old", "changes", 0);
+          assertFields(meta(records.getFirst()), "change", "updated", "oldName", "old", "changes", 0,
+              "lastModifiedRevision", 2, "previousRevision", 1);
         }
       }
     }

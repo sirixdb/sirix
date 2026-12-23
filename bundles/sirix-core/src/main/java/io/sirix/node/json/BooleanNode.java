@@ -60,11 +60,14 @@ import org.jspecify.annotations.Nullable;
 /**
  * JSON Boolean node.
  *
- * <p>Uses primitive fields for efficient storage with delta+varint encoding.</p>
+ * <p>
+ * Uses primitive fields for efficient storage with delta+varint encoding.
+ * </p>
  *
  * @author Johannes Lichtenberger
  */
-public final class BooleanNode extends AbstractFlyweightNode implements StructNode, ImmutableJsonNode, BooleanValueNode, FlyweightNode {
+public final class BooleanNode extends AbstractFlyweightNode
+    implements StructNode, ImmutableJsonNode, BooleanValueNode, FlyweightNode {
 
   // Node identity (mutable for singleton reuse)
   private long nodeKey;
@@ -78,8 +81,6 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   private int previousRevision;
   private int lastModifiedRevision;
 
-  // Mutable hash
-  private long hash;
 
   // Boolean value
   private boolean value;
@@ -118,8 +119,8 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   private static final int FIELD_COUNT = NodeFieldLayout.BOOLEAN_VALUE_FIELD_COUNT;
 
   /**
-   * Constructor for flyweight binding.
-   * All fields except nodeKey and hashFunction will be read from page memory after bind().
+   * Constructor for flyweight binding. All fields except nodeKey and hashFunction will be read from
+   * page memory after bind().
    *
    * @param nodeKey the node key
    * @param hashFunction the hash function from resource config
@@ -132,16 +133,19 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   /**
    * Primary constructor with all primitive fields.
    */
-  public BooleanNode(long nodeKey, long parentKey, int previousRevision,
-      int lastModifiedRevision, long rightSiblingKey, long leftSiblingKey, long hash,
-      boolean value, LongHashFunction hashFunction, byte[] deweyID) {
+  // java:S107, java:S1172: the list is the record's stored fields in the order every node kind's
+  // constructor takes them, and the factory, the page builder and the deserializer pass it for all
+  // kinds alike. A leaf stores no hash (TXN-909), so its hash argument stays in the list unused
+  @SuppressWarnings({"java:S107", "java:S1172"})
+  public BooleanNode(long nodeKey, long parentKey, int previousRevision, int lastModifiedRevision, long rightSiblingKey,
+      long leftSiblingKey, long hash, boolean value, LongHashFunction hashFunction, byte[] deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.previousRevision = previousRevision;
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.deweyIDBytes = deweyID;
@@ -151,16 +155,19 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   /**
    * Constructor with SirixDeweyID instead of byte array.
    */
-  public BooleanNode(long nodeKey, long parentKey, int previousRevision,
-      int lastModifiedRevision, long rightSiblingKey, long leftSiblingKey, long hash,
-      boolean value, LongHashFunction hashFunction, SirixDeweyID deweyID) {
+  // java:S107, java:S1172: the list is the record's stored fields in the order every node kind's
+  // constructor takes them, and the factory, the page builder and the deserializer pass it for all
+  // kinds alike. A leaf stores no hash (TXN-909), so its hash argument stays in the list unused
+  @SuppressWarnings({"java:S107", "java:S1172"})
+  public BooleanNode(long nodeKey, long parentKey, int previousRevision, int lastModifiedRevision, long rightSiblingKey,
+      long leftSiblingKey, long hash, boolean value, LongHashFunction hashFunction, SirixDeweyID deweyID) {
     this.nodeKey = nodeKey;
     this.parentKey = parentKey;
     this.previousRevision = previousRevision;
     this.lastModifiedRevision = lastModifiedRevision;
     this.rightSiblingKey = rightSiblingKey;
     this.leftSiblingKey = leftSiblingKey;
-    this.hash = hash;
+    // The hash argument is ignored; leaf hashes are derived from the current fields.
     this.value = value;
     this.hashFunction = hashFunction;
     this.sirixDeweyID = deweyID;
@@ -170,29 +177,27 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   // ==================== FLYWEIGHT BIND/UNBIND ====================
 
   /**
-   * Bind this node as a flyweight to a page MemorySegment.
-   * When bound, getters/setters read/write directly to page memory via the offset table.
+   * Bind this node as a flyweight to a page MemorySegment. When bound, getters/setters read/write
+   * directly to page memory via the offset table.
    *
-   * @param page       the page MemorySegment
+   * @param page the page MemorySegment
    * @param recordBase absolute byte offset of this record in the page
-   * @param nodeKey    the node key (for delta decoding)
-   * @param slotIndex  the slot index in the page directory
+   * @param nodeKey the node key (for delta decoding)
+   * @param slotIndex the slot index in the page directory
    */
-  public void bind(final MemorySegment page, final long recordBase, final long nodeKey,
-      final int slotIndex) {
+  public void bind(final MemorySegment page, final long recordBase, final long nodeKey, final int slotIndex) {
     this.page = page;
     this.recordBase = recordBase;
     this.nodeKey = nodeKey;
     this.slotIndex = slotIndex;
     this.dataRegionStart = recordBase + 1 + FIELD_COUNT;
-    this.hash = 0;
     this.lazyFieldsParsed = true; // No lazy state when bound
     this.lazySource = null;
   }
 
   /**
-   * Unbind from page memory and materialize all fields into Java primitives.
-   * After unbind, the node operates in primitive mode.
+   * Unbind from page memory and materialize all fields into Java primitives. After unbind, the node
+   * operates in primitive mode.
    */
   public void unbind() {
     if (page == null) {
@@ -249,14 +254,13 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   }
 
   /**
-   * Resize a single field via raw-copy on the owning slotted page.
-   * Avoids the full unbind-to-primitives + re-serialize round-trip.
+   * Resize a single field via raw-copy on the owning slotted page. Avoids the full
+   * unbind-to-primitives + re-serialize round-trip.
    *
    * @param fieldIndex the field index in the offset table (e.g. {@code BOOLVAL_PARENT_KEY})
-   * @param encoder    writes the new field value at the target offset
+   * @param encoder writes the new field value at the target offset
    */
-  private void resizeRecordField(final int fieldIndex,
-      final DeltaVarIntCodec.FieldEncoder encoder) {
+  private void resizeRecordField(final int fieldIndex, final DeltaVarIntCodec.FieldEncoder encoder) {
     ownerPage.resizeRecordField(this, nodeKey, slotIndex, fieldIndex, FIELD_COUNT, encoder);
   }
 
@@ -275,25 +279,27 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   // ==================== SERIALIZE TO HEAP ====================
 
   /**
-   * Encode a BooleanNode record directly to a MemorySegment from parameter values.
-   * Static -- reads nothing from any instance. Zero field intermediation.
+   * Encode a BooleanNode record directly to a MemorySegment from parameter values. Static -- reads
+   * nothing from any instance. Zero field intermediation.
    *
-   * @param target      the target MemorySegment (reinterpreted slotted page)
-   * @param offset      absolute byte offset to write at
+   * @param target the target MemorySegment (reinterpreted slotted page)
+   * @param offset absolute byte offset to write at
    * @param heapOffsets pre-allocated offset array (reused, FIELD_COUNT elements)
-   * @param nodeKey     the node key (delta base for structural keys)
-   * @param parentKey   the parent node key
+   * @param nodeKey the node key (delta base for structural keys)
+   * @param parentKey the parent node key
    * @param rightSibKey the right sibling key
-   * @param leftSibKey  the left sibling key
-   * @param prevRev     the previous revision number
-   * @param lastModRev  the last modified revision number
-   * @param boolValue   the boolean value
+   * @param leftSibKey the left sibling key
+   * @param prevRev the previous revision number
+   * @param lastModRev the last modified revision number
+   * @param boolValue the boolean value
    * @return the total number of bytes written
    */
-  public static int writeNewRecord(final MemorySegment target, final long offset,
-      final int[] heapOffsets, final long nodeKey,
-      final long parentKey, final long rightSibKey, final long leftSibKey,
-      final int prevRev, final int lastModRev, final boolean boolValue) {
+  // java:S107: one argument per stored field, written straight into the page. A parameter object
+  // would be an allocation per created record on the import path
+  @SuppressWarnings("java:S107")
+  public static int writeNewRecord(final MemorySegment target, final long offset, final int[] heapOffsets,
+      final long nodeKey, final long parentKey, final long rightSibKey, final long leftSibKey, final int prevRev,
+      final int lastModRev, final boolean boolValue) {
     long pos = offset;
 
     // Write nodeKind byte
@@ -329,7 +335,9 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
 
     // Field 5: value (1 byte boolean)
     heapOffsets[NodeFieldLayout.BOOLVAL_VALUE] = (int) (pos - dataStart);
-    target.set(ValueLayout.JAVA_BYTE, pos, (byte) (boolValue ? 1 : 0));
+    target.set(ValueLayout.JAVA_BYTE, pos, (byte) (boolValue
+        ? 1
+        : 0));
     pos += 1;
 
     // Write offset table
@@ -347,8 +355,7 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey,
-        parentKey, rightSiblingKey, leftSiblingKey,
+    return writeNewRecord(target, offset, getHeapOffsets(), nodeKey, parentKey, rightSiblingKey, leftSiblingKey,
         previousRevision, lastModifiedRevision, value);
   }
 
@@ -358,8 +365,8 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   }
 
   /**
-   * Set DeweyID fields directly after creation, bypassing write-through.
-   * The DeweyID is already in the page trailer -- this just sets the Java cache fields.
+   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
+   * the page trailer -- this just sets the Java cache fields.
    */
   public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
     this.sirixDeweyID = id;
@@ -386,8 +393,7 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
 
   public void setParentKey(final long parentKey) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.BOOLVAL_PARENT_KEY) & 0xFF;
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.BOOLVAL_PARENT_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(parentKey, nodeKey);
@@ -442,8 +448,8 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   @Override
   public void setPreviousRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.BOOLVAL_PREV_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.BOOLVAL_PREV_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -451,8 +457,7 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      resizeRecordField(NodeFieldLayout.BOOLVAL_PREV_REVISION,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.BOOLVAL_PREV_REVISION, revision);
       return;
     }
     this.previousRevision = revision;
@@ -461,8 +466,8 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   @Override
   public void setLastModifiedRevision(final int revision) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readSignedVarintWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeSignedEncodedWidth(revision);
@@ -470,8 +475,7 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
         DeltaVarIntCodec.writeSignedToSegment(page, absOff, revision);
         return;
       }
-      resizeRecordField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION,
-          (target, off) -> DeltaVarIntCodec.writeSignedToSegment(target, off, revision));
+      resizeRevisionField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION, revision);
       return;
     }
     this.lastModifiedRevision = revision;
@@ -479,26 +483,20 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
 
   @Override
   public long getHash() {
-    if (hash != 0L) {
-      return hash;
-    }
-    if (hashFunction != null) {
-      return computeHash(Bytes.threadLocalHashBuffer());
-    }
-    return 0L;
+    return hashFunction == null
+        ? 0L
+        : computeHash(Bytes.threadLocalHashBuffer());
   }
 
   @Override
   public void setHash(final long hash) {
-    this.hash = hash;
+    // Leaf hashes are derived from the current fields; only containers persist subtree hashes.
   }
 
   @Override
   public long computeHash(final BytesOut<?> bytes) {
     bytes.clear();
-    bytes.writeLong(getNodeKey())
-         .writeLong(getParentKey())
-         .writeByte(getKind().getId());
+    bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
 
     bytes.writeBoolean(getValue());
 
@@ -515,8 +513,8 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
 
   public void setRightSiblingKey(final long rightSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.BOOLVAL_RIGHT_SIB_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.BOOLVAL_RIGHT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(rightSibling, nodeKey);
@@ -541,8 +539,8 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
 
   public void setLeftSiblingKey(final long leftSibling) {
     if (page != null) {
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY) & 0xFF;
+      final int fieldOff =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY) & 0xFF;
       final long absOff = dataRegionStart + fieldOff;
       final int currentWidth = DeltaVarIntCodec.readDeltaEncodedWidth(page, absOff);
       final int newWidth = DeltaVarIntCodec.computeDeltaEncodedWidth(leftSibling, nodeKey);
@@ -606,9 +604,10 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   public void setValue(final boolean value) {
     if (page != null) {
       // Boolean is always 1 byte, always fits in-place
-      final int fieldOff = page.get(ValueLayout.JAVA_BYTE,
-          recordBase + 1 + NodeFieldLayout.BOOLVAL_VALUE) & 0xFF;
-      page.set(ValueLayout.JAVA_BYTE, dataRegionStart + fieldOff, (byte) (value ? 1 : 0));
+      final int fieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.BOOLVAL_VALUE) & 0xFF;
+      page.set(ValueLayout.JAVA_BYTE, dataRegionStart + fieldOff, (byte) (value
+          ? 1
+          : 0));
       return;
     }
     this.value = value;
@@ -686,7 +685,7 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   }
 
   public void readFrom(final BytesIn<?> source, final long nodeKey, final byte[] deweyId,
-                       final LongHashFunction hashFunction, final ResourceConfiguration config) {
+      final LongHashFunction hashFunction, final ResourceConfiguration config) {
     // Unbind flyweight — ensures getters use Java fields, not stale page reference
     this.page = null;
     this.nodeKey = nodeKey;
@@ -706,7 +705,6 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
     this.previousRevision = 0;
     this.lastModifiedRevision = 0;
     this.value = false;
-    this.hash = 0;
   }
 
   private void parseLazyFields() {
@@ -739,23 +737,22 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   public BooleanNode toSnapshot() {
     if (page != null) {
       // Bound mode: read all fields from page
-      return new BooleanNode(nodeKey,
-          readDeltaField(NodeFieldLayout.BOOLVAL_PARENT_KEY, nodeKey),
+      return new BooleanNode(nodeKey, readDeltaField(NodeFieldLayout.BOOLVAL_PARENT_KEY, nodeKey),
           readSignedField(NodeFieldLayout.BOOLVAL_PREV_REVISION),
           readSignedField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION),
           readDeltaField(NodeFieldLayout.BOOLVAL_RIGHT_SIB_KEY, nodeKey),
-          readDeltaField(NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY, nodeKey),
-          hash,
-          readByteField(NodeFieldLayout.BOOLVAL_VALUE) != 0,
-          hashFunction,
-          getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+          readDeltaField(NodeFieldLayout.BOOLVAL_LEFT_SIB_KEY, nodeKey), 0L,
+          readByteField(NodeFieldLayout.BOOLVAL_VALUE) != 0, hashFunction, getDeweyIDAsBytes() != null
+              ? getDeweyIDAsBytes().clone()
+              : null);
     }
     if (!lazyFieldsParsed) {
       parseLazyFields();
     }
-    return new BooleanNode(nodeKey, parentKey, previousRevision, lastModifiedRevision,
-        rightSiblingKey, leftSiblingKey, hash, value, hashFunction,
-        getDeweyIDAsBytes() != null ? getDeweyIDAsBytes().clone() : null);
+    return new BooleanNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
+        0L, value, hashFunction, getDeweyIDAsBytes() != null
+            ? getDeweyIDAsBytes().clone()
+            : null);
   }
 
   @Override
@@ -792,14 +789,14 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
   @Override
   public String toString() {
     return ToStringHelper.of(this)
-                      .add("nodeKey", nodeKey)
-                      .add("boolValue", value)
-                      .add("parentKey", parentKey)
-                      .add("previousRevision", previousRevision)
-                      .add("lastModifiedRevision", lastModifiedRevision)
-                      .add("rightSibling", rightSiblingKey)
-                      .add("leftSibling", leftSiblingKey)
-                      .toString();
+                         .add("nodeKey", nodeKey)
+                         .add("boolValue", value)
+                         .add("parentKey", parentKey)
+                         .add("previousRevision", previousRevision)
+                         .add("lastModifiedRevision", lastModifiedRevision)
+                         .add("rightSibling", rightSiblingKey)
+                         .add("leftSibling", leftSiblingKey)
+                         .toString();
   }
 
   @Override
@@ -812,8 +809,6 @@ public final class BooleanNode extends AbstractFlyweightNode implements StructNo
     if (!(obj instanceof final BooleanNode other))
       return false;
 
-    return nodeKey == other.nodeKey
-        && parentKey == other.parentKey
-        && value == other.value;
+    return nodeKey == other.nodeKey && parentKey == other.parentKey && value == other.value;
   }
 }

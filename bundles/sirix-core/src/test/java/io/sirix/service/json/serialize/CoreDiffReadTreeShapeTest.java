@@ -528,11 +528,13 @@ final class CoreDiffReadTreeShapeTest extends CoreDiffReadFixture {
 
   /**
    * REST-304/305: without stored child counts, a deleted nested array still reports its exact child
-   * count, and its old parent and old left sibling.
+   * count, its old parent and its old left sibling, and its old subtree size from the stored counts
+   * the resource keeps by default (CONF-110); the lower bound of a resource without counts is
+   * asserted by {@code CoreDiffReadConformanceTest} over all three configurations.
    */
   @PlannedCoreDiffRead({"REST-304", "REST-305", "REST-308"})
   @Test
-  void aDeletedNestedArrayWithoutStoredCountsKeepsItsOldPosition() throws Exception {
+  void aDeletedNestedArrayWithoutStoredChildCountsKeepsItsOldPosition() throws Exception {
     final long[] keys = new long[4];
     history("ghost", HashType.NONE, false, "[0,[1,2],3]", writer -> {
       keys[0] = at(writer);
@@ -548,7 +550,7 @@ final class CoreDiffReadTreeShapeTest extends CoreDiffReadFixture {
     assertEquals(List.of(keys[1], keys[2], keys[3]), keys(records));
     assertEquals(List.of("unchanged", "deleted", "unchanged"), changes(records));
     assertFields(meta(records.get(1)), "collapsed", true, "childCount", 2, "oldParentKey", keys[0], "oldLeftSiblingKey",
-        keys[1], "oldSize", 1);
+        keys[1], "oldSize", subtreeSize("ghost", 1, keys[2]));
     assertAbsent(meta(records.get(1)), "oldValue", "size");
     assertEquals(new JsonArray(), records.get(1).get("value"));
   }

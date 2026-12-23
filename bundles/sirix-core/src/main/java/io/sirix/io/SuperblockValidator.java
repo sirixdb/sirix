@@ -57,6 +57,11 @@ public final class SuperblockValidator {
    */
   public static void validateOnce(final Path path, final byte role, final long expectedUuidMsb,
       final long expectedUuidLsb) {
+    // Channel factories reuse immutable absolute paths. A direct hit is already canonical because
+    // only canonical paths enter this set. Keep the shared invalidation path for every open.
+    if (VALIDATED_PATHS.contains(path)) {
+      return;
+    }
     final Path canonical = canonical(path);
     if (VALIDATED_PATHS.contains(canonical)) {
       return;

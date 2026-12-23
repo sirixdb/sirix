@@ -9,6 +9,7 @@ import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.rest.Auth
@@ -48,7 +49,7 @@ class GetHandler(
                     DiffReadHandler(location, diffAccumulationMaxOperations).handle(ctx, databaseName, resourceName, observer)
                 } else {
                     DiffReadHandler.rejectWithoutDiff(ctx)
-                    dispatchByAcceptHeader(ctx.request().getHeader(HttpHeaders.ACCEPT) ?: "application/json", ctx)
+                    dispatchByAcceptHeader(ctx.request().getHeader(HttpHeaders.ACCEPT).orEmpty(), ctx)
                 }
                 return
             } finally {
@@ -83,11 +84,6 @@ class GetHandler(
         query: String,
         jsonBody: JsonObject?
     ) {
-        val startResultSeqIndex = ctx.queryParam("startResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("startResultSeqIndex")
-        val endResultSeqIndex = ctx.queryParam("endResultSeqIndex").getOrNull(0)?.toLong()
-            ?: jsonBody?.getLong("endResultSeqIndex")
-
         val get = if (acceptHeader.contains("application/xml")) {
             XmlGet(location, keycloak, authz)
         } else {
@@ -95,8 +91,8 @@ class GetHandler(
         }
 
         val body = get.xquery(
-            null, null, null, null, query, ctx, context,
-            ctx.get("user") as User, startResultSeqIndex, endResultSeqIndex, jsonBody
+            null, null, null, null, query, ctx, context, ctx.get<User>("user")!!, jsonBody,
+            get.snapshotOf(ctx, jsonBody)
         )
 
         if (body != null) {
@@ -130,11 +126,30 @@ class GetHandler(
     }
 
     private suspend fun dispatchByAcceptHeader(acceptHeader: String, ctx: RoutingContext) {
-        if (acceptHeader.contains("application/xml")) {
+        val databasePath = location.resolve(ctx.pathParam("database")!!)
+        // ordered = false, as for every other blocking read of this handler.
+        val readAsXml = ctx.vertx().executeBlocking(Callable { isReadAsXml(acceptHeader, databasePath) }, false).coAwait()!!
+        if (readAsXml) {
             XmlGet(location, keycloak, authz).handle(ctx)
         } else {
             JsonGet(location, keycloak, authz).handle(ctx)
         }
+    }
+
+    /**
+     * REST-203: a resource has one format, so a read is served in it unless [acceptHeader] names
+     * only the other one. The header alone cannot choose: the full wildcard, which `fetch` sends by
+     * default, says nothing about the format.
+     */
+    private fun isReadAsXml(acceptHeader: String, databasePath: Path): Boolean {
+        val namesXml = acceptHeader.contains("application/xml")
+        val namesJson = acceptHeader.contains("application/json")
+        val admitsBoth = acceptHeader.contains("*/*") || acceptHeader.contains("application/*")
+        if (namesXml != namesJson && !admitsBoth) {
+            return namesXml
+        }
+        // A missing database is refused by the read itself.
+        return Databases.existsDatabase(databasePath) && Databases.getDatabaseType(databasePath) == DatabaseType.XML
     }
 
     private suspend fun listDatabases(ctx: RoutingContext, context: Context) {

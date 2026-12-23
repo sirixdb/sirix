@@ -778,6 +778,8 @@ public final class ParallelBulkJsonImporter {
     feeder.setDaemon(true);
 
     long totalMembers = 0;
+    // The records of every adopted chunk: what the open root array and the document gain (TXN-903).
+    long recordsBelowRootArray = 0;
     long lastMemberKey = NULL_KEY;
     long expectedNextReservation = rootArrayKey + 1;
     // The bytes of the chunk the coordinator took and has not yet given to a build.
@@ -895,6 +897,7 @@ public final class ParallelBulkJsonImporter {
         }
 
         totalMembers += chunkMembers;
+        recordsBelowRootArray += chunkNodes;
         lastMemberKey = chunkLastMemberKey;
         expectedNextReservation = lastKey + 1;
       }
@@ -969,10 +972,14 @@ public final class ParallelBulkJsonImporter {
     }
 
     // Root array + document fixups, once, with GLOBAL counts.
+    // Each chunk counted its own containers; the root array and the document, open across all of
+    // them, gain the chunks' record totals, and the document the array itself.
     if (totalMembers > 0) {
-      wtxSink.fixupContainer(rootArrayKey, rootArrayKey + 1, lastMemberKey, totalMembers, NULL_KEY);
+      wtxSink.fixupContainer(rootArrayKey, rootArrayKey + 1, lastMemberKey, totalMembers, recordsBelowRootArray,
+          NULL_KEY);
     }
-    wtxSink.fixupDocument(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), rootArrayKey, rootArrayKey, 1);
+    wtxSink.fixupDocument(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), rootArrayKey, rootArrayKey, 1,
+        recordsBelowRootArray + 1);
 
     if (revisionRootPage.getMaxNodeKeyInDocumentIndex() != expectedNextReservation - 1) {
       throw new IllegalStateException("document max node key " + revisionRootPage.getMaxNodeKeyInDocumentIndex()

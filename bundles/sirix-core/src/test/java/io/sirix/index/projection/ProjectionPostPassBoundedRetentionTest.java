@@ -199,7 +199,7 @@ final class ProjectionPostPassBoundedRetentionTest {
   private static void createResource(final Database<JsonResourceSession> database, final String resource) {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder(resource)
                                                             .storageType(StorageType.FILE_CHANNEL)
-                                                            .hashKind(HashType.NONE)
+                                                            .hashType(HashType.NONE)
                                                             .storeDiffs(false)
                                                             .buildPathSummary(true)
                                                             .buildPathStatistics(false)

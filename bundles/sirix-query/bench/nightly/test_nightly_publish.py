@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -64,6 +65,14 @@ class PublishTestCase(unittest.TestCase):
         return path
 
 
+    def site(self, text: str) -> Path:
+        site = self.base / "site"
+        site.mkdir(exist_ok=True)
+        (site / "index.html").write_text(text, encoding="utf-8")
+        (site / ".nojekyll").write_text("", encoding="utf-8")
+        return site
+
+
 class DataBranchTest(PublishTestCase):
 
     def test_a_missing_branch_pulls_as_an_empty_ledger(self) -> None:
@@ -116,26 +125,83 @@ class DataBranchTest(PublishTestCase):
 
 class PagesBranchTest(PublishTestCase):
 
-    def site(self, text: str) -> Path:
-        site = self.base / "site"
-        site.mkdir(exist_ok=True)
-        (site / "index.html").write_text(text, encoding="utf-8")
-        (site / ".nojekyll").write_text("", encoding="utf-8")
-        return site
-
     def test_the_pages_branch_is_one_commit_that_every_night_replaces(self) -> None:
-        nightly_publish.push_pages(self.remote, "gh-pages", self.site("<p>one</p>"), now=EVENING)
-        nightly_publish.push_pages(self.remote, "gh-pages", self.site("<p>two</p>"), now=EVENING)
+        nightly_publish.push_pages(self.remote, "gh-pages", self.site("<p>one</p>"), ledger=self.ledger("a\n"), now=EVENING)
+        nightly_publish.push_pages(self.remote, "gh-pages", self.site("<p>two</p>"), ledger=self.ledger("a\nb\n"), now=EVENING)
         self.assertEqual("<p>two</p>", self.show("gh-pages", "index.html"))
         self.assertEqual(1, self.commits("gh-pages"))
 
     def test_the_window_guard_applies_to_the_dashboard_too(self) -> None:
         with self.assertRaises(PublishError):
-            nightly_publish.push_pages(self.remote, "gh-pages", self.site("x"), now=MIDDAY)
+            nightly_publish.push_pages(self.remote, "gh-pages", self.site("x"), ledger=self.ledger("a\n"), now=MIDDAY)
+
+    def test_a_dashboard_cannot_be_pushed_when_the_window_changes_during_preparation(self) -> None:
+        # Model an allowed first check followed by a clock crossing the margin before the push.
+        with mock.patch.object(nightly_publish.nightly_window, "verdict",
+                               side_effect=[(True, "open"), (False, "reserved")]):
+            with self.assertRaisesRegex(PublishError, "pushing the dashboard refused"):
+                nightly_publish.push_pages(self.remote, "gh-pages", self.site("new"),
+                                           ledger=self.ledger("a\n"))
+        self.assertEqual("", git("--git-dir", self.remote, "for-each-ref", "refs/heads/gh-pages"))
 
     def test_a_directory_without_a_page_is_refused(self) -> None:
         with self.assertRaises(PublishError):
-            nightly_publish.push_pages(self.remote, "gh-pages", self.base, now=EVENING)
+            nightly_publish.push_pages(self.remote, "gh-pages", self.base, ledger=self.ledger("a\n"), now=EVENING)
+
+
+class PublicationDecisionTest(PublishTestCase):
+    """A ledger push is not proof of a dashboard push (CONV-303, CONV-304 Window)."""
+
+    def needed(self, ledger: Path, *extra: str) -> tuple[int, str]:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = nightly_publish.main([
+                "publication-needed", "--remote", self.remote, "--ledger", str(ledger), *extra
+            ])
+        return code, output.getvalue()
+
+    def test_empty_history_needs_no_dashboard(self) -> None:
+        self.assertEqual((0, "false\n"), self.needed(self.ledger("")))
+        self.assertEqual((0, "false\n"), self.needed(self.ledger(""), "--force"))
+
+    def test_the_first_dashboard_is_needed_and_legacy_pages_are_stale(self) -> None:
+        ledger = self.ledger("a\n")
+        self.assertEqual((0, "true\n"), self.needed(ledger))
+        # Simulate gh-pages as generated before the digest was introduced.
+        site = self.site("legacy dashboard")
+        git("init", "--quiet", "--initial-branch", "gh-pages", str(site))
+        git("add", "--all", cwd=site)
+        git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "legacy", cwd=site)
+        git("push", self.remote, "HEAD:refs/heads/gh-pages", cwd=site)
+        self.assertEqual((0, "true\n"), self.needed(ledger))
+
+    def test_an_interrupted_publication_is_retried_even_without_new_pending_runs(self) -> None:
+        ledger = self.ledger("a\n")
+        nightly_publish.push_data(self.remote, "nightly-data", ledger, "2026-12-09", now=EVENING)
+        nightly_publish.push_pages(self.remote, "gh-pages", self.site("Dec 9"), ledger=ledger, now=EVENING)
+        self.assertEqual((0, "false\n"), self.needed(ledger))
+        self.assertEqual((0, "true\n"), self.needed(ledger, "--force"))
+        ledger = self.ledger("a\nb\n")
+        nightly_publish.push_data(self.remote, "nightly-data", ledger, "2026-12-10", now=EVENING)
+        # A later retry pulled this already-published ledger; the artifact has nothing new to append.
+        self.assertEqual((0, "true\n"), self.needed(ledger))
+        nightly_publish.push_pages(self.remote, "gh-pages", self.site("Dec 10"), ledger=ledger, now=EVENING)
+        self.assertEqual((0, "false\n"), self.needed(ledger))
+        self.assertEqual("Dec 10", self.show("gh-pages", "index.html"))
+        self.assertEqual(hashlib.sha256(b"a\nb\n").hexdigest() + "\n",
+                         self.show("gh-pages", "ledger.sha256"))
+        self.assertEqual((0, "true\n"), self.needed(self.ledger("a\nc\n")))
+
+    def test_a_remote_that_cannot_be_read_is_an_error_not_a_noop(self) -> None:
+        self.remote = str(self.base / "missing.git")
+        code, output = self.needed(self.ledger("a\n"))
+        self.assertEqual(2, code)
+        self.assertIn("git ls-remote", output)
+
+    def test_missing_ledger_is_an_error_not_a_noop(self) -> None:
+        code, output = self.needed(self.base / "missing")
+        self.assertEqual(2, code)
+        self.assertIn("not a ledger file", output)
 
 
 class CommandLineTest(PublishTestCase):
@@ -249,7 +315,7 @@ class CommandLineDetailTest(PublishTestCase):
         site = self.base / "site"
         site.mkdir()
         (site / "index.html").write_text("<p>x</p>", encoding="utf-8")
-        code, text = self.run_main("push-pages", "--remote", self.remote, "--site", str(site), "--canonical", "sirixdb/sirix", *now)
+        code, text = self.run_main("push-pages", "--remote", self.remote, "--site", str(site), "--ledger", ledger, "--canonical", "sirixdb/sirix", *now)
         self.assertEqual((0, "dashboard pushed to gh-pages\n"), (code, text))
         self.assertEqual("<p>x</p>", self.show("gh-pages", "index.html"))
         destination = self.base / "pulled.jsonl"
@@ -267,8 +333,9 @@ class CommandLineDetailTest(PublishTestCase):
     def test_the_required_arguments_are_required(self) -> None:
         complete = {
             "push-data": ["--remote", self.remote, "--ledger", "l", "--night", "n", "--canonical", "c"],
-            "push-pages": ["--remote", self.remote, "--site", "s", "--canonical", "c"],
+            "push-pages": ["--remote", self.remote, "--site", "s", "--ledger", "l", "--canonical", "c"],
             "pull-data": ["--remote", self.remote, "--dest", "d"],
+            "publication-needed": ["--remote", self.remote, "--ledger", "l"],
             "gather-pending": ["--ledger", "l", "--pending", "p"],
             "dispatch-site": ["--repository", "o/s", "--workflow", "w.yml", "--ref", "main", "--canonical", "c"],
         }
@@ -504,7 +571,7 @@ class SiteDispatchTest(unittest.TestCase):
     def test_without_a_token_nothing_is_sent_and_the_run_is_told_so(self) -> None:
         for token in (None, ""):
             line = nightly_publish.dispatch_site("o/site", "pages.yml", "main", token=token, now=MIDDAY, opener=self.opener())
-            self.assertIn("::notice title=Site not dispatched::SIRIXDB_IO_DISPATCH_TOKEN is not set", line)
+            self.assertIn("::notice title=Site not dispatched::SIRIX_BOT_SITE_TOKEN is not set", line)
         self.assertEqual([], self.requests)
 
     def test_a_dispatch_inside_the_window_is_refused_before_anything_is_sent(self) -> None:
@@ -535,25 +602,25 @@ class SiteDispatchTest(unittest.TestCase):
     def test_the_command_without_a_secret_succeeds_and_says_so(self) -> None:
         code, text = self.run_main(GOOD_CONTEXT)
         self.assertEqual(0, code)
-        self.assertIn("SIRIXDB_IO_DISPATCH_TOKEN is not set", text)
+        self.assertIn("SIRIX_BOT_SITE_TOKEN is not set", text)
 
     def test_the_command_reads_the_secret_and_reports_a_failure_as_exit_two(self) -> None:
         with mock.patch.object(nightly_publish.urllib.request, "urlopen", self.opener(error=urllib.error.HTTPError("u", 403, "Forbidden", None, None))):
-            code, text = self.run_main({**GOOD_CONTEXT, "SIRIXDB_IO_DISPATCH_TOKEN": "t0ken"})
+            code, text = self.run_main({**GOOD_CONTEXT, "SIRIX_BOT_SITE_TOKEN": "t0ken"})
         self.assertEqual(2, code)
         self.assertIn("HTTP 403 Forbidden", text)
         self.assertEqual("Bearer t0ken", self.requests[0][0].get_header("Authorization"))
 
     def test_the_command_succeeds_on_a_dispatched_workflow(self) -> None:
         with mock.patch.object(nightly_publish.urllib.request, "urlopen", self.opener()):
-            code, text = self.run_main({**GOOD_CONTEXT, "SIRIXDB_IO_DISPATCH_TOKEN": "t0ken"})
+            code, text = self.run_main({**GOOD_CONTEXT, "SIRIX_BOT_SITE_TOKEN": "t0ken"})
         self.assertEqual((0, "dispatched o/site pages.yml on main\n"), (code, text))
 
     def test_the_command_judges_the_window_at_the_instant_it_is_given(self) -> None:
         out = io.StringIO()
         arguments = ["dispatch-site", "--repository", "o/site", "--workflow", "pages.yml", "--ref", "main",
                      "--canonical", "sirixdb/sirix", "--now", MIDDAY.isoformat()]  # fmt: skip
-        with mock.patch.dict(os.environ, {**GOOD_CONTEXT, "SIRIXDB_IO_DISPATCH_TOKEN": "t"}, clear=True), \
+        with mock.patch.dict(os.environ, {**GOOD_CONTEXT, "SIRIX_BOT_SITE_TOKEN": "t"}, clear=True), \
                 mock.patch.object(nightly_publish.urllib.request, "urlopen", self.opener()), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = nightly_publish.main(arguments)
@@ -561,7 +628,7 @@ class SiteDispatchTest(unittest.TestCase):
         self.assertEqual([], self.requests)
 
     def test_the_command_needs_the_canonical_publishing_context(self) -> None:
-        code, _text = self.run_main({**GOOD_CONTEXT, "GITHUB_REPOSITORY": "someone/sirix", "SIRIXDB_IO_DISPATCH_TOKEN": "t"})
+        code, _text = self.run_main({**GOOD_CONTEXT, "GITHUB_REPOSITORY": "someone/sirix", "SIRIX_BOT_SITE_TOKEN": "t"})
         self.assertEqual(nightly_publish.nightly_window.REFUSED, code)
         self.assertEqual([], self.requests)
 

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,14 +19,16 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * MEM-201 — one frame budget, optional caps. The frame-holding caches (record pages, record
- * fragments, HOT leaves, the native half of the HOT fragment cache) have no default weight cap;
- * their joint frame use is bounded only by <em>L_f</em>. {@code sirix.cache.recordPage} and
- * {@code sirix.cache.recordPageFragment}, when set, are maximum caps for their cache; the HOT caps
- * derive from {@code sirix.cache.recordPage} as today when, and only when, it is set.
+ * MEM-201 — one frame budget, no per-cache caps. The frame-holding caches (record pages, record
+ * fragments, HOT leaves, the native half of the HOT fragment cache) have no weight cap, default or
+ * configured: their joint frame use is bounded only by <em>L_f</em>, and each of them alone can
+ * hold frames up to <em>L_f</em>. {@code sirix.cache.recordPage} and
+ * {@code sirix.cache.recordPageFragment}, the caps of earlier versions, fail initialization as
+ * removed when set.
  *
  * <p>
  * Driven through the {@code HeapCacheBudget} property seam and the explicit-policy constructor seam
@@ -94,8 +97,8 @@ final class UnifiedFrameBudgetTest {
 
   @ParameterizedTest
   @EnumSource(Tier.class)
-  @DisplayName("MEM-201: with no cap property set, each frame cache alone holds frames up to L_f")
-  void withNoCapPropertyEachFrameCacheAloneHoldsFramesUpToTheFrameCommitLimit(final Tier tier) {
+  @DisplayName("MEM-201: each frame cache alone holds frames up to L_f")
+  void eachFrameCacheAloneHoldsFramesUpToTheFrameCommitLimit(final Tier tier) {
     openManager(Map.of());
     final ShardedPageCache<CacheablePage> cache = tier.of(manager);
 
@@ -103,68 +106,57 @@ final class UnifiedFrameBudgetTest {
 
     assertEquals(frameLimit, cache.getCurrentWeightBytes(), "MEM-201: " + tier + " must hold the whole frame budget");
     assertEquals(frameLimit / PAGE, cache.size(), "MEM-201: no " + tier + " entry may be shed below L_f");
-    assertFalse(pages.stream().anyMatch(MemCachePageStub::isTornDown), "MEM-201: nothing evicted by a default cap");
+    assertFalse(pages.stream().anyMatch(MemCachePageStub::isTornDown), "MEM-201: nothing evicted by a cap");
     assertTrue(MemCacheSeam.isUncapped(cache.getMaxWeightBytes(), frameLimit),
-        "MEM-201: " + tier + " must carry no default cap below L_f, max weight " + cache.getMaxWeightBytes());
+        "MEM-201: " + tier + " must carry no cap below L_f, max weight " + cache.getMaxWeightBytes());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Tier.class)
+  @DisplayName("MEM-201: a frame cache holds the whole budget again after another cache has held it")
+  void aFrameCacheHoldsTheWholeBudgetAfterAnotherHasHeldIt(final Tier tier) {
+    openManager(Map.of());
+    final Tier other = Tier.values()[(tier.ordinal() + 1) % Tier.values().length];
+    final ShardedPageCache<CacheablePage> first = other.of(manager);
+    fill(first, frameLimit);
+    first.clear();
+
+    final ShardedPageCache<CacheablePage> cache = tier.of(manager);
+    fill(cache, frameLimit);
+
+    assertEquals(frameLimit, cache.getCurrentWeightBytes(),
+        "MEM-201: " + tier + " must hold the whole frame budget once " + other + " has given it up");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1", "8388608", "512M", "0", "-1", "many", ""})
+  @DisplayName("MEM-201: sirix.cache.recordPage is removed and fails initialization when set")
+  void theRecordPageCapIsRefusedAsRemoved(final String value) {
+    assertRefusedAsRemoved(Databases.PROP_RECORD_PAGE_CACHE, value);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1", "4194304", "5M", "0", "-4M", "many", ""})
+  @DisplayName("MEM-201: sirix.cache.recordPageFragment is removed and fails initialization when set")
+  void theFragmentCapIsRefusedAsRemoved(final String value) {
+    assertRefusedAsRemoved(Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE, value);
+  }
+
+  private void assertRefusedAsRemoved(final String property, final String value) {
+    final IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+        () -> openManager(Map.of(property, value)), "MEM-201: " + property + "=" + value + " must fail initialization");
+
+    assertTrue(refusal.getMessage().contains(property), "MEM-201: the refusal names the property: " + refusal);
+    assertTrue(refusal.getMessage().contains("removed"), "MEM-201: the refusal says it is removed: " + refusal);
+    assertTrue(refusal.getMessage().contains("sirix.allocator.maxSize"),
+        "MEM-201: the refusal names the one budget setting: " + refusal);
   }
 
   @Test
-  @DisplayName("MEM-201: sirix.cache.recordPage, when set, is a maximum cap for the record-page cache")
-  void theRecordPageCapBoundsTheRecordPageCache() {
-    final long cap = 8 * MIB;
-    openManager(Map.of(Databases.PROP_RECORD_PAGE_CACHE, Long.toString(cap)));
-    final ShardedPageCache<CacheablePage> cache = MemCacheSeam.recordPages(manager);
-
-    fill(cache, 2 * cap);
-
-    assertTrue(cache.getCurrentWeightBytes() <= cap,
-        "MEM-201: the record-page cache must not hold more than its cap " + cap + ": " + cache.getCurrentWeightBytes());
-    assertTrue(cache.getMaxWeightBytes() > 0 && cache.getMaxWeightBytes() <= cap,
-        "MEM-201: the cap is the cache's maximum weight: " + cache.getMaxWeightBytes());
-  }
-
-  @Test
-  @DisplayName("MEM-201: sirix.cache.recordPageFragment, when set, caps only the record-fragment cache")
-  void theFragmentCapBoundsOnlyTheRecordFragmentCache() {
-    final long cap = 4 * MIB;
-    openManager(Map.of(Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE, Long.toString(cap)));
-    final ShardedPageCache<CacheablePage> fragments = MemCacheSeam.recordFragments(manager);
-    final ShardedPageCache<CacheablePage> pages = MemCacheSeam.recordPages(manager);
-
-    fill(fragments, 2 * cap);
-    final List<MemCachePageStub> held = fill(pages, frameLimit);
-
-    assertTrue(fragments.getCurrentWeightBytes() <= cap, "MEM-201: the fragment cache must not hold more than its cap "
-        + cap + ": " + fragments.getCurrentWeightBytes());
-    assertEquals(frameLimit, pages.getCurrentWeightBytes(),
-        "MEM-201: a fragment cap must not cap the record-page cache");
-    assertFalse(held.stream().anyMatch(MemCachePageStub::isTornDown));
-  }
-
-  @Test
-  @DisplayName("MEM-201: the HOT caps derive from sirix.cache.recordPage as today when it is set")
-  void theHotCapsAreDerivedFromTheRecordPageCapWhenItIsSet() {
-    final long recordPageCap = 1024 * MIB;
-    openManager(Map.of(Databases.PROP_RECORD_PAGE_CACHE, Long.toString(recordPageCap)));
-
-    final long hot = manager.getHOTLeafPageCacheMaxWeightBytes() + manager.getNativeHOTLeafFragmentCacheMaxWeightBytes()
-        + manager.getHOTMiniPageCacheMaxWeightBytes() + manager.getProjectionBlobCache().getMaxWeightBytes();
-
-    assertEquals(recordPageCap / 4, hot,
-        "MEM-201: the HOT allowance is a quarter of the record-page cap, split between leaves, fragments, slots and blobs");
-  }
-
-  @Test
-  @DisplayName("MEM-201: the HOT caps are not derived from a record-page cap that is not set")
-  void theHotCapsAreNotDerivedWhenTheRecordPageCapIsNotSet() {
-    openManager(Map.of(Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE, Long.toString(4 * MIB)));
-
-    assertTrue(MemCacheSeam.isUncapped(manager.getHOTLeafPageCacheMaxWeightBytes(), frameLimit),
-        "MEM-201: HOT leaves: " + manager.getHOTLeafPageCacheMaxWeightBytes());
-    assertTrue(MemCacheSeam.isUncapped(manager.getNativeHOTLeafFragmentCacheMaxWeightBytes(), frameLimit),
-        "MEM-201: native HOT fragments: " + manager.getNativeHOTLeafFragmentCacheMaxWeightBytes());
-    assertTrue(MemCacheSeam.isUncapped(manager.getRecordPageCacheMaxWeightBytes(), frameLimit),
-        "MEM-201: record pages: " + manager.getRecordPageCacheMaxWeightBytes());
+  @DisplayName("MEM-201: the names of the removed caps stay what they were")
+  void theRemovedCapsKeepTheirNames() {
+    assertEquals("sirix.cache.recordPage", Databases.PROP_RECORD_PAGE_CACHE);
+    assertEquals("sirix.cache.recordPageFragment", Databases.PROP_RECORD_PAGE_FRAGMENT_CACHE);
   }
 
   @Test

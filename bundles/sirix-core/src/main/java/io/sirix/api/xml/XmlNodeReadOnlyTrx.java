@@ -408,7 +408,8 @@ public interface XmlNodeReadOnlyTrx extends NodeCursor, NodeReadOnlyTrx {
   long getChildCount();
 
   /**
-   * Number of descendants of current node.
+   * Number of descendants of current node. The count's definition, and the refusal on a resource
+   * created without descendant counts, belong to {@link NodeReadOnlyTrx#getDescendantCount()}.
    *
    * @return number of descendants of current node
    */

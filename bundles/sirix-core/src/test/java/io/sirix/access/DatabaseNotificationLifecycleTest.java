@@ -621,7 +621,7 @@ final class DatabaseNotificationLifecycleTest {
           writer.commit();
           if (entry.equals("unbound")) {
             writer.close();
-            page.set(fixture.second.createStorageEngineWriter());
+            page.set(fixture.second.beginStorageEngineWriter());
           } else {
             page.set(writer.getStorageEngineWriter());
           }
@@ -2256,7 +2256,7 @@ final class DatabaseNotificationLifecycleTest {
       firstDatabase.createResource(ResourceConfiguration.newBuilder("resource")
                                                         .storageType(StorageType.FILE_CHANNEL)
                                                         .storeDiffs(false)
-                                                        .hashKind(HashType.NONE)
+                                                        .hashType(HashType.NONE)
                                                         .buildPathSummary(false)
                                                         .build());
       first = (AbstractResourceSession<?, ?>) firstDatabase.beginResourceSession("resource");

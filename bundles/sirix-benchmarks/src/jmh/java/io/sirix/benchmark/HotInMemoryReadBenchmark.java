@@ -61,6 +61,7 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.BenchmarkParams;
 import org.openjdk.jmh.infra.Blackhole;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -171,6 +172,7 @@ import static io.brackit.query.util.path.Path.parse;
 public class HotInMemoryReadBenchmark {
 
   private Path dbPath;
+  private boolean externallyManagedDatabase;
   private Database<JsonResourceSession> database;
   private JsonResourceSession session;
   private JsonNodeReadOnlyTrx rtx;
@@ -217,9 +219,35 @@ public class HotInMemoryReadBenchmark {
 
   @Setup(Level.Trial)
   public void setUp(final BenchmarkParams params) throws Exception {
+    try {
+      setUpTrial(params);
+    } catch (final Exception | Error failure) {
+      externallyManagedDatabase = false;
+      try {
+        tearDown();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+      throw failure;
+    }
+  }
+
+  private void setUpTrial(final BenchmarkParams params) throws Exception {
     final Path corpus =
         Paths.get(System.getProperty("sirix.bench.corpus", "bundles/sirix-core/src/test/resources/json/movies.json"));
-    dbPath = Files.createTempDirectory("hot-inmem-read");
+    // The nightly recorder owns this private root and removes it after the fork exits.
+    // Outside that explicit contract, the fixture itself retains immediate cleanup.
+    final String managedRoot = System.getProperty("sirix.bench.hotManagedTempDir");
+    externallyManagedDatabase = managedRoot != null;
+    if (externallyManagedDatabase) {
+      final Path root = Path.of(managedRoot);
+      if (!root.isAbsolute() || !Files.isDirectory(root)) {
+        throw new IllegalArgumentException("Expected an existing absolute recorder-owned HOT fixture directory");
+      }
+      dbPath = Files.createTempDirectory(root, "hot-inmem-read");
+    } else {
+      dbPath = Files.createTempDirectory("hot-inmem-read");
+    }
     Databases.removeDatabase(dbPath);
     Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     database = Databases.openJsonDatabase(dbPath);
@@ -352,18 +380,65 @@ public class HotInMemoryReadBenchmark {
 
   @TearDown(Level.Trial)
   public void tearDown() {
-    if (trieReader != null) {
-      trieReader.close();
+    RuntimeException failure = null;
+    try {
+      if (trieReader != null) {
+        trieReader.close();
+        trieReader = null;
+      }
+    } catch (final RuntimeException e) {
+      failure = e;
     }
-    if (rtx != null) {
-      rtx.close();
+    try {
+      if (rtx != null) {
+        rtx.close();
+        rtx = null;
+      }
+    } catch (final RuntimeException e) {
+      failure = appendFailure(failure, e);
     }
-    if (session != null) {
-      session.close();
+    try {
+      if (session != null) {
+        session.close();
+        session = null;
+      }
+    } catch (final RuntimeException e) {
+      failure = appendFailure(failure, e);
     }
-    if (database != null) {
-      database.close();
+    try {
+      if (database != null) {
+        database.close();
+        database = null;
+      }
+    } catch (final RuntimeException e) {
+      failure = appendFailure(failure, e);
     }
+    try {
+      if (dbPath != null) {
+        // JMH's GC profiler measures through the last trial teardown. The recorder
+        // removes its own directory after the JVM exits, outside that interval.
+        if (!externallyManagedDatabase || failure != null) {
+          Databases.removeDatabase(dbPath);
+          if (Files.exists(dbPath)) {
+            throw new IOException("Database removal left the benchmark directory in place: " + dbPath);
+          }
+        }
+        dbPath = null;
+      }
+    } catch (final Exception e) {
+      failure = appendFailure(failure, new IllegalStateException("Failed to remove benchmark database", e));
+    }
+    if (failure != null) {
+      throw failure;
+    }
+  }
+
+  private static RuntimeException appendFailure(final RuntimeException failure, final RuntimeException next) {
+    if (failure == null) {
+      return next;
+    }
+    failure.addSuppressed(next);
+    return failure;
   }
 
   private int next() {

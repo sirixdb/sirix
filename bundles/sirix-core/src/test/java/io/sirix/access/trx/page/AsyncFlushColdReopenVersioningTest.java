@@ -68,7 +68,7 @@ final class AsyncFlushColdReopenVersioningTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .storeDiffs(false)
-                                                   .hashKind(HashType.NONE)
+                                                   .hashType(HashType.NONE)
                                                    .buildPathSummary(false)
                                                    .versioningApproach(versioningType)
                                                    .maxNumberOfRevisionsToRestore(3)
@@ -338,7 +338,7 @@ final class AsyncFlushColdReopenVersioningTest {
   private static void createRollingResource(final Database<JsonResourceSession> database, final String resourceName) {
     database.createResource(ResourceConfiguration.newBuilder(resourceName)
                                                  .storeDiffs(false)
-                                                 .hashKind(HashType.ROLLING)
+                                                 .hashType(HashType.ROLLING)
                                                  .buildPathSummary(false)
                                                  .versioningApproach(VersioningType.FULL)
                                                  .storageType(StorageType.FILE_CHANNEL)
@@ -349,7 +349,7 @@ final class AsyncFlushColdReopenVersioningTest {
       final VersioningType versioningType) {
     database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                  .storeDiffs(false)
-                                                 .hashKind(HashType.NONE)
+                                                 .hashType(HashType.NONE)
                                                  .buildPathSummary(false)
                                                  .versioningApproach(versioningType)
                                                  .maxNumberOfRevisionsToRestore(3)
