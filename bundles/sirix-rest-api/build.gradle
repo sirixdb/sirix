@@ -278,8 +278,10 @@ graalvmNative {
             verbose = true
             // Quick build uses less memory and is faster (disable for production)
             quickBuild = project.hasProperty('quick-build') ? true : false
-            // Allocate memory to the native-image compiler;
-            // -Pnative.builderXmx=8g caps the builder heap when other builds share the box.
+            // Allocate memory to the native-image compiler; -Pnative.builderXmx=10g caps the
+            // builder heap when other builds share the box. 10g is what the release passes: the
+            // instrumented image of this module needs more than 8g (docs/NATIVE_IMAGE.md,
+            // "Release binaries").
             jvmArgs.add("-Xmx${project.findProperty('native.builderXmx') ?: '16g'}".toString())
         }
     }

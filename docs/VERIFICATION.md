@@ -290,8 +290,9 @@ import location, and requires it alongside the engine reports before analysis.
 
 The independent `Python mutation tooling` job discovers all `test_*.py` suites under
 `.github/scripts/tests/` and `spec/tools/tests/`, covering mutation tooling, changelog/lesson
-fragments and specification traceability, with branch coverage (85% minimum) and uploads
-`coverage-python`. Sonar requires this lane, downloads its XML to
+fragments, specification traceability and the release tooling of the
+[artifacts checklist](#release-artifacts-checklist) above, with branch coverage (85% minimum) and
+uploads `coverage-python`. Sonar requires this lane, downloads its XML to
 `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
 through `sonar.python.coverage.reportPaths`. The root Python test directories
 `.github/scripts/tests`, `tests/release` and `spec/tools/tests` are explicitly classified with
