@@ -353,10 +353,10 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   }
 
   /**
-   * Whether the first child of {@code rtx} passes the same node-limit pre-check {@link #visitChildren}
-   * applies. With metadata, a container opens its {@code "value":[{} bracket for that first child, and
-   * only the child closes it. If the child is cut, the container must be emitted as a leaf instead,
-   * otherwise the output is invalid JSON such as {@code "value":[{]}}.
+   * Whether the first child of {@code rtx} passes the same node-limit pre-check
+   * {@link #visitChildren} applies. With metadata, a container opens its value array and the first
+   * child's object, but only the child closes that object. If the child is cut, the container must be
+   * emitted as a leaf instead to avoid leaving an unmatched opening brace.
    */
   private boolean firstChildFitsNodeLimit(JsonNodeReadOnlyTrx rtx) {
     if (maxNodes <= 0 || !withMetaDataField()) {
