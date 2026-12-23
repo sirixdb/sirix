@@ -805,11 +805,11 @@ tests = ["io.sirix.access.HashKindApiConformanceTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlSessionDBStore"
-tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.xml.PinnedXmlCollectionTest"]
+tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud.xml.XmlSessionStoreOptionsTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.xml.PinnedXmlCollectionTest", "io.sirix.rest.crud.ConcurrentStoreIntoMissingDatabaseTest", "io.sirix.rest.crud.SessionStoreDelegationTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonSessionDBStore"
-tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.json.PinnedJsonCollectionTest"]
+tests = ["io.sirix.rest.crud.json.JsonSessionDBStoreAuthTest", "io.sirix.rest.crud.QueryMutationAuthorizationTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.json.PinnedJsonCollectionTest", "io.sirix.rest.crud.ConcurrentStoreIntoMissingDatabaseTest", "io.sirix.rest.crud.SessionStoreDelegationTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCursor"

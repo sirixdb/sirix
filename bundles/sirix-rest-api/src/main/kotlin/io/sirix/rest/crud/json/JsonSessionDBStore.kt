@@ -55,6 +55,13 @@ class JsonSessionDBStore(
      */
     override fun implicitRevisions(): ImplicitRevisionResolver = dbStore.implicitRevisions()
 
+    /**
+     * The wrapped store's directory, forwarded for the same reason. A store or load holds it while
+     * it decides whether the database exists and creates it. The `null` default skips that hold, so
+     * the call replaced a database that a concurrent request had just created (REST-210).
+     */
+    override fun databaseDirectory(name: String): Path? = dbStore.databaseDirectory(name)
+
     override fun lookup(name: String): JsonDBCollection? {
         Auth.checkIfAuthorized(user, name, AuthRole.VIEW, authz)
 
