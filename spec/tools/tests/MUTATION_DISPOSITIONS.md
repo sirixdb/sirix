@@ -160,6 +160,25 @@ stand. The eighth, `xǁBuildScriptǁguard__mutmut_10`, writes `XXXX` for the `''
 a branch the guard does not find, and `quoted` reads no literal out of either, because neither
 holds a quote. `Module.defaults` has no survivor of its own.
 
+Both of those rounds marked an undecided property by dropping its key, and an absent key is how a
+property nobody sets looks, so every condition that wants the property absent held for one the
+build leaves open: `assumeTrue(System.getProperty(p) == null)` and a `@DisabledIfSystemProperty`
+on the same property counted as run in a default lane although a branch of the build script may
+set it. `BuildScript.apply` now records `UNDECIDED` for a call in a branch and for a value the
+build computes, `Module.defaults` keeps the key, and `Condition.holds` answers `False` for an
+undecided value before any shape of a condition reads it, so unknown counts as not run in either
+direction, while a later unconditional call and the lane's own `-D` decide the value again.
+`GateTest.test_an_undecided_default_decides_no_condition` has its cases.
+
+That change was then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`eaefbfc2b4984980f291e66b22d5aa588109492b`) with `tests/test_spec_trace.py` (blob
+`74d0509a0118bea8eaf3786a62f6def656d36984`), restricted by mutant name to `BuildScript.apply`,
+`Module.defaults` and `Condition.holds`, made **106 mutants, 105 killed, 0 timeouts, 1 survived**.
+The survivor is `xǁBuildScriptǁapply__mutmut_6`, the entry listed below, whose line, number and
+reason this change leaves alone. `Module.defaults` and `Condition.holds` have no survivor of their
+own, and the measurement of `BuildScript.block` and `BuildScript.guard` in the round before this
+one stands, because neither of them changed.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini

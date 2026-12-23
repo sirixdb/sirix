@@ -872,6 +872,7 @@ QUOTED = re.compile(r'\'([^\'\n]*)\'|"([^"\n]*)"')
 HAS_PROPERTY = re.compile(r'\bif\s*\(\s*(?:project\.)?hasProperty\s*\(')
 BRANCH = re.compile(r'\b(?:if\s*\(|else\b)')
 IMPLIED = {'check': {'test'}, 'build': {'check'}}
+UNDECIDED = object()
 
 
 @dataclass
@@ -994,8 +995,8 @@ class BuildScript:
         for offset, begin, stop in calls('systemProperty'):
             name, value = property_default(self.plain[begin:stop])
             if name:
-                branched = self.block(offset, start, BRANCH) is not None
-                task.properties[name] = None if branched else value
+                decided = value is not None and self.block(offset, start, BRANCH) is None
+                task.properties[name] = value if decided else UNDECIDED
         for _, begin, stop in calls('dependsOn'):
             task.depends.update(self.names(self.code[begin:stop], begin))
 
@@ -1072,11 +1073,7 @@ class Module:
         """System properties the build script gives the task; isolated tasks copy `test`'s."""
         values = {}
         for task in self.tasks_named('test') + self.tasks_named(name):
-            for key, value in task.properties.items():
-                if value is None:
-                    values.pop(key, None)
-                else:
-                    values[key] = value
+            values.update(task.properties)
         return values
 
 
@@ -1374,7 +1371,10 @@ SETTING_LABELS = {'property': 'system property', 'variable': 'environment variab
 
 @dataclass(frozen=True)
 class Fork:
-    """What the test JVM of one lane is given."""
+    """What the test JVM of one lane is given.
+
+    A property whose value the build script leaves open is `UNDECIDED`: no condition holds for it.
+    """
     properties: dict
     environment: dict
     system: object
@@ -1394,7 +1394,8 @@ class Condition:
         if self.kind == 'system':
             return self.accepts(fork.system)
         values = fork.properties if self.kind == 'property' else fork.environment
-        return self.accepts(values.get(self.name))
+        value = values.get(self.name)
+        return value is not UNDECIDED and self.accepts(value)
 
 
 def undecidable(name):

@@ -1684,6 +1684,22 @@ class GateTest(RepositoryTestCase):
                    "subprojects {\n  test {\n    systemProperty 'demo.run', 'true'\n  }\n}\n")
         self.assertEqual('not-run', self.classify(body, build='test {\n' + branch + '}\n')[0])
 
+    def test_an_undecided_default_decides_no_condition(self):
+        """Unknown never counts as run: no shape of a condition reads an undecided value."""
+        absent = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                  '    assumeTrue(System.getProperty("demo.off") == null);\n  }')
+        disabled = '  @DisabledIfSystemProperty(named = "demo.off", matches = "true")\n' + VERIFIED
+        branch = "test {\n  if (ready) {\n    systemProperty 'demo.off', 'true'\n  }\n}\n"
+        for body in (absent, disabled):
+            with self.subTest(body=body):
+                self.assertEqual(('not-run', 'refuses system property demo.off'),
+                                 self.classify(body, build=branch))
+        self.assertEqual('not-run', self.classify(
+            absent, build="test {\n  systemProperty 'demo.off', computed\n}\n")[0])
+        self.write('build.gradle',
+                   "subprojects {\n  test {\n    systemProperty 'demo.off', 'false'\n  }\n}\n")
+        self.assertEqual('not-run', self.classify(absent, build=branch)[0])
+
     def test_an_isolated_task_keeps_the_defaults_of_the_standard_one(self):
         body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
                 '    assumeTrue(Boolean.getBoolean("demo.run"));\n  }')
