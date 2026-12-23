@@ -13,7 +13,6 @@ import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.http.HttpHeaders
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
@@ -254,20 +253,6 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             }
             body
         }, false).coAwait()
-    }
-
-    /**
-     * REST-212 binds a precondition on a query to the resource the request path names. The
-     * database-wide route names none, so a precondition there is refused rather than silently bound
-     * to some resource: a client must not believe it holds a protection the server did not give.
-     */
-    fun requireNoQueryPrecondition(routingContext: RoutingContext) {
-        val request = routingContext.request()
-        require(request.getHeader(HttpHeaders.IF_MATCH) == null && request.getHeader(HttpHeaders.ETAG) == null) {
-            "If-Match (or the legacy ETag request header) is not accepted on the database-wide query route, " +
-                "which addresses no single resource. Send the query to the resource the precondition is about, " +
-                "or send it without the header."
-        }
     }
 
     /**

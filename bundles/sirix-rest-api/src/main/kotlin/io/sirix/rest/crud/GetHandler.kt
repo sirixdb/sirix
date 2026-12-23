@@ -90,7 +90,9 @@ class GetHandler(
             JsonGet(location, keycloak, authz)
         }
 
-        get.requireNoQueryPrecondition(ctx)
+        // REST-212 binds a precondition on a query to the resource the request path names, and the
+        // database-wide route names none.
+        requireNoPreconditionHeader(ctx.request(), "the database-wide query route")
         val body = get.xquery(
             null, null, null, null, query, ctx, context, ctx.get<User>("user")!!, jsonBody,
             get.snapshotOf(ctx, jsonBody)

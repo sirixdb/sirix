@@ -264,6 +264,84 @@ final class ResourceAccessScopeWriteBoundaryTest {
   }
 
   @Test
+  @DisplayName("TXN-311: a removal the policy decides on admits the resource's writer at the head it destroys")
+  void aRemovalAsksThePolicyOnItsOwnWriter() {
+    final Path database = createDatabase();
+    final List<Integer> revisions = new ArrayList<>();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public boolean checksRemoval(final Path databasePath, final String resource) {
+        calls.add("removal " + databasePath.getFileName() + "/" + resource);
+        return RESOURCE.equals(resource);
+      }
+
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        revisions.add(writer.getRevisionNumber());
+        calls.add("admitted");
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      final int head;
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+        head = session.getMostRecentRevisionNumber();
+      }
+      bound(policy, () -> db.removeResource(RESOURCE));
+      assertEquals(List.of(head + 1), revisions, "the writer is based on the head the removal destroys");
+      assertTrue(policy.calls.indexOf("removal db/" + RESOURCE) < policy.calls.indexOf("admitted"),
+          "the removal asks before it admits: " + policy.calls);
+      assertFalse(db.existsResource(RESOURCE), "an accepted removal removes the resource");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a refused removal destroys nothing, and the next removal still runs")
+  void aRefusedRemovalDestroysNothing() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public boolean checksRemoval(final Path databasePath, final String resource) {
+        return true;
+      }
+
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        throw refusal;
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, () -> db.removeResource(RESOURCE))));
+      assertTrue(db.existsResource(RESOURCE), "the refused removal removed nothing");
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(2, wtx.getRevisionNumber(), "no revision was appended and the write permit is free");
+        wtx.moveToFirstChild();
+        assertEquals(2, wtx.getChildCount(), "the content the token was about is untouched");
+      }
+      db.removeResource(RESOURCE);
+      assertFalse(db.existsResource(RESOURCE));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a removal no policy decides on admits no writer")
+  void aRemovalNoPolicyDecidesOnAdmitsNoWriter() {
+    final Path database = createDatabase();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        calls.add("admitted");
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      bound(policy, () -> db.removeResource(RESOURCE));
+      assertFalse(policy.calls.contains("admitted"), "the default answer admits no writer: " + policy.calls);
+      assertFalse(db.existsResource(RESOURCE));
+    }
+  }
+
+  @Test
   @DisplayName("REST-212: a replacement asks for its target before anything is staged")
   void aReplacementAsksForItsTargetFirst() {
     final Path database = createDatabase();

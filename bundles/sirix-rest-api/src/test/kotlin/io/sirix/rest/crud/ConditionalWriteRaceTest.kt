@@ -3,6 +3,7 @@ package io.sirix.rest.crud
 import io.brackit.query.atomic.QNm
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.MutationGate
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
@@ -29,6 +30,7 @@ import io.vertx.ext.web.handler.BodyHandler
 import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -44,6 +46,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
 import java.io.StringWriter
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import java.util.stream.Stream
 
 /**
@@ -131,6 +134,31 @@ class ConditionalWriteRaceTest {
 
     @ParameterizedTest
     @EnumSource(value = HashType::class, names = ["NONE", "ROLLING"])
+    fun aCommitPlacedBeforeTheRemovalIsNotDestroyedByAConditionalDelete(hashType: HashType) = runBlocking {
+        createJson(hashType, """[{"round":0}]""")
+        serve(Format.JSON) { client, port ->
+            val read = token(client, port)
+            coroutineScope {
+                val delete = async(Dispatchers.IO) {
+                    client.delete(port, "localhost", "/db/res").putHeader("If-Match", read).send().coAwait()
+                }
+                // The hold stalls the removal where the engine itself takes it. TXN-311 leaves no
+                // window before it: whatever commits while the delete waits here must be seen.
+                MutationGate.acquireResource(location.resolve("db"), "res").use {
+                    awaitWaiterOnTheResourceGate()
+                    foreignCommit()
+                }
+                val refused = delete.await()
+                assertEquals(412, refused.statusCode(), refused.bodyAsString())
+                assertEquals(2, headRevision(Format.JSON), "the commit the delete never saw survives")
+                assertEquals(token(client, port), refused.getHeader("ETag"), "REST-211: the head to re-read")
+                assertEquals(2, JsonArray(serializeJson()).size(), "the delete removed nothing")
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = HashType::class, names = ["NONE", "ROLLING"])
     fun writersOnDisjointSubtreesNeverRefuseEachOther(hashType: HashType) = runBlocking {
         // One empty array per writer: node 1 is the outer array, nodes 2..9 are the writers' own arrays.
         createJson(hashType, (1..WRITERS).joinToString(",", "[", "]") { "[]" })
@@ -164,6 +192,43 @@ class ConditionalWriteRaceTest {
     /** Runs [request] once per writer, all started before any of them is awaited. */
     private suspend fun <T> race(request: suspend (Int) -> T): List<T> = coroutineScope {
         (0 until WRITERS).map { writer -> async { request(writer) } }.awaitAll()
+    }
+
+    /** Waits until a second caller retains the resource gate: the delete reached it and blocked. */
+    private fun awaitWaiterOnTheResourceGate() {
+        val registry = MutationGate::class.java.getDeclaredField("RESOURCES")
+        registry.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val entries = registry.get(null) as Map<Path, Any>
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
+        while (System.nanoTime() - deadline < 0) {
+            if (entries.values.any { retainers(it) > 1 }) {
+                return
+            }
+            Thread.sleep(2)
+        }
+        throw AssertionError("the delete never reached the resource gate")
+    }
+
+    private fun retainers(entry: Any): Int {
+        val users = entry.javaClass.getDeclaredField("users")
+        users.isAccessible = true
+        return users.getInt(entry)
+    }
+
+    /** Commits one revision through a session of its own, as another request would. */
+    private fun foreignCommit() {
+        Databases.openJsonDatabase(location.resolve("db")).use { db ->
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeTrx().use { trx ->
+                    trx.moveTo(1)
+                    trx.insertSubtreeAsFirstChild(
+                        JsonShredder.createStringReader("""{"round":1}"""), JsonNodeTrx.Commit.NO
+                    )
+                    trx.commit()
+                }
+            }
+        }
     }
 
     private fun statuses(responses: List<HttpResponse<Buffer>>): String =
