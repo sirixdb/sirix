@@ -6,12 +6,15 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.access.trx.node.AbstractNodeTrxImpl;
 import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +79,20 @@ final class ResourceAccessScopeWriteBoundaryTest {
       }
     }
     return database;
+  }
+
+  /**
+   * Leaves {@code writer} in the terminal state a failed durable cleanup leaves, where it cannot roll
+   * back.
+   */
+  private static void breakRollbackOf(final NodeTrx writer) {
+    try {
+      final Field terminal = AbstractNodeTrxImpl.class.getDeclaredField("postDurableFailureTerminal");
+      terminal.setAccessible(true);
+      terminal.setBoolean(writer, true);
+    } catch (final ReflectiveOperationException failure) {
+      throw new AssertionError(failure);
+    }
   }
 
   private static <T> T bound(final ResourceAccessScope.Policy policy, final Callable<T> body) {
@@ -144,6 +161,40 @@ final class ResourceAccessScopeWriteBoundaryTest {
       // The write permit is free again: the next writer is admitted at once and at the same head.
       try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
         assertEquals(head + 1, wtx.getRevisionNumber());
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: a refused writer whose rollback fails is still closed and frees the permit")
+  void aRefusedWriterIsClosedWhenItsRollbackFails() {
+    // IN_MEMORY storage: a failed rollback writes no recovery marker, so it refuses no later writer.
+    final Path database = temporary.resolve("volatile-db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    final Refusal refusal = new Refusal("refused on a writer that cannot roll back");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        breakRollbackOf(writer);
+        throw refusal;
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertTrue(
+          db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.IN_MEMORY).build()));
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+        try (final JsonNodeTrx seed = session.beginNodeTrx()) {
+          seed.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,2]"));
+        }
+        final int head = session.getMostRecentRevisionNumber();
+        assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, session::beginNodeTrx)),
+            "the refusal is what the caller sees");
+        assertEquals(1, refusal.getSuppressed().length, "the failed rollback is attached, not thrown in its place");
+        assertFalse(session.getNodeTrx().isPresent(), "the refused writer is closed even when its rollback fails");
+        assertEquals(head, session.getMostRecentRevisionNumber(), "no revision is appended");
+        try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          assertEquals(head + 1, wtx.getRevisionNumber(), "the write permit is free");
+        }
       }
     }
   }
