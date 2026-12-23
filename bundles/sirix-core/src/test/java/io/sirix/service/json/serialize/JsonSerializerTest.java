@@ -12,6 +12,7 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.json.JSONObject;
 import io.sirix.JsonTestHelper;
 import io.sirix.JsonTestHelper.PATHS;
 import org.skyscreamer.jsonassert.JSONAssert;
@@ -109,6 +110,30 @@ public final class JsonSerializerTest {
       }
     }
     System.out.println(">>> SWEEP PASSED: " + caseNum + " docs x 2 modes x 7 levels (incl. no-maxLevel) all valid JSON");
+  }
+
+  @Test
+  public void metadataWithNumberOfNodesProducesValidJson() throws Exception {
+    final String json = "{\"foo\":{\"bar\":[1,2]},\"baz\":true}";
+    final var database = JsonTestHelper.getDatabaseWithHashesEnabled(PATHS.PATH1.getFile());
+    try (final var manager = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var trx = manager.beginNodeTrx()) {
+      new JsonShredder.Builder(trx, JsonShredder.createStringReader(json),
+          InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
+
+      for (int maxNodes = 1; maxNodes <= 12; maxNodes++) {
+        final Writer w = new StringWriter();
+        final var ser = new JsonSerializer.Builder(manager, w).withMetaData(true).numberOfNodes(maxNodes).build();
+        ser.call();
+        final String actual = w.toString();
+        try {
+          new JSONObject(actual);
+        } catch (final Exception e) {
+          throw new AssertionError("INVALID JSON  numberOfNodes=" + maxNodes + "\n  out: " + actual + "\n  err: "
+              + e.getMessage());
+        }
+      }
+    }
   }
 
   /**
