@@ -352,7 +352,7 @@ class JsonUpdate(location: Path) :
 
                     if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {
                         val out = ByteArrayOutputStream()
-                        val serializerBuilder = JsonSerializer.newBuilder(manager, out)
+                        val serializerBuilder = JsonSerializer.newBuilder(manager, out, revision)
                         val serializer = serializerBuilder.build()
 
                         body = JsonSerializeHelper().serialize(
