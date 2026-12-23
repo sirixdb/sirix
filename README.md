@@ -102,7 +102,8 @@ use SirixDB without Docker, see
 > **For local development only:** authentication is disabled and every request has administrator
 > access, so the port is bound to loopback. The command pins the image rather than relying on a
 > changing `latest` tag. For persistent storage and OAuth2, see
-> [`docs/operations.md`](docs/operations.md) and [`docker-compose.yml`](docker-compose.yml).
+> [Everything in Docker](docs/QUICKSTART.md#option-c--everything-in-docker) and
+> [`docker-compose.yml`](docker-compose.yml).
 
 ## The Problem
 
