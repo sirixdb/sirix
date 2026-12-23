@@ -30,6 +30,7 @@ of your JSON and XML by itself: you can read any past state and see exactly whic
 You need Docker and `curl` on Linux x86-64.
 
 **1. Start the server.** Leave this terminal open, and open a second one for the next steps.
+Authentication is off, so keep the port on `127.0.0.1`.
 
 ```bash
 docker run --rm --name sirix-first-run \
@@ -96,10 +97,10 @@ and is removed with it.
 updates, history and diffs. For grouped JSON revision comparisons and subtree navigation, see the
 [diff-annotated read guide](docs/DIFF_READ.md) (newer than the image above: build from source). The
 [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml) defines the endpoint
-contract; the source file carries a placeholder for its version, and a running server serves the
-document with the version of its build at `GET /openapi.yaml`. The
-[agent quickstart](docs/AGENT_QUICKSTART.md) also covers reversible JVM, REST and JSONiq edits. To
-use SirixDB without Docker, see
+contract of the current source, which is newer than the image above; the source file carries a
+placeholder for its version, and a running server serves the document with the version of its build
+at `GET /openapi.yaml`. The [agent quickstart](docs/AGENT_QUICKSTART.md) also covers reversible
+JVM, REST and JSONiq edits. To use SirixDB without Docker, see
 [CLI, MCP server and embedded library](#cli-mcp-server-and-embedded-library).
 
 > **For local development only:** authentication is disabled and every request has administrator
