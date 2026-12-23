@@ -5,9 +5,9 @@ import importlib.util
 import io
 import json
 from pathlib import Path
-import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location('maven_central',
@@ -135,24 +135,23 @@ class CommandTest(PortalCase):
 
 
 class CommandLineTest(unittest.TestCase):
-    def run_main(self, arguments, environment=None):
-        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+    def run_main(self, arguments, environment=None, log=''):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err, \
+                patch('sys.stdin', io.StringIO(log)):
             status = maven_central.main(arguments, environment or {})
         return status, out.getvalue(), err.getvalue()
 
-    def test_prints_the_id_of_a_log(self):
-        with tempfile.TemporaryDirectory() as directory:
-            log = Path(directory, 'publish.log')
-            log.write_text(UPLOAD.format(ID))
-            self.assertEqual((0, ID + '\n', ''), self.run_main(['deployment-id', str(log)]))
-            log.write_text('')
-            self.assertEqual(1, self.run_main(['deployment-id', str(log)])[0])
+    def test_prints_the_id_of_the_log_it_is_given(self):
+        self.assertEqual((0, ID + '\n', ''), self.run_main(['deployment-id'], log=UPLOAD.format(ID)))
+        self.assertEqual(1, self.run_main(['deployment-id'], log='')[0])
 
     def test_refuses_wrong_usage_a_missing_token_and_a_malformed_id(self):
         status, out, error = self.run_main([])
         self.assertEqual((2, ''), (status, out))
         self.assertIn('maven_central.py release ID', error)
         self.assertEqual(2, self.run_main(['publish', ID])[0])
+        # The log is read from stdin, so the command takes no file to read it from.
+        self.assertEqual(2, self.run_main(['deployment-id', 'publish.log'], log=UPLOAD.format(ID))[0])
         self.assertIn('MAVEN_CENTRAL_TOKEN is not set', self.run_main(['release', ID])[2])
         status, _, error = self.run_main(['release', '../deployments'], {'MAVEN_CENTRAL_TOKEN': 'dG9rZW4='})
         self.assertEqual(1, status)

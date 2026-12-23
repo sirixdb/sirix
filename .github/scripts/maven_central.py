@@ -1,6 +1,6 @@
 """Release or drop a deployment that waits, validated, on the Central Portal (OPS-105).
 
-  maven_central.py deployment-id LOG     print the id of the deployment a Gradle publish log names
+  maven_central.py deployment-id < LOG   print the id of the deployment a Gradle publish log names
   maven_central.py release ID            make a validated deployment public
   maven_central.py drop ID               discard a deployment that is not public
 
@@ -11,7 +11,6 @@ https://central.sonatype.org/publish/publish-portal-api/.
 """
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import urllib.error
@@ -80,14 +79,15 @@ class Portal:
 
 
 def main(arguments, environment, api=API):
-    if len(arguments) != 2 or arguments[0] not in ('deployment-id', 'release', 'drop'):
+    reading = arguments == ['deployment-id']
+    if not reading and (len(arguments) != 2 or arguments[0] not in ('release', 'drop')):
         print(__doc__, file=sys.stderr)
         return 2
-    command, value = arguments
     try:
-        if command == 'deployment-id':
-            print(deployment_id(Path(value).read_text()))
+        if reading:
+            print(deployment_id(sys.stdin.read()))
             return 0
+        command, value = arguments
         portal = Portal(environment.get('MAVEN_CENTRAL_TOKEN'), api)
         action = {'release': portal.release, 'drop': portal.drop}[command]
         action(require_id(value))

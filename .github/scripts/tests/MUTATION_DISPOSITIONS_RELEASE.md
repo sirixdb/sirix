@@ -7,15 +7,17 @@ effect, or by a reason below. No test was written to kill a mutant.
 
 ## `maven_central.py` (mutmut 3.8.1)
 
-Blobs: `maven_central.py` `1655ccfa99da4e07cba3f1f28252090e19cc2f71`, `tests/test_maven_central.py`
-`d054a30349f698df4dacccee7bf2198f13c33e2f`. **155 mutants, 147 killed, 8 survived**, 0 timeouts.
-The first round left 26 of 152: nothing asserted that each command performs its own action on the
-portal, which is what the release workflow calls. `CommandTest` now does.
+Blobs: `maven_central.py` `1ac169936301fbfc5729b40ec0118b29b99ffdc0`, `tests/test_maven_central.py`
+`ed154ed1c7989f430502bf5c146c4f4b90330553`. **129 mutants, 123 killed, 6 survived**, 0 timeouts.
+The two blob IDs identify the exact revision measured; run `git hash-object` on either file to
+check it against this record, and record a later run with its own blobs.
 
-The run was made on those blobs. The `await-validated` command was removed afterwards - the Gradle
-plugin already waits for the portal's validation - and with it the two survivors it owned, so the
-rows below are what is left of that run. The remaining code is unchanged since it; a later run has
-to be recorded with its own blobs.
+The first round, on an earlier revision, left 26 of 152: nothing asserted that each command
+performs its own action on the portal, which is what the release workflow calls. `CommandTest`
+now does. Two removals since then took their own survivors with them: the `await-validated`
+command, because the Gradle plugin already waits for the portal's validation, and the path
+`deployment-id` read the log from, which standard input replaced. The rows below are every
+survivor of the run above.
 
 | Survivors | Change | Reason |
 |---|---|---|

@@ -491,14 +491,23 @@ class BlockingTest(WorkflowCase):
             self.assertIs(True, step['with']['draft'])
             self.assertFalse(enabled(step, context(rehearsal='true')))
 
+    def test_every_action_is_pinned_to_a_commit(self):
+        # A moving tag is whatever its owner last pushed to it, and these steps see the signing
+        # key, the portal token and the registry password: each action runs at the one revision
+        # reviewed here. GitHub's hardening guide asks for the full commit, and so does S7637.
+        for job in JOBS:
+            for step in steps(job):
+                if 'uses' in step:
+                    with self.subTest(job=job, uses=step['uses']):
+                        self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
+
     def test_staging_the_jars_uploads_without_releasing_them(self):
         run = self.run_job('stage-jars', context())
         self.assertEqual(0, run.status, run.printed)
         self.assertEqual([['gradlew', 'classes', 'testClasses', ':sirix-benchmarks:jmhClasses', '--no-daemon'],
                           ['gradlew', 'publishAllPublicationsToMavenCentralRepository',
                            '-PmavenCentralStaged=true', '--no-daemon'],
-                          ['python3', '.github/scripts/maven_central.py', 'deployment-id',
-                           f'{self.temp}/publish.log']],
+                          ['python3', '.github/scripts/maven_central.py', 'deployment-id']],
                          run.calls)
         # What the release later promotes is the deployment that this upload reported.
         self.assertEqual({'deployment': DEPLOYMENT}, run.outputs)

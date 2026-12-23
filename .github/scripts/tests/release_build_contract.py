@@ -223,15 +223,13 @@ class PublishingContractTest(unittest.TestCase):
         # show is the level it is logged at; only a real publish log shows that.
         jar, = self.released['publish-plugin-jar']
         understood = []
-        with tempfile.TemporaryDirectory() as directory:
-            log = Path(directory, 'publish.log')
-            for line in reported_by_the_plugin(jar, DEPLOYMENT):
-                log.write_text('> Task :sirix-core:publishMavenPublicationToMavenCentralRepository\n'
-                               f'{line}\nBUILD SUCCESSFUL in 3m 14s\n', encoding='utf-8')
-                done = subprocess.run([sys.executable, '-I', str(ROOT / '.github/scripts/maven_central.py'),
-                                       'deployment-id', str(log)], capture_output=True, text=True, check=False)
-                if done.returncode == 0:
-                    understood.append(done.stdout)
+        for line in reported_by_the_plugin(jar, DEPLOYMENT):
+            log = ('> Task :sirix-core:publishMavenPublicationToMavenCentralRepository\n'
+                   f'{line}\nBUILD SUCCESSFUL in 3m 14s\n')
+            done = subprocess.run([sys.executable, '-I', str(ROOT / '.github/scripts/maven_central.py'),
+                                   'deployment-id'], input=log, capture_output=True, text=True, check=False)
+            if done.returncode == 0:
+                understood.append(done.stdout)
         self.assertEqual([f'{DEPLOYMENT}\n'], understood, 'the plugin changed, see UPLOADED in maven_central.py')
 
 
