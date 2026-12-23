@@ -445,12 +445,13 @@ Keycloak its Docker Compose fixture starts. The weekly curated core PIT task is 
 
 The `pr-mutation` artifact (`pr-mutation-rest` for the REST job) contains source selection with its changed-line map, exact targets and
 test filters, every undetected mutant in `results.json`, HTML/XML reports, logs and `summary.md`.
-The job summary lists the comment-only sources left out of the analysis and shows, per module, the state, the number of mutated classes and test patterns, the
-unmapped sources, the changed-line counts that decide the outcome (changed lines, mutants on them,
-killed, survived, no coverage), the whole-report killed/total separately from PIT's detected/total
-score (which includes timed-out mutants), status counts, up to 100 failing changed-line mutants
-and - separately and never as a score - how many mutants the restriction removed, with a pointer to
-the [scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
+The job summary lists the comment-only sources left out of the analysis and shows, per module, the
+state, the number of mutated classes and test patterns, the unmapped sources, the changed-line
+counts that decide the outcome (changed lines, mutants on them, killed, survived, no coverage), the
+whole-report killed/total separately from PIT's detected/total score (which includes timed-out
+mutants), status counts, up to 100 failing changed-line mutants and - separately and never as a
+score - how many mutants the restriction removed, with a pointer to the
+[scheduled full-scope report](#scheduled-full-scope-mutation-report) that measures them; the
 artifact retains the full census. `results.json` holds `modules` (one
 result per module, with that split under `changed` and `unchanged`, its `generated` per-shape counts,
 `excluded_tags` and `services`), `dispositions` (with `elsewhere`, the entries the other job judges),
