@@ -219,11 +219,11 @@ final class GlobalValueDictionaryHistoryTest {
   void intermediateCommitOfALoadPublishesNoUnfinishedDictionary() {
     final Path database = temporary.resolve("auto-commit");
     DictionaryFixture.create(database, VersioningType.SLIDING_SNAPSHOT);
-    // More than the 32,768 records after which a load chooses its dictionaries, so that the later
-    // commits happen while a dictionary holds values.
+    // A load chooses its dictionaries after 32,768 records, and a batch of values ends at 16,384: the
+    // later commits happen while a dictionary holds values, and one batch does not take them all.
     final List<String> values = new ArrayList<>();
-    for (int record = 0; record < 36_000; record++) {
-      values.add(DictionaryFixture.value("load", record / 4));
+    for (int record = 0; record < 51_000; record++) {
+      values.add(DictionaryFixture.value("load", record / 3));
     }
     final int last;
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);

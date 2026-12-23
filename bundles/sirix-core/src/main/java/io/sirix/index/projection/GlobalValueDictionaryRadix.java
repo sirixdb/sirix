@@ -228,10 +228,8 @@ final class GlobalValueDictionaryRadix {
       primaryGroup.writtenLeafKey =
           writeLookupLeaf(primaryGroup.forwardPlan, cursor, namePage, databaseType, writer, log);
     }
-    final long forwardRoot = radixPlan.write(ValueDictionaryRadixNode.FORWARD, oldForwardRoot, entriesByPrimary, cursor,
-        namePage, databaseType, writer, log);
-    cursor.assertExhausted();
-    return forwardRoot;
+    return radixPlan.write(ValueDictionaryRadixNode.FORWARD, oldForwardRoot, entriesByPrimary, cursor, namePage,
+        databaseType, writer, log);
   }
 
   private static KeyCursor reserveKeys(final long recordCount, final NamePage namePage,

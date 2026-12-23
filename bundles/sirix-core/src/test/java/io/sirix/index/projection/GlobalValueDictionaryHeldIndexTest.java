@@ -209,6 +209,57 @@ final class GlobalValueDictionaryHeldIndexTest {
     }
   }
 
+  @Test
+  @DisplayName("FMT-307: values whose hashes are all equal are told apart by their bytes")
+  void valuesWithEqualHashesKeepTheirIds() {
+    final int values = 300;
+    final GlobalValueDictionaryWriter generation = new GlobalValueDictionaryWriter(0, AMPLE);
+    generation.markDecodeOnly();
+    for (int value = 0; value < values; value++) {
+      intern(generation, value("equal", value));
+    }
+    final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
+    final ValueDictionaryHeaderNode stored =
+        header(generation.flush(namePage, DatabaseType.JSON, writer, writer.getLog()));
+    // The highest id comes first, so every later one is compared with it.
+    final GlobalValueDictionaryRadix.LookupEntries equalHashes = new GlobalValueDictionaryRadix.LookupEntries() {
+      @Override
+      public int size() {
+        return values;
+      }
+
+      @Override
+      public long hashAt(final int index) {
+        return SameBucket.HASH;
+      }
+
+      @Override
+      public long secondaryHashAt(final int index) {
+        return SameBucket.HASH;
+      }
+
+      @Override
+      public int idAt(final int index) {
+        return values - index;
+      }
+    };
+
+    final long root = GlobalValueDictionaryRadix.appendLookup(0L, stored.getReverseRootKey(), values, equalHashes,
+        namePage, DatabaseType.JSON, writer, writer.getLog());
+
+    for (int value = 0; value < values; value++) {
+      assertEquals(value + 1, probeEqualHashes(root, stored, value("equal", value)));
+    }
+    assertEquals(GlobalValueDictionary.ID_ABSENT, probeEqualHashes(root, stored, "nowhere"));
+  }
+
+  private int probeEqualHashes(final long root, final ValueDictionaryHeaderNode stored, final String value) {
+    final byte[] utf8 = utf8(value);
+    return GlobalValueDictionaryRadix.probe(root, stored.getReverseRootKey(), stored.getEntryCount(), SameBucket.HASH,
+        SameBucket.HASH, utf8, 0, utf8.length, writer.getNamePage(writer.getActualRevisionRootPage()),
+        DatabaseType.JSON, writer).id();
+  }
+
   /** Entries {@code from + 1} to {@code to} of a generation, all with the same primary hash. */
   private record SameBucket(GlobalValueDictionaryWriter generation, int from,
       int to) implements GlobalValueDictionaryRadix.LookupEntries {
