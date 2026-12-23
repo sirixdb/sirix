@@ -102,7 +102,7 @@ the per-mutant record is
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_release_*.py'
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_maven_central.py'
 shellcheck -x tests/release/*.sh && actionlint .github/workflows/release.yml
-# Needs a JDK and Gradle; the `Compile and package` job of gradle.yml runs it on every change.
+# Needs a JDK and Gradle; the `Build` job of gradle.yml runs it on every change.
 python3 -B .github/scripts/tests/release_build_contract.py
 ```
 
