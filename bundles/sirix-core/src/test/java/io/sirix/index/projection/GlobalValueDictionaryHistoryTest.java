@@ -169,6 +169,37 @@ final class GlobalValueDictionaryHistoryTest {
   }
 
   @Test
+  @DisplayName("FMT-308: a query inside the transaction gets a complete lookup index, and the flushes after it go on")
+  void aQueryInsideTheTransactionGetsACompleteIndex() {
+    final Path database = loaded("query", VersioningType.SLIDING_SNAPSHOT, values("load", 300));
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(DictionaryFixture.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx(EPOCH_NODES, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+      final List<String> rows = values("load", 300);
+      for (int round = 0; round < 2; round++) {
+        final int flushesBefore = StorageEpochTestSupport.rotatedEpochs(writer);
+        final List<String> added = values("round-" + round, 400);
+        appendAll(writer, added);
+        rows.addAll(added);
+        assertTrue(StorageEpochTestSupport.rotatedEpochs(writer) - flushesBefore >= 2);
+
+        final StorageEngineWriter storage = writer.getStorageEngineWriter();
+        final ProjectionIndexRegistry.Handle projection =
+            session.getWtxIndexController(writer.getRevisionNumber())
+                   .openProjectionIndex(storage, new String[] {"[]"}, new String[] {FIELD});
+
+        assertNotNull(projection, "the projection serves the transaction's own state");
+        for (int row = 0; row < rows.size(); row++) {
+          assertEquals(row + 1, projection.globalDictionaryId(0, utf8(rows.get(row)), storage));
+        }
+        assertEquals(GlobalValueDictionary.ID_ABSENT, projection.globalDictionaryId(0, utf8("nowhere"), storage));
+      }
+      writer.commit();
+      DictionaryFixture.assertRows(session, 2, 0, rows);
+    }
+  }
+
+  @Test
   @DisplayName("FMT-307: a load that ends without a commit leaves no dictionary, and the resource loads again")
   void abortedLoadLeavesNothing() {
     final Path database = temporary.resolve("aborted");

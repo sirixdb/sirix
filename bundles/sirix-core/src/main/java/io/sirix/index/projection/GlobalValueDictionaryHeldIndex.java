@@ -17,12 +17,13 @@ import org.jspecify.annotations.Nullable;
  * A flush of a transaction adds few values, and their hashes reach most nodes of the lookup index,
  * so adding them at each flush would copy the index at each flush. Maintenance that runs once per
  * flush therefore writes only the values and hands their hashes and ids to this object. It adds
- * them in one pass at the commit, or earlier when they reach their memory budget.
+ * them in one pass at the commit, or earlier when they reach their memory budget or when a query
+ * inside the transaction opens the projection.
  *
  * <p>
- * While entries are held the stored header has no lookup root, so a reader inside the transaction
- * gets "unknown" and never a wrong "absent" (FMT-307). The writer itself asks {@link #find} for the
- * held values and {@link #indexed} for the older ones.
+ * While entries are held the stored header has no lookup root, so a lookup through that header gets
+ * "unknown" and never a wrong "absent" (FMT-307). The writer itself asks {@link #find} for the held
+ * values and {@link #indexed} for the older ones.
  *
  * <p>
  * It belongs to one write transaction and is used by its thread only.

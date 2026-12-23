@@ -24,9 +24,9 @@
 - Fix: The load holds every value in a resident map anyway, to give out ids. It now writes only full
   batches of values while it runs and builds the lookup index once, at its end, from that map. A
   transaction on an existing projection has to make its rows readable at each flush; it writes the
-  values there and holds only their lookup entries, within a memory budget. Until these are written
-  the stored header has no lookup index, so a reader inside the transaction is told "unknown" and
-  takes the route without the dictionary.
+  values there and holds only their lookup entries, within a memory budget, until the commit or
+  until a query inside the transaction opens the projection. Until these are written the stored
+  header has no lookup index, so a lookup is told "unknown" and never a wrong "absent".
 - Why tests missed it: The suites compare answers, and the answers were right. No work budget counted
   what a load leaves in the file. The dictionary's own measurements (64.7 bytes per entry at 275,000
   values, 173 at 2.6 million, noted in `ValueDictionaryHeaderNode`) were taken as a property of the

@@ -1323,7 +1323,8 @@ Let a transaction add `n` values to a dictionary.
    batch MUST rewrite at most one partly filled value block, one id bucket and the three nodes above
    it. A flush during a load that ends no batch MUST write no dictionary record.
 2. **Lookup entries** MUST be added in passes: one pass at the end of the load or at the commit, and
-   an earlier one only when the held entries reach their memory budget.
+   an earlier one only when the held entries reach their memory budget or when a query inside the
+   transaction opens the projection, so that this query has a complete lookup index.
 3. A pass MUST write every lookup bucket once. It works through the entries in hash order, in slices
    of at most 16,384 entries that never split a third-level node, unless that node alone receives
    more. It MUST write each third-level node once, and each second-level node and the root at most
