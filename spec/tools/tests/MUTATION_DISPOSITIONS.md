@@ -208,6 +208,25 @@ an `includeTags`, where only two of the five filters were asserted, and
 selects the test where it is read; the third took the accumulating `|=` of the flag for a plain
 assignment, and the line is now an `if` that sets it, which no second block can take back.
 
+One more reading took the first literal of a call for what the call names, wherever that literal
+stood. `property_default` read the
+`.each { k -> systemProperty k, System.getProperty(k, "false") }` that forwards `sirix-core`'s
+three structural-column switches as a property named `false`: the three stayed absent, which is
+how a property nobody sets looks, so a test assuming one of them absent read as running although
+every fork of that task sets it, while a key no JVM holds stood undecided. `property_default` and
+the `excludeTags` reader now take the literal-start test that `values` already applied to the four
+other selection filters, which `LITERAL_FIRST` holds once for all three. The computed names stay
+unseen, as CONV-403's Gap/note now says.
+`GateTest.test_a_system_property_whose_name_the_build_computes` and
+`BuildScriptTest.test_a_tag_whose_name_the_build_computes` have its cases.
+
+That change was then measured: a scoped mutmut 3.8.1 run against `spec_trace.py` (blob
+`9b9ed8415730cbcd7eb2547d32a30060ac76c11f`) with `tests/test_spec_trace.py` (blob
+`bd3b618fb33b0a89c7a047c7728aeeff3509fa42`), restricted by mutant name to `property_default` and
+`BuildScript.apply`, made **111 mutants, 110 killed, 0 timeouts, 1 survived**. The survivor is
+`xǁBuildScriptǁapply__mutmut_6`, the entry listed below, whose line, number and reason this change
+leaves alone; `property_default` has no survivor of its own.
+
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
 ```ini

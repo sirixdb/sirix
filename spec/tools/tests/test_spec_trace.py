@@ -1307,6 +1307,12 @@ class BuildScriptTest(LaneTestCase):
                     self.jvm_source(source.replace('SampleTest {', 'SampleTest extends Base {'))
                     self.assertEqual(expected, self.lane(self.workflow(run=f'./gradlew {run}')))
 
+    def test_a_tag_whose_name_the_build_computes(self):
+        """Only a literal first argument names an excluded tag; Gradle excludes no `fast` here."""
+        self.jvm_source(java_test('  @Tag("fast")\n' + VERIFIED))
+        self.assertEqual('default-lane', self.lane(self.workflow(), build=(
+            "test {\n  useJUnitPlatform { excludeTags mode == 'fast' ? 'slow' : 'other' }\n}\n")))
+
     def test_an_exclusion_behind_a_project_property(self):
         self.jvm_source(java_test('  @Tag("heavy")\n' + VERIFIED))
         build = ("test {\n    useJUnitPlatform {\n        if (project.hasProperty('light')) {\n"
@@ -1651,6 +1657,18 @@ class GateTest(RepositoryTestCase):
                 self.assertEqual(expected,
                                  self.classify(body, build=f'test {{\n  {setting}\n}}\n')[0])
 
+    def test_a_system_property_whose_name_the_build_computes(self):
+        """Only a literal first argument names a property, so `each { k -> ... }` names none."""
+        build = ("test {\n  useJUnitPlatform()\n"
+                 "  ['demo.a', 'demo.b'].each { k -> systemProperty k,"
+                 " System.getProperty(k, 'false') }\n}\n")
+        for assumption, expected in (('System.getProperty("false") == null', 'default-lane'),
+                                     ('Boolean.getBoolean("demo.a")', 'not-run')):
+            with self.subTest(assumption=assumption):
+                body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
+                        f'    assumeTrue({assumption});\n  }}')
+                self.assertEqual(expected, self.classify(body, build=build)[0])
+
     def test_a_default_a_branch_of_the_build_script_decides(self):
         """Gradle applies a task's configuration in order; a branch decides at build time."""
         body = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'
@@ -1763,7 +1781,8 @@ class GateTest(RepositoryTestCase):
         """A `configureEach` of another container or another task type configures no test."""
         build = ("test { useJUnitPlatform() }\n"
                  "configurations.matching { it.name == 'runtimeClasspath' }.configureEach {\n"
-                 "  exclude group: 'org.example', module: 'demo'\n}\n"
+                 "  exclude group: 'org.example', module: 'demo'\n"
+                 "  systemProperty 'demo.run', 'false'\n}\n"
                  "tasks.withType(JavaCompile).configureEach {\n"
                  "  systemProperty 'demo.run', 'false'\n}\n")
         absent = ('  @Test\n  @Verifies("FIX-101")\n  void holds() {\n'

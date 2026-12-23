@@ -875,6 +875,7 @@ CONFIGURATION = re.compile(r'''(?<![\w.'"])(\w+)(?:\.configure)?\s*\{'''
                            r'''|\btasks\b([^;\n{]*(?:\{[^{}]*\})?[^;\n{]*)\.configureEach\s*\{''')
 WITH_TYPE = re.compile(r'\.\s*withType\s*\(\s*(\w+)')
 WITH_TYPE_TEST = re.compile(r'\s*\.\s*withType\s*\(\s*Test\s*\)\s*')
+LITERAL_FIRST = re.compile(r'\s*\(?\s*[\'"]')
 IMPLIED = {'check': {'test'}, 'build': {'check'}}
 UNDECIDED = object()
 
@@ -1013,15 +1014,17 @@ class BuildScript:
         def values(name):
             # `include 'x'` or `include('x')`, never the named argument of `fileTree(include: 'x')`.
             return [value for _, begin, stop in calls(name)
-                    if re.match(r'\s*\(?\s*[\'"]', self.plain[begin:stop])
+                    if LITERAL_FIRST.match(self.plain[begin:stop])
                     for value in quoted(self.plain[begin:stop])]
 
         task.includes += values('includeTestsMatching')
         task.include_paths += values('include')
         task.exclude_paths += values('exclude')
         task.include_tags += values('includeTags')
-        task.exclude_tags += [(tag, self.guard(offset, start)) for offset, begin, stop
-                              in calls('excludeTags') for tag in quoted(self.plain[begin:stop])]
+        task.exclude_tags += [(tag, self.guard(offset, start))
+                              for offset, begin, stop in calls('excludeTags')
+                              if LITERAL_FIRST.match(self.plain[begin:stop])
+                              for tag in quoted(self.plain[begin:stop])]
         for offset, begin, stop in calls('systemProperty'):
             name, value = property_default(self.plain[begin:stop])
             if name:
@@ -1047,7 +1050,7 @@ class BuildScript:
 def property_default(arguments):
     """`(name, value or None)` of a `systemProperty` call; None when the build computes it."""
     literals = quoted(arguments)
-    if not literals:
+    if not literals or not LITERAL_FIRST.match(arguments):
         return None, None
     name = literals[0]
     if re.fullmatch(r'\s*\(?\s*([\'"])[^\'"]*\1\s*,\s*([\'"])[^\'"]*\2\s*\)?\s*', arguments):
