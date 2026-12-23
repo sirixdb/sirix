@@ -149,7 +149,7 @@ MUST NOT be encoded by joining names with a separator, because field names may c
 `/`. Two leaves are equal only if their paths are equal step by step and their literals are
 equal.
 
-Brackit is consumed by sirix as a moving SNAPSHOT, and `PredicateNode` is sealed. A new
+Between brackit releases sirix consumes it as a moving SNAPSHOT, and `PredicateNode` is sealed. A new
 permitted subtype or a changed record component makes exhaustive sirix switches fail to compile
 when brackit publishes. The brackit change and the sirix change MUST therefore land so that sirix
 `main` compiles at every published brackit snapshot. The landing order MUST be:

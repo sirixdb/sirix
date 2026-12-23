@@ -43,11 +43,12 @@ sonarqube {
 
 apply from: "${rootDir}/libraries.gradle"
 apply from: "${rootDir}/gradle/nullness-policy.gradle"
+apply from: "${rootDir}/gradle/release-dependencies.gradle"
 
 apply plugin: 'net.researchgate.release'
 
 release {
-    failOnSnapshotDependencies = false
+    failOnSnapshotDependencies = true
     failOnUnversionedFiles = false
     tagTemplate = 'sirix-$version'
     buildTasks = ['releaseBuild']
@@ -93,7 +94,7 @@ allprojects {
         }
     }
 
-    // brackit is developed alongside sirix and is consumed as a moving SNAPSHOT, so Gradle's
+    // brackit is developed alongside sirix and is consumed as a moving SNAPSHOT between its releases, so Gradle's
     // default of trusting a cached changing module for 24 hours resolves a version of it that no
     // longer exists anywhere. That failure is silent and asymmetric: one lane passing
     // --refresh-dependencies compiles against today's brackit while every other lane compiles

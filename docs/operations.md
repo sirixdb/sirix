@@ -409,14 +409,12 @@ resource at the desired revision number or timestamp via
    `tryAcquire` timeout. Plan for serialised writes; do batch ingestion in one
    writer.
 
-2. **Brackit dependency.** Source builds consume
-   `io.sirix:brackit:1.0-alpha10-SNAPSHOT`, as declared in
-   [`libraries.gradle`](../libraries.gradle). This is a moving snapshot, not a
-   released Maven Central alpha1. The repository and changing-module cache
-   policy are configured in [`build.gradle`](../build.gradle). Preserve the
-   resolved snapshot artifacts and metadata when reproducing a source build;
-   refreshing dependencies can select a different Brackit build. Published
-   Sirix artifacts may declare a different Brackit version; inspect their POM.
+2. **Brackit dependency.** Source builds consume the released Maven Central
+   artifact `io.sirix:brackit:1.0-alpha10`, as declared in
+   [`libraries.gradle`](../libraries.gradle). Published Sirix artifacts may
+   declare a different Brackit version; inspect their POM. A release build
+   refuses SNAPSHOT dependencies
+   ([`release-dependencies.gradle`](../gradle/release-dependencies.gradle)).
 
 3. **Storage upgrades.** Follow the
    [format baseline and export/import policy](../spec/FMT-disk-format.md#fmt-401--10-format-baseline).
