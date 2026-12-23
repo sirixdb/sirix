@@ -2,6 +2,16 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Within one resource incarnation a node key is allocated at most once among committed revisions.
+  The node-key frontier never decreases from one revision to the next, and a revert allocates from
+  the frontier of the last committed revision, not from the one of its target. Path node keys, name
+  keys and index-internal identifiers stay scoped to one revision.
+- Amend [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions) and
+  [TXN-403](TXN-transactions-durability.md#txn-403--revert-appends-without-rewriting-history).
+  Both said that a revert restores the node-key frontier of its target, so that later keys may
+  denote other nodes. The engine never did that, and VER-104 now forbids it. The last-revert gate
+  stays, for the remaining reason: a revert republishes records with their older stamps.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
