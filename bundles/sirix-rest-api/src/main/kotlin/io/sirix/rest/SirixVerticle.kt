@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
@@ -632,7 +633,7 @@ class SirixVerticle : CoroutineVerticle() {
     }
 
     private fun jsonResponse(rc: RoutingContext) =
-        rc.response().putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+        rc.response().putHeader(HttpHeaders.CONTENT_TYPE, HttpHeaderValues.APPLICATION_JSON)
 
     private fun formToJson(rc: RoutingContext): JsonObject {
         val formAttributes = rc.request().formAttributes()
