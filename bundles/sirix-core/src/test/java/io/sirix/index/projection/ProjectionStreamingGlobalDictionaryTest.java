@@ -17,14 +17,18 @@ import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
 
+import java.nio.charset.StandardCharsets;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class ProjectionStreamingGlobalDictionaryTest {
@@ -49,7 +53,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
     final long combinedBudget = 512L << 20;
     final long componentBudget = ProjectionIndexBuilder.streamingGlobalDictionaryComponentBudget(combinedBudget);
     final ProjectionIndexBuilder.StreamingGlobalDictionary dictionary =
-        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, new GlobalValueDictionaryWriter(0, componentBudget));
+        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, initialGeneration(componentBudget));
     try {
       assertEquals(componentBudget, dictionary.generationBudgetBytesForTest());
       assertEquals(componentBudget, dictionary.residentFrontBudgetBytesForTest());
@@ -70,8 +74,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
           ResourceConfiguration.newBuilder(RESOURCE).useDeweyIDs(true).versioningApproach(versioningType).build());
     }
     final ProjectionIndexBuilder.StreamingGlobalDictionary dictionary =
-        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, new GlobalValueDictionaryWriter(0, Long.MAX_VALUE,
-            GlobalValueDictionaryWriter.AdmissionPolicy.FAIL_CLOSED));
+        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, initialGeneration(Long.MAX_VALUE));
     final long headerKey;
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -83,7 +86,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
       dictionary.bind(storage);
       assertEquals(1, dictionary.intern("alpha"));
       assertEquals(2, dictionary.intern("beta"));
-      headerKey = dictionary.flush();
+      dictionary.endEpoch();
       storage.asyncFlush();
       storage.awaitPendingAsyncFlush();
 
@@ -99,7 +102,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
       // the contract now — the old expectation of one probe per flushed value re-encounter was the
       // ~5-page-decode-per-value regime this front exists to remove. The ids are the real pin.
       assertEquals(0L, dictionary.persistentProbeCount());
-      assertEquals(headerKey, dictionary.flush());
+      dictionary.endEpoch();
       storage.asyncFlush();
       storage.awaitPendingAsyncFlush();
 
@@ -114,7 +117,7 @@ final class ProjectionStreamingGlobalDictionaryTest {
         assertEquals(4, dictionary.intern("delta"));
       }
       assertEquals(0L, dictionary.persistentProbeCount());
-      assertEquals(headerKey, dictionary.flush());
+      headerKey = dictionary.finish();
       wtx.commit();
     } finally {
       dictionary.release();
@@ -144,11 +147,69 @@ final class ProjectionStreamingGlobalDictionaryTest {
       final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, rtx.getStorageEngineReader());
       assertNotNull(header);
       assertEquals(4, header.getEntryCount());
-      assertEquals(2, header.getGeneration());
+      assertEquals(0, header.getGeneration(), "four values are one generation, however many epochs saw them");
       assertEquals("alpha", GlobalValueDictionary.value(headerKey, 1, rtx.getStorageEngineReader()));
       assertEquals("beta", GlobalValueDictionary.value(headerKey, 2, rtx.getStorageEngineReader()));
       assertEquals("gamma", GlobalValueDictionary.value(headerKey, 3, rtx.getStorageEngineReader()));
       assertEquals("delta", GlobalValueDictionary.value(headerKey, 4, rtx.getStorageEngineReader()));
     }
+  }
+
+  @Test
+  @DisplayName("FMT-308: a full generation is written and the next value opens another, in one epoch")
+  void aFullGenerationIsWrittenWithinAnEpoch() {
+    final int limit = GlobalValueDictionaryWriter.MAX_DISTINCT_ENTRIES_PER_APPEND;
+    final int entries = limit + 100;
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+    }
+    final ProjectionIndexBuilder.StreamingGlobalDictionary dictionary =
+        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, initialGeneration(64L << 20));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
+      wtx.insertObjectAsFirstChild();
+      final StorageEngineWriter storage = wtx.getStorageEngineWriter();
+      dictionary.bind(storage);
+      for (int value = 0; value < entries; value++) {
+        assertEquals(value + 1, dictionary.intern(DictionaryFixture.value("full", value)));
+      }
+      assertEquals(1, dictionary.intern(DictionaryFixture.value("full", 0)));
+
+      final long headerKey = dictionary.finish();
+
+      final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, storage);
+      assertNotNull(header);
+      assertEquals(entries, header.getEntryCount());
+      assertEquals(1, header.getGeneration(), "one append followed the first generation");
+      for (final int value : new int[] {0, limit - 1, limit, entries - 1}) {
+        final String text = DictionaryFixture.value("full", value);
+        assertEquals(value + 1,
+            GlobalValueDictionary.probe(headerKey, text.getBytes(StandardCharsets.UTF_8), storage));
+        assertEquals(text, GlobalValueDictionary.value(headerKey, value + 1, storage));
+      }
+      wtx.rollback();
+    } finally {
+      dictionary.release();
+    }
+  }
+
+  @Test
+  @DisplayName("FMT-308: a streaming dictionary refuses a generation that would write its own lookup index")
+  void theInitialGenerationMustNotWriteALookupIndex() {
+    final GlobalValueDictionaryWriter generation = new GlobalValueDictionaryWriter(0, 64L << 20);
+    try {
+      assertThrows(IllegalArgumentException.class,
+          () -> new ProjectionIndexBuilder.StreamingGlobalDictionary(0, generation));
+    } finally {
+      generation.release();
+    }
+  }
+
+  private static GlobalValueDictionaryWriter initialGeneration(final long budgetBytes) {
+    final GlobalValueDictionaryWriter generation = new GlobalValueDictionaryWriter(0, budgetBytes,
+        GlobalValueDictionaryWriter.AdmissionPolicy.FAIL_CLOSED);
+    generation.markDecodeOnly();
+    return generation;
   }
 }

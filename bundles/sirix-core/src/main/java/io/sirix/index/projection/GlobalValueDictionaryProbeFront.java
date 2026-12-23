@@ -219,6 +219,122 @@ final class GlobalValueDictionaryProbeFront {
     publishInsertion(slot, hash, secondaryHash, valueOffset, length, id, requiredArenaBytes, projectedRetainedBytes);
   }
 
+  /**
+   * Whether {@code entries} further values with {@code valueBytes} bytes in total fit the budget
+   * wherever their hashes fall. A caller that hands over a whole generation asks first, because a
+   * refusal half way through would leave part of it here.
+   */
+  boolean canHold(final int entries, final long valueBytes) {
+    assertLive();
+    final long finalEntries = (long) entryCount + entries;
+    if (finalEntries > Math.min(maxEntries, TEST_MAX_ENTRIES)) {
+      return false;
+    }
+    final long finalArenaChunks = 1L + saturatedAdd(arenaUsed, valueBytes) / ARENA_CHUNK_BYTES;
+    if (finalArenaChunks > arenaChunks.length) {
+      return false;
+    }
+    final long worstCaseBytes = directoryPayloadBytes() + (long) tableCapacity * (Long.BYTES + Integer.BYTES)
+        + (long) chunksFor(finalEntries + 1L, ID_CHUNK_ENTRIES) * ID_CHUNK_ENTRIES * (2L * Long.BYTES + Integer.BYTES)
+        + finalArenaChunks * ARENA_CHUNK_BYTES;
+    return worstCaseBytes <= budgetBytes;
+  }
+
+  /** Every entry, in the order of the hash prefix that names its third-level lookup node. */
+  HashOrder orderByHash(final int idBase) {
+    assertLive();
+    return new HashOrder(this, idBase);
+  }
+
+  /**
+   * The entries of a front, handed out in slices for a lookup pass (FMT-308).
+   *
+   * <p>
+   * The order is a counting sort by the upper 16 bits of the hash, which are the path of the
+   * third-level node. It costs one pass over the table, four bytes per entry and one array of 65,536
+   * counters. A slice ends between two of those prefixes, so no third-level node is written twice.
+   */
+  static final class HashOrder implements GlobalValueDictionaryRadix.LookupEntries {
+    private static final int PREFIXES = 1 << 16;
+    private static final int PREFIX_SHIFT = Long.SIZE - 16;
+
+    private final GlobalValueDictionaryProbeFront front;
+    private final int idBase;
+    /** Table slot of each entry, in hash-prefix order. */
+    private final int[][] slots;
+    /** End of each prefix in that order. */
+    private final int[] prefixEnds = new int[PREFIXES];
+    private int prefix;
+    private int sliceStart;
+    private int sliceEnd;
+
+    private HashOrder(final GlobalValueDictionaryProbeFront front, final int idBase) {
+      this.front = front;
+      this.idBase = idBase;
+      slots = new int[chunksFor(front.entryCount, ID_CHUNK_ENTRIES)][];
+      for (int chunk = 0; chunk < slots.length; chunk++) {
+        slots[chunk] = new int[Math.min(ID_CHUNK_ENTRIES, front.entryCount - (chunk << ID_CHUNK_SHIFT))];
+      }
+      for (int slot = 0; slot < front.tableCapacity; slot++) {
+        if (front.tableId(slot) != 0) {
+          prefixEnds[prefixOf(front.tableHash(slot))]++;
+        }
+      }
+      int start = 0;
+      for (int index = 0; index < PREFIXES; index++) {
+        final int count = prefixEnds[index];
+        prefixEnds[index] = start;
+        start += count;
+      }
+      for (int slot = 0; slot < front.tableCapacity; slot++) {
+        if (front.tableId(slot) != 0) {
+          final int position = prefixEnds[prefixOf(front.tableHash(slot))]++;
+          slots[position >>> ID_CHUNK_SHIFT][position & ID_CHUNK_MASK] = slot;
+        }
+      }
+    }
+
+    private static int prefixOf(final long hash) {
+      return (int) (hash >>> PREFIX_SHIFT);
+    }
+
+    /** Move to the next slice; {@code false} once every entry was part of one. */
+    boolean nextSlice() {
+      sliceStart = sliceEnd;
+      while (prefix < PREFIXES && (sliceEnd == sliceStart
+          || prefixEnds[prefix] - sliceStart <= GlobalValueDictionaryRadix.MAX_LOOKUP_SLICE_ENTRIES)) {
+        sliceEnd = prefixEnds[prefix];
+        prefix++;
+      }
+      return sliceEnd > sliceStart;
+    }
+
+    @Override
+    public int size() {
+      return sliceEnd - sliceStart;
+    }
+
+    private int slotAt(final int index) {
+      final int position = sliceStart + index;
+      return slots[position >>> ID_CHUNK_SHIFT][position & ID_CHUNK_MASK];
+    }
+
+    @Override
+    public long hashAt(final int index) {
+      return front.tableHash(slotAt(index));
+    }
+
+    @Override
+    public long secondaryHashAt(final int index) {
+      return front.secondaryHash(front.tableId(slotAt(index)));
+    }
+
+    @Override
+    public int idAt(final int index) {
+      return Math.addExact(idBase, front.tableId(slotAt(index)));
+    }
+  }
+
   private long prepareInsertionStorage(final int slot, final int id, final long requiredArenaBytes) {
     final int requiredArenaChunks = chunksFor(requiredArenaBytes, ARENA_CHUNK_BYTES);
     if (requiredArenaChunks > arenaChunks.length) {

@@ -67,8 +67,10 @@ final class StreamingDictionaryOverflowRetentionTest {
                                                    .storeNodeHistory(false)
                                                    .build());
     }
+    final GlobalValueDictionaryWriter initialGeneration = new GlobalValueDictionaryWriter(0, 64L << 20);
+    initialGeneration.markDecodeOnly();
     final ProjectionIndexBuilder.StreamingGlobalDictionary dictionary =
-        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, new GlobalValueDictionaryWriter(0, 64L << 20));
+        new ProjectionIndexBuilder.StreamingGlobalDictionary(0, initialGeneration);
     long headerKey = 0L;
     int maxResidentRecordPages = 0;
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
@@ -86,7 +88,7 @@ final class StreamingDictionaryOverflowRetentionTest {
         if (epoch != 0) {
           assertEquals(1, dictionary.intern(value(1)), "old IDs must survive a storage epoch");
         }
-        headerKey = dictionary.flush();
+        dictionary.endEpoch();
         writer.asyncFlush();
         writer.awaitPendingAsyncFlush();
         int residentRecordPages = 0;
@@ -102,6 +104,8 @@ final class StreamingDictionaryOverflowRetentionTest {
         System.out.printf("epoch=%d values=%d residentRecordPages=%d pinned=%d activeFrameBytes=%d%n", epoch + 1,
             (epoch + 1) * VALUES_PER_EPOCH, residentRecordPages, writer.getLog().pinnedSize(), activeBytes);
       }
+      dictionary.bind(writer);
+      headerKey = dictionary.finish();
       transaction.commit();
     } finally {
       dictionary.release();

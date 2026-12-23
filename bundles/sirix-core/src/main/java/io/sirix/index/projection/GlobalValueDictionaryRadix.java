@@ -15,6 +15,7 @@ import io.sirix.node.ValueDictionaryValueBlockNode;
 import io.sirix.node.ValueDictionaryValueBucketNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.NamePage;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -52,9 +53,12 @@ final class GlobalValueDictionaryRadix {
    * different radix path, every old direct bucket that overflows can contribute its 128 existing
    * candidates, and every collision insertion may copy a full balanced-tree path. Arithmetic
    * saturates rather than wrapping a large dictionary into an artificially small reservation.
+   *
+   * @param withLookup whether the append also adds the values to the lookup index; an append that
+   *        holds those entries back needs none of its nodes
    */
   static long reservationBytesForAppend(final int oldEntryCount, final int additionCount, final long valueBytes,
-      final int largestValueBytes) {
+      final int largestValueBytes, final boolean withLookup) {
     if (oldEntryCount < 0 || additionCount < 0 || valueBytes < 0 || largestValueBytes < 0
         || largestValueBytes > valueBytes || (additionCount == 0 && valueBytes != 0)) {
       throw new IllegalArgumentException("invalid value dictionary append cardinalities");
@@ -63,8 +67,11 @@ final class GlobalValueDictionaryRadix {
       return 0L;
     }
     final long additions = additionCount;
-    final long oldCandidates = Math.min((long) oldEntryCount, saturatedMultiply(additions, MAX_BUCKET_ENTRIES));
-    final long collisionCandidates = saturatedAdd(additions, oldCandidates);
+    final long lookupAdditions = withLookup
+        ? additions
+        : 0L;
+    final long oldCandidates = Math.min((long) oldEntryCount, saturatedMultiply(lookupAdditions, MAX_BUCKET_ENTRIES));
+    final long collisionCandidates = saturatedAdd(lookupAdditions, oldCandidates);
     final long finalEntries = saturatedAdd(oldEntryCount, additions);
     final int balancedHeightBound = finalEntries <= 1L
         ? 1
@@ -76,17 +83,17 @@ final class GlobalValueDictionaryRadix {
 
     final long reverseBuckets = saturatedAdd((additions + 255L) >>> 8, 1L);
     long recordCount = additions; // immutable value entries
-    recordCount = saturatedAdd(recordCount, saturatedMultiply(additions, SECONDARY_PATH_BYTES));
-    recordCount = saturatedAdd(recordCount, saturatedMultiply(additions, PRIMARY_PATH_BYTES));
+    recordCount = saturatedAdd(recordCount, saturatedMultiply(lookupAdditions, SECONDARY_PATH_BYTES));
+    recordCount = saturatedAdd(recordCount, saturatedMultiply(lookupAdditions, PRIMARY_PATH_BYTES));
     recordCount = saturatedAdd(recordCount, saturatedMultiply(reverseBuckets, REVERSE_PATH_BYTES + 1L));
     recordCount = saturatedAdd(recordCount, collisionRecords);
 
-    final long radixNodes = saturatedAdd(saturatedMultiply(additions, PRIMARY_PATH_BYTES + SECONDARY_PATH_BYTES),
+    final long radixNodes = saturatedAdd(saturatedMultiply(lookupAdditions, PRIMARY_PATH_BYTES + SECONDARY_PATH_BYTES),
         saturatedMultiply(reverseBuckets, REVERSE_PATH_BYTES));
     final long radixBytes = saturatedMultiply(radixNodes, 2L + Short.BYTES + 16L * (Byte.BYTES + Long.BYTES));
     final long hashAndCollisionBytes =
         saturatedAdd(saturatedMultiply(collisionCandidates, 3L * (2L * Integer.BYTES + 2L * Long.BYTES)),
-            saturatedMultiply(additions, 25L));
+            saturatedMultiply(lookupAdditions, 25L));
     final long reverseBytes =
         saturatedAdd(saturatedMultiply(additions, Long.BYTES), saturatedMultiply(reverseBuckets, 2L * Integer.BYTES));
     final long entryBytes = saturatedAdd(valueBytes, saturatedMultiply(additions, Integer.BYTES));
@@ -142,84 +149,151 @@ final class GlobalValueDictionaryRadix {
     return Math.addExact(runStart, Math.multiplyExact(recordOffset, RECORD_STRIDE));
   }
 
-  static Roots append(final long oldForwardRoot, final long oldReverseRoot, final int oldEntryCount,
-      final GlobalValueDictionaryWriter additions, final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineWriter writer, final TransactionIntentLog log) {
-    return append(oldForwardRoot, oldReverseRoot, oldEntryCount, additions, namePage, databaseType, writer, log, true);
+  /** The largest number of entries one slice of a lookup pass adds, unless one node receives more. */
+  static final int MAX_LOOKUP_SLICE_ENTRIES = 1 << 14;
+
+  /**
+   * Entries to add to the lookup index: the hashes and the id of values that the value index already
+   * holds.
+   */
+  interface LookupEntries {
+    int size();
+
+    long hashAt(int index);
+
+    long secondaryHashAt(int index);
+
+    int idAt(int index);
   }
 
   /**
-   * Appends {@code additions}, optionally WITHOUT a forward hash index.
+   * Appends {@code additions} to the value index, optionally WITHOUT adding them to the lookup index.
    *
    * <p>
-   * A rank-ordered dictionary does not need one: "which id holds this value" is a binary search over
-   * the reverse index, which is already sorted by value because ids were minted in collation order.
-   * Skipping it is not a minor saving — the forward index measured 64.7 B/entry at D = 275K and 173
-   * B/entry at D = 2.62M, because each bounded append writes a fresh set of forward radix nodes at
-   * new keys and copy-on-write retains every one of them. The caller is responsible for the ordering
-   * claim; {@code ValueDictionaryHeaderNode} refuses a zero forward root on any dictionary that is
-   * not fully ordered, so a wrong claim fails loudly at the header rather than silently producing a
-   * dictionary nothing can probe.
+   * A rank-ordered dictionary does not need a lookup index: "which id holds this value" is a binary
+   * search over the reverse index, which is already sorted by value because ids were minted in
+   * collation order. The caller is responsible for the ordering claim. A dictionary that is not fully
+   * ordered and gets no lookup root answers a lookup with "unknown" (FMT-307), so a wrong claim cannot
+   * turn into a wrong answer.
    * </p>
    *
-   * @param buildForwardIndex {@code false} only for a rank-ordered build
+   * @param withLookup {@code false} for a rank-ordered build and for a caller that holds the lookup
+   *        entries back for {@link #appendLookup}
    */
   static Roots append(final long oldForwardRoot, final long oldReverseRoot, final int oldEntryCount,
       final GlobalValueDictionaryWriter additions, final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineWriter writer, final TransactionIntentLog log, final boolean buildForwardIndex) {
+      final StorageEngineWriter writer, final TransactionIntentLog log, final boolean withLookup) {
     if (additions.entryCount() == 0) {
       return new Roots(oldForwardRoot, oldReverseRoot);
     }
-    final int finalEntryCount = Math.addExact(oldEntryCount, additions.entryCount());
+    final long reverseRoot = appendValues(oldReverseRoot, oldEntryCount, additions, namePage, databaseType, writer, log);
+    final long forwardRoot = withLookup
+        ? appendLookup(oldForwardRoot, reverseRoot, Math.addExact(oldEntryCount, additions.entryCount()),
+            additions.lookupEntries(oldEntryCount), additions, namePage, databaseType, writer, log)
+        : oldForwardRoot;
+    return new Roots(forwardRoot, reverseRoot);
+  }
 
-    // Left EMPTY when no forward index is wanted: every forward structure below is driven by this
-    // map, so the planning loop, the bucket writes and RadixPlan all become no-ops without a
-    // second code path to keep in step.
-    final TreeMap<Integer, IntList> additionsByPrimary = new TreeMap<>();
-    if (buildForwardIndex) {
-      for (int localId = 1; localId <= additions.entryCount(); localId++) {
-        additionsByPrimary.computeIfAbsent(hashBucket(additions.hashAt(localId)), ignored -> new IntList())
-                          .add(localId);
-      }
+  /**
+   * Add {@code entries} to the lookup index in one step: each bucket and each node they reach is
+   * written once, under a new key, and every other node keeps its key.
+   *
+   * @param oldForwardRoot root of the index to extend, or {@code 0} to start one
+   * @param reverseRoot root of a value index that already holds every id of {@code entries}
+   * @param entryCount number of values that value index holds
+   * @param entries the entries to add; none of them may be in the index already
+   * @param budget the writer whose byte budget the step must fit, or {@code null} for a slice of a
+   *        lookup pass, whose size is bounded by {@link #MAX_LOOKUP_SLICE_ENTRIES} instead
+   * @return the new root
+   */
+  static long appendLookup(final long oldForwardRoot, final long reverseRoot, final int entryCount,
+      final LookupEntries entries, final @Nullable GlobalValueDictionaryWriter budget, final NamePage namePage,
+      final DatabaseType databaseType, final StorageEngineWriter writer, final TransactionIntentLog log) {
+    final TreeMap<Integer, IntList> entriesByPrimary = new TreeMap<>();
+    for (int index = 0; index < entries.size(); index++) {
+      entriesByPrimary.computeIfAbsent(hashBucket(entries.hashAt(index)), ignored -> new IntList()).add(index);
     }
+    long recordCount = 0L;
+    for (final Map.Entry<Integer, IntList> entry : entriesByPrimary.entrySet()) {
+      final ForwardPlan plan = planForwardUpdate(oldForwardRoot, reverseRoot, entry.getKey(), entry.getValue(), entries,
+          namePage, databaseType, writer);
+      prepareCollisionPlans(plan, reverseRoot, entryCount, namePage, databaseType, writer);
+      entry.getValue().forwardPlan = plan;
+      recordCount = Math.addExact(recordCount, plan.newRecordCount());
+      recordCount = Math.addExact(recordCount, plan.collisionRecordCount);
+    }
+    final RadixPlan radixPlan = RadixPlan.forBuckets(entriesByPrimary.keySet());
+    recordCount = Math.addExact(recordCount, radixPlan.nodeCount());
+    if (budget != null) {
+      budget.ensureAppendWorkspaceFitsBudget(
+          estimateLookupWorkspaceBytes(recordCount, entries.size(), entriesByPrimary, radixPlan));
+    }
+    final KeyCursor cursor = reserveKeys(recordCount, namePage, databaseType);
+    for (final IntList primaryGroup : entriesByPrimary.values()) {
+      primaryGroup.writtenLeafKey =
+          writeLookupLeaf(primaryGroup.forwardPlan, cursor, namePage, databaseType, writer, log);
+    }
+    final long forwardRoot = radixPlan.write(ValueDictionaryRadixNode.FORWARD, oldForwardRoot, entriesByPrimary, cursor,
+        namePage, databaseType, writer, log);
+    cursor.assertExhausted();
+    return forwardRoot;
+  }
+
+  private static KeyCursor reserveKeys(final long recordCount, final NamePage namePage,
+      final DatabaseType databaseType) {
+    final long reserved = Math.multiplyExact(recordCount, RECORD_STRIDE);
+    return new KeyCursor(namePage.reserveProjectionValueDictionaryKeys(databaseType, reserved), recordCount);
+  }
+
+  /** Write the bucket, or the secondary tree, of one primary hash bucket and return its key. */
+  private static long writeLookupLeaf(final ForwardPlan plan, final KeyCursor cursor, final NamePage namePage,
+      final DatabaseType databaseType, final StorageEngineWriter writer, final TransactionIntentLog log) {
+    if (plan.direct != null) {
+      final long bucketKey = cursor.next();
+      final long[] hashes = plan.direct.hashes();
+      final int[] ids = plan.direct.ids();
+      sortPairs(hashes, ids, 0, hashes.length - 1);
+      put(new ValueDictionaryHashBucketNode(bucketKey, plan.primaryBucket, hashes, ids), namePage, databaseType, writer,
+          log);
+      return bucketKey;
+    }
+    long secondaryRoot = plan.oldSecondaryRoot;
+    for (final Map.Entry<Long, Candidates> secondary : plan.secondary.entrySet()) {
+      final long secondaryHash = secondary.getKey();
+      final CollisionTree collisionPlan = plan.collisionRoots.get(secondaryHash);
+      final long collisionRoot = writeCollisionPlan(collisionPlan, cursor, namePage, databaseType, writer, log, 0);
+      secondaryRoot = replaceLeaf(secondaryRoot, ValueDictionaryRadixNode.FORWARD, secondaryPath(secondaryHash),
+          PRIMARY_PATH_BYTES, collisionRoot, cursor, namePage, databaseType, writer, log);
+    }
+    return secondaryRoot;
+  }
+
+  /** Append {@code additions} to the value index and return its new root. */
+  private static long appendValues(final long oldReverseRoot, final int oldEntryCount,
+      final GlobalValueDictionaryWriter additions, final NamePage namePage, final DatabaseType databaseType,
+      final StorageEngineWriter writer, final TransactionIntentLog log) {
+    final int finalEntryCount = Math.addExact(oldEntryCount, additions.entryCount());
     final int firstReverseBucket = oldEntryCount >>> 8;
     final int lastReverseBucket = (finalEntryCount - 1) >>> 8;
 
     final OpenTail openTail = findExtendableTail(oldReverseRoot, oldEntryCount, namePage, databaseType, writer);
     final ReverseAppendPlan reversePlan = planReverseAppend(additions, oldEntryCount, openTail);
-    long recordCount = reversePlan.recordCount();
-    for (final Map.Entry<Integer, IntList> entry : additionsByPrimary.entrySet()) {
-      final ForwardPlan plan = planForwardUpdate(oldForwardRoot, oldReverseRoot, oldEntryCount, entry.getKey(),
-          entry.getValue(), additions, namePage, databaseType, writer);
-      prepareCollisionPlans(plan, oldReverseRoot, oldEntryCount, additions, namePage, databaseType, writer);
-      entry.getValue().forwardPlan = plan;
-      recordCount = Math.addExact(recordCount, plan.newRecordCount());
-      recordCount = Math.addExact(recordCount, plan.collisionRecordCount);
-    }
-    final RadixPlan forwardRadixPlan = RadixPlan.forBuckets(additionsByPrimary.keySet());
     final DenseRadixPlan reverseRadixPlan = new DenseRadixPlan(firstReverseBucket, lastReverseBucket);
-    recordCount = Math.addExact(recordCount, forwardRadixPlan.nodeCount());
-    recordCount = Math.addExact(recordCount, Math.addExact(reverseRadixPlan.leafCount(), reverseRadixPlan.nodeCount()));
+    final long recordCount = Math.addExact((long) reversePlan.recordCount(),
+        Math.addExact(reverseRadixPlan.leafCount(), reverseRadixPlan.nodeCount()));
 
-    additions.ensureAppendWorkspaceFitsBudget(Math
-                                                  .addExact(
-                                                      estimateWorkspaceBytes(recordCount, additionsByPrimary,
-                                                          forwardRadixPlan, reverseRadixPlan, additions),
-                                                      // A tail extension COPIES the old run's bytes and offsets into
-                                                      // the replacement, so those
-                                                      // bytes are live in this append's workspace even though they are
-                                                      // not new values.
-                                                      reversePlan.extendsTail()
-                                                          ? Math.addExact((long) reversePlan.tailPrefixBytes.length,
-                                                              (long) reversePlan.tailPrefixOffsets.length
-                                                                  * Integer.BYTES)
-                                                          : 0L));
-    final long reserved = Math.multiplyExact(recordCount, RECORD_STRIDE);
-    final long runStart = namePage.reserveProjectionValueDictionaryKeys(databaseType, reserved);
-    final KeyCursor cursor = new KeyCursor(runStart, recordCount);
+    // A tail extension COPIES the old run's bytes and offsets into the replacement, so those bytes are
+    // live in this append's workspace even though they are not new values.
+    final long tailCopyBytes = reversePlan.extendsTail()
+        ? Math.addExact((long) reversePlan.tailPrefixBytes.length,
+            (long) reversePlan.tailPrefixOffsets.length * Integer.BYTES)
+        : 0L;
+    additions.ensureAppendWorkspaceFitsBudget(
+        Math.addExact(estimateValueWorkspaceBytes(recordCount, reverseRadixPlan, additions), tailCopyBytes));
+    final KeyCursor cursor = reserveKeys(recordCount, namePage, databaseType);
 
-    // Blocks and spills FIRST, so the bucket directory records that follow the forward section stay
-    // a dense consecutive run for DenseRadixPlan.
+    // Blocks and spills FIRST, so the bucket directory records that follow stay a
+    // dense consecutive run for DenseRadixPlan.
     for (int b = 0; b < reversePlan.blockFirstLocal.length; b++) {
       final int firstLocal = reversePlan.blockFirstLocal[b];
       final boolean extendsTail = b == 0 && reversePlan.extendsTail();
@@ -268,34 +342,6 @@ final class GlobalValueDictionaryRadix {
       put(ValueDictionaryEntryNode.takeOwnership(spillKey, additions.valueBytes(reversePlan.spillLocals[i])), namePage,
           databaseType, writer, log);
     }
-
-    for (final IntList primaryGroup : additionsByPrimary.values()) {
-      final ForwardPlan plan = primaryGroup.forwardPlan;
-      final long newLeaf;
-      if (plan.direct != null) {
-        final long bucketKey = cursor.next();
-        final long[] hashes = plan.direct.hashes();
-        final int[] ids = plan.direct.ids();
-        sortPairs(hashes, ids, 0, hashes.length - 1);
-        put(new ValueDictionaryHashBucketNode(bucketKey, plan.primaryBucket, hashes, ids), namePage, databaseType,
-            writer, log);
-        newLeaf = bucketKey;
-      } else {
-        long secondaryRoot = plan.oldSecondaryRoot;
-        for (final Map.Entry<Long, Candidates> secondary : plan.secondary.entrySet()) {
-          final long secondaryHash = secondary.getKey();
-          final int[] path = secondaryPath(secondaryHash);
-          final CollisionTree collisionPlan = plan.collisionRoots.get(secondaryHash);
-          final long collisionRoot = writeCollisionPlan(collisionPlan, cursor, namePage, databaseType, writer, log, 0);
-          secondaryRoot = replaceLeaf(secondaryRoot, ValueDictionaryRadixNode.FORWARD, path, PRIMARY_PATH_BYTES,
-              collisionRoot, cursor, namePage, databaseType, writer, log);
-        }
-        newLeaf = secondaryRoot;
-      }
-      primaryGroup.writtenLeafKey = newLeaf;
-    }
-    final long forwardRoot = forwardRadixPlan.write(ValueDictionaryRadixNode.FORWARD, oldForwardRoot,
-        additionsByPrimary, cursor, namePage, databaseType, writer, log);
 
     final long reverseLeafRunStart = cursor.peek();
     // MONOTONIC cursors over the plan's ascending run arrays. The bucket loop used to rescan every
@@ -383,20 +429,19 @@ final class GlobalValueDictionaryRadix {
     final long reverseRoot = reverseRadixPlan.write(ValueDictionaryRadixNode.REVERSE, oldReverseRoot,
         reverseLeafRunStart, cursor, namePage, databaseType, writer, log);
     cursor.assertExhausted();
-    return new Roots(forwardRoot, reverseRoot);
+    return reverseRoot;
   }
 
-  private static ForwardPlan planForwardUpdate(final long oldForwardRoot, final long oldReverseRoot,
-      final int oldEntryCount, final int primaryBucket, final IntList localIds,
-      final GlobalValueDictionaryWriter additions, final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineReader reader) {
+  private static ForwardPlan planForwardUpdate(final long oldForwardRoot, final long reverseRoot,
+      final int primaryBucket, final IntList indexes, final LookupEntries entries, final NamePage namePage,
+      final DatabaseType databaseType, final StorageEngineReader reader) {
     final LeafResult oldLeaf = leafKey(oldForwardRoot, ValueDictionaryRadixNode.FORWARD, primaryPath(primaryBucket), 0,
         namePage, databaseType, reader);
     if (oldLeaf.key == 0) {
-      if (localIds.size <= MAX_BUCKET_ENTRIES) {
-        return ForwardPlan.direct(primaryBucket, Candidates.fromAdditions(localIds, oldEntryCount, additions));
+      if (indexes.size <= MAX_BUCKET_ENTRIES) {
+        return ForwardPlan.direct(primaryBucket, Candidates.fromEntries(indexes, entries));
       }
-      return ForwardPlan.secondary(primaryBucket, 0L, true, groupBySecondary(localIds, oldEntryCount, additions));
+      return ForwardPlan.secondary(primaryBucket, 0L, true, groupBySecondary(indexes, entries));
     }
     final DataRecord record = dictionaryRecord(oldLeaf.key, namePage, databaseType, reader);
     if (record instanceof ValueDictionaryHashBucketNode direct) {
@@ -405,19 +450,18 @@ final class GlobalValueDictionaryRadix {
         throw new IllegalStateException("invalid direct value dictionary bucket");
       }
       final Candidates oldCandidates = new Candidates(direct.getHashes(), direct.getIds());
-      final Candidates added = Candidates.fromAdditions(localIds, oldEntryCount, additions);
+      final Candidates added = Candidates.fromEntries(indexes, entries);
       if ((long) oldCandidates.size() + added.size() <= MAX_BUCKET_ENTRIES) {
         return ForwardPlan.direct(primaryBucket, Candidates.concat(oldCandidates, added));
       }
       final TreeMap<Long, Candidates> groups =
-          groupExistingBySecondary(oldCandidates, oldReverseRoot, namePage, databaseType, reader);
-      mergeSecondary(groups, groupBySecondary(localIds, oldEntryCount, additions));
+          groupExistingBySecondary(oldCandidates, reverseRoot, namePage, databaseType, reader);
+      mergeSecondary(groups, groupBySecondary(indexes, entries));
       return ForwardPlan.secondary(primaryBucket, 0L, true, groups);
     }
     if (record instanceof ValueDictionaryRadixNode radix && radix.getIndexKind() == ValueDictionaryRadixNode.FORWARD
         && radix.getDepth() == PRIMARY_PATH_BYTES) {
-      return ForwardPlan.secondary(primaryBucket, oldLeaf.key, false,
-          groupBySecondary(localIds, oldEntryCount, additions));
+      return ForwardPlan.secondary(primaryBucket, oldLeaf.key, false, groupBySecondary(indexes, entries));
     }
     throw new IllegalStateException("invalid value dictionary primary leaf");
   }
@@ -505,14 +549,13 @@ final class GlobalValueDictionaryRadix {
     return new ProbeResult(GlobalValueDictionary.ID_ABSENT, units);
   }
 
-  private static void prepareCollisionPlans(final ForwardPlan plan, final long oldReverseRoot, final int oldEntryCount,
-      final GlobalValueDictionaryWriter additions, final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineReader reader) {
+  private static void prepareCollisionPlans(final ForwardPlan plan, final long reverseRoot, final int entryCount,
+      final NamePage namePage, final DatabaseType databaseType, final StorageEngineReader reader) {
     if (plan.direct != null) {
       return;
     }
     final CollisionPlanningContext context =
-        new CollisionPlanningContext(oldReverseRoot, oldEntryCount, additions, namePage, databaseType, reader);
+        new CollisionPlanningContext(reverseRoot, entryCount, namePage, databaseType, reader);
     long records = 0L;
     for (final Map.Entry<Long, Candidates> secondary : plan.secondary.entrySet()) {
       final long oldRoot = plan.rebuildSecondary
@@ -526,8 +569,7 @@ final class GlobalValueDictionaryRadix {
       final long[] existingPath = new long[MAX_COLLISION_TREE_DEPTH];
       for (int index = 0; index < candidates.size(); index++) {
         final int id = candidates.idAt(index);
-        final byte[] exactValue =
-            dictionaryValue(id, oldEntryCount, additions, oldReverseRoot, namePage, databaseType, reader);
+        final byte[] exactValue = dictionaryValue(id, reverseRoot, namePage, databaseType, reader);
         root = insertCollisionPlan(root, id, exactValue, context, existingPath, 0);
       }
       records = Math.addExact(records, countPlannedCollisionRecords(root, 0));
@@ -536,20 +578,13 @@ final class GlobalValueDictionaryRadix {
     plan.collisionRecordCount = records;
   }
 
-  private static byte[] dictionaryValue(final int id, final int oldEntryCount,
-      final GlobalValueDictionaryWriter additions, final long oldReverseRoot, final NamePage namePage,
+  private static byte[] dictionaryValue(final int id, final long reverseRoot, final NamePage namePage,
       final DatabaseType databaseType, final StorageEngineReader reader) {
-    if (id <= 0) {
-      throw new IllegalArgumentException("dictionary id must be positive");
+    final byte[] value = value(reverseRoot, id, namePage, databaseType, reader);
+    if (value == null) {
+      throw new IllegalStateException("missing value dictionary reverse entry " + id);
     }
-    if (id <= oldEntryCount) {
-      final byte[] value = value(oldReverseRoot, id, namePage, databaseType, reader);
-      if (value == null) {
-        throw new IllegalStateException("missing value dictionary reverse entry " + id);
-      }
-      return value;
-    }
-    return additions.valueBytes(Math.subtractExact(id, oldEntryCount));
+    return value;
   }
 
   private static CollisionTree insertCollisionPlan(final CollisionTree root, final int id, final byte[] value,
@@ -835,13 +870,12 @@ final class GlobalValueDictionaryRadix {
     return new EntryResult(entry, leaf.units + 2);
   }
 
-  private static TreeMap<Long, Candidates> groupBySecondary(final IntList localIds, final int oldEntryCount,
-      final GlobalValueDictionaryWriter additions) {
+  private static TreeMap<Long, Candidates> groupBySecondary(final IntList indexes, final LookupEntries entries) {
     final TreeMap<Long, Candidates> groups = unsignedLongMap();
-    for (int i = 0; i < localIds.size; i++) {
-      final int localId = localIds.values[i];
-      groups.computeIfAbsent(additions.secondaryHashAt(localId), ignored -> new Candidates())
-            .add(additions.hashAt(localId), Math.addExact(oldEntryCount, localId));
+    for (int i = 0; i < indexes.size; i++) {
+      final int index = indexes.values[i];
+      groups.computeIfAbsent(entries.secondaryHashAt(index), ignored -> new Candidates())
+            .add(entries.hashAt(index), entries.idAt(index));
     }
     return groups;
   }
@@ -851,9 +885,7 @@ final class GlobalValueDictionaryRadix {
       final StorageEngineReader reader) {
     final TreeMap<Long, Candidates> groups = unsignedLongMap();
     for (int i = 0; i < existing.size(); i++) {
-      final byte[] value = value(reverseRootKey, existing.idAt(i), namePage, databaseType, reader);
-      if (value == null)
-        throw new IllegalStateException("missing value dictionary reverse entry");
+      final byte[] value = dictionaryValue(existing.idAt(i), reverseRootKey, namePage, databaseType, reader);
       final long secondary = GlobalValueDictionary.secondaryValueHash(value, 0, value.length);
       groups.computeIfAbsent(secondary, ignored -> new Candidates()).add(existing.hashAt(i), existing.idAt(i));
     }
@@ -1116,10 +1148,9 @@ final class GlobalValueDictionaryRadix {
       sortPairs(hashes, ids, left, high);
   }
 
-  private static long estimateWorkspaceBytes(final long recordCount, final TreeMap<Integer, IntList> primaryGroups,
-      final RadixPlan forwardRadixPlan, final DenseRadixPlan reverseRadixPlan,
-      final GlobalValueDictionaryWriter additions) {
-    long radixNodes = Math.addExact(forwardRadixPlan.nodeCount(), reverseRadixPlan.nodeCount());
+  private static long estimateLookupWorkspaceBytes(final long recordCount, final int entryCount,
+      final TreeMap<Integer, IntList> primaryGroups, final RadixPlan radixPlan) {
+    long radixNodes = radixPlan.nodeCount();
     long hashBucketBytes = 0L;
     for (final IntList primaryGroup : primaryGroups.values()) {
       final ForwardPlan plan = primaryGroup.forwardPlan;
@@ -1127,23 +1158,32 @@ final class GlobalValueDictionaryRadix {
         hashBucketBytes =
             Math.addExact(hashBucketBytes, 25L + (long) plan.direct.size() * (Long.BYTES + Integer.BYTES));
       } else {
-        for (int ignored = 0; ignored < plan.secondary.size(); ignored++) {
-          radixNodes = Math.addExact(radixNodes, SECONDARY_PATH_BYTES);
-        }
+        radixNodes = Math.addExact(radixNodes, Math.multiplyExact((long) plan.secondary.size(), SECONDARY_PATH_BYTES));
         hashBucketBytes = Math.addExact(hashBucketBytes,
             Math.multiplyExact(plan.collisionRecordCount, 2L * Integer.BYTES + 2L * Long.BYTES));
       }
     }
-    final long radixBytes = Math.multiplyExact(radixNodes, 2L + Short.BYTES + 16L * (Byte.BYTES + Long.BYTES));
-    final long reverseBytes = Math.addExact(Math.multiplyExact((long) additions.entryCount(), Long.BYTES),
-        Math.multiplyExact(reverseRadixPlan.leafCount(), 2L * Integer.BYTES));
-    final long entryBytes =
-        Math.addExact(additions.valueBytes(), Math.multiplyExact((long) additions.entryCount(), Integer.BYTES));
-    final long encodedBytes =
-        Math.addExact(entryBytes, Math.addExact(radixBytes, Math.addExact(hashBucketBytes, reverseBytes)));
-    final long pageAndTilBytes =
+    return pageAndLogBytes(Math.addExact(radixBytes(radixNodes), hashBucketBytes), recordCount, entryCount);
+  }
+
+  private static long estimateValueWorkspaceBytes(final long recordCount, final DenseRadixPlan radixPlan,
+      final GlobalValueDictionaryWriter additions) {
+    final long entries = additions.entryCount();
+    final long bucketBytes = Math.addExact(Math.multiplyExact(entries, Long.BYTES),
+        Math.multiplyExact(radixPlan.leafCount(), 2L * Integer.BYTES));
+    final long entryBytes = Math.addExact(additions.valueBytes(), Math.multiplyExact(entries, Integer.BYTES));
+    final long encodedBytes = Math.addExact(entryBytes, Math.addExact(radixBytes(radixPlan.nodeCount()), bucketBytes));
+    return pageAndLogBytes(encodedBytes, recordCount, entries);
+  }
+
+  private static long radixBytes(final long radixNodes) {
+    return Math.multiplyExact(radixNodes, 2L + Short.BYTES + 16L * (Byte.BYTES + Long.BYTES));
+  }
+
+  private static long pageAndLogBytes(final long encodedBytes, final long recordCount, final long entryCount) {
+    final long pageAndLogBytes =
         Math.multiplyExact(2L, Math.addExact(encodedBytes, Math.multiplyExact(recordCount, RECORD_STRIDE)));
-    return Math.addExact(pageAndTilBytes, Math.multiplyExact((long) additions.entryCount(), 64L));
+    return Math.addExact(pageAndLogBytes, Math.multiplyExact(entryCount, 64L));
   }
 
   /**
@@ -1356,21 +1396,16 @@ final class GlobalValueDictionaryRadix {
   }
 
   private static final class CollisionPlanningContext {
-    private final long oldReverseRoot;
-    private final int oldEntryCount;
-    private final int finalEntryCount;
-    private final GlobalValueDictionaryWriter additions;
+    private final long reverseRoot;
+    private final int entryCount;
     private final NamePage namePage;
     private final DatabaseType databaseType;
     private final StorageEngineReader reader;
 
-    private CollisionPlanningContext(final long oldReverseRoot, final int oldEntryCount,
-        final GlobalValueDictionaryWriter additions, final NamePage namePage, final DatabaseType databaseType,
-        final StorageEngineReader reader) {
-      this.oldReverseRoot = oldReverseRoot;
-      this.oldEntryCount = oldEntryCount;
-      finalEntryCount = Math.addExact(oldEntryCount, additions.entryCount());
-      this.additions = additions;
+    private CollisionPlanningContext(final long reverseRoot, final int entryCount, final NamePage namePage,
+        final DatabaseType databaseType, final StorageEngineReader reader) {
+      this.reverseRoot = reverseRoot;
+      this.entryCount = entryCount;
       this.namePage = namePage;
       this.databaseType = databaseType;
       this.reader = reader;
@@ -1414,15 +1449,11 @@ final class GlobalValueDictionaryRadix {
 
     private int compareCandidate(final byte[] candidate, final int storedId) {
       validateId(storedId);
-      if (storedId <= oldEntryCount) {
-        final EntryResult stored = entryResult(oldReverseRoot, storedId, oldEntryCount, namePage, databaseType, reader);
-        if (stored.entry == null) {
-          throw new IllegalStateException("missing value dictionary reverse entry " + storedId);
-        }
-        return stored.entry.compareCandidateUnsigned(candidate, 0, candidate.length);
+      final EntryResult stored = entryResult(reverseRoot, storedId, entryCount, namePage, databaseType, reader);
+      if (stored.entry == null) {
+        throw new IllegalStateException("missing value dictionary reverse entry " + storedId);
       }
-      return additions.compareCandidateUnsigned(candidate, 0, candidate.length,
-          Math.subtractExact(storedId, oldEntryCount));
+      return stored.entry.compareCandidateUnsigned(candidate, 0, candidate.length);
     }
 
     private void validate(final CollisionTree tree) {
@@ -1442,7 +1473,7 @@ final class GlobalValueDictionaryRadix {
 
     private ValueDictionaryCollisionNode node(final ExistingCollisionTree existing) {
       if (existing.node == null) {
-        existing.node = collisionNode(existing.key, oldEntryCount, namePage, databaseType, reader);
+        existing.node = collisionNode(existing.key, entryCount, namePage, databaseType, reader);
       }
       return existing.node;
     }
@@ -1462,7 +1493,7 @@ final class GlobalValueDictionaryRadix {
     }
 
     private void validateId(final int id) {
-      if (id <= 0 || id > finalEntryCount) {
+      if (id <= 0 || id > entryCount) {
         throw new IllegalStateException("collision id exceeds value dictionary cardinality");
       }
     }
@@ -1869,12 +1900,11 @@ final class GlobalValueDictionaryRadix {
       size = ids.length;
     }
 
-    private static Candidates fromAdditions(final IntList localIds, final int oldEntryCount,
-        final GlobalValueDictionaryWriter additions) {
+    private static Candidates fromEntries(final IntList indexes, final LookupEntries entries) {
       final Candidates candidates = new Candidates();
-      for (int i = 0; i < localIds.size; i++) {
-        final int localId = localIds.values[i];
-        candidates.add(additions.hashAt(localId), Math.addExact(oldEntryCount, localId));
+      for (int i = 0; i < indexes.size; i++) {
+        final int index = indexes.values[i];
+        candidates.add(entries.hashAt(index), entries.idAt(index));
       }
       return candidates;
     }

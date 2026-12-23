@@ -1266,6 +1266,82 @@ such maintenance leaves behind is otherwise unconstrained here: FMT-302 states t
 guarantee, and in particular a committed trie MAY exceed the smallest height admissible for its own
 leaf partitioning.
 
+### FMT-307 — Contents of the global value dictionary
+
+- **Level:** MUST
+- **Status:** implemented
+- **Since:** 1.0
+- **Code:** [GlobalValueDictionaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryWriter.java); [GlobalValueDictionaryRadix.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryRadix.java); [GlobalValueDictionary.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionary.java):`probe`; [ValueDictionaryHeaderNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/ValueDictionaryHeaderNode.java):`supportsValueProbe`
+- **Verified by:** [GlobalValueDictionaryHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryTest.java); [GlobalValueDictionaryHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryPropertyTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryTailCowTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryTailCowTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** This requirement writes down the behaviour the 1.0 format already has; no stored byte is new.
+
+A global value dictionary belongs to one string column of one projection. It maps the distinct
+values of that column to ids and back. It has a header, a value index (id to value) and a lookup
+index (hash of the value to id).
+
+1. Ids MUST be dense, start at 1 and follow the order in which the values were first seen. An id
+   MUST NOT change or be reused in a later revision, and two ids MUST NOT name the same value.
+2. The value index MUST cover every id from 1 to the header's entry count, at every point where the
+   header is readable, inside the writing transaction as well as in a published revision.
+3. The lookup index MUST be complete or absent. A header that names a lookup index promises that it
+   finds every value outside the ordered prefix. A dictionary whose lookup index does not yet cover
+   all values MUST carry no lookup root.
+4. A lookup in a dictionary without a lookup root, and without a complete ordered prefix, MUST answer
+   "unknown". It MUST NOT answer "absent", because "absent" permits a second id for a stored value.
+5. A dictionary that the live metadata of a projection names in a published revision MUST have a
+   complete lookup index, unless its values are fully ordered. A load that has not finished publishes
+   no live metadata, so an intermediate commit of a load MAY hold a dictionary without one.
+6. A later revision MUST NOT change what an earlier revision answers, in either direction. Every
+   record an earlier revision addresses keeps its key and its content; only the header is rewritten
+   under its own key, and each revision reads its own version of it.
+
+### FMT-308 — Write cost of the global value dictionary
+
+- **Level:** MUST
+- **Status:** implemented
+- **Since:** 1.0
+- **Code:** [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java):`StreamingGlobalDictionary`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`MaintenanceGlobalDictionary`; [GlobalValueDictionaryHeldIndex.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndex.java); [GlobalValueDictionaryProbeFront.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryProbeFront.java):`orderByHash`; [GlobalValueDictionaryRadix.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/GlobalValueDictionaryRadix.java):`appendLookup`
+- **Verified by:** [GlobalValueDictionaryWriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/GlobalValueDictionaryWriteWorkBudgetTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryProbeFrontTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryProbeFrontTest.java); [ProjectionStreamingGlobalDictionaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStreamingGlobalDictionaryTest.java)
+- **Evidence class:** code+test (counted records and store bytes)
+- **Gap/note:** A published node can only be copied, so the cost of a commit that adds few values is dominated by the copied path (clause 4). That is copy-on-write and not repeated work.
+
+What a transaction leaves on disk for a dictionary MUST depend on the values it adds and MUST NOT
+depend on how often the transaction flushed its log. This holds for a load and for the maintenance
+of an existing projection.
+
+The lookup index scatters values by their hash, so any few hundred new values touch most of its
+large nodes. Writing it at each flush therefore copies the index at each flush. Changing an
+unpublished node under its own key does not help either once a flush has written its page: the page
+is then written again. So the entries are **held back** in memory and added in few, large passes.
+
+Let a transaction add `n` values to a dictionary.
+
+1. **Values** MUST be written in batches. A batch ends when it holds 16,384 values, when the next
+   value would exceed the memory budget of the batch, or when the values are needed on disk: at the
+   end of a load, and at each maintenance pass, whose rows are readable inside the transaction. A
+   batch MUST rewrite at most one partly filled value block, one id bucket and the three nodes above
+   it. A flush during a load that ends no batch MUST write no dictionary record.
+2. **Lookup entries** MUST be added in passes: one pass at the end of the load or at the commit, and
+   an earlier one only when the held entries reach their memory budget.
+3. A pass MUST write every lookup bucket once. It works through the entries in hash order, in slices
+   of at most 16,384 entries that never split a third-level node, unless that node alone receives
+   more. It MUST write each third-level node once, and each second-level node and the root at most
+   once per slice that changes it. For a new dictionary built in one pass, with no bucket above 128
+   values, this bounds the lookup records by
+   `n + min(n, 65,536) + min(n, 256) + 1 + 2 * (n / 8,192)`.
+4. A pass over an existing index additionally copies each published node it changes, once, and
+   nothing else.
+5. **Memory.** The entries a load holds MUST be those its value-to-id map keeps in memory anyway,
+   within the budget of that map; holding them MUST NOT keep a second copy. A maintenance
+   transaction MUST hold at most 16 MiB per column before its first early pass. The budget doubles
+   after each early pass, up to half of the column's dictionary budget, so that the number of times
+   a node is copied grows with the logarithm of `n` and not with `n`, until that limit is reached.
+   The working memory of a pass MUST be bounded by its slice and by four bytes per held entry.
+6. **Failure.** Held entries belong to their transaction. Rollback, an abandoned load and a crash
+   discard them, and what they leave behind MUST satisfy FMT-307. A failed pass MUST make the
+   transaction rollback-only.
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST

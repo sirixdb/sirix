@@ -303,12 +303,8 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     final int id = nextId();
     final long requiredArenaLength = Math.addExact(arenaLength, len);
     final int requiredChunks = requiredArenaChunks(requiredArenaLength);
-    final int arenaChunkCapacity = requiredChunks > arenaChunks.length
-        ? grownCapacity(arenaChunks.length, requiredChunks)
-        : arenaChunks.length;
-    final int idArrayCapacity = id >= offsets.length
-        ? grownCapacity(offsets.length, Math.addExact((long) id, 1L))
-        : offsets.length;
+    final int arenaChunkCapacity = arenaChunkCapacityFor(requiredChunks);
+    final int idArrayCapacity = idArrayCapacityFor(id);
     final int tableCapacity = tableCapacityFor(id);
     return allocationBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity);
   }
@@ -371,25 +367,72 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     return true;
   }
 
-  /** Compare caller-owned bytes to an interned value without materialising the arena slice. */
-  int compareCandidateUnsigned(final byte[] candidate, final int offset, final int length, final int id) {
-    Objects.checkFromIndexSize(offset, length, candidate.length);
-    if (id < 1 || id > entryCount) {
-      throw new IllegalArgumentException("invalid dictionary id");
+  /**
+   * Whether one more distinct value of {@code length} bytes fits this generation. A caller that keeps a
+   * generation open over several storage epochs asks before it interns a new value, and writes the
+   * generation out when the answer is no.
+   */
+  boolean hasRoomFor(final int length) {
+    if (entryCount >= MAX_DISTINCT_ENTRIES_PER_APPEND) {
+      return false;
     }
-    final int commonLength = Math.min(length, lengths[id]);
-    long arenaOffset = offsets[id];
-    for (int index = 0; index < commonLength; index++) {
-      final int chunkIndex = Math.toIntExact(arenaOffset / ARENA_CHUNK_BYTES);
-      final int chunkOffset = (int) (arenaOffset & (ARENA_CHUNK_BYTES - 1));
-      final int comparison = Integer.compare(Byte.toUnsignedInt(candidate[offset + index]),
-          Byte.toUnsignedInt(arenaChunks[chunkIndex][chunkOffset]));
-      if (comparison != 0) {
-        return comparison;
-      }
-      arenaOffset++;
+    final int id = entryCount + 1;
+    final long requiredArenaLength = Math.addExact(arenaLength, length);
+    final int requiredChunks = requiredArenaChunks(requiredArenaLength);
+    if (requiredChunks > MAX_ARENA_CHUNKS) {
+      return false;
     }
-    return Integer.compare(length, lengths[id]);
+    if (budgetBytes == Long.MAX_VALUE) {
+      return true;
+    }
+    final int arenaChunkCapacity = arenaChunkCapacityFor(requiredChunks);
+    final int idArrayCapacity = idArrayCapacityFor(id);
+    final int tableCapacity = tableCapacityFor(id);
+    final long allocation = allocationBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity);
+    final long retained = saturatedAdd(retainedBytes(),
+        retainedGrowthBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity));
+    return saturatedAdd(retainedBytes(), allocation) <= budgetBytes
+        && flushPeakBytes(retained, id, requiredArenaLength, Math.max(maxValueLength, length)) <= budgetBytes;
+  }
+
+  private int idArrayCapacityFor(final int id) {
+    return id >= offsets.length
+        ? grownCapacity(offsets.length, Math.addExact((long) id, 1L))
+        : offsets.length;
+  }
+
+  private int arenaChunkCapacityFor(final int requiredChunks) {
+    return requiredChunks > arenaChunks.length
+        ? grownCapacity(arenaChunks.length, requiredChunks)
+        : arenaChunks.length;
+  }
+
+  /** This generation's values as entries for the lookup index, behind {@code oldEntryCount} ids. */
+  GlobalValueDictionaryRadix.LookupEntries lookupEntries(final int oldEntryCount) {
+    return new GenerationEntries(this, oldEntryCount);
+  }
+
+  private record GenerationEntries(GlobalValueDictionaryWriter generation,
+      int oldEntryCount) implements GlobalValueDictionaryRadix.LookupEntries {
+    @Override
+    public int size() {
+      return generation.entryCount;
+    }
+
+    @Override
+    public long hashAt(final int index) {
+      return generation.hashes[index + 1];
+    }
+
+    @Override
+    public long secondaryHashAt(final int index) {
+      return generation.secondaryHashes[index + 1];
+    }
+
+    @Override
+    public int idAt(final int index) {
+      return Math.addExact(oldEntryCount, index + 1);
+    }
   }
 
   private int insertAt(final int slot, final long hash, final long secondaryHash, final byte[] src, final int off,
@@ -400,12 +443,8 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     if (id > MAX_DISTINCT_ENTRIES_PER_APPEND || requiredChunks > MAX_ARENA_CHUNKS) {
       throw new IllegalStateException("value dictionary structural preflight was bypassed");
     }
-    final int idArrayCapacity = id >= offsets.length
-        ? grownCapacity(offsets.length, Math.addExact((long) id, 1L))
-        : offsets.length;
-    final int arenaChunkCapacity = requiredChunks > arenaChunks.length
-        ? grownCapacity(arenaChunks.length, requiredChunks)
-        : arenaChunks.length;
+    final int idArrayCapacity = idArrayCapacityFor(id);
+    final int arenaChunkCapacity = arenaChunkCapacityFor(requiredChunks);
     final int tableCapacity = tableCapacityFor(id);
     final long allocationBytes = allocationBytes(requiredChunks, arenaChunkCapacity, idArrayCapacity, tableCapacity);
     final long futureRetained = saturatedAdd(retainedBytes(),
@@ -545,10 +584,10 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     }
   }
 
-  private static long flushPeakBytes(final long retained, final int entries, final long valueBytes,
+  private long flushPeakBytes(final long retained, final int entries, final long valueBytes,
       final int largestValueBytes) {
-    return saturatedAdd(retained,
-        GlobalValueDictionaryRadix.reservationBytesForAppend(0, entries, valueBytes, largestValueBytes));
+    return saturatedAdd(retained, GlobalValueDictionaryRadix.reservationBytesForAppend(0, entries, valueBytes,
+        largestValueBytes, writesLookup()));
   }
 
   private static long saturatedAdd(final long left, final long right) {
@@ -731,9 +770,8 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
    * </p>
    *
    * <p>
-   * The saving is the whole point: the forward index costs 64.7 B/entry at D = 275K and 173 B/entry
-   * at D = 2.62M because copy-on-write retains every radix node each bounded append writes, and a
-   * per-segment dictionary would pay that again for every segment.
+   * A caller that will add the lookup entries itself, in one pass over many generations, declares the
+   * same thing: until that pass the dictionary has no forward index (FMT-308).
    * </p>
    */
   void markDecodeOnly() {
@@ -741,6 +779,15 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
       throw new IllegalStateException("decode-only must be declared before the first value is interned");
     }
     decodeOnly = true;
+  }
+
+  boolean isDecodeOnly() {
+    return decodeOnly;
+  }
+
+  /** Whether a flush of this generation also writes its lookup entries. */
+  private boolean writesLookup() {
+    return !rankOrdered && !decodeOnly;
   }
 
   public long flush(final NamePage namePage, final DatabaseType databaseType,
@@ -754,7 +801,7 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
 
       final long headerKey = namePage.reserveProjectionValueDictionaryKeys(databaseType, 1L);
       final GlobalValueDictionaryRadix.Roots roots = GlobalValueDictionaryRadix.append(0L, 0L, 0, this, namePage,
-          databaseType, storageEngineWriter, log, !rankOrdered && !decodeOnly);
+          databaseType, storageEngineWriter, log, writesLookup());
       final ValueDictionaryHeaderNode header = new ValueDictionaryHeaderNode(headerKey,
           ValueDictionaryHeaderNode.VERSION, entryCount, roots.forward(), roots.reverse(), 0, rankOrdered
               ? entryCount
@@ -843,7 +890,8 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     if (released) {
       throw new IllegalStateException("value dictionary writer was released");
     }
-    return GlobalValueDictionaryRadix.reservationBytesForAppend(0, entryCount, arenaLength, maxValueLength);
+    return GlobalValueDictionaryRadix.reservationBytesForAppend(0, entryCount, arenaLength, maxValueLength,
+        writesLookup());
   }
 
   /**
@@ -856,7 +904,7 @@ public final class GlobalValueDictionaryWriter implements GlobalValueDictionaryE
     validateAppendHeader(baseHeader);
     Math.toIntExact(Math.addExact((long) baseHeader.getEntryCount(), entryCount));
     return GlobalValueDictionaryRadix.reservationBytesForAppend(baseHeader.getEntryCount(), entryCount, arenaLength,
-        maxValueLength);
+        maxValueLength, writesLookup());
   }
 
   private void validateAppendHeader(final ValueDictionaryHeaderNode baseHeader) {
