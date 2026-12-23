@@ -29,9 +29,11 @@
   attribute, so it could not see an order. No test compared a copy with its source.
 - Regression test: `XmlSubtreeCopyTest` compares every node of a copy for each insert position,
   within one resource and between two, from the head and from an older revision.
-  `XmlSubtreeCopyPropertyTest` does it for random trees built through the update API, and
-  `XmlNodeReplacementCopyTest` covers the replacement through the query module's node API. With only
-  `XmlNodeTrxImpl` reverted, 17 of the 27 core tests and the query test fail; with the fix all pass:
+  `XmlSubtreeCopyPropertyTest` does it for random trees built through the update API.
+  `XmlSubtreeCopyFidelityTest`, taken from #1661, covers the boundary white space of a text, a
+  text of white space only and the order of the attributes, and `XmlNodeReplacementCopyTest`
+  covers the replacement through the query module's node API. With only `XmlNodeTrxImpl` reverted,
+  20 of the 30 core tests and the query test fail; with the fix all pass:
 
   ```sh
   ./gradlew :sirix-core:test --tests '*XmlSubtreeCopy*' :sirix-query:test --tests '*XmlNodeReplacementCopyTest'
