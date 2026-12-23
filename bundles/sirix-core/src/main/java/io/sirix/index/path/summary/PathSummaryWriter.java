@@ -813,6 +813,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       final ArrayNode array = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
       array.setPathNodeKey(newPath);
     } else {
+      // Prepare through NameNode, never ObjectKeyNode: a fused object member is no object key.
       final NameNode named = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
       named.setPathNodeKey(newPath);
     }
