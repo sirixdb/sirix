@@ -787,8 +787,8 @@ The report has four parts, in the job summary and in the `spec-trace` artifact:
 
 - **Unmapped:** every MUST no test cites.
 - **Partial:** requirements whose tests run only in an opt-in lane (scheduled, dispatched or
-  release), or in none, with the reason: disabled, a system property no lane sets, a planned step.
-  They are not `enforced`. The classes are defined in
+  release), or in none, with the reason: disabled, a system property no lane sets, a condition no
+  static reading decides. They are not `enforced`. The classes are defined in
   [CONV-403](../spec/CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test).
 - **Defects:** a citation of an ID no chapter defines, or a retired or malformed one, a duplicate
   ID, a requirement without one of its fields, a dead link or ID in a document, a status that
