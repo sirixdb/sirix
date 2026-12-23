@@ -1516,3 +1516,18 @@ makes progress: the loop always fills the buffer and the mutated return is unrea
 the contract admits. The legal short read the loop does admit resumes at the offset already reached
 and completes the record, so it does not reach the mutated return either. No result, error, persisted
 state or cost differs on a regular file."""
+
+# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+[[mutant]]
+class = "io.sirix.index.path.summary.PathSummaryWriter"
+method = "adaptPathForRenamedOrMovedNode"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [64]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7bd034bb283e88983962348a34445181a3d3ae49"
+justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
+-1 for no child or the key of a child path node from the child lookup, and only path nodes
+below the document root are children: the document root has key 0 and is nobody's child. The
+lookup therefore never returns 0, and both comparisons take the same branch for every input."""

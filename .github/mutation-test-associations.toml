@@ -692,7 +692,7 @@ tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.siri
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
-tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.index.path.summary.PathSummaryWriterTest", "io.sirix.index.path.summary.PathSummaryWriterLazyTest"]
+tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.index.path.summary.PathSummaryWriterTest", "io.sirix.index.path.summary.PathSummaryWriterLazyTest", "io.sirix.index.path.summary.PathSummaryRenameRemoveTest", "io.sirix.index.path.summary.PathSummaryMoveTest"]
 
 [[association]]
 class = "io.sirix.node.AbstractDocumentRootNode"
