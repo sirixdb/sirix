@@ -194,7 +194,8 @@ graalvmNative {
             verbose = true
             quickBuild = false
             // Allocate more memory to the native-image compiler (use 80% of available RAM);
-            // -Pnative.builderXmx=8g caps the builder heap when other builds share the box.
+            // -Pnative.builderXmx=10g caps the builder heap when other builds share the box, and
+            // is what the release passes (docs/NATIVE_IMAGE.md, "Release binaries").
             def builderXmx = project.findProperty('native.builderXmx')
             jvmArgs.add(builderXmx ? "-Xmx${builderXmx}".toString() : '-XX:MaxRAMPercentage=80')
         }
