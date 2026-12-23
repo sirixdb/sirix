@@ -25,6 +25,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+from check_executable import decompressed_members, occurrences
+
 PREVIEW_SONAME = 'libsirix.so.0'
 PREVIEW_ABI_VERSION = 1  # major 0, minor 1
 PREVIEW_CAPABILITIES = 0
@@ -432,37 +434,34 @@ def check_identity(facts):
 # --- NATIVE-505: self-contained binary -----------------------------------------------------------
 
 def host_prefixes(paths):
-    """Absolute host locations to search for; a prefix too short to be specific is refused."""
+    """Absolute host locations, as given and resolved; too short a prefix is refused."""
     prefixes = []
     for path in paths:
         if not os.path.isabs(path):
             raise CheckError(f'host path is not absolute: {path}')
-        normal = os.path.normpath(path)
-        if len(Path(normal).parts) < 3:
-            raise CheckError(f'host path is too short to identify this host: {path}')
-        if normal not in prefixes:
-            prefixes.append(normal)
+        for form in (os.path.normpath(path), str(Path(path).resolve())):
+            if len(Path(form).parts) < 3:
+                raise CheckError(f'host path is too short to identify this host: {path}')
+            if form not in prefixes:
+                prefixes.append(form)
     if not prefixes:
         raise CheckError('no host path to check')
     return prefixes
 
 
 def check_host_paths(files, prefixes):
-    """NATIVE-505: no location of the building host occurs in the published files."""
+    """NATIVE-505: no location of the building host occurs in the published files.
+
+    A location counts as UTF-8 and as UTF-16-LE text, in the file's own bytes and in every gzip
+    member it embeds, such as the software bill of materials. Every distinct occurrence is
+    reported; nested prefixes (a home and a directory below it) find the same text once.
+    """
     for path in files:
         content = Path(path).read_bytes()
-        reported = set()
-        for prefix in prefixes:
-            position = content.find(prefix.encode())
-            if position >= 0:
-                end = position
-                while end < len(content) and 32 <= content[end] < 127 and end - position < 200:
-                    end += 1
-                found = content[position:end].decode('ascii', 'replace')
-                # Nested prefixes (a home and a directory below it) find the same text once.
-                if found not in reported:
-                    reported.add(found)
-                    yield f'{Path(path).name} contains the host path {found}'
+        found = {text for part in (content, *decompressed_members(content))
+                 for prefix in prefixes for text in occurrences(part, prefix)}
+        for text in sorted(found):
+            yield f'{Path(path).name} contains the host path {text}'
 
 
 def check_dynamic(library, needed):

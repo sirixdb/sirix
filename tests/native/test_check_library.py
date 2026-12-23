@@ -7,6 +7,7 @@ GraalVM is needed; the workflow runs the same checker against the real image.
 """
 
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -621,6 +622,59 @@ class HostPathTest(Fixtures):
                          list(checker.check_host_paths(
                              [directory / 'manifest.json'],
                              checker.host_prefixes(['/srv/builder/work/sirix']))))
+
+    PREFIX = '/srv/builder/work/sirix'
+
+    def planted(self, name, content):
+        directory = self.directory()
+        directory.mkdir()
+        (directory / name).write_bytes(content)
+        return directory / name
+
+    def found(self, file, *paths):
+        return list(checker.check_host_paths([file], checker.host_prefixes(list(paths))))
+
+    def test_a_host_path_inside_an_embedded_gzip_member_is_reported(self):
+        """The image embeds its bill of materials as a gzip member; a path in it is still a path."""
+        bill = gzip.compress(f'{{"name":"core","evidence":"file:{self.PREFIX}/bundles/core.jar"}}'
+                             .encode())
+        image = self.planted('image.bin', b'\x7fELF' + b'\x00' * 32 + bill + b'\x00' * 16)
+        self.assertEqual([f'image.bin contains the host path {self.PREFIX}/bundles/core.jar"}}'],
+                         self.found(image, self.PREFIX))
+
+    def test_a_host_path_written_as_utf16_is_reported(self):
+        image = self.planted('image.bin', b'\x00' * 8
+                             + f'{self.PREFIX}/build/probe-classes'.encode('utf-16-le')
+                             + b'\x00' * 8)
+        self.assertEqual([f'image.bin contains the host path {self.PREFIX}/build/probe-classes'],
+                         self.found(image, self.PREFIX))
+
+    def test_every_occurrence_of_one_host_path_is_reported(self):
+        image = self.planted('image.bin', f'{self.PREFIX}/alpha'.encode() + b'\x00'
+                             + f'{self.PREFIX}/beta'.encode() + b'\x00')
+        self.assertEqual([f'image.bin contains the host path {self.PREFIX}/alpha',
+                          f'image.bin contains the host path {self.PREFIX}/beta'],
+                         self.found(image, self.PREFIX))
+
+    def test_a_location_reached_through_a_symbolic_link_is_found_by_its_resolved_form(self):
+        directory = self.directory()
+        (directory / 'real').mkdir(parents=True)
+        (directory / 'link').symlink_to(directory / 'real')
+        image = self.planted('image.bin', f'{directory / "real"}/caches/x.jar'.encode())
+        self.assertEqual([f'image.bin contains the host path {directory / "real"}/caches/x.jar'],
+                         self.found(image, str(directory / 'link')))
+
+    def test_a_clean_file_with_a_gzip_member_and_stray_magic_passes(self):
+        bill = gzip.compress(b'{"name":"core","evidence":"jar:file:/opt/cache/core.jar"}')
+        image = self.planted('image.bin',
+                             b'\x1f\x8b\x08not a member' + bill + b'\x1f\x8b\x08\xff\xfe')
+        self.assertEqual([], self.found(image, self.PREFIX, '/srv/builder'))
+
+    def test_a_longer_name_that_begins_with_a_host_path_is_no_match(self):
+        image = self.planted('image.bin', f'{self.PREFIX}space/x'.encode())
+        self.assertEqual([], self.found(image, self.PREFIX))
+        self.assertEqual([f'image.bin contains the host path {self.PREFIX}space/x'],
+                         self.found(image, f'{self.PREFIX}space'))
 
     def test_a_prefix_that_cannot_identify_a_host_is_refused(self):
         for paths in (['relative/path'], ['work/sirix/build'], ['/'], ['/tmp'], ['/srv/'], []):

@@ -47,7 +47,8 @@
 - Add [NATIVE-502 to NATIVE-507](NATIVE-embedded-c-api.md#25-shared-library-build-artifact), the
   build artifact of the native library on Linux x64: an independent target, the pinned toolchain,
   dependencies and CPU target, the exported-symbol inventory with the ABI 0 preview identity, a
-  binary without host paths or unreviewed dependencies, the package manifest, and loadability with
+  binary that carries no host path in any form it could take — UTF-8 or UTF-16 text, raw or inside
+  an embedded gzip member — and no unreviewed dependency, the package manifest, and loadability with
   the engine probe. The runtime requirements NATIVE-101 to NATIVE-501 are unchanged.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
