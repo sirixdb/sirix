@@ -11,6 +11,9 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
+  refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
+  transaction it opened on the source's session.
 - Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
   `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
   nothing it did not open. The other functions found keeping a document's reader are named in its
