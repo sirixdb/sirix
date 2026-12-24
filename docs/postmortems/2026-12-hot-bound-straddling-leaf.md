@@ -70,8 +70,8 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
    remain after deletion, with logical iteration suppressing the empty value. Compare live
    minima in place on a writer, since an earlier seek may precede a change in the same
    transaction. Immutable readers may memoize validated minima. A failed lifetime stamp
-   discards the read before publication and retries. The cursor consumes the validated
-   slot directly, while the public bound methods preserve independently retainable results.
+   discards the read before publication and retries. The range cursor seeks through the same
+   public bound methods.
 
 ## What reached callers on main
 
