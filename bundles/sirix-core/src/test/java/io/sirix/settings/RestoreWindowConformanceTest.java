@@ -239,7 +239,7 @@ final class RestoreWindowConformanceTest {
     final Path path = directory.resolve("too-long");
     final int revisions = 4;
     final long[] keys = createSmallValues(path, type, 3, revisions);
-    shrinkPersistedWindow(path, 1);
+    setPersistedWindow(path, 1);
 
     Databases.clearGlobalCaches();
     try (final var database = Databases.openJsonDatabase(path);
@@ -275,31 +275,39 @@ final class RestoreWindowConformanceTest {
   }
 
   /**
-   * The column path reads the fragments itself; it must leave such a page to the path that refuses
-   * it.
+   * The column path reads the fragments of a page itself. It serves a page only with its whole chain:
+   * one longer than the window goes to the path that refuses it, and one longer than the 64 fragments
+   * it reads at once goes to the path that restores the records.
    */
-  @ParameterizedTest(name = "columns of two fragments, window {0}")
-  @CsvSource({"1, false", "2, true", "3, true"})
-  void columnsAreServedOnlyFromAChainWithinTheWindow(final int window, final boolean served) throws IOException {
+  @ParameterizedTest(name = "columns of {0} fragments, window {1}: served {2}")
+  @CsvSource({"2, 1, false", "2, 2, true", "2, 3, true", "64, 64, true", "65, 65, false"})
+  void columnsAreServedOnlyFromAWholeChainWithinTheWindow(final int fragments, final int window, final boolean served)
+      throws IOException {
     final Path path = directory.resolve("columns");
-    createSmallValues(path, VersioningType.SLIDING_SNAPSHOT, 2, 3);
-    shrinkPersistedWindow(path, window);
+    final long[] keys = createSmallValues(path, VersioningType.SLIDING_SNAPSHOT, fragments, fragments);
+    setPersistedWindow(path, window);
 
     Databases.clearGlobalCaches();
     try (final var database = Databases.openJsonDatabase(path);
-        final var session = database.beginResourceSession(RESOURCE);
-        final var reader = session.beginStorageEngineReader()) {
-      final var fragments =
-          reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 0, 0, reader.getRevisionNumber()),
-              RegionTable.maskOf(RegionTable.KIND_STRING));
-      if (served) {
-        assertNotNull(fragments);
-        assertEquals(2, fragments.length);
-        for (final var fragment : fragments) {
-          fragment.close();
+        final var session = database.beginResourceSession(RESOURCE)) {
+      try (final var reader = session.beginStorageEngineReader()) {
+        final var regions =
+            reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 0, 0, reader.getRevisionNumber()),
+                RegionTable.maskOf(RegionTable.KIND_STRING));
+        if (served) {
+          assertNotNull(regions);
+          assertEquals(fragments, regions.length);
+          for (final var region : regions) {
+            region.close();
+          }
+        } else {
+          assertNull(regions);
         }
-      } else {
-        assertNull(fragments);
+      }
+      if (fragments <= window) {
+        try (final var reader = session.beginNodeReadOnlyTrx()) {
+          assertSmallValues(reader, keys, fragments);
+        }
       }
     }
   }
@@ -429,7 +437,7 @@ final class RestoreWindowConformanceTest {
     return reference;
   }
 
-  private static void shrinkPersistedWindow(final Path database, final int window) throws IOException {
+  private static void setPersistedWindow(final Path database, final int window) throws IOException {
     final Path file = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
                               .resolve(RESOURCE)
                               .resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
