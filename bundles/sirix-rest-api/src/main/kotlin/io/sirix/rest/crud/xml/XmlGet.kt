@@ -165,7 +165,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
             if (mode != "false" && mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
         }
         val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
-        return XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, revisions[0], nodeId)
+        return XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, revisions)
     }
 
     override fun handleQueryExtra(

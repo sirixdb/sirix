@@ -15,6 +15,7 @@ import io.vertx.core.Future
 import io.vertx.core.Promise
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerRequest
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.auth.User
@@ -112,7 +113,8 @@ class XmlCreateUploadCleanupTest {
             val request = mock(HttpServerRequest::class.java)
             `when`(request.pause()).thenReturn(request)
             `when`(request.getHeader("If-None-Match")).thenReturn(if (precondition) "*" else null)
-            `when`(request.getHeader("If-Match")).thenReturn(if (failureAt == "prepare") "*" else null)
+            // The route reads If-Match through the typed constant, which is a different overload.
+        `when`(request.getHeader(HttpHeaders.IF_MATCH)).thenReturn(if (failureAt == "prepare") "*" else null)
             val buffered = AtomicReference(Buffer.buffer(if (failureAt == "parse") "<broken" else "<replacement/>"))
             // A paused transport may deliver all buffered bytes immediately when resumed.
             // Without a registered consumer that delivery is lost; a pipe owns subsequent flow.
