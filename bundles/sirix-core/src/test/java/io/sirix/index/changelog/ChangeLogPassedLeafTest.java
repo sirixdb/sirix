@@ -29,7 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-237: leaves that a new slot of the change-log tree passes on its way without joining them. */
+/**
+ * FMT-237: leaves that a new slot of the change-log tree passes on its way without joining them.
+ */
 @Verifies("FMT-237")
 final class ChangeLogPassedLeafTest {
   private static final int CHUNKS = 14;
@@ -40,8 +42,8 @@ final class ChangeLogPassedLeafTest {
   private final List<TreeMap<byte[], byte[]>> revisions = new ArrayList<>();
 
   /**
-   * Two leaves hold the chunks of slabs 16 and 17 and of slabs 18 and 19. The key of slab 20 is led to
-   * the first and gets a leaf of its own.
+   * Two leaves hold the chunks of slabs 16 and 17 and of slabs 18 and 19. The key of slab 20 is led
+   * to the first and gets a leaf of its own.
    */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = "FULL", mode = EnumSource.Mode.EXCLUDE)
@@ -59,7 +61,8 @@ final class ChangeLogPassedLeafTest {
       });
       commit(writer, log -> slab(log, 20, 1));
     }
-    final Map<Integer, Integer> slots = ChangeLogCensusMain.slotsByRevision(path.resolve("resources/data/data/sirix.data"));
+    final Map<Integer, Integer> slots =
+        ChangeLogCensusMain.slotsByRevision(path.resolve("resources/data/data/sirix.data"));
     assertEquals(4 * (CHUNKS + 1), slots.get(1));
     assertEquals(3, slots.get(2), "one chunk, one extent and one slot of the leaf they passed");
     check(path);

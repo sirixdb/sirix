@@ -2170,6 +2170,37 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
+   * To be called after {@link #doIndex}: keep a leaf that the key only passed out of the commit, but
+   * for one slot.
+   *
+   * <p>
+   * The descent copies the leaf it ends at before the mismatch bit shows that the key belongs
+   * elsewhere. The copy has no changed slot then, and the serializer stores such a copy as a full
+   * image. Marking the slot with the shortest value makes it a fragment, as if that slot had been
+   * replaced by an equal one: the fragment chain already names the prior image, and slots about to
+   * leave the versioning window are marked by the copy itself.
+   * </p>
+   */
+  protected final void storePassedLeafAsFragment() {
+    final HOTLeafPage leaf = navigationScratch.leaf();
+    if (leaf.hasDirty() || leaf.isClosed() || leaf.getCompletePageRef() == null) {
+      return;
+    }
+    int shortest = -1;
+    int length = Integer.MAX_VALUE;
+    for (int slot = 0, slots = leaf.getEntryCount(); slot < slots; slot++) {
+      final int candidate = HOTLeafPage.refLength(leaf.valueRef(slot));
+      if (candidate < length) {
+        length = candidate;
+        shortest = slot;
+      }
+    }
+    if (shortest >= 0) {
+      leaf.markEntryDirty(shortest);
+    }
+  }
+
+  /**
    * Remove one low-16 posting-list bit from an already-serialized composite chunk key.
    *
    * <p>

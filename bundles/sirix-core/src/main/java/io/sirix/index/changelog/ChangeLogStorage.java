@@ -522,6 +522,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       throw new IllegalArgumentException("Change-log slot exceeds inline bound");
     }
     doIndex(key, key.length, value, value.length);
+    storePassedLeafAsFragment();
     slotsWritten++;
   }
 
