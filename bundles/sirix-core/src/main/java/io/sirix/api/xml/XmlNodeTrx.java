@@ -152,6 +152,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
+   * @throws IllegalStateException if an element would be inserted beside the document node, or if the
+   *         document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code rtx} is {@code null}
    */
   XmlNodeTrx copySubtreeAsFirstChild(XmlNodeReadOnlyTrx rtx);
@@ -169,6 +171,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
+   * @throws IllegalStateException if an element would be inserted beside the document node, or if the
+   *         document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code rtx} is {@code null}
    */
   XmlNodeTrx copySubtreeAsLeftSibling(XmlNodeReadOnlyTrx rtx);
@@ -186,6 +190,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param rtx read transaction reference which implements the {@link XmlNodeReadOnlyTrx} interface
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
+   * @throws IllegalStateException if an element would be inserted beside the document node, or if the
+   *         document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code rtx} is {@code null}
    */
   XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
@@ -193,21 +199,31 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   /**
    * Replace a node with another node or subtree, depending on whether the replaced node is an
    * {@code element}- or a {@code text-}node.
+   * <p>
+   * The root element may be replaced by another element, whatever comments and processing
+   * instructions stand beside it; they stay where they are.
    *
    * @param reader an XML reader
    * @return the transaction instance
    * @throws NullPointerException if {@code reader} is {@code null}
    * @throws SirixException if anything in Sirix fails
+   * @throws IllegalStateException if the document would have two root elements, because a comment or
+   *         a processing instruction beside the root element is replaced by an element (JAPI-304)
    */
   XmlNodeTrx replaceNode(XMLEventReader reader);
 
   /**
    * Replace a node with another node or subtree (the subtree rooted at the provided transaction),
    * depending on whether the replaced node is an {@code element}- or a {@code text-}node.
+   * <p>
+   * The root element may be replaced by another element, whatever comments and processing
+   * instructions stand beside it; they stay where they are.
    *
    * @param rtx a read-only transaction, used to read from
    * @return the transaction instance
    * @throws SirixException if anything went wrong
+   * @throws IllegalStateException if the document would have two root elements, because a comment or
+   *         a processing instruction beside the root element is replaced by an element (JAPI-304)
    */
   XmlNodeTrx replaceNode(XmlNodeReadOnlyTrx rtx);
 
@@ -449,8 +465,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the subtree would be inserted beside the document node, or if
+   *         the document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader);
@@ -465,8 +481,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param commit determines if a commit should be done implicitly or not
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the subtree would be inserted beside the document node, or if
+   *         the document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader, Commit commit);
@@ -480,8 +496,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the subtree would be inserted beside the document node, or if
+   *         the document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader);
@@ -496,8 +512,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param commit determines if a commit should be done implicitly or not
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the subtree would be inserted beside the document node, or if
+   *         the document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader, Commit commit);
@@ -511,8 +527,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the subtree would be inserted beside the document node, or if
+   *         the document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader);
@@ -527,8 +543,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param commit determines if a commit should be done implicitly or not
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the subtree would be inserted beside the document node, or if
+   *         the document would have two root elements (JAPI-304)
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader, Commit commit);

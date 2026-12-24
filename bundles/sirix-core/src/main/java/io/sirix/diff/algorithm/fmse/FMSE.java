@@ -452,70 +452,70 @@ public final class FMSE implements ImportDiff, AutoCloseable {
     assert moved;
 
     if (pos == 0) {
-        assert wtx.getKind() == NodeKind.ELEMENT || wtx.getKind() == NodeKind.XML_DOCUMENT;
-        if (wtx.getFirstChildKey() == child) {
-          logger.error("Something went wrong: First child and child may never be the same!");
-        } else {
-          if (wtx.moveTo(child)) {
-            boolean isTextKind = wtx.getKind() == NodeKind.TEXT;
+      assert wtx.getKind() == NodeKind.ELEMENT || wtx.getKind() == NodeKind.XML_DOCUMENT;
+      if (wtx.getFirstChildKey() == child) {
+        logger.error("Something went wrong: First child and child may never be the same!");
+      } else {
+        if (wtx.moveTo(child)) {
+          boolean isTextKind = wtx.getKind() == NodeKind.TEXT;
 
-            checkFromNodeForTextRemoval(wtx, child);
-            wtx.moveTo(parent);
-            if (isTextKind && wtx.getFirstChildKey() != child) {
-              if (wtx.hasFirstChild()) {
-                wtx.moveToFirstChild();
-                if (wtx.getKind() == NodeKind.TEXT) {
-                  totalMatching.remove(wtx.getNodeKey());
-                  wtx.remove();
-                }
-                wtx.moveTo(parent);
+          checkFromNodeForTextRemoval(wtx, child);
+          wtx.moveTo(parent);
+          if (isTextKind && wtx.getFirstChildKey() != child) {
+            if (wtx.hasFirstChild()) {
+              wtx.moveToFirstChild();
+              if (wtx.getKind() == NodeKind.TEXT) {
+                totalMatching.remove(wtx.getNodeKey());
+                wtx.remove();
               }
-            }
-
-            if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
-              rtx.moveTo(child);
-              wtx.moveTo(wtx.copySubtreeAsFirstChild(rtx).getNodeKey());
-            } else {
-              wtx.moveTo(wtx.moveSubtreeToFirstChild(child).getNodeKey());
+              wtx.moveTo(parent);
             }
           }
-        }
-      } else {
-        assert wtx.hasFirstChild();
-        wtx.moveToFirstChild();
 
-        for (int i = 1; i < pos; i++) {
-          assert wtx.hasRightSibling();
-          wtx.moveToRightSibling();
+          if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
+            rtx.moveTo(child);
+            wtx.moveTo(wtx.copySubtreeAsFirstChild(rtx).getNodeKey());
+          } else {
+            wtx.moveTo(wtx.moveSubtreeToFirstChild(child).getNodeKey());
+          }
         }
+      }
+    } else {
+      assert wtx.hasFirstChild();
+      wtx.moveToFirstChild();
 
-        // Check if text nodes are getting collapsed and remove mappings
-        // accordingly.
-        // ===========================================================================
-        final long nodeKey = wtx.getNodeKey();
-        checkFromNodeForTextRemoval(wtx, child);
+      for (int i = 1; i < pos; i++) {
+        assert wtx.hasRightSibling();
+        wtx.moveToRightSibling();
+      }
+
+      // Check if text nodes are getting collapsed and remove mappings
+      // accordingly.
+      // ===========================================================================
+      final long nodeKey = wtx.getNodeKey();
+      checkFromNodeForTextRemoval(wtx, child);
+      wtx.moveTo(nodeKey);
+      if (wtx.getKind() == NodeKind.TEXT && wtx.moveTo(child) && wtx.getKind() == NodeKind.TEXT) {
         wtx.moveTo(nodeKey);
+        totalMatching.remove(wtx.getNodeKey());
+      }
+      wtx.moveTo(nodeKey);
+      if (wtx.moveToRightSibling()) {
+        final long rightNodeKey = wtx.getNodeKey();
         if (wtx.getKind() == NodeKind.TEXT && wtx.moveTo(child) && wtx.getKind() == NodeKind.TEXT) {
-          wtx.moveTo(nodeKey);
+          wtx.moveTo(rightNodeKey);
           totalMatching.remove(wtx.getNodeKey());
         }
-        wtx.moveTo(nodeKey);
-        if (wtx.moveToRightSibling()) {
-          final long rightNodeKey = wtx.getNodeKey();
-          if (wtx.getKind() == NodeKind.TEXT && wtx.moveTo(child) && wtx.getKind() == NodeKind.TEXT) {
-            wtx.moveTo(rightNodeKey);
-            totalMatching.remove(wtx.getNodeKey());
-          }
-          wtx.moveToLeftSibling();
-        }
-
-        // Move.
-        moved = wtx.moveTo(nodeKey);
-        assert moved;
-        assert wtx.getNodeKey() != child;
-
-        wtx.moveTo(wtx.moveSubtreeToRightSibling(child).getNodeKey());
+        wtx.moveToLeftSibling();
       }
+
+      // Move.
+      moved = wtx.moveTo(nodeKey);
+      assert moved;
+      assert wtx.getNodeKey() != child;
+
+      wtx.moveTo(wtx.moveSubtreeToRightSibling(child).getNodeKey());
+    }
   }
 
   private void checkFromNodeForTextRemoval(final XmlNodeTrx wtx, final long child) {
@@ -609,128 +609,152 @@ public final class FMSE implements ImportDiff, AutoCloseable {
     rtx.moveTo(child);
 
     switch (rtx.getKind()) {
-        case ATTRIBUTE -> {
-          try {
-            wtx.insertAttribute(rtx.getName(), rtx.getValue());
-          } catch (final SirixUsageException e) {
-            totalMatching.remove(wtx.getNodeKey());
-            if (!rtx.getValue().isEmpty())
-              wtx.setValue(rtx.getValue());
-          }
-          process(wtx.getNodeKey(), rtx.getNodeKey());
+      case ATTRIBUTE -> {
+        try {
+          wtx.insertAttribute(rtx.getName(), rtx.getValue());
+        } catch (final SirixUsageException e) {
+          totalMatching.remove(wtx.getNodeKey());
+          if (!rtx.getValue().isEmpty())
+            wtx.setValue(rtx.getValue());
         }
-        case NAMESPACE -> {
-          // Note that the insertion is right (localPart as prefix).
-          try {
-            final QNm qName = rtx.getName();
-            wtx.insertNamespace(new QNm(qName.getNamespaceURI(), qName.getPrefix(), qName.getLocalName()));
-          } catch (final SirixUsageException e) {
-            totalMatching.remove(wtx.getNodeKey());
-          }
-          process(wtx.getNodeKey(), rtx.getNodeKey());
+        process(wtx.getNodeKey(), rtx.getNodeKey());
+      }
+      case NAMESPACE -> {
+        // Note that the insertion is right (localPart as prefix).
+        try {
+          final QNm qName = rtx.getName();
+          wtx.insertNamespace(new QNm(qName.getNamespaceURI(), qName.getPrefix(), qName.getLocalName()));
+        } catch (final SirixUsageException e) {
+          totalMatching.remove(wtx.getNodeKey());
         }
-        // $CASES-OMITTED$
-        default -> {
-          // In case of other node types.
-          long oldKey = 0;
-          if (pos == 0) {
-            switch (rtx.getKind()) {
-              case ELEMENT -> oldKey = wtx.copySubtreeAsFirstChild(rtx).getNodeKey();
-              case TEXT -> {
-                // Remove first child text node if there is one and a new text node is inserted.
-                if (wtx.hasFirstChild()) {
-                  wtx.moveToFirstChild();
-                  if (wtx.getKind() == NodeKind.TEXT) {
-                    totalMatching.remove(wtx.getNodeKey());
-                    wtx.remove();
-                  }
-                  wtx.moveTo(parent);
+        process(wtx.getNodeKey(), rtx.getNodeKey());
+      }
+      // $CASES-OMITTED$
+      default -> {
+        // In case of other node types.
+        long oldKey = 0;
+        if (rtx.getKind() == NodeKind.ELEMENT && moveToRootElement(wtx)) {
+          // The new root element takes the place of the old one: a document never has two of them, and
+          // the copy brings the whole new tree, so nothing of the old one is matched any more.
+          oldKey = wtx.replaceNode(rtx).getNodeKey();
+        } else if (pos == 0) {
+          switch (rtx.getKind()) {
+            case ELEMENT -> oldKey = wtx.copySubtreeAsFirstChild(rtx).getNodeKey();
+            case TEXT -> {
+              // Remove first child text node if there is one and a new text node is inserted.
+              if (wtx.hasFirstChild()) {
+                wtx.moveToFirstChild();
+                if (wtx.getKind() == NodeKind.TEXT) {
+                  totalMatching.remove(wtx.getNodeKey());
+                  wtx.remove();
                 }
-                oldKey = wtx.insertTextAsFirstChild(rtx.getValue()).getNodeKey();
+                wtx.moveTo(parent);
               }
-              // $CASES-OMITTED$
-              default -> {
-                // Already inserted.
-              }
+              oldKey = wtx.insertTextAsFirstChild(rtx.getValue()).getNodeKey();
             }
-          } else {
-            assert wtx.hasFirstChild();
-            wtx.moveToFirstChild();
-            for (int i = 0; i < pos - 1; i++) {
-              assert wtx.hasRightSibling();
-              wtx.moveToRightSibling();
+            // $CASES-OMITTED$
+            default -> {
+              // Already inserted.
             }
-
-            // Remove right sibl. text node if a text node already exists.
-            removeRightSiblingTextNode(wtx);
-            oldKey = switch (rtx.getKind()) {
-              case ELEMENT -> wtx.copySubtreeAsRightSibling(rtx).getNodeKey();
-              case TEXT -> wtx.insertTextAsRightSibling(rtx.getValue()).getNodeKey();
-              // $CASES-OMITTED$
-              default ->
-                // Already inserted.
-                throw new IllegalStateException("Child should be already inserted!");
-            };
+          }
+        } else {
+          assert wtx.hasFirstChild();
+          wtx.moveToFirstChild();
+          for (int i = 0; i < pos - 1; i++) {
+            assert wtx.hasRightSibling();
+            wtx.moveToRightSibling();
           }
 
-          // Mark all nodes in subtree as inserted.
-          wtx.moveTo(oldKey);
-          rtx.moveTo(child);
-          for (final Axis oldAxis = new DescendantAxis(wtx, IncludeSelf.YES),
-              newAxis = new DescendantAxis(rtx, IncludeSelf.YES); oldAxis.hasNext() && newAxis.hasNext();) {
-            oldAxis.nextLong();
-            newAxis.nextLong();
-            final XmlNodeReadOnlyTrx oldRtx = oldAxis.asXmlNodeReadTrx();
-            final XmlNodeReadOnlyTrx newRtx = newAxis.asXmlNodeReadTrx();
-            process(oldRtx.getNodeKey(), newRtx.getNodeKey());
-            final long newNodeKey = newRtx.getNodeKey();
-            final long oldNodeKey = oldRtx.getNodeKey();
-            if (newRtx.getKind() == NodeKind.ELEMENT) {
-              assert newRtx.getKind() == oldRtx.getKind();
-              if (newRtx.getAttributeCount() > 0) {
-                for (int i = 0, attCount = newRtx.getAttributeCount(); i < attCount; i++) {
-                  rtx.moveToAttribute(i);
-                  for (int j = 0, oldAttCount = oldRtx.getAttributeCount(); j < oldAttCount; j++) {
-                    wtx.moveToAttribute(j);
-                    if (wtx.getName().equals(rtx.getName())) {
-                      process(oldAxis.asXmlNodeReadTrx().getNodeKey(), newAxis.asXmlNodeReadTrx().getNodeKey());
-                      break;
-                    }
-                    oldAxis.asXmlNodeReadTrx().moveTo(oldNodeKey);
+          // Remove right sibl. text node if a text node already exists.
+          removeRightSiblingTextNode(wtx);
+          oldKey = switch (rtx.getKind()) {
+            case ELEMENT -> wtx.copySubtreeAsRightSibling(rtx).getNodeKey();
+            case TEXT -> wtx.insertTextAsRightSibling(rtx.getValue()).getNodeKey();
+            // $CASES-OMITTED$
+            default ->
+              // Already inserted.
+              throw new IllegalStateException("Child should be already inserted!");
+          };
+        }
+
+        // Mark all nodes in subtree as inserted.
+        wtx.moveTo(oldKey);
+        rtx.moveTo(child);
+        for (final Axis oldAxis = new DescendantAxis(wtx, IncludeSelf.YES),
+            newAxis = new DescendantAxis(rtx, IncludeSelf.YES); oldAxis.hasNext() && newAxis.hasNext();) {
+          oldAxis.nextLong();
+          newAxis.nextLong();
+          final XmlNodeReadOnlyTrx oldRtx = oldAxis.asXmlNodeReadTrx();
+          final XmlNodeReadOnlyTrx newRtx = newAxis.asXmlNodeReadTrx();
+          process(oldRtx.getNodeKey(), newRtx.getNodeKey());
+          final long newNodeKey = newRtx.getNodeKey();
+          final long oldNodeKey = oldRtx.getNodeKey();
+          if (newRtx.getKind() == NodeKind.ELEMENT) {
+            assert newRtx.getKind() == oldRtx.getKind();
+            if (newRtx.getAttributeCount() > 0) {
+              for (int i = 0, attCount = newRtx.getAttributeCount(); i < attCount; i++) {
+                rtx.moveToAttribute(i);
+                for (int j = 0, oldAttCount = oldRtx.getAttributeCount(); j < oldAttCount; j++) {
+                  wtx.moveToAttribute(j);
+                  if (wtx.getName().equals(rtx.getName())) {
+                    process(oldAxis.asXmlNodeReadTrx().getNodeKey(), newAxis.asXmlNodeReadTrx().getNodeKey());
+                    break;
                   }
-                  // Restore the old write cursor to the element after the inner loop, regardless of
-                  // whether a match broke out early: on a match the loop skipped the restore above,
-                  // leaving wtx parked on the matched attribute, so the next i-iteration's
-                  // wtx.moveToAttribute(0) ran from an attribute (no-op) and compared a stale name.
-                  wtx.moveTo(oldNodeKey);
-                  newAxis.asXmlNodeReadTrx().moveTo(newNodeKey);
+                  oldAxis.asXmlNodeReadTrx().moveTo(oldNodeKey);
                 }
-              }
-              if (newRtx.getNamespaceCount() > 0) {
-                for (int i = 0, nspCount = newRtx.getNamespaceCount(); i < nspCount; i++) {
-                  rtx.moveToNamespace(i);
-                  for (int j = 0, oldNspCount = oldRtx.getNamespaceCount(); j < oldNspCount; j++) {
-                    wtx.moveToNamespace(j);
-                    if (wtx.getName().getNamespaceURI().equals(rtx.getName().getNamespaceURI())
-                        && wtx.getName().getPrefix().equals(rtx.getName().getPrefix())) {
-                      process(wtx.getNodeKey(), rtx.getNodeKey());
-                      break;
-                    }
-                    oldAxis.asXmlNodeReadTrx().moveTo(oldNodeKey);
-                  }
-                  // Restore wtx to the element after the inner loop (see the attribute loop above).
-                  wtx.moveTo(oldNodeKey);
-                  newAxis.asXmlNodeReadTrx().moveTo(newNodeKey);
-                }
+                // Restore the old write cursor to the element after the inner loop, regardless of
+                // whether a match broke out early: on a match the loop skipped the restore above,
+                // leaving wtx parked on the matched attribute, so the next i-iteration's
+                // wtx.moveToAttribute(0) ran from an attribute (no-op) and compared a stale name.
+                wtx.moveTo(oldNodeKey);
+                newAxis.asXmlNodeReadTrx().moveTo(newNodeKey);
               }
             }
-
-            newAxis.asXmlNodeReadTrx().moveTo(newNodeKey);
+            if (newRtx.getNamespaceCount() > 0) {
+              for (int i = 0, nspCount = newRtx.getNamespaceCount(); i < nspCount; i++) {
+                rtx.moveToNamespace(i);
+                for (int j = 0, oldNspCount = oldRtx.getNamespaceCount(); j < oldNspCount; j++) {
+                  wtx.moveToNamespace(j);
+                  if (wtx.getName().getNamespaceURI().equals(rtx.getName().getNamespaceURI())
+                      && wtx.getName().getPrefix().equals(rtx.getName().getPrefix())) {
+                    process(wtx.getNodeKey(), rtx.getNodeKey());
+                    break;
+                  }
+                  oldAxis.asXmlNodeReadTrx().moveTo(oldNodeKey);
+                }
+                // Restore wtx to the element after the inner loop (see the attribute loop above).
+                wtx.moveTo(oldNodeKey);
+                newAxis.asXmlNodeReadTrx().moveTo(newNodeKey);
+              }
+            }
           }
+
+          newAxis.asXmlNodeReadTrx().moveTo(newNodeKey);
         }
       }
-    return wtx.getNodeKey();
     }
+    return wtx.getNodeKey();
+  }
+
+  /**
+   * Moves from the document node to the root element.
+   *
+   * @param wtx sirix {@link XmlNodeTrx}
+   * @return {@code true} if the cursor was on the document node and is now on the root element,
+   *         {@code false} if it was elsewhere or there is no root element; it is then left unchanged
+   */
+  private static boolean moveToRootElement(final XmlNodeTrx wtx) {
+    if (wtx.getKind() != NodeKind.XML_DOCUMENT) {
+      return false;
+    }
+    for (boolean child = wtx.moveToFirstChild(); child; child = wtx.moveToRightSibling()) {
+      if (wtx.getKind() == NodeKind.ELEMENT) {
+        return true;
+      }
+    }
+    wtx.moveToDocumentRoot();
+    return false;
+  }
 
   /**
    * Remove right sibling text node from the storage as well as from the matching.

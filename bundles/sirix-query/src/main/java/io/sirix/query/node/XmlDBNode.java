@@ -1430,14 +1430,17 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   }
 
   private SubtreeBuilder createBuilder(final XmlNodeTrx wtx) {
+    final long replacedNodeKey = wtx.getNodeKey();
     SubtreeBuilder builder;
     try {
       if (wtx.hasLeftSibling()) {
         wtx.moveToLeftSibling();
-        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
+        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList(),
+            replacedNodeKey);
       } else {
         wtx.moveToParent();
-        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
+        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList(),
+            replacedNodeKey);
       }
     } catch (final SirixException e) {
       throw new DocumentException(e);

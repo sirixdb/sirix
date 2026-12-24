@@ -61,6 +61,7 @@ import io.sirix.node.xml.PINode;
 import io.sirix.node.xml.TextNode;
 import io.sirix.page.NamePage;
 import io.sirix.service.InsertPosition;
+import io.sirix.service.xml.shredder.RootElementRule;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -2242,51 +2243,29 @@ final class XmlNodeTrxImpl extends
 
   @Override
   public XmlNodeTrx copySubtreeAsFirstChild(final XmlNodeReadOnlyTrx rtx) {
-    requireNonNull(rtx);
-    if (lock != null) {
-      lock.lock();
-    }
-
-    try {
-      checkAccessAndCommit();
-      final long nodeKey = getNodeKey();
-      copy(rtx, InsertPosition.AS_FIRST_CHILD);
-      moveTo(nodeKey);
-      moveToFirstChild();
-      return this;
-    } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
-    }
+    return copySubtree(rtx, InsertPosition.AS_FIRST_CHILD, RootElementRule.NO_REPLACED_NODE);
   }
 
   @Override
   public XmlNodeTrx copySubtreeAsLeftSibling(final XmlNodeReadOnlyTrx rtx) {
-    requireNonNull(rtx);
-    if (lock != null) {
-      lock.lock();
-    }
-
-    try {
-      checkAccessAndCommit();
-      final long nodeKey = getNodeKey();
-      copy(rtx, InsertPosition.AS_LEFT_SIBLING);
-      // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
-      // moveToFirstChild() landed on an unrelated node (or stayed on the anchor when it had no
-      // children), so callers chaining getNodeKey() operated on the wrong node.
-      moveTo(nodeKey);
-      moveToLeftSibling();
-      return this;
-    } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
-    }
+    return copySubtree(rtx, InsertPosition.AS_LEFT_SIBLING, RootElementRule.NO_REPLACED_NODE);
   }
 
   @Override
   public XmlNodeTrx copySubtreeAsRightSibling(final XmlNodeReadOnlyTrx rtx) {
+    return copySubtree(rtx, InsertPosition.AS_RIGHT_SIBLING, RootElementRule.NO_REPLACED_NODE);
+  }
+
+  /**
+   * Copies a subtree and moves to its root.
+   *
+   * @param rtx the source, on the root of the subtree
+   * @param insert where to insert the root relative to this transaction's cursor
+   * @param replacedNodeKey the node the caller removes afterwards, or
+   *        {@link RootElementRule#NO_REPLACED_NODE}
+   */
+  private XmlNodeTrx copySubtree(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert,
+      final long replacedNodeKey) {
     requireNonNull(rtx);
     if (lock != null) {
       lock.lock();
@@ -2295,9 +2274,15 @@ final class XmlNodeTrxImpl extends
     try {
       checkAccessAndCommit();
       final long nodeKey = getNodeKey();
-      copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
+      copy(rtx, insert, replacedNodeKey);
       moveTo(nodeKey);
-      moveToRightSibling();
+      // The copy is found from the anchor, on the side it was inserted: a caller goes on with its key.
+      switch (insert) {
+        case AS_FIRST_CHILD -> moveToFirstChild();
+        case AS_LEFT_SIBLING -> moveToLeftSibling();
+        case AS_RIGHT_SIBLING -> moveToRightSibling();
+        default -> throw new IllegalStateException();
+      }
       return this;
     } finally {
       if (lock != null) {
@@ -2311,9 +2296,11 @@ final class XmlNodeTrxImpl extends
    *
    * @param trx the source {@link XmlNodeReadOnlyTrx}
    * @param insert the insertion strategy
+   * @param replacedNodeKey the node the caller removes afterwards, or
+   *        {@link RootElementRule#NO_REPLACED_NODE}
    * @throws SirixException if anything fails in sirix
    */
-  private void copy(final XmlNodeReadOnlyTrx trx, final InsertPosition insert) {
+  private void copy(final XmlNodeReadOnlyTrx trx, final InsertPosition insert, final long replacedNodeKey) {
     assert trx != null;
     assert insert != null;
     final XmlNodeReadOnlyTrx rtx = trx.getResourceSession().beginNodeReadOnlyTrx(trx.getRevisionNumber());
@@ -2337,7 +2324,7 @@ final class XmlNodeTrxImpl extends
       try {
         beginCountedOperation();
         try {
-          copyNode(rtx, insert);
+          copyNode(rtx, insert, replacedNodeKey);
         } finally {
           endCountedOperation();
         }
@@ -2357,11 +2344,12 @@ final class XmlNodeTrxImpl extends
    *
    * @param rtx the source, on the root of the subtree
    * @param insert where to insert the root relative to this transaction's cursor
+   * @param replacedNodeKey the node the caller removes afterwards, or
+   *        {@link RootElementRule#NO_REPLACED_NODE}
    */
-  private void copyNode(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
-    if (rtx.getKind() == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
-        && (getKind() == NodeKind.XML_DOCUMENT || getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
-      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
+  private void copyNode(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert, final long replacedNodeKey) {
+    if (rtx.getKind() == NodeKind.ELEMENT) {
+      RootElementRule.checkInsert(this, insert, replacedNodeKey);
     }
 
     final long rootKey = rtx.getNodeKey();
@@ -2478,14 +2466,14 @@ final class XmlNodeTrxImpl extends
 
   private void insertAndThenRemove(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey) {
     long formerNodeKey = getNodeKey();
-    insert(reader, pos, anchorNodeKey);
+    insert(reader, pos, anchorNodeKey, formerNodeKey);
     moveTo(formerNodeKey);
     remove();
   }
 
-  private void insert(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey) {
+  private void insert(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey, long replacedNodeKey) {
     moveTo(anchorNodeKey);
-    final XmlShredder shredder = new XmlShredder.Builder(this, reader, pos).build();
+    final XmlShredder shredder = new XmlShredder.Builder(this, reader, pos).replacing(replacedNodeKey).build();
     shredder.call();
   }
 
@@ -2581,13 +2569,14 @@ final class XmlNodeTrxImpl extends
   private void insertAndThenRemove(final XmlNodeReadOnlyTrx rtx) {
     assert rtx != null;
     final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
+    final long replacedNodeKey = currentNode.getNodeKey();
     long key;
     if (currentNode.hasLeftSibling()) {
       moveToLeftSibling();
-      key = copySubtreeAsRightSibling(rtx).getNodeKey();
+      key = copySubtree(rtx, InsertPosition.AS_RIGHT_SIBLING, replacedNodeKey).getNodeKey();
     } else {
       moveToParent();
-      key = copySubtreeAsFirstChild(rtx).getNodeKey();
+      key = copySubtree(rtx, InsertPosition.AS_FIRST_CHILD, replacedNodeKey).getNodeKey();
       moveTo(key);
     }
 

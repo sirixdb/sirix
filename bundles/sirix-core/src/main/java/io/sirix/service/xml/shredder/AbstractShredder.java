@@ -2,11 +2,9 @@ package io.sirix.service.xml.shredder;
 
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.exception.SirixException;
-import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongStack;
 import io.brackit.query.atomic.QNm;
 
 import static java.util.Objects.requireNonNull;
@@ -28,20 +26,41 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   private final XmlNodeTrx wtx;
 
   /** Keeps track of visited keys. */
-  private final LongStack parents;
+  private final LongArrayList parents;
 
   /** Determines the import location of a new node. */
   private InsertPosition insertLocation;
 
+  /** The node the caller removes after the import, which does not count as a root element. */
+  private final long replacedNodeKey;
+
   /**
    * Constructor.
    *
+   * @param wtx the transaction the nodes are inserted with
+   * @param insertLocation where the first node is inserted, relative to the cursor
    * @throws NullPointerException if {@code wtx} is {@code null} or {@code insertLocation} is
    *         {@code null}
    */
   public AbstractShredder(final XmlNodeTrx wtx, final InsertPosition insertLocation) {
+    this(wtx, insertLocation, RootElementRule.NO_REPLACED_NODE);
+  }
+
+  /**
+   * Constructor for an import that replaces a node: the caller removes that node afterwards, so an
+   * element may take the place of the root element (JAPI-304).
+   *
+   * @param wtx the transaction the nodes are inserted with
+   * @param insertLocation where the first node is inserted, relative to the cursor
+   * @param replacedNodeKey the key of the node the caller removes after the import, or
+   *        {@link RootElementRule#NO_REPLACED_NODE}
+   * @throws NullPointerException if {@code wtx} is {@code null} or {@code insertLocation} is
+   *         {@code null}
+   */
+  protected AbstractShredder(final XmlNodeTrx wtx, final InsertPosition insertLocation, final long replacedNodeKey) {
     this.wtx = requireNonNull(wtx);
     this.insertLocation = requireNonNull(insertLocation);
+    this.replacedNodeKey = replacedNodeKey;
     parents = new LongArrayList();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
@@ -102,6 +121,14 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   @Override
   public void processStartTag(final QNm elementName) throws SirixException {
     final QNm name = requireNonNull(elementName);
+    // Only the import's own top level can lie below the document node; deeper elements ask nothing.
+    if (parents.size() == 1) {
+      final boolean besideCursor = insertLocation == InsertPosition.AS_FIRST_CHILD
+          && parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty();
+      RootElementRule.checkInsert(wtx, besideCursor
+          ? InsertPosition.AS_RIGHT_SIBLING
+          : insertLocation, replacedNodeKey);
+    }
     long key;
     switch (insertLocation) {
       case AS_FIRST_CHILD -> {
@@ -112,20 +139,10 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
         }
       }
       case AS_RIGHT_SIBLING -> {
-        if (wtx.getKind() == NodeKind.XML_DOCUMENT
-            || wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-          throw new IllegalStateException(
-              "Subtree can not be inserted as sibling of document root or the root-element!");
-        }
         key = wtx.insertElementAsRightSibling(name).getNodeKey();
         insertLocation = InsertPosition.AS_FIRST_CHILD;
       }
       case AS_LEFT_SIBLING -> {
-        if (wtx.getKind() == NodeKind.XML_DOCUMENT
-            || wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-          throw new IllegalStateException(
-              "Subtree can not be inserted as sibling of document root or the root-element!");
-        }
         key = wtx.insertElementAsLeftSibling(name).getNodeKey();
         insertLocation = InsertPosition.AS_FIRST_CHILD;
       }

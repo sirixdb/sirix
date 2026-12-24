@@ -1,0 +1,308 @@
+package io.sirix.query.node;
+
+import io.brackit.query.Query;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.jdm.node.Node;
+import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * JAPI-304 through the query language: the root element of a stored XML document is replaced while
+ * comments and processing instructions stand beside it, an element is inserted into a document
+ * without a root element, and a second root element is refused by every update expression.
+ */
+@Verifies("JAPI-304")
+final class XmlRootElementQueryTest {
+
+  private static final String DOC = "xn:doc('db','r')";
+
+  @TempDir
+  Path directory;
+
+  private BasicXmlDBStore store;
+
+  private SirixCompileChain chain;
+
+  @BeforeEach
+  void setUp() {
+    store = BasicXmlDBStore.newBuilder().location(directory).build();
+    chain = SirixCompileChain.createWithNodeStore(store);
+  }
+
+  @AfterEach
+  void tearDown() {
+    chain.close();
+    store.close();
+  }
+
+  /** The three statements of the report, then the same with the node after the root element. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {"<!--c--> before|<!--c--><s/>", "<!--c--> after|<s/><!--c-->",
+      "<?p x?> before|<?p x?><s/>", "<?p x?> after|<s/><?p x?>"})
+  void theRootElementIsReplacedBesideAnotherNode(final String insertion, final String expected) {
+    update("xn:store('db','r',<r/>)");
+    update("insert node " + insertion + " " + DOC + "/r");
+    update("replace node " + DOC + "/r with <s/>");
+    assertEquals(expected, document());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<!--c-->,<!--d-->", "<?p x?>,<?q y?>", "<!--c-->,<?q y?>", "<?p x?>,<!--d-->"})
+  void theRootElementIsReplacedBetweenTwoNodes(final String misc) {
+    final String[] nodes = misc.split(",");
+    storeWith(nodes[0], nodes[1]);
+    final String around = document();
+    final List<Long> keys = XmlStoredDocument.childKeys(session());
+
+    update("replace node " + DOC + "/r with <s k=\"v\">text<t/></s>");
+
+    assertEquals(around.replace("<r><a/></r>", "<s k=\"v\">text<t/></s>"), document());
+    final List<Long> after = XmlStoredDocument.childKeys(session());
+    assertEquals(3, after.size());
+    assertEquals(keys.getFirst(), after.getFirst(), "the node before the root element is the same node");
+    assertEquals(keys.getLast(), after.getLast(), "the node after the root element is the same node");
+    assertEquals(around, XmlStoredDocument.text(session(), mostRecentRevision() - 1),
+        "the earlier revision is unchanged");
+  }
+
+  /** The content of one replacement may bring nodes of its own around the new root element. */
+  @Test
+  void theRootElementIsReplacedByASequenceWithOneElement() {
+    storeWith("<!--c-->", "<?q y?>");
+    update("replace node " + DOC + "/r with (<!--x-->, <s/>, <?z z?>)");
+    assertEquals("<!--c--><!--x--><s/><?z z?><?q y?>", document());
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"<!--c-->|<!--d-->", "<!--c-->|", "|<!--d-->", "<?p x?>|<?q y?>", "<?p x?>|", "|<?q y?>"})
+  void theRootElementIsNotReplacedByTwoElements(final String before, final String after) {
+    storeWith(before, after);
+    assertRefused("replace node " + DOC + "/r with (<s/>, <t/>)");
+  }
+
+  /** Clause 3, for each update expression and each node a second root element could stand beside. */
+  @ParameterizedTest
+  @ValueSource(strings = {"insert node <s/> before $doc/r", "insert node <s/> after $doc/r",
+      "insert node <s/> before $doc/comment()", "insert node <s/> after $doc/comment()",
+      "insert node <s/> before $doc/processing-instruction()", "insert node <s/> after $doc/processing-instruction()",
+      "insert node <s/> into $doc", "insert node <s/> as first into $doc", "insert node <s/> as last into $doc",
+      "replace node $doc/comment() with <s/>", "replace node $doc/processing-instruction() with <s/>"})
+  void aSecondRootElementIsRefused(final String expression) {
+    storeWith("<!--c-->", "<?q y?>");
+    assertRefused(expression.replace("$doc", DOC));
+    update("delete node " + DOC + "/comment()");
+    update("delete node " + DOC + "/processing-instruction()");
+    if (expression.contains("/r") || expression.contains("into")) {
+      assertRefused(expression.replace("$doc", DOC));
+    }
+  }
+
+  /** A document without a root element takes one, wherever the expression puts it. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"before $doc/comment()|<s/><!--c--><?q y?>", "after $doc/comment()|<!--c--><s/><?q y?>",
+          "before $doc/processing-instruction()|<!--c--><s/><?q y?>",
+          "after $doc/processing-instruction()|<!--c--><?q y?><s/>", "into $doc|<!--c--><?q y?><s/>",
+          "as first into $doc|<s/><!--c--><?q y?>", "as last into $doc|<!--c--><?q y?><s/>"})
+  void anElementIsInsertedIntoADocumentWithoutARootElement(final String place, final String expected) {
+    storeWith("<!--c-->", "<?q y?>");
+    update("delete node " + DOC + "/r");
+    update("insert node <s/> " + place.replace("$doc", DOC));
+    assertEquals(expected, document());
+    assertRefused("insert node <t/> " + place.replace("$doc", DOC));
+  }
+
+  /** Clause 5: a query's inserts are applied before its deletes. */
+  @Test
+  void anInsertBesideARootElementTheSameQueryDeletesIsRefused() {
+    storeWith("<!--c-->", "");
+    assertRefused("(delete node " + DOC + "/r, insert node <s/> after " + DOC + "/r)");
+  }
+
+  /**
+   * An update script of {@code xn:diff} that replaces the root element is applied to the old
+   * revision.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"<!--c-->|", "|<!--d-->", "<!--c-->|<!--d-->", "<?p x?>|", "|<?q y?>", "<?p x?>|<?q y?>"})
+  void aDiffScriptReplacesTheRootElement(final String before, final String after) {
+    storeWith(before, after);
+    final int old = mostRecentRevision();
+    update("replace node " + DOC + "/r with <s k=\"v\"><t/></s>");
+    final String expected = document();
+    final int changed = mostRecentRevision();
+    final String script = evaluateString("xn:diff('db','r'," + old + "," + changed + ")");
+    assertTrue(script.contains("replace node"), script);
+
+    update(script);
+
+    assertEquals(changed + 1, mostRecentRevision());
+    assertEquals(expected, document());
+  }
+
+  /**
+   * The node API replaces the root element too: by a constructed node, a parser and a stored node.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"<!--c-->|", "|<!--d-->", "<!--c-->|<!--d-->", "<?p x?>|", "|<?q y?>", "<?p x?>|<?q y?>"})
+  void theNodeApiReplacesTheRootElement(final String before, final String after) {
+    storeWith(before, after);
+    update("xn:store('other','o',<s k=\"v\"><t/></s>)");
+    final String expected = document().replace("<r><a/></r>", "<s k=\"v\"><t/></s>");
+    final int old = mostRecentRevision();
+
+    for (int form = 0; form < 3; form++) {
+      // The end of a query ends the transactions of its store: construct the node first.
+      final Node<?> element = constructed("<s k=\"v\"><t/></s>");
+      final XmlNodeTrx writer = session().beginNodeTrx();
+      final XmlDBNode root = rootElement(writer);
+      final XmlDBNode replaced = switch (form) {
+        case 0 -> root.replaceWith(element);
+        case 1 -> root.replaceWith(new DocumentParser("<s k=\"v\"><t/></s>"));
+        default -> root.replaceWith(store.lookup("other").getDocument("o").getFirstChild());
+      };
+      assertEquals(writer.getNodeKey(), replaced.getNodeKey());
+      assertTrue(writer.isElement(), "the cursor is on the new root element");
+      assertEquals(new QNm("s"), writer.getName());
+      writer.commit();
+      writer.close();
+      assertEquals(expected, document(), "form " + form);
+      restore(old);
+    }
+  }
+
+  /** A parser's element is refused at every place beside a root element, the first one included. */
+  @Test
+  void theNodeApiRefusesASecondRootElement() {
+    storeWith("<!--c-->", "<?q y?>");
+    final String document = document();
+    final int revision = mostRecentRevision();
+    final Node<?> element = constructed("<s/>");
+    final XmlResourceSession session = session();
+    for (int form = 0; form < 6; form++) {
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        final XmlDBNode node = new XmlDBNode(writer, store.lookup("db"));
+        final XmlDBNode comment = node.getFirstChild();
+        final int chosen = form;
+        assertThrows(IllegalStateException.class, () -> {
+          switch (chosen) {
+            case 0 -> node.prepend(new DocumentParser("<s/>"));
+            case 1 -> node.append(new DocumentParser("<s/>"));
+            case 2 -> comment.insertBefore(new DocumentParser("<s/>"));
+            case 3 -> comment.insertAfter(new DocumentParser("<s/>"));
+            case 4 -> comment.replaceWith(new DocumentParser("<s/>"));
+            default -> comment.replaceWith(element);
+          }
+        }, "form " + form);
+        writer.rollback();
+      }
+    }
+    assertEquals(revision, mostRecentRevision());
+    assertEquals(document, document());
+  }
+
+  /** Storing a document keeps the nodes around its root element. */
+  @Test
+  void aStoredDocumentKeepsTheNodesAroundItsRootElement() {
+    store.create("db", "r", handler -> {
+      handler.comment(new Str("c"));
+      handler.processingInstruction(new QNm("p"), new Str("x"));
+      handler.startElement(new QNm("r"));
+      handler.endElement(new QNm("r"));
+      handler.comment(new Str("d"));
+    });
+    assertEquals("<!--c--><?p x?><r/><!--d-->", document());
+    update("replace node " + DOC + "/r with <s/>");
+    assertEquals("<!--c--><?p x?><s/><!--d-->", document());
+  }
+
+  private void restore(final int revision) {
+    try (final XmlNodeTrx writer = session().beginNodeTrx()) {
+      writer.revertTo(revision);
+      writer.commit();
+    }
+  }
+
+  private XmlDBNode rootElement(final XmlNodeTrx writer) {
+    writer.moveToDocumentRoot();
+    writer.moveToFirstChild();
+    while (!writer.isElement()) {
+      assertTrue(writer.moveToRightSibling());
+    }
+    return new XmlDBNode(writer, store.lookup("db"));
+  }
+
+  private Node<?> constructed(final String element) {
+    return (Node<?>) evaluate(element);
+  }
+
+  /** Stores {@code <r><a/></r>} and puts one node before and one after it, each if it is given. */
+  private void storeWith(final String before, final String after) {
+    update("xn:store('db','r',<r><a/></r>)");
+    if (before != null && !before.isEmpty()) {
+      update("insert node " + before + " before " + DOC + "/r");
+    }
+    if (after != null && !after.isEmpty()) {
+      update("insert node " + after + " after " + DOC + "/r");
+    }
+  }
+
+  private void assertRefused(final String query) {
+    final String document = document();
+    final int revision = mostRecentRevision();
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> update(query), query);
+    assertTrue(refusal.getMessage().contains("root element"), refusal.getMessage());
+    assertEquals(revision, mostRecentRevision(), "a refused query commits nothing");
+    assertEquals(document, document());
+  }
+
+  private void update(final String query) {
+    try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+      new Query(chain, query).execute(context);
+    }
+  }
+
+  private Object evaluate(final String query) {
+    try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+      return new Query(chain, query).evaluate(context);
+    }
+  }
+
+  private String evaluateString(final String query) {
+    return ((Str) evaluate(query)).stringValue();
+  }
+
+  private String document() {
+    return XmlStoredDocument.text(session(), mostRecentRevision());
+  }
+
+  private XmlResourceSession session() {
+    return store.lookup("db").getDatabase().beginResourceSession("r");
+  }
+
+  private int mostRecentRevision() {
+    return session().getMostRecentRevisionNumber();
+  }
+}
