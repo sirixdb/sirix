@@ -45,6 +45,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 |---|---|---|---|
 | `io.sirix.api.Axis` | expert | [Axis.java](../bundles/sirix-core/src/main/java/io/sirix/api/Axis.java) | `8149e295380991fecb38863dc379cef97889c6f23dced1b5253ab51a6dbc8a45` |
 | `io.sirix.api.Builder` | stable | [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.java) | `1e8958688b8d6b5b584187161ba15b340af0c196143bd9e977f667883be5392a` |
+| `io.sirix.api.CommitOutcome` | stable | [CommitOutcome.java](../bundles/sirix-core/src/main/java/io/sirix/api/CommitOutcome.java) | `c84c29c6e8e9a104b10849b15d1d7b2366f727ba5b4ece86e626bd22a121fa95` |
 | `io.sirix.api.Database` | stable | [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java) | `f05ff4c4d5f33f56a0328e96950bcc184e70590d3fd53f01fe4e552038975fa7` |
 | `io.sirix.api.Expression` | internal | [Expression.java](../bundles/sirix-core/src/main/java/io/sirix/api/Expression.java) | `5a9a02afaa8819a9b44995d0bf535c2efcbaeacb6aedbaf65181df0357f8a042` |
 | `io.sirix.api.Filter` | expert | [Filter.java](../bundles/sirix-core/src/main/java/io/sirix/api/Filter.java) | `8369107bd67a9987c1b85ff38ef4e611f9e4e21eb6221ea943828c5c4f5e7ead` |
@@ -53,12 +54,12 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | `390d33db6a09cb19c94c83563dcfc9eeef5eeafffe25e598cc847dd6375db92c` |
 | `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | `e1936bfb304cbf6aa933959a11abfda8b508e00a2ac0b115626bb563dc7a1805` |
 | `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `128a285534549135b2f5cb32702b24a81dad377a3880aa993b1317eae31968ad` |
-| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `df74accc678b7d190c1c4ba7aa6ba1c0726b26cbbab83682a1a8e1c2bf2d99b4` |
+| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `3e93078e54aec8ad4f6a33e61752c78b32d3c5356b949cc511af1a80644d23ad` |
 | `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | `56a830e10ceeaaff9466af87be1d404632b16653dcbd00bf2ce55cdc7f072e30` |
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
 | `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | `cb1bb9de1c97472f3871a99a2d24f9b6cfcfeec213aa4b83a88925a05f468d26` |
 | `io.sirix.api.RecordRunVisitor` | expert | [RecordRunVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordRunVisitor.java) | `df3e035a2bee35a8aac3a2dcc9bfda74bfa271fc059bcdc4b3f1b0c3c333d870` |
-| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `87e6beb5cc8482741ea4728efe79095f0032ce6acfda3dd46901fe63ed25b39f` |
+| `io.sirix.api.ResourceSession` | stable | [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java) | `aa8fb1568756af895c0d025dfbccfdb583e97a15d623fabe762ab7907285276a` |
 | `io.sirix.api.RevisionInfo` | stable | [RevisionInfo.java](../bundles/sirix-core/src/main/java/io/sirix/api/RevisionInfo.java) | `99730608dfa0c9f220695d1857aa314ca715d8bb66a1faca138a217bbe26beaa` |
 | `io.sirix.api.SirixAxis` | expert | [SirixAxis.java](../bundles/sirix-core/src/main/java/io/sirix/api/SirixAxis.java) | `31c7981411ab28a693c301d86d0adef2ead62f6233d93aaf5e7e1a6c7801c38f` |
 | `io.sirix.api.StorageEngineReader` | internal | [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineReader.java) | `8ab08eb98512b7153f8e603aae7009729eccd75af302b7bedcdd3ddc1777c2d2` |
@@ -76,7 +77,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.xml.XmlNodeReadOnlyTrx` | stable | [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java) | `f65aefda9abcb55c58f849cebbe19a8d84504995f17af9beb3a13644b34de1aa` |
 | `io.sirix.api.xml.XmlNodeTrx` | stable | [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java) | `a4db928a4209c9210d1e3c9dbac3d18a5d98a936bb6fd20faa228600f42388ac` |
 | `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
-| `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
+| `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `053fb890cde14a593cc1d4bde62c5fbfc4be1726d09503b78542ad8bf04cc278` |
 | `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
 | `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `5c54000fef19d1c4d0c8c96bb6b26d068b205c232147092b472d3f277b7be60d` |
 | `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |
@@ -88,15 +89,16 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.exception.SirixException` | stable | [SirixException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixException.java) | `6d11a8d0b57076a6b3bdea704a17f8ad5f0d02cfa8024f9cb5237f5473a12062` |
 | `io.sirix.exception.SirixUsageException` | stable | [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java) | `b0eeff956e852e311e807a51aab8bbdf4c0dca1f52e493813a68a4f510a5fc15` |
 | `io.sirix.exception.SirixIOException` | stable | [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java) | `b189cb7a4f0e4351821972388f8da11d09c8e3b152e4b18834f28b26b736f9d7` |
+| `io.sirix.exception.CommitOutcomeUnknownException` | stable | [CommitOutcomeUnknownException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/CommitOutcomeUnknownException.java) | `077d4ea08e2a62f9a89d9badf08ccde50741fd6c061e04eab6a541d9747ce98f` |
 | `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | `6c9334f9a82dde5bebc7659aa616465558342316594a0a6b66a6b941ff494265` |
 | `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
-| `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `00781b3879734a6ec48eccbba7703803343534b7f91a55b03a5ae7ed047d6c1c` |
+| `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `b7559f7ad0a1ac12096ddfdc52874e01bf6afd73776b37a83daabe6412d5c2c8` |
 | `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
 | `io.sirix.query.ImplicitRevisionResolver` | internal | [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java) | `d57c4f2eb923bb8e69ae86f84c009774372868e90a487cc0b84748bfcab87d3b` |
 | `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `ecc4ecc8c8962467f476e1138ab703a3dd2bbbf167174adee4d0d48b8fa2e876` |
 | `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `e790314355737032a341ebb907486641fdf53a64a00dcbc1480a97bdb347e95d` |
-| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `db75837a00dddd0df110599fde9973ab45b478ac7df6558c337519f61f42d7c1` |
-| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `5194bc99f78e439d6d615619716cc3f5af7c9d55d92f41bd42ac61cf4c02f30c` |
+| `io.sirix.query.json.BasicJsonDBStore` | stable | [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java) | `48019dadfe2c96ba920fada953891ba2749d4060f2f767712ee8736b342fc610` |
+| `io.sirix.query.node.BasicXmlDBStore` | stable | [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java) | `a06e65906205be6c910c131a95ac959a96285741b6ec381eed5ecd30f8e8b81f` |
 | `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
 | `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
 | `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
@@ -140,6 +142,17 @@ Source: [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.
 ```text
 [stable] public interface Builder<T>
 [stable] T build();
+```
+
+### io.sirix.api.CommitOutcome
+
+Source: [CommitOutcome.java](../bundles/sirix-core/src/main/java/io/sirix/api/CommitOutcome.java).
+
+```text
+[stable] public enum CommitOutcome
+[stable] enum COMMITTED
+[stable] enum NOT_COMMITTED
+[stable] enum UNKNOWN
 ```
 
 ### io.sirix.api.Database
@@ -363,6 +376,7 @@ Source: [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/
 [stable] List<RevisionInfo> getHistory(int fromRevision, int toRevision);
 [stable] long[] getHistoryTimestampsMicros();
 [stable] long[] getHistoryTimestampsMicros(int fromRevision, int toRevision);
+[stable] CommitOutcome resolveCommitOutcome(int revision, Instant commitTimestamp);
 [stable] int[] getRecordChangeRevisions(long nodeKey);
 [expert] void scanRecordHistory(long nodeKey, RecordHistoryVisitor visitor);
 [expert] void scanValueRuns(long nodeKey, RecordRunVisitor visitor);
@@ -1329,6 +1343,18 @@ Source: [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exc
 [stable] public SirixIOException(final Throwable throwable);
 ```
 
+### io.sirix.exception.CommitOutcomeUnknownException
+
+Source: [CommitOutcomeUnknownException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/CommitOutcomeUnknownException.java).
+
+```text
+[stable] public final class CommitOutcomeUnknownException extends SirixRuntimeException
+[stable] public CommitOutcomeUnknownException(final int revision, final Instant commitTimestamp, final Throwable cause);
+[stable] public static @Nullable CommitOutcomeUnknownException findIn(final @Nullable Throwable failure);
+[stable] public int getRevision();
+[stable] public Instant getCommitTimestamp();
+```
+
 ### io.sirix.exception.SirixRevisionPrunedException
 
 Source: [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java).
@@ -1752,12 +1778,13 @@ Source: [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffD
 
 ## Required API additions not present at this baseline
 
-JAPI-106 requires a normal revision-N success receipt, CommitOutcomeUnknownException
-for uncertain durability, and the recovered N-present/N-absent result. These
-are decided behavior/name requirements, not existing compiled declarations. Listener
+JAPI-106 requires a normal revision-N success receipt. It is a decided behavior
+requirement, not an existing compiled declaration. The unknown outcome and its
+resolution are declared above (`CommitOutcomeUnknownException`, `CommitOutcome`,
+`ResourceSession.resolveCommitOutcome`; TXN-705). Listener
 resume/replay APIs are deferred under [TXN-805](TXN-transactions-durability.md#txn-805--revision-token-replay-and-bounded-queue). The
 current writer-returning commit signatures below must be reconciled with the receipt
-contract before freezing. Exact fields/method descriptors remain implementation work.
+contract before freezing. Its exact fields/method descriptors remain implementation work.
 FMT-402/VER-205 also require queryable original timestamp metadata for adjusted imported
 revisions; the exact metadata field/accessor is pending and belongs to stable history APIs.
 JAPI-111/TXN-311 require one conditional-write check on the write transaction, a precondition

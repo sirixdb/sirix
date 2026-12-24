@@ -231,6 +231,14 @@ successful revert creates a forward revision and returns `revision`,
 and target 7 return `revision: 8`, `previousHead: 7`, and `targetRevision: 7`.
 This rule applies to both numeric revisions and snapshot labels.
 
+A write tool whose commit has an unknown outcome
+([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry))
+does not answer "Operation failed". It returns an MCP error with structured
+`code: "commit_outcome_unknown"`, the candidate `revision`, its commit `timestamp` and a message
+that says not to repeat the call before reading `sirix_history`: the commit happened only if the
+history lists that revision with that timestamp. Each tool call opens and closes the database, so
+the next call sees the resolved history.
+
 These guards prevent an outdated revert decision from silently overwriting an
 intervening commit. They do not implement branching, conflict resolution, or a
 general multi-operation transaction API.

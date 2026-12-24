@@ -1,0 +1,58 @@
+# Bug: a failed commit force was reported as a failed commit and then forced again
+
+- Fix / issue: issue 1619, requirement
+  [TXN-705](../../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry);
+  branch `claude/txn-705-commit-outcome-unknown-bqoy07`.
+- Symptom: when the force of a commit failed, `commit()` threw a plain `SirixIOException` and the
+  writer went back to `RUNNING`. The caller was told that the commit had failed, although the
+  revision could be on the device. A second `commit()`, a `rollback()`, the writer's `close()`,
+  the next writer that borrowed the pooled channels, or the shutdown of the channel pool then
+  forced the same file again. A force that succeeds after one that failed proves nothing: the
+  kernel may have dropped the dirty pages of the first attempt and cleared the error. The commit
+  could so return normally for data that never reached the device. Above the engine, REST
+  answered 400 or a generic 500 and removed the resource a PUT had created, an MCP tool answered
+  "Operation failed", and the query store committed again at its close.
+- Trigger: any failing `FileChannel.force` or write-through write of a commit, on FILE_CHANNEL or
+  MEMORY_MAPPED. With the force of barrier 1 of an explicit JSON commit failing once, the engine
+  before the fix issued `force sirix.data` again from the close.
+- Root cause: no state above one force call recorded that durability had been lost.
+  `DataAllocationDurability.force` deliberately re-armed its dirty flag on failure "so that the
+  next force retries", `FileChannelWriter.close` and `FileChannelStorage.closeSharedWriterChannels`
+  forced whatever was still marked dirty, and `AbstractNodeTrxImpl.commitInternal` restored
+  `RUNNING` for every failure that was not a known durable commit. Each layer treated an I/O
+  error like an operation that had not happened, which is true for a write and false for a force.
+  The requirement existed as one paragraph without the cases a caller meets (which failures,
+  what close does, when the fence ends, how the outcome is resolved), so nothing was derived
+  from it.
+- Why tests missed it: the tests pinned the retry as the wanted behaviour
+  (`failedMetadataForceKeepsTheUpgradeArmedForRetry`,
+  `failedCloseForceIsInheritedByTheNextPooledWriter`). The fault injection threw before or after
+  a writer operation instead of failing the force itself, no test counted the forces that
+  followed a failure, and none reopened the store and compared it with what the caller had been
+  told.
+- Regression test: `UnknownCommitOutcomeConformanceTest` and `UnknownCommitOutcomePropertyTest`
+  (`./gradlew :sirix-core:test --tests 'io.sirix.access.trx.node.UnknownCommitOutcomeConformanceTest' --tests 'io.sirix.property.UnknownCommitOutcomePropertyTest'`).
+  They were committed with the requirement text before the fix (commit `39fa9aa`): on the
+  unchanged engine 334 cases ran and 333 failed, with a plain `SirixIOException` instead of the
+  report and with "force sirix.data AFTER THE FAILURE"; the one that passed asks a history without
+  a failure. After the fix all pass. The four tests of `FileChannelWriterDeferredMetadataForceTest`
+  that pinned the retry now assert its absence, and `PostDurableCleanupFailureTest` asserts the
+  unknown outcome for a failure inside hardening.
+- Fix: a per-resource `DurabilityFence` records the first failed barrier; every force and
+  write-through write of the writer goes through it and is refused afterwards, also at close and
+  at pool shutdown. The commit throws `CommitOutcomeUnknownException` with the candidate revision
+  and its commit timestamp, the writer becomes terminal, and every writer admission of the
+  resource is refused with the same report until the open database closes.
+  `ResourceSession.resolveCommitOutcome` tells the outcome after the reopen. The callers report
+  the unknown outcome and neither retry nor clean up destructively.
+- Siblings with the same cause, fixed here: the force at writer close; the force a pooled
+  successor inherited; the force at pool shutdown; the rollback after a failed commit, which
+  truncated and forced; the retry of `commit()` on the restored writer; the pipelined commit's
+  foreground-failure path, which reported the foreground failure and hid the hardening failure;
+  publication of the beacon head at writer close; and in the callers the removal of an existing
+  resource's replacement target, the dropped exception type in the query store's document
+  failures, and the commit-then-rollback at store close. Named and left: a failed force of an
+  index catalogue or a directory makes the outcome unknown but is not itself fenced against a
+  later call on that path.
+- Lesson: a failed durability barrier is a state of the file, not of the call. See
+  [Lessons](../LESSONS.md).

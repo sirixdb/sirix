@@ -84,6 +84,12 @@ info:
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
+    A write whose commit has an unknown outcome (the force of the commit failed)
+    is answered 500 with three more members: `commitOutcome` (`"unknown"`),
+    `revision` and `commitTimestamp`. The revision may or may not exist. Do not
+    repeat the request before reading the resource's history: the commit
+    happened only if the history lists that revision with that timestamp.
+
     ## Cross-origin requests
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
     lists every response header declared in this schema in
@@ -1485,6 +1491,21 @@ components:
         message:
           type: string
           examples: ["revision 7 out of range [1, 3]"]
+        commitOutcome:
+          type: string
+          enum: [unknown]
+          description: >-
+            Present only on a 500 for a write whose commit has an unknown outcome:
+            the revision may or may not exist.
+        revision:
+          type: integer
+          description: With `commitOutcome`, the revision the commit would have created.
+        commitTimestamp:
+          type: string
+          format: date-time
+          description: >-
+            With `commitOutcome`, the commit timestamp of that revision. The commit
+            happened only if the resource's history lists the revision with this timestamp.
 
     DatabaseList:
       type: object

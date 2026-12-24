@@ -489,6 +489,51 @@ admission must establish the marker before recovery can proceed. Successful
 explicit resource deletion retires this guard. It does not replace a persistent
 marker across process exit.
 
+### A commit with an unknown outcome
+
+When a force of a commit fails, or the commit fails after hardening started and before the commit
+point is known to be crossed, the revision may or may not be on the device. The commit then throws
+`CommitOutcomeUnknownException` with the candidate revision and its commit timestamp
+([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)).
+This is not a failed commit:
+
+- Do not retry it. The transaction and every other writer of the resource refuse to write, commit
+  and roll back with the same report, and the failed force is never issued again, because a force
+  that succeeds after one that failed proves nothing. Reads of published revisions keep working,
+  and other resources are unaffected.
+- Close the transaction, the session and the database. The close succeeds, forces nothing and keeps
+  the `log/.commit` marker.
+- Open the database again and call `ResourceSession.resolveCommitOutcome(revision, commitTimestamp)`
+  with the two values of the exception. It answers `COMMITTED` or `NOT_COMMITTED`, which is what a
+  reader of the reopened resource sees. Ask before writing again: the next commit after one that
+  was not committed reuses the revision number.
+
+```java
+try {
+  wtx.commit();
+} catch (CommitOutcomeUnknownException unknown) {
+  database.close(); // closes the session and the transaction; nothing is forced
+  try (var reopened = Databases.openJsonDatabase(path);
+      var session = reopened.beginResourceSession(resource)) {
+    if (session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp())
+        == CommitOutcome.NOT_COMMITTED) {
+      // apply the changes again
+    }
+  }
+}
+```
+
+Behind a layer that wraps failures, `CommitOutcomeUnknownException.findIn(failure)` finds the
+report. The REST API answers 500 with `commitOutcome: "unknown"`, `revision` and `commitTimestamp`;
+an MCP tool returns the code `commit_outcome_unknown` with `revision` and `timestamp`; the command
+line ends with exit status 3. Each of them opens the database per request, so the history of the
+resource then shows whether the revision exists with that timestamp. A request that created the
+resource it failed to commit to removes it and reports an ordinary failure: nothing of it exists.
+
+The answer after a reopen comes from the files as the operating system returns them. If the
+device itself lost data that an earlier, successful force had acknowledged, no answer of the engine
+can be trusted; see [the commit protocol and integrity limits](DISK_FORMAT.md).
+
 `IN_MEMORY` has no durable state to recover and never writes a `.commit` marker,
 including after a failed commit or teardown. It does not retain a durable-recovery
 admission guard; once the failed transaction releases ownership, another writer

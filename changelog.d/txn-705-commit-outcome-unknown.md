@@ -1,0 +1,17 @@
+---
+section: Fixed
+---
+- **A commit whose force failed is no longer reported as failed, and its file is never forced
+  again.** The commit used to throw a plain I/O failure and leave the writer usable; a retried
+  commit, a rollback, the writer's close or the next writer then forced the same file again, and
+  a force that succeeded after one that failed could acknowledge data that never reached the
+  device. Now the commit throws `CommitOutcomeUnknownException`, the resource refuses every write
+  with the same report until the open database is closed, and close issues no force and no
+  rollback. A failure inside hardening before the commit point is reported the same way, where it
+  used to read as "nothing committed". The REST API answers 500 with `commitOutcome`, `revision`
+  and `commitTimestamp` instead of 400 or a generic 500 and no longer removes anything but what
+  the failed request itself created; an MCP tool returns `commit_outcome_unknown`; the command line
+  ends with exit status 3; the query store keeps the report through its wrappers and no longer
+  commits again at close
+  ([TXN-705](spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
+  [postmortem](docs/postmortems/2026-12-commit-force-failure-retried.md)).
