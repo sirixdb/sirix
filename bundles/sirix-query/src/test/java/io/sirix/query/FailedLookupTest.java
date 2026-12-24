@@ -164,7 +164,8 @@ final class FailedLookupTest {
     public NodeTrx writerOf(final int value) {
       final JsonNodeTrx writer = session("r").beginNodeTrx();
       writer.moveToDocumentRoot();
-      assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
       writer.setNumberValue(value);
       return writer;
     }
@@ -285,7 +286,8 @@ final class FailedLookupTest {
     public NodeTrx writerOf(final int value) {
       final XmlNodeTrx writer = session("r").beginNodeTrx();
       writer.moveToDocumentRoot();
-      assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
       writer.setValue(Integer.toString(value));
       return writer;
     }

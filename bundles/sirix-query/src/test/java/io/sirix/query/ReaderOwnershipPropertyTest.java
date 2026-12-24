@@ -62,7 +62,8 @@ final class ReaderOwnershipPropertyTest {
       store.create("x").add("r", new DocumentParser("<v>1</v>")).getTrx().close();
       try (XmlNodeTrx writer = store.lookup("x").getDatabase().beginResourceSession("r").beginNodeTrx()) {
         writer.moveToDocumentRoot();
-        assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild());
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.moveToFirstChild());
         writer.setValue("2");
         writer.commit();
       }
