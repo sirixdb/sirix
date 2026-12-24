@@ -164,8 +164,9 @@ with flags, eight columns / 64 columns:
 | 300 | 21,527 | 5,389 | 87,512 | 32,008 | 131,112 | 103,840 |
 | 5,000 | 358,011 | 88,810 | 1,407,104 | 449,512 | 2,180,312 | 1,720,640 |
 
-Two lines are higher than before: a maintenance that changes the flags of a single record rewrites the
-block of its neighbours, and a slab of one entry needs the arrays of its lanes.
+Two numbers are higher than before. A maintenance that changes the flags of a single record allocates
+some 700 to 900 bytes more, because it rewrites the block of its neighbours. Decoding a slab of one entry
+allocates 184 bytes more, for the arrays of its lanes. Both happen once per maintenance, not per record.
 
 Slots: 20 neighbouring records with changed flags write one slot instead of 20, a first load of 20,000
 records 530 instead of 40,002. Looking up flags takes one slot instead of two, and with rows outside
@@ -195,3 +196,4 @@ specification says and the code does.
 | 12 | Checks of a flag lookup | header, length and the values it meets | All checks on every lookup would read the whole block; the page checksum already covers the bytes |
 | 13 | Flag changes held in memory | up to 4,096 records or 1 MiB per maintenance | Writing at once would rewrite a block for each record in it. A larger buffer saves nothing on ordered data |
 | 14 | Changed-cell bits beyond the last column | dropped | Keeping them costs up to 63 bits per shape for bits that nothing reads |
+| 15 | Flag changes of a single record | rewrite its block | Costs 700 to 900 bytes of allocation more than the row form per maintenance. A slot per record avoids that and costs 25.7 MB instead of 1.1 MB on SH1 100k |

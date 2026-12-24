@@ -1531,3 +1531,250 @@ justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. find
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# FMT-227/FMT-228: change-log slabs and flag blocks, and the packed runs they are made of.
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+method = "heapWord"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [8]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+justification = """The branch chooses between one eight-byte load and a loop that assembles the bytes up to the end of
+the array. At the mutated boundary, position == length - 8, exactly eight bytes remain and the loop assembles the
+same eight bytes in the same order, so both branches return the same word. Only the last word of a run that ends
+its array takes the other branch: a constant amount of work once per call, no allocation, no other access."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogSlabDecoder"
+method = "readStrings"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [59]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+justification = """FMT-227: the mutant also refuses a string that ends exactly where the slab ends. Every string must be
+used by a column, and columns follow the strings, so a slab whose string bytes reach its end is refused in either
+case: the original finds no byte for the first number lane, or a string no column used. Both throw the same
+IllegalStateException with the same message, before any row value is set."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogSlabDecoder"
+method = "readSets"
+descriptor = "(II)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [9]
+description = "Replaced long subtraction with addition"
+kind = "equivalent"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+justification = """FMT-227: the limit only bounds the member count before arrays are sized by it. The mutant raises it by
+48 members. A count between the two limits needs more lane bytes than remain, so the number lane read next refuses
+it with the same exception, before an array of that size is allocated: lane() checks the bytes first. No accepted
+slab changes, and the bound on allocations by remaining bytes stays."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogStorage"
+method = "locateFlags"
+descriptor = "(Lio/sirix/index/changelog/ChangeLogFlagBlock$Index;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [15]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
+17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
+answer. FMT-228 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+reported with the same exception one attempt later."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogStorage"
+method = "loadFlagBlock"
+descriptor = "(Lio/sirix/index/changelog/ChangeLogFlagBlock;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [30]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
+17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
+answer. FMT-228 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+reported with the same exception one attempt later."""
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd$Plan"
+method = "<init>"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [126]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+test = "io.sirix.page.pax.ColumnKernelEquivalenceTest#unpackMatchesReference"
+justification = """The mutated line fills the shuffle that brings the carry word of a value into its lane. The plans are
+built once per JVM and kept in a static table. PIT exchanges the class in a JVM whose table was already filled by
+the original constructor, so no test in the lane can meet a plan the mutant built. In a JVM of its own the
+comparison with a bit-by-bit reference at every width fails on it. The line itself did not change; the formatter
+moved it."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
+@@ -463,7 +463,7 @@
+           words[lane] = bitOff >>> 6;
+           // Under singleLoad the carry comes from the same register, so it is indexed one word up;
+           // otherwise it comes from a register already shifted by one word, at the same index.
+-          carryWords[lane] = singleLoad
++          carryWords[lane] = !singleLoad
+               ? (bitOff >>> 6) + 1
+               : bitOff >>> 6;
+           shifts[lane] = bitOff & 63;
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "-x", ":sirix-core:zeroAllocationBudgetTest", "-x", ":sirix-core:validTimeDisabledLookupCacheTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > deltaKernels(): org.opentest4j.AssertionFailedError: delta: sum, tag 0 ==> expected: <1694900498024762> but was: <1694900497152608>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > selectionVectorMatchesReference(): org.opentest4j.AssertionFailedError: selection cardinality ==> expected: <195> but was: <197>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > bitPackedKernels(): org.opentest4j.AssertionFailedError: bit-packed: range count, tag 0 ==> expected: <79> but was: <76>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > stringDictKernels(): org.opentest4j.AssertionFailedError: countDictId width=3 id=0 ==> expected: <77> but was: <76>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > unpackMatchesReference(): org.opentest4j.AssertionFailedError: width 3 offset 0 group 14 lane 7 ==> expected: <0> but was: <6>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > deltaAcrossStagingBlocks(): org.opentest4j.AssertionFailedError: delta range count across staging blocks ==> expected: <901> but was: <0>
+'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java"
+sha256 = "d71839daacc426e831550b674dc062e303c01fa09d9488d2119ee4b4aa244eae"
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd$Plan"
+method = "<init>"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [131]
+description = "Replaced Unsigned Shift Right with Shift Left"
+kind = "killed-out-of-lane"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+test = "io.sirix.page.pax.ColumnKernelEquivalenceTest#unpackMatchesReference"
+justification = """The mutated line fills the shuffle that brings the carry word of a value into its lane. The plans are
+built once per JVM and kept in a static table. PIT exchanges the class in a JVM whose table was already filled by
+the original constructor, so no test in the lane can meet a plan the mutant built. In a JVM of its own the
+comparison with a bit-by-bit reference at every width fails on it. The line itself did not change; the formatter
+moved it."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
+@@ -464,7 +464,7 @@
+           // Under singleLoad the carry comes from the same register, so it is indexed one word up;
+           // otherwise it comes from a register already shifted by one word, at the same index.
+           carryWords[lane] = singleLoad
+-              ? (bitOff >>> 6) + 1
++              ? (bitOff << 6) + 1
+               : bitOff >>> 6;
+           shifts[lane] = bitOff & 63;
+           // 63 - s rather than 64 - s: the caller pre-shifts by one, because Java reduces shift
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "-x", ":sirix-core:zeroAllocationBudgetTest", "-x", ":sirix-core:validTimeDisabledLookupCacheTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > selectionVectorMatchesReference(): org.opentest4j.AssertionFailedError: selection cardinality ==> expected: <195> but was: <201>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > stringDictKernels(): org.opentest4j.AssertionFailedError: countDictId width=11 id=0 ==> expected: <22> but was: <20>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > unpackMatchesReference(): org.opentest4j.AssertionFailedError: width 9 offset 0 group 7 lane 7 ==> expected: <281> but was: <289>
+'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java"
+sha256 = "d71839daacc426e831550b674dc062e303c01fa09d9488d2119ee4b4aa244eae"
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd$Plan"
+method = "<init>"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [133]
+description = "Replaced integer addition with subtraction"
+kind = "killed-out-of-lane"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+test = "io.sirix.page.pax.ColumnKernelEquivalenceTest#unpackMatchesReference"
+justification = """The mutated line fills the shuffle that brings the carry word of a value into its lane. The plans are
+built once per JVM and kept in a static table. PIT exchanges the class in a JVM whose table was already filled by
+the original constructor, so no test in the lane can meet a plan the mutant built. In a JVM of its own the
+comparison with a bit-by-bit reference at every width fails on it. The line itself did not change; the formatter
+moved it."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
+@@ -464,7 +464,7 @@
+           // Under singleLoad the carry comes from the same register, so it is indexed one word up;
+           // otherwise it comes from a register already shifted by one word, at the same index.
+           carryWords[lane] = singleLoad
+-              ? (bitOff >>> 6) + 1
++              ? (bitOff >>> 6) - 1
+               : bitOff >>> 6;
+           shifts[lane] = bitOff & 63;
+           // 63 - s rather than 64 - s: the caller pre-shifts by one, because Java reduces shift
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "-x", ":sirix-core:zeroAllocationBudgetTest", "-x", ":sirix-core:validTimeDisabledLookupCacheTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > deltaKernels(): org.opentest4j.AssertionFailedError: delta: sum, tag 0 ==> expected: <1694900498024762> but was: <1694900496830743>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > selectionVectorMatchesReference(): org.opentest4j.AssertionFailedError: selection cardinality ==> expected: <195> but was: <200>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > bitPackedKernels(): org.opentest4j.AssertionFailedError: bit-packed: range count, tag 0 ==> expected: <79> but was: <77>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > stringDictKernels(): org.opentest4j.AssertionFailedError: countDictId width=3 id=0 ==> expected: <77> but was: <78>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > unpackMatchesReference(): org.opentest4j.AssertionFailedError: width 3 offset 0 group 35 lane 7 ==> expected: <6> but was: <2>
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > deltaAcrossStagingBlocks(): org.opentest4j.AssertionFailedError: delta range count across staging blocks ==> expected: <901> but was: <0>
+'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java"
+sha256 = "d71839daacc426e831550b674dc062e303c01fa09d9488d2119ee4b4aa244eae"
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd$Plan"
+method = "<init>"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [140]
+description = "Replaced Unsigned Shift Right with Shift Left"
+kind = "killed-out-of-lane"
+checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
+test = "io.sirix.page.pax.ColumnKernelEquivalenceTest#unpackMatchesReference"
+justification = """The mutated line fills the shuffle that brings the carry word of a value into its lane. The plans are
+built once per JVM and kept in a static table. PIT exchanges the class in a JVM whose table was already filled by
+the original constructor, so no test in the lane can meet a plan the mutant built. In a JVM of its own the
+comparison with a bit-by-bit reference at every width fails on it. The line itself did not change; the formatter
+moved it."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java
+@@ -465,7 +465,7 @@
+           // otherwise it comes from a register already shifted by one word, at the same index.
+           carryWords[lane] = singleLoad
+               ? (bitOff >>> 6) + 1
+-              : bitOff >>> 6;
++              : bitOff << 6;
+           shifts[lane] = bitOff & 63;
+           // 63 - s rather than 64 - s: the caller pre-shifts by one, because Java reduces shift
+           // counts modulo 64 and a literal 64 would be a no-op instead of a wipe.
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:test", "--tests", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "-x", ":sirix-core:zeroAllocationBudgetTest", "-x", ":sirix-core:validTimeDisabledLookupCacheTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+FAILED-TEST: io.sirix.page.pax.ColumnKernelEquivalenceTest > unpackMatchesReference(): org.opentest4j.AssertionFailedError: width 55 offset 0 group 0 lane 2 ==> expected: <8513414908586470> but was: <4734502881962470>
+'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java"
+sha256 = "d71839daacc426e831550b674dc062e303c01fa09d9488d2119ee4b4aa244eae"
