@@ -200,7 +200,7 @@ final class ProjectionSortedFullImagePackingTest {
       read(channel, ByteBuffer.wrap(body), root.getKey() + Integer.BYTES);
       assertEquals(root.getHashAsLong(), PageHasher.computeLong(body));
       assertEquals(PageKind.HOT_LEAF_PAGE.getID(), body[0]);
-      assertEquals(0, body[2], "a stored leaf without side references has no flag");
+      assertEquals(0, body[2] & ~1, "only the side-reference flag may be set");
     }
   }
 

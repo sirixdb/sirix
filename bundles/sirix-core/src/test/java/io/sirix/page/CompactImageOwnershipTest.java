@@ -96,7 +96,7 @@ final class CompactImageOwnershipTest {
       assertTrue(compact.slots().isNative());
       assertFalse(compact.holdsScratchImage());
       assertEquals(1, blockClassesHeld(compact), "the image holds exactly one pool block");
-      assertEquals(compact.getUsedSlotsSize(), compact.slots().byteSize(), "the page sees exactly its image");
+      assertEquals(sectionBytes(wire), compact.slots().byteSize(), "the page sees exactly its image");
       address = compact.slots().address();
     } finally {
       compact.close();
@@ -183,12 +183,13 @@ final class CompactImageOwnershipTest {
   @DisplayName("when the account refuses, the decode answers from a scratch lease of exactly its image")
   void aRefusedLeaseDecodesIntoScratch() throws IOException {
     CompactImagePool.setRefuseEngineLeasesForTesting(true);
-    final HOTLeafPage compact = decode(compactWire(new byte[] {31}, new byte[] {32}));
+    final byte[] wire = compactWire(new byte[] {31}, new byte[] {32});
+    final HOTLeafPage compact = decode(wire);
     try {
       assertTrue(compact.holdsScratchImage(), "the image lives in a scratch lease");
       assertEquals(0, blockClassesHeld(compact), "no pool block was taken");
       assertTrue(compact.slots().isNative(), "scratch is native memory, not GC-owned");
-      assertEquals(compact.getUsedSlotsSize(), compact.slots().byteSize(), "the page sees exactly its image");
+      assertEquals(sectionBytes(wire), compact.slots().byteSize(), "the page sees exactly its image");
       assertArrayEquals(new byte[] {31}, compact.copyStoredValue(compact.findEntry(KEY_ONE)));
       assertArrayEquals(new byte[] {32}, compact.copyStoredValue(compact.findEntry(KEY_TWO)));
     } finally {
@@ -343,11 +344,12 @@ final class CompactImageOwnershipTest {
     final long address = larger.slots().address();
     final long largerBytes = larger.slots().byteSize();
     larger.close();
-    final HOTLeafPage smaller = decode(compactWire(new byte[] {41}, new byte[] {42}));
+    final byte[] wire = compactWire(new byte[] {41}, new byte[] {42});
+    final HOTLeafPage smaller = decode(wire);
     try {
       assertEquals(address, smaller.slots().address(), "the smaller image took the same block");
       assertTrue(smaller.slots().byteSize() < largerBytes, "and is smaller than the image before it");
-      assertEquals(smaller.getUsedSlotsSize(), smaller.slots().byteSize(), "its view ends with its own bytes");
+      assertEquals(sectionBytes(wire), smaller.slots().byteSize(), "its view ends with its own bytes");
       assertThrows(IndexOutOfBoundsException.class,
           () -> smaller.slots().get(ValueLayout.JAVA_BYTE, smaller.slots().byteSize()),
           "a read past the image fails its bounds check instead of returning the earlier image's bytes");
@@ -393,6 +395,14 @@ final class CompactImageOwnershipTest {
     } finally {
       source.close();
     }
+  }
+
+  /**
+   * Bytes of both sections in an image of {@link #compactWire}: all behind the forms byte (FMT-210),
+   * in front of which are 15 bytes of fixed fields and the common prefix of one byte.
+   */
+  private static int sectionBytes(final byte[] wire) {
+    return wire.length - (15 + 1 + 1);
   }
 
   private static byte[] serialize(final Page page) throws IOException {
