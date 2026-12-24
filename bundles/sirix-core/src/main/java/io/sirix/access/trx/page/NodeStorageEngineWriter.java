@@ -109,6 +109,7 @@ import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.VectorPage;
+import io.sirix.page.interfaces.IndexRootPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
@@ -243,6 +244,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Page writer to serialize.
    */
   private final Writer storagePageReaderWriter;
+
+  /** TXN-312: the image comparison for container pages a commit would write unchanged. */
+  private final UnchangedContainerPages unchangedContainerPages = new UnchangedContainerPages();
 
   /**
    * First cleanup failure that happened after the last commit crossed its commit point, or
@@ -4299,11 +4303,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             storageEngineReader.resourceSession.getHOTCommitScratch());
         container = Objects.requireNonNull(log.get(reference));
       }
+      // TXN-312: a container whose pages below are not part of this commit may still have the image
+      // its predecessor has. Asked before the recursion, which resolves the children's log keys.
+      final boolean mayBeUnchangedContainer =
+          page instanceof IndexRootPage && !UnchangedContainerPages.hasChildInCommit(page);
       // Recursively commit indirectly referenced pages and then write self.
       page.commit(this);
       requireNoSpillKeys(reference, page);
       final PageReference.TransactionLogReference logReference = reference.transactionLogReference();
-      writeUncommittedPage(getResourceSession().getResourceConfig(), reference, page, bufferBytes);
+      if (!mayBeUnchangedContainer || !keepsPredecessorOfUnchangedContainer(reference, page)) {
+        writeUncommittedPage(getResourceSession().getResourceConfig(), reference, page, bufferBytes);
+      }
       PageReference.completeTransactionLogReference(logReference, reference.getKey(), reference.getHashAsLong(),
           reference.hasHash());
 
@@ -4328,6 +4338,25 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     } finally {
       committingHotSubtree = alreadyCommittingHot;
     }
+  }
+
+  /**
+   * TXN-312: give {@code reference} the key and checksum of the page's stored predecessor when the
+   * commit would write the same image again. The image decides, because a container is logged on its
+   * first access through this writer, whether or not that access changed it.
+   *
+   * @return {@code true} if the reference now names the stored predecessor and nothing is to be
+   *         written
+   */
+  private boolean keepsPredecessorOfUnchangedContainer(final PageReference reference, final Page container) {
+    final PageReference predecessor = UnchangedContainerPages.predecessorOf(
+        storageEngineReader.getActualRevisionRootPage(), newRevisionRootPage, reference);
+    if (predecessor == null || !unchangedContainerPages.hasImageOf(storagePageReaderWriter,
+        getResourceSession().getResourceConfig(), container, predecessor)) {
+      return false;
+    }
+    UnchangedContainerPages.referToStoredPage(reference, predecessor);
+    return true;
   }
 
   private void commitUnloggedReference(final PageReference reference) {

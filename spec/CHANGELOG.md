@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-312](TXN-transactions-durability.md#txn-312--a-commit-writes-no-unchanged-page).
+  A commit writes no page whose image is byte-identical to the image of the same page in the
+  revision the transaction is derived from; the new revision root references the existing image.
+  The rule decides the container pages of a revision root on the image the commit would write. A
+  changed container is still written, and every revision reads the same after reopen, revert and
+  truncate.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

@@ -44,6 +44,7 @@ import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 
 import static java.util.Objects.requireNonNull;
@@ -118,6 +119,9 @@ public final class RevisionRootPage extends AbstractForwardingPage {
    * {@code BitmapReferencesPage} deserialization in {@code PageKind.REVISIONROOTPAGE}.
    */
   public static final int REVISION_ROOT_PAGE_REFERENCE_COUNT = 13;
+
+  /** Answer of {@link #offsetOfReference(PageReference)} for a reference no slot holds. */
+  public static final int NO_SLOT = -1;
 
   /**
    * Last allocated node key.
@@ -292,6 +296,33 @@ public final class RevisionRootPage extends AbstractForwardingPage {
    */
   public void markRevertPublished() {
     lastRevertRevision = revision;
+  }
+
+  /**
+   * The slot that holds exactly this reference object.
+   *
+   * @param reference a reference
+   * @return the offset of the slot, or {@link #NO_SLOT} if no slot of this page holds the object
+   */
+  public int offsetOfReference(final PageReference reference) {
+    for (int offset = 0; offset < REVISION_ROOT_PAGE_REFERENCE_COUNT; offset++) {
+      if (referenceAtOffset(offset) == reference) {
+        return offset;
+      }
+    }
+    return NO_SLOT;
+  }
+
+  /**
+   * The reference in a slot, without creating one.
+   *
+   * @param offset the offset of the slot
+   * @return the reference, or {@code null} if the slot is empty
+   * @throws IndexOutOfBoundsException if the page has no slot at {@code offset}
+   */
+  public @Nullable PageReference referenceAtOffset(final int offset) {
+    Objects.checkIndex(offset, REVISION_ROOT_PAGE_REFERENCE_COUNT);
+    return ((BitmapReferencesPage) delegate).referenceAtOffset(offset);
   }
 
   /**
