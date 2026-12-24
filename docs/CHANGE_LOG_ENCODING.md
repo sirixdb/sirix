@@ -6,8 +6,9 @@ log was stored as columns and flag blocks. It contains counts only, no timings.
 
 ## Decision
 
-The maintainer accepted all 15 recommendations under [Choices](#choices) on 2026-12-24. They can still be
-changed until the 1.0 format is frozen.
+The maintainer accepted recommendations 1 to 15 under [Choices](#choices) on 2026-12-24 and
+recommendation 16 on 2026-12-25: the rule "one slot for a passed leaf" stays limited to the change log for
+now. All can still be changed until the 1.0 format is frozen.
 
 ## Who pays and who gains
 
@@ -220,8 +221,8 @@ because their last copies leave the window of three revisions. That is the price
 any leaf that takes part in a commit. It could go only if a passed leaf did not take part at all: the
 insert would have to compare the key before it copies, or the commit would have to take the copy and its
 fragment chain back. Both change the insert or commit path of every HOT index, which this part does not
-touch. The other HOT indexes still store passed leaves in full; one call after their insert would
-give them the same rule, with their own counts and tests.
+touch. The other HOT indexes still store passed leaves in full. One call after their insert would
+give them the same rule; its effect there is counted in a separate task.
 
 ### Allocations, slots and reads
 
@@ -256,8 +257,8 @@ Instructions were not counted: the machine offers no hardware counters. No time 
 
 ## Choices
 
-Each line is a decision a maintainer could take differently. All were accepted on 2026-12-24 and are open
-to change until the 1.0 format is frozen. The specification says and the code does what the third
+Each line is a decision a maintainer could take differently. Choices 1 to 15 were accepted on 2026-12-24, choice 16
+on 2026-12-25. All are open to change until the 1.0 format is frozen. The specification says and the code does what the third
 column names.
 
 | # | Question | Accepted recommendation | What the other choice costs |
@@ -277,9 +278,4 @@ column names.
 | 13 | Flag changes held in memory | up to 4,096 records or 1 MiB per maintenance | Writing at once would rewrite a block for each record in it. A larger buffer saves nothing on ordered data |
 | 14 | Changed-cell bits beyond the last column | dropped | Keeping them costs up to 63 bits per shape for bits that nothing reads |
 | 15 | Flag changes of a single record | rewrite its block | Costs 700 to 900 bytes of allocation more than the row form per maintenance. A slot per record avoids that and costs 25.7 MB instead of 1.1 MB on SH1 100k |
-
-Added after that decision, with a recommendation and not yet decided:
-
-| # | Question | Recommendation | What the other choice costs |
-|---:|---|---|---|
-| 16 | Leaves a new slot passes | one slot, for the change log only | The full image: 0.5 MB more in the `text` log of 26 revisions. The rule for every HOT index: likely smaller there as well, not counted |
+| 16 | Leaves a new slot passes | one slot, for the change log only for now | The full image: 0.5 MB more in the `text` log of 26 revisions. The rule for every HOT index: its effect is counted in a separate task |
