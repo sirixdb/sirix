@@ -8,7 +8,6 @@ import io.sirix.index.projection.IntegerLaneModel.Store;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec.EncodedRowGroup;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.ProjectionIndexScan.Op;
-import io.sirix.index.projection.ProjectionIndexScan.PredicateTree;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -22,7 +21,6 @@ import java.util.SplittableRandom;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Generated columns: the writer emits the bytes the reference encoder computes, every decoder
@@ -134,72 +132,8 @@ final class ProjectionIntegerFormsPropertyTest {
                   ? Op.LE
                   : Op.LT,
               high);
-      assertScan(store, groups, new ColumnPredicate[] {predicate});
+      ProjectionIntegerFormsScanTest.assertScan(store, groups, new ColumnPredicate[] {predicate});
     }
-    assertScan(store, groups, new ColumnPredicate[0]);
-  }
-
-  private static void assertScan(final Store store, final List<Column> groups, final ColumnPredicate[] predicates) {
-    assertTrue(ProjectionColumnSegmentFoldScan.eligible(store.columns(), predicates, 0, store.fetcher()),
-        "no form makes the direct scan decline");
-    long count = 0;
-    long min = Long.MAX_VALUE;
-    long max = Long.MIN_VALUE;
-    long sum = 0;
-    double magnitude = 0;
-    for (final Column group : groups) {
-      for (int row = 0; row < group.values().length; row++) {
-        final long value = group.values()[row];
-        magnitude = Math.max(magnitude, Math.abs((double) value));
-        if (group.has(row) && (predicates.length == 0 || matches(predicates[0], value))) {
-          count++;
-          sum += value;
-          min = Math.min(min, value);
-          max = Math.max(max, value);
-        }
-      }
-    }
-    final String what = predicates.length == 0
-        ? "no predicate"
-        : predicates[0].op + " " + predicates[0].longLit + " " + predicates[0].highLit;
-    // Without a predicate every row counts, also one that has no value.
-    final long rows = predicates.length == 0
-        ? groups.stream().mapToLong(group -> group.values().length).sum()
-        : count;
-    assertEquals(rows, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), predicates, store.fetcher()),
-        what);
-    final long[] extremes = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
-    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, extremes,
-        store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_MIN | ProjectionColumnSegmentFoldScan.AGG_MAX);
-    assertArrayEquals(new long[] {min, max}, new long[] {extremes[2], extremes[3]}, what);
-    if (magnitude < 1e15) {
-      final long[] sums = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
-      ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, sums, store.fetcher(),
-          ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_SUM);
-      assertArrayEquals(new long[] {count, sum}, new long[] {sums[0], sums[1]}, what);
-    }
-    if (predicates.length == 1) {
-      final PredicateTree tree = PredicateTree.of(predicates, new byte[] {0});
-      assertEquals(count, ProjectionColumnSegmentFoldScan.treeCount(store.columns(), tree, store.fetcher()),
-          "tree " + what);
-    }
-  }
-
-  private static boolean matches(final ColumnPredicate predicate, final long value) {
-    final long low = predicate.longLit;
-    final long high = predicate.highLit;
-    return switch (predicate.op) {
-      case GT -> value > low;
-      case LT -> value < low;
-      case GE -> value >= low;
-      case LE -> value <= low;
-      case EQ -> value == low;
-      case NE -> value != low;
-      case BETWEEN_GT_LT -> value > low && value < high;
-      case BETWEEN_GT_LE -> value > low && value <= high;
-      case BETWEEN_GE_LT -> value >= low && value < high;
-      case BETWEEN_GE_LE -> value >= low && value <= high;
-      default -> throw new IllegalArgumentException("not a comparison of integers: " + predicate.op);
-    };
+    ProjectionIntegerFormsScanTest.assertScan(store, groups, new ColumnPredicate[0]);
   }
 }
