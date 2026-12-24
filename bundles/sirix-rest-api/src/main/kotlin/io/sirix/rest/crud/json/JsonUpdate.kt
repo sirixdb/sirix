@@ -314,7 +314,7 @@ class JsonUpdate(location: Path) :
 
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
-                    val commitTimestamp = getCommitTimestamp(ctx)
+                    val commitTimestamp = getCommitTimestamp(ctx, manager.resourceConfig)
                     // The insertion mode is part of the request's shape: an absent or unknown one is
                     // refused before the writer is admitted and before the precondition is read.
                     if (insertionMode == null) {

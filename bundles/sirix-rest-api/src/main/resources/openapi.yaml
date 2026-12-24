@@ -900,7 +900,12 @@ paths:
           `application/json` cannot be used for this — it would match the
           update route.
 
-        Updates commit a new revision. Optimistic concurrency: send the token
+        Updates commit one new revision, which records `commitMessage` and
+        `commitTimestamp` in every insertion mode of both formats. An XML
+        update addressed to an attribute or a namespace node is refused with
+        400.
+
+        Optimistic concurrency: send the token
         of the revision you read in `If-Match` (legacy: a request `ETag`
         header). The update is refused with 412, without committing a
         revision, when the part of the resource it depends on changed after
@@ -1487,7 +1492,10 @@ components:
       description: |
         Commit timestamp recorded with the revision created by this write
         (same ISO-8601 forms as `revision-timestamp`). On `PUT` it also
-        enables custom commit timestamps for the resource.
+        enables custom commit timestamps for the resource. An update of a
+        resource without them, and one whose value cannot be parsed or lies
+        in the future, is refused with 400. An instant not later than the
+        previous revision's is recorded as one microsecond after it.
       schema: { type: string }
     hashType:
       name: hashType

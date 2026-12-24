@@ -477,6 +477,20 @@ Deleted keys retain REST-203's missing-node response, and a replacement under a 
 A pruned target remains subject to ordinary revision availability rules.
 Emit the stored fields without further history reads or per-node temporary objects.
 
+### REST-223 — Commit metadata of an update
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`getCommitTimestamp`; [XmlUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlUpdate.kt):`XmlInsertionMode`; [JsonUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonUpdate.kt):`JsonInsertionMode`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`updateOrQueryResource`
+- **Verified by:** [RestMethodParityTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RestMethodParityTest.kt) (one table over every insertion mode, the omitted mode, `PUT` and `DELETE`, JSON and XML, read back through `/history`; the refusals; a subtree that would span several automatic commits) and [UpdateCommitMetadataProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdateCommitMetadataProperty.kt) (random messages and instants on random modes, both formats)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The XML insert modes read both parameters and committed without them, while `replace` and every JSON mode recorded them ([write-up](../docs/postmortems/xml-rest-insert-commit-metadata.md)). `DELETE /{database}/{resource}?nodeId=N` declares neither parameter and ignores both in either format; whether it should take them is open. A commit without a message keeps the message of the revision before it, because the new revision root is copied from it; no requirement says so, and it is not changed here. `PUT` takes both parameters too and still answers 500 for a `commitTimestamp` in the future.
+
+An update of `POST /{database}/{resource}`, in every insertion mode of either format and when XML omits the mode, MUST publish exactly one revision, however large the inserted subtree is. When the request carries `commitMessage`, that revision MUST record it. When the request carries `commitTimestamp`, that revision MUST record it as its commit timestamp under [TXN-310](TXN-transactions-durability.md#txn-310--strictly-increasing-commit-timestamps) and [VER-201](VER-versioning-bitemporal.md#ver-201--timestamp-precision-and-persistence): the instant given, in whole microseconds, or one microsecond after its predecessor when that is later.
+
+A `commitTimestamp` that cannot be parsed, that lies in the future or outside the representable range, or that is sent to a resource not configured for custom commit timestamps MUST be answered 400 naming the parameter. An XML update addressed to an attribute or a namespace node, which has neither children nor siblings to insert at, MUST be answered 400. Neither refusal may publish a revision or keep the next writer out.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1616,6 +1630,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
 | REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
 | REST-222 | See [REST-222 verification](#rest-222--node-revision-metadata). | partial |
+| REST-223 | See [REST-223 verification](#rest-223--commit-metadata-of-an-update). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

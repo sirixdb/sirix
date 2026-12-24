@@ -19,46 +19,40 @@ import java.util.*
 import javax.xml.stream.XMLEventReader
 import io.sirix.rest.crud.moveToOrNotFound
 
+/**
+ * The insertion modes of an XML update. A mode only stages its change; [insert] is the one place that
+ * commits, so no mode can publish a revision without the commit metadata of the request (REST-223).
+ */
 enum class XmlInsertionMode {
     ASFIRSTCHILD {
-        override fun insert(
-            wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
-            wtx.insertSubtreeAsFirstChild(xmlReader)
+        override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
+            wtx.insertSubtreeAsFirstChild(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
     ASRIGHTSIBLING {
-        override fun insert(
-            wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
-            wtx.insertSubtreeAsRightSibling(xmlReader)
+        override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
+            wtx.insertSubtreeAsRightSibling(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
     ASLEFTSIBLING {
-        override fun insert(
-            wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
-            wtx.insertSubtreeAsLeftSibling(xmlReader)
+        override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
+            wtx.insertSubtreeAsLeftSibling(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
     REPLACE {
-        override fun insert(
-            wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
-            // Unlike the subtree inserts, replaceNode stages the replacement and commits nothing.
+        override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.replaceNode(xmlReader)
-            wtx.commit(commitMessage, commitTimestamp)
         }
     };
 
-    abstract fun insert(
-        wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?,
-        commitTimestamp: Instant?
-    )
+    /** Applies the change at the cursor and commits nothing. */
+    protected abstract fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader)
+
+    /** Applies the change at the cursor and publishes it as one revision. */
+    fun insert(wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?, commitTimestamp: Instant?) {
+        stage(wtx, xmlReader)
+        wtx.commit(commitMessage, commitTimestamp)
+    }
 
     companion object {
         fun getInsertionModeByName(name: String) = valueOf(name.uppercase(Locale.getDefault()))
@@ -86,7 +80,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
-                    val commitTimestamp = getCommitTimestamp(ctx)
+                    val commitTimestamp = getCommitTimestamp(ctx, manager.resourceConfig)
 
                     // An unknown insertion mode is refused before the writer is admitted; none at
                     // all replaces the addressed node.
@@ -106,6 +100,12 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, mode.name))
                         if (nodeId != null) {
                             wtx.moveToOrNotFound(nodeId)
+                        }
+
+                        // The subtree inserts leave such a target unchanged without an error, which
+                        // would publish a revision that contains no change.
+                        require(!wtx.isAttribute && !wtx.isNamespace) {
+                            "nodeId $nodeId is an attribute or a namespace: nothing can be inserted at it or replace it"
                         }
 
                         if (wtx.isDocumentRoot && wtx.hasFirstChild())

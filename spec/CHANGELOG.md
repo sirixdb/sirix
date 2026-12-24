@@ -97,6 +97,9 @@
   deregisters, so shutdown cannot commit an aborted transaction. A closed participant is no
   callback refusal on either exit; on commit it is reported where its pre-commit head is read.
 
+- Add [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an update publishes one revision that
+  records `commitMessage` and `commitTimestamp` in every insertion mode of both formats, and refuses
+  with 400 a timestamp it cannot record and an XML target that is an attribute or a namespace node.
 - Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection) and
   [REST-205](REST-api.md#rest-205--conditional-write-token-output): HEAD selects revisions exactly as the
   matching GET does, including the range selectors, and carries no `ETag` where that GET carries none.

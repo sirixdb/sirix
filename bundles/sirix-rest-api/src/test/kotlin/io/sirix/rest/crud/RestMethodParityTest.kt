@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.rest.crud.CommitMetadataSupport.Revision
 import io.sirix.rest.crud.RevisionHistoryFixture.Format
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
@@ -16,11 +17,14 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.nio.file.Path
+import java.time.Instant
+import io.sirix.rest.crud.CommitMetadataSupport.Format as WriteFormat
 
 /**
- * One table over the methods of the resource route that must agree: what GET and HEAD select, for
- * JSON and XML. A row that one method, or one format, answers differently fails and shows the whole
- * table, so a selector that is added to one side only is found here.
+ * One table over the methods and modes of the resource route that must agree, for JSON and XML: what
+ * GET and HEAD select, and which commit metadata PUT, every insertion mode of the update and DELETE
+ * record. A row that one method, mode or format answers differently fails and shows the whole table,
+ * so a parameter that is added to one side only is found here.
  */
 @Tag("offline")
 @Timeout(300)
@@ -110,6 +114,130 @@ class RestMethodParityTest {
         assertEquals(selectors, parameters("head"))
     }
 
+    /**
+     * REST-223 over every insertion mode and payload kind, with PUT and DELETE beside them. The
+     * creation records the instant [CREATED]; the write then carries [MESSAGE] and [INSTANT].
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(WriteFormat::class)
+    @Verifies("REST-223")
+    fun everyWriteRecordsTheCommitMetadataOfTheRequest(format: WriteFormat) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val both = CommitMetadataSupport.metadata(MESSAGE, INSTANT.toString())
+            val expected = StringBuilder()
+            val actual = StringBuilder()
+            var row = 0
+            suspend fun check(name: String, answer: String, write: suspend (String) -> HttpResponse<Buffer>) {
+                val path = "/db/r${row++}"
+                val created = CommitMetadataSupport.create(client, port, format, path, "commitTimestamp=$CREATED")
+                assertEquals(201, created.statusCode(), created.bodyAsString())
+                expected.appendLine("$name -> $answer")
+                val response = write(path)
+                val token = response.getHeader("ETag")?.trim('"')?.substringAfter('.')
+                val history = CommitMetadataSupport.history(client, port, path).joinToString { revision ->
+                    val instant = when (revision.timestamp) {
+                        CREATED -> "created"
+                        INSTANT -> "given"
+                        else -> "clock"
+                    }
+                    "${revision.revision} at $instant '${revision.message}'"
+                }
+                actual.appendLine("$name -> ${response.statusCode()}, token $token, revisions $history")
+            }
+            check("PUT", "200, token 1, revisions 1 at given '$MESSAGE'") { path ->
+                CommitMetadataSupport.create(client, port, format, path, both)
+            }
+            for (mode in format.modes) {
+                for (payload in format.payloads) {
+                    check("insert=$mode $payload", "200, token 2, revisions 2 at given '$MESSAGE', 1 at created ''") { path ->
+                        CommitMetadataSupport.update(client, port, format, path, mode, both, payload)
+                    }
+                    check("insert=$mode $payload, no metadata", "200, token 2, revisions 2 at clock '', 1 at created ''") { path ->
+                        CommitMetadataSupport.update(client, port, format, path, mode, "", payload)
+                    }
+                }
+            }
+            // The subtree delete declares neither parameter; both formats leave them out alike.
+            check("DELETE", "204, token 2, revisions 2 at clock '', 1 at created ''") { path ->
+                client.delete(port, HOST, "$path?nodeId=${CommitMetadataSupport.TARGET}&$both")
+                    .putHeader("Accept", format.contentType).send().coAwait()
+            }
+            assertEquals(expected.toString(), actual.toString())
+        }
+    }
+
+    /** A writer that commits automatically would publish parts of a subtree of this size. */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(WriteFormat::class)
+    @Verifies("REST-223")
+    fun aLargeSubtreeIsOneRevisionInEveryInsertionMode(format: WriteFormat) = runBlocking {
+        val payload = format.subtreeOf(LARGE)
+        OfflineRestServer.withHttp(directory) { client, port ->
+            for (mode in format.modes) {
+                val path = "/db/$mode"
+                CommitMetadataSupport.create(client, port, format, path, "commitTimestamp=$CREATED")
+                val metadata = CommitMetadataSupport.metadata(MESSAGE, INSTANT.toString())
+                val response = CommitMetadataSupport.update(client, port, format, path, mode, metadata, payload)
+                assertEquals(200, response.statusCode(), response.bodyAsString())
+                assertEquals(
+                    listOf(Revision(2, INSTANT, MESSAGE), Revision(1, CREATED, "")),
+                    CommitMetadataSupport.history(client, port, path), "insert=$mode"
+                )
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(WriteFormat::class)
+    @Verifies("REST-223")
+    fun aCommitTimestampThatCannotBeRecordedIsRefusedInEveryInsertionMode(format: WriteFormat) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            CommitMetadataSupport.create(client, port, format, "/db/custom", "commitTimestamp=$CREATED")
+            CommitMetadataSupport.create(client, port, format, "/db/clock", "")
+            val requests = listOf("yesterday", "", "2999-01-01T00:00:00Z", "+999999999-12-31T23:59:59Z", "-999999999-01-01T00:00:00Z")
+                .map { "/db/custom" to it } + ("/db/clock" to INSTANT.toString())
+            for ((path, value) in requests) {
+                for (mode in format.modes) {
+                    val request = "$path insert=$mode commitTimestamp=$value"
+                    val metadata = CommitMetadataSupport.metadata(MESSAGE, value)
+                    val response = CommitMetadataSupport.update(client, port, format, path, mode, metadata, format.payloads[0])
+                    assertEquals(400, response.statusCode(), "$request: ${response.bodyAsString()}")
+                    assertTrue(response.bodyAsString()!!.contains("commitTimestamp"), "$request: ${response.bodyAsString()}")
+                    assertEquals(1, CommitMetadataSupport.history(client, port, path).size, "no revision: $request")
+                }
+            }
+            // No refusal kept the writer.
+            for (path in listOf("/db/custom", "/db/clock")) {
+                val metadata = CommitMetadataSupport.metadata(MESSAGE, null)
+                val response = CommitMetadataSupport.update(client, port, format, path, format.modes[0], metadata, format.payloads[0])
+                assertEquals(200, response.statusCode(), response.bodyAsString())
+                assertEquals(MESSAGE, CommitMetadataSupport.history(client, port, path)[0].message)
+            }
+        }
+    }
+
+    @Test
+    @Verifies("REST-223")
+    fun anXmlUpdateAtAnAttributeOrNamespaceIsRefusedInEveryInsertionMode() = runBlocking {
+        val format = WriteFormat.XML
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val path = "/db/attributes"
+            // The element is node 1; nodes 2 and 3 are its namespace and its attribute.
+            CommitMetadataSupport.create(client, port, format, path, "", "<r xmlns:p=\"urn:p\" k=\"v\"><a/></r>")
+            for (nodeId in 2L..3L) {
+                for (mode in format.modes) {
+                    val response = CommitMetadataSupport.update(client, port, format, path, mode, "", "<n/>", nodeId)
+                    assertEquals(400, response.statusCode(), "nodeId=$nodeId insert=$mode: ${response.bodyAsString()}")
+                    assertEquals(1, CommitMetadataSupport.history(client, port, path).size, "nodeId=$nodeId insert=$mode")
+                }
+            }
+            for (nodeId in listOf(4L, 1L)) {
+                val response = CommitMetadataSupport.update(client, port, format, path, "asFirstChild", "", "<n/>", nodeId)
+                assertEquals(200, response.statusCode(), response.bodyAsString())
+            }
+        }
+    }
+
     private fun selections(fixture: RevisionHistoryFixture, format: Format): List<Read> {
         val head = RevisionHistoryFixture.REVISIONS
         val rows = ArrayList<Read>()
@@ -170,5 +298,11 @@ class RestMethodParityTest {
 
     private companion object {
         const val HOST = "127.0.0.1"
+        const val MESSAGE = "the message"
+        val CREATED: Instant = Instant.parse("2020-01-01T00:00:00Z")
+        val INSTANT: Instant = Instant.parse("2020-02-03T04:05:06.123456Z")
+
+        /** Nodes of the large subtree; more than an update echoes back. */
+        const val LARGE = 6000
     }
 }

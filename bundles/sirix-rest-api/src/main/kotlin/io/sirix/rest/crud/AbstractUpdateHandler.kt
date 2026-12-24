@@ -7,6 +7,7 @@ import java.nio.file.Path
 import java.time.Instant
 import io.sirix.api.NodeCursor
 import io.sirix.api.WritePrecondition.InsertionSide
+import io.sirix.utils.CommitTimestamps
 import io.vertx.core.http.HttpHeaders
 
 
@@ -38,14 +39,31 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         resFileToStore: String,
         ctx: RoutingContext
     )
-    protected fun getCommitTimestamp(ctx: RoutingContext): Instant? {
-        val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-        return if (commitTimestampAsString == null) {
-            null
-        } else {
-            Revisions.parseRevisionTimestamp(commitTimestampAsString).toInstant()
+
+    /**
+     * REST-223: the instant the request's `commitTimestamp` asks this update to record, or null
+     * without one. Read before the writer is admitted, so an instant the resource cannot record is
+     * refused before anything is staged.
+     *
+     * @throws IllegalArgumentException (400) naming `commitTimestamp` if the value is malformed, in the
+     *   future or not representable, or if the resource takes no custom commit timestamps
+     */
+    protected fun getCommitTimestamp(ctx: RoutingContext, resourceConfig: ResourceConfiguration): Instant? {
+        val value = ctx.queryParam("commitTimestamp").getOrNull(0) ?: return null
+        require(resourceConfig.customCommitTimestamps()) {
+            "commitTimestamp: the resource is not configured for custom commit timestamps."
         }
+        val instant = try {
+            val parsed = Revisions.parseRevisionTimestamp(value).toInstant()
+            CommitTimestamps.toEpochMicros(parsed)
+            parsed
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("commitTimestamp: ${e.message}", e)
+        }
+        require(!instant.isAfter(Instant.now())) { "commitTimestamp must not be in the future: '$value'" }
+        return instant
     }
+
     /**
      * The target of an update in the terms of TXN-311 (REST-204): an insertion mode addresses the
      * insertion point beside or below the node, a replacement the node's subtree, and a request
