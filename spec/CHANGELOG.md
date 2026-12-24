@@ -11,6 +11,10 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
+  `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
+  nothing it did not open. The other functions found keeping a document's reader are named in its
+  note and not claimed.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
