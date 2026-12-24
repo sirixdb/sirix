@@ -52,6 +52,7 @@ import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.RevisionRootPageCacheKey;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
@@ -3354,9 +3355,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // Guarded probe with the thread-local lookup key: the map never stores the passed-in key.
         final KeyValueLeafPage cached = fragmentCache.getAndGuard(lookup);
         if (cached != null) {
-          assert fragment.revision() == cached.getRevision()
-              : "Revision mismatch: key=" + fragment.revision() + ", page=" + cached.getRevision();
+          // Handed to the result first: the failure path below releases the guard just taken.
           result.add(cached);
+          requireFragmentOfRevision(fragment, cached);
           continue;
         }
         if (misses == null) {
@@ -3385,6 +3386,26 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /**
+   * FMT-227: a fragment loaded through a chain entry must hold the revision the entry names. The
+   * entry carries no checksum, so this is the only identity check an older fragment gets; it must not
+   * depend on assertions. One integer comparison per fragment.
+   *
+   * @throws SirixCorruptionException if the page holds another revision
+   */
+  private static void requireFragmentOfRevision(final PageFragmentKey chainEntry, final KeyValueLeafPage fragment) {
+    if (chainEntry.revision() != fragment.getRevision()) {
+      throw fragmentOfAnotherRevision(chainEntry, fragment.getRevision());
+    }
+  }
+
+  /** Kept out of line: the refusal builds a message, the check above stays one comparison. */
+  private static SirixCorruptionException fragmentOfAnotherRevision(final PageFragmentKey chainEntry,
+      final int storedRevision) {
+    return new SirixCorruptionException(chainEntry.key(), "Record-page fragment at key " + chainEntry.key()
+        + " holds revision " + storedRevision + ", but its chain entry names revision " + chainEntry.revision());
+  }
+
+  /**
    * One coalesced read for every cache miss of a chain, then per-page adoption. Pages the batch read
    * but this method did not adopt (a failure part way) are closed here, so nothing leaks a slot.
    */
@@ -3402,8 +3423,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (!(loadedPage instanceof KeyValueLeafPage fragment)) {
           throw new SirixIOException("Fragment key " + misses[adopted].getKey() + " does not reference a record page");
         }
-        assert missKeys[adopted].revision() == fragment.getRevision()
-            : "Revision mismatch: key=" + missKeys[adopted].revision() + ", page=" + fragment.getRevision();
+        // Before the cache sees the page: a refused fragment is closed below, never published.
+        requireFragmentOfRevision(missKeys[adopted], fragment);
         // Atomic cache-or-store with guard (handles the race with other threads). If another thread
         // won, its instance is cached and guarded for us. When the cache answered from its up-front
         // probe the loader never ran, so the cache never saw ours and the close below is the only
