@@ -1058,6 +1058,75 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
+### FMT-227 — HOT leaf sections
+
+- **Level:** MUST
+- **Status:** designed
+- **Since:** 1.0
+- **Code:** [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java); [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
+- **Verified by:** No existing test mapped. **Planned:** HOTLeafSectionsConformanceTest: a plain model of (key, value) lists against the written and re-read leaf for every index kind.
+- **Evidence class:** doc-only (unverified automation)
+- **Gap/note:** This is the interface between the shared leaf and the index kinds that store values in it. It is written before the layouts so that a value section for the change log can be built against it. Value form 2 is set aside for that section and is refused until its requirement exists.
+
+A nonempty HOT leaf holds `n` entries, `1 ≤ n ≤ 512`, in strictly ascending unsigned byte order of
+their keys. Behind the header its body is two *sections*, the key section and the value section, in
+this order. One byte in front of them names their *forms*.
+
+| Bits of the forms byte | Meaning |
+|---|---|
+| 0–3 | key form: 0 suffix bytes, 1 bit columns |
+| 4–7 | value form: 0 opaque bytes, 1 postings, 2 set aside for change-log columns |
+
+A key form is open to every index kind. The value form follows from the index kind, never from a
+setting: PATH, CAS, NAME and VALIDTIME leaves MUST use postings, and PROJECTION,
+TEMPORAL_AGGREGATE and CHANGE_LOG leaves MUST use opaque bytes. Readers MUST refuse every other
+pair and every unassigned form. A requirement that gives an index kind a new value form MUST replace
+the old form of that kind (FMT-404); it changes no key form and no other kind.
+
+A section, of either sort and in every form, MUST keep these rules:
+
+1. **Self-delimiting.** The fixed-size start of the section and `n` give its length in constant
+   time. No length of a section is stored outside it. Readers MUST refuse a section that is longer
+   than the rest of the frame before they allocate or read anything sized by it.
+2. **Lossless.** Entry `i` of the value section stands for one byte string, its *ordinary value*:
+   the bytes the index code stores and reads. Encoding and decoding MUST return the same bytes,
+   whatever they are. A form that has a compact shape for some values MUST be able to carry every
+   other value as plain bytes.
+3. **Positional.** Entry `i` of both sections belongs to the same key. Reading one entry MUST NOT
+   require reading the entries before it: its place is computed from a constant number of column
+   values.
+4. **Read in place.** A reader keeps the section as stored and reads single entries from it. It
+   MUST NOT build an array per entry, or an ordinary slot per entry, to answer a lookup or a scan.
+5. **Tombstone.** The section tells for each entry whether its ordinary value is the tombstone of
+   its kind (`fe` for postings, the empty string for opaque values), so that merging fragments
+   (VER-301) needs nothing but the section.
+6. **Independent.** A value section reads no byte of the key section and does not depend on the key
+   form, and the reverse.
+
+A *packed column* is the one building block of all sections: `n` unsigned integers of `w` bits,
+`0 ≤ w ≤ 64`, value `i` in bits `[i·w, (i+1)·w)` of a little-endian bit string, padded with zero
+bits to a whole byte. A column of width 0 takes no byte. This is the layout
+[BitUnpackSimd](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java) reads.
+
+A *span column* gives `n` byte or element ranges of a pool in constant time. With `least` the
+smallest length and `total` the sum of all lengths, the end of entry `i` is
+`(i + 1) · least + r[i]`, where `r` is a packed column of the width of `total − n · least`. Equal
+lengths take no byte. Entry `i` begins where entry `i − 1` ends, and the first at 0. Readers MUST
+refuse a section whose `total` is below `n · least`, whose last end is not `total`, or an entry
+whose begin and end do not satisfy `0 ≤ begin ≤ end ≤ total`; the last check is made on access.
+
+While a transaction writes, a leaf MAY keep its entries in the *ordinary slots* of
+[HOT_INDEX_SPECIFICATION §3.2.2](../docs/HOT_INDEX_SPECIFICATION.md#322-in-memory-layout). Splits,
+merges and updates work on those. The sections are made from the ordinary slots once, when the page
+is written, and are never updated in place. A change-log value section therefore needs three parts:
+the size of its encoded form, its encoder from `n` ordinary values, and the read of ordinary value
+`i`, either as a byte range of the page or field by field.
+
+**Acceptance criteria.** For every index kind write leaves of 1 to 512 entries from a list of keys
+and arbitrary values, read them back through every reader and compare with the list. Refuse every
+pair of index kind and value form that is not assigned, both unassigned nibbles, a section that ends
+behind the frame, and a span column whose total or last end is wrong.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -1608,6 +1677,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
+| FMT-227 | See [FMT-227 evidence and remaining gaps](#fmt-227--hot-leaf-sections). | designed |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

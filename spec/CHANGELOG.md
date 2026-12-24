@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-227](FMT-disk-format.md#fmt-227--hot-leaf-sections): a HOT leaf holds a key section and a
+  value section, each with a named form. It states what every section keeps (its length in constant
+  time, every value byte for byte, one entry without its predecessors, reads in place) and defines
+  the packed column and the span column. Value form 2 is set aside for the change log.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
