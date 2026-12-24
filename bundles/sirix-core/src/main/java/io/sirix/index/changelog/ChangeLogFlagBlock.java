@@ -3,6 +3,8 @@ package io.sirix.index.changelog;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.VarInt;
+import it.unimi.dsi.fastutil.ints.IntArrays;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -28,8 +30,8 @@ final class ChangeLogFlagBlock {
   static final int RECORDS = 1 << SHIFT;
   static final byte OBJECT = 1;
   static final byte NOT_AN_OBJECT = 2;
-  /** The location of a record the block does not hold. */
-  static final long ABSENT = -1;
+  /** The row number of a record the block does not hold. */
+  static final int ABSENT = -1;
 
   private static final int SLOT = ChangeLogStorage.CHUNK_BYTES;
   private static final int FLAG_BITS = 3;
@@ -52,20 +54,22 @@ final class ChangeLogFlagBlock {
     private int stride;
     private int width;
     private int numberWidth;
-    private long residualsAt;
-    private long numbersAt;
-    /** Where the rows begin in part 0, or -1 if they lie in parts of their own. */
-    private long rowsAt;
+    private int residualsAt;
+    private int numbersAt;
+    private int rowsAt;
+    /** Whether the rows lie in part 0, at {@link #rowsAt}, and not in parts of their own. */
+    private boolean rowsInside;
 
     Index(final int columns) {
       rowBytes = rowBytes(columns);
     }
 
     /**
-     * Where the flags of the record at {@code offset} are: a byte offset in {@code part0},
-     * {@link #ABSENT}, or a smaller number that {@link ChangeLogFlagBlock#firstPart} translates.
+     * The number of the flag row of the record at {@code offset}, or {@link #ABSENT}. The row is at
+     * {@link #rowAt} if {@link #rowsInside}, else in the parts from
+     * {@link ChangeLogFlagBlock#firstPart}.
      */
-    long locate(final MemorySegment part0, final int offset) {
+    int locate(final MemorySegment part0, final int offset) {
       parse(part0);
       int low = 0;
       int high = records - 1;
@@ -77,18 +81,24 @@ final class ChangeLogFlagBlock {
         } else if (found > offset) {
           high = middle - 1;
         } else {
-          final int row = row(part0, middle);
-          return rowsAt < 0
-              ? -2L - row
-              : rowsAt + (long) row * rowBytes;
+          return row(part0, middle);
         }
       }
       return ABSENT;
     }
 
+    boolean rowsInside() {
+      return rowsInside;
+    }
+
+    /** Where row {@code number} begins in part 0. */
+    int rowAt(final int number) {
+      return rowsAt + number * rowBytes;
+    }
+
     private void parse(final MemorySegment part0) {
       final long size = part0.byteSize();
-      long at = 0;
+      int at = 0;
       try {
         final long storedRecords = VarInt.readUnsigned(part0, at);
         at += VarInt.sizeOfUnsigned(storedRecords);
@@ -117,14 +127,12 @@ final class ChangeLogFlagBlock {
       numberWidth = numberWidth(rows);
       residualsAt = at;
       numbersAt = at + NumberRegion.packedBytes(records, width);
-      final long end = numbersAt + NumberRegion.packedBytes(records, numberWidth);
-      final long whole = end + (long) rows * rowBytes;
-      rowsAt = whole <= SLOT
-          ? end
-          : -1;
-      if (size != (rowsAt < 0
-          ? end
-          : whole)) {
+      rowsAt = numbersAt + NumberRegion.packedBytes(records, numberWidth);
+      final long whole = rowsAt + (long) rows * rowBytes;
+      rowsInside = whole <= SLOT;
+      if (size != (rowsInside
+          ? whole
+          : rowsAt)) {
         throw damaged();
       }
     }
@@ -185,9 +193,9 @@ final class ChangeLogFlagBlock {
     return (rowBytes(columns) + SLOT - 1) / SLOT;
   }
 
-  /** The first part of the row at a {@code location} below {@link #ABSENT}. */
-  static int firstPart(final long location, final int columns) {
-    return 1 + (int) (-2 - location) * rowParts(columns);
+  /** The first part of row {@code number} if the rows lie outside part 0. */
+  static int firstPart(final int number, final int columns) {
+    return 1 + number * rowParts(columns);
   }
 
   /**
@@ -225,7 +233,8 @@ final class ChangeLogFlagBlock {
   void loadIndex(final MemorySegment part0) {
     clear();
     stored.parse(part0);
-    reserveRecords(stored.records);
+    offsets = IntArrays.ensureCapacity(offsets, stored.records, 0);
+    rowOf = IntArrays.ensureCapacity(rowOf, stored.records, 0);
     int previous = -1;
     for (int record = 0; record < stored.records; record++) {
       offsets[record] = stored.offset(part0, record);
@@ -244,16 +253,14 @@ final class ChangeLogFlagBlock {
     if (part0 == null) {
       throw new IllegalStateException("No change-log flag block was loaded");
     }
-    requireZeroTail(part0, (int) stored.residualsAt, (long) stored.records * stored.width);
-    requireZeroTail(part0, (int) stored.numbersAt, (long) stored.records * stored.numberWidth);
-    if (uses.length < stored.rows) {
-      uses = new int[stored.rows + 1];
-    }
+    requireZeroTail(part0, stored.residualsAt, (long) stored.records * stored.width);
+    requireZeroTail(part0, stored.numbersAt, (long) stored.records * stored.numberWidth);
+    uses = IntArrays.ensureCapacity(uses, stored.rows, 0);
     Arrays.fill(uses, 0, stored.rows, 0);
     for (int record = 0; record < stored.records; record++) {
       uses[rowOf[record]]++;
     }
-    final boolean inside = stored.rowsAt >= 0;
+    final boolean inside = stored.rowsInside();
     final byte[] packed = inside
         ? part0
         : new byte[rowBytes];
@@ -261,9 +268,9 @@ final class ChangeLogFlagBlock {
     for (int number = 0; number < stored.rows; number++) {
       int from = 0;
       if (inside) {
-        from = (int) stored.rowsAt + number * rowBytes;
+        from = stored.rowAt(number);
       } else {
-        copyRow(parts, 1 + number * rowParts, packed);
+        copyRow(parts, firstPart(number, columns), packed);
       }
       requireZeroTail(packed, from, (columns + 1L) * FLAG_BITS);
       final byte[] row = decodeRow(packed, from, columns, scratch);
@@ -338,7 +345,8 @@ final class ChangeLogFlagBlock {
       release(old);
     } else {
       final int insert = -found - 1;
-      reserveRecords(records + 1);
+      offsets = IntArrays.grow(offsets, records + 1);
+      rowOf = IntArrays.grow(rowOf, records + 1);
       System.arraycopy(offsets, insert, offsets, insert + 1, records - insert);
       System.arraycopy(rowOf, insert, rowOf, insert + 1, records - insert);
       offsets[insert] = offset;
@@ -363,27 +371,15 @@ final class ChangeLogFlagBlock {
     if (number < 0) {
       number = rows.size();
       rows.add(row);
-      if (number == uses.length) {
-        uses = Arrays.copyOf(uses, 2 * number + 2);
-      }
+      uses = IntArrays.grow(uses, number + 1);
       uses[number] = 0;
     }
     uses[number]++;
     return number;
   }
 
-  private void reserveRecords(final int count) {
-    if (count > offsets.length) {
-      final int capacity = Math.min(RECORDS, Math.max(count + 8, 2 * offsets.length));
-      offsets = Arrays.copyOf(offsets, capacity);
-      rowOf = Arrays.copyOf(rowOf, capacity);
-    }
-  }
-
   private long[] reserveLane(final int values) {
-    if (values > lane.length) {
-      lane = new long[values];
-    }
+    lane = LongArrays.ensureCapacity(lane, values, 0);
     return lane;
   }
 
@@ -472,7 +468,7 @@ final class ChangeLogFlagBlock {
     for (int record = 0; record < records; record++) {
       base = Math.min(base, offsets[record] - record * stride);
     }
-    reserveLane(Math.max(records, columns + 1));
+    reserveLane(records);
     int residuals = 0;
     for (int record = 0; record < records; record++) {
       lane[record] = (long) offsets[record] - (long) record * stride - base;

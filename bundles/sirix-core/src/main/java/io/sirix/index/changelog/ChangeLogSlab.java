@@ -9,6 +9,8 @@ import java.util.Objects;
 public final class ChangeLogSlab {
   public static final int MAGIC = 0x53434c47;
   public static final int FORMAT = 5;
+  /** Magic, format, projection, revision, base, column count, one byte of kinds and no entries. */
+  static final int MIN_BYTES = 11;
   public static final byte LONG = 1;
   public static final byte STRING = 2;
   public static final byte BOOLEAN = 3;

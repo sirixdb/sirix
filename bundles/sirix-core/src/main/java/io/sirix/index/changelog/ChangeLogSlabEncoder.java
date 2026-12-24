@@ -5,6 +5,7 @@ import io.sirix.index.changelog.ChangeLogSlab.Row;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.VarInt;
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
@@ -24,8 +25,6 @@ final class ChangeLogSlabEncoder {
   private static final int AFTER = 4;
   private static final int CHANGED = 1;
   private static final int DIFFERS = 2;
-  /** Shapes that are searched one by one; more than these get a map. */
-  private static final int SEARCHED_SHAPES = 8;
 
   private final ChangeLogSlab slab;
   private final byte[] kinds;
@@ -33,7 +32,8 @@ final class ChangeLogSlabEncoder {
   private final Output out;
 
   private final List<byte[]> shapes = new ArrayList<>(2);
-  private @Nullable Object2IntOpenCustomHashMap<byte[]> shapeNumbers;
+  private final Object2IntOpenCustomHashMap<byte[]> shapeNumbers =
+      new Object2IntOpenCustomHashMap<>(4, ByteArrays.HASH_STRATEGY);
   private final int[] shapeOf;
   /** The numbers of the strings, or null if no column holds text. */
   private final @Nullable Object2IntOpenHashMap<String> strings;
@@ -47,7 +47,8 @@ final class ChangeLogSlabEncoder {
     entries = slab.entries();
     shapeOf = new int[entries.size()];
     lane = new long[Math.max(kinds.length, 2 * entries.size())];
-    out = new Output(48 + kinds.length * 3 + entries.size() * Integer.BYTES);
+    out = new Output(64 + entries.size());
+    shapeNumbers.defaultReturnValue(-1);
     boolean text = false;
     for (final byte kind : kinds) {
       text |= kind == ChangeLogSlab.STRING || kind == ChangeLogSlab.STRING_SET;
@@ -82,7 +83,7 @@ final class ChangeLogSlabEncoder {
         writeColumns(out);
       } else {
         // The strings come first in the slab but are numbered by the columns behind them.
-        final Output columns = new Output(entries.size() * Integer.BYTES + 16);
+        final Output columns = new Output(64 + entries.size());
         writeColumns(columns);
         writeStrings();
         out.bytes(columns.bytes, columns.size);
@@ -144,34 +145,13 @@ final class ChangeLogSlabEncoder {
     out.packed(lane, shapeOf.length, bits(count - 1L));
   }
 
-  // The map compares its array keys by content through its hash strategy.
-  @SuppressWarnings("UndefinedEquals")
   private int shapeNumber(final byte[] shape) {
-    final Object2IntOpenCustomHashMap<byte[]> numbers = shapeNumbers;
-    if (numbers == null) {
-      for (int number = shapes.size() - 1; number >= 0; number--) {
-        if (Arrays.equals(shapes.get(number), shape)) {
-          return number;
-        }
-      }
-    } else {
-      final int number = numbers.getInt(shape);
-      if (number >= 0) {
-        return number;
-      }
-    }
-    final int number = shapes.size();
-    final byte[] kept = shape.clone();
-    shapes.add(kept);
-    if (numbers != null) {
-      numbers.put(kept, number);
-    } else if (shapes.size() > SEARCHED_SHAPES) {
-      final Object2IntOpenCustomHashMap<byte[]> created = new Object2IntOpenCustomHashMap<>(ByteArrays.HASH_STRATEGY);
-      created.defaultReturnValue(-1);
-      for (int i = 0; i < shapes.size(); i++) {
-        created.put(shapes.get(i), i);
-      }
-      shapeNumbers = created;
+    int number = shapeNumbers.getInt(shape);
+    if (number < 0) {
+      number = shapes.size();
+      final byte[] kept = shape.clone();
+      shapes.add(kept);
+      shapeNumbers.put(kept, number);
     }
     return number;
   }
@@ -274,9 +254,7 @@ final class ChangeLogSlabEncoder {
 
   private void collectMembers(final String[] members) {
     final int needed = Math.addExact(laneSize, members.length);
-    if (needed > lane.length) {
-      lane = Arrays.copyOf(lane, (int) Math.min(Integer.MAX_VALUE - 8L, Math.max(needed, 2L * lane.length)));
-    }
+    lane = LongArrays.grow(lane, needed, laneSize);
     for (final String member : members) {
       lane[laneSize++] = number(member);
     }
@@ -299,9 +277,7 @@ final class ChangeLogSlabEncoder {
     if (count == 0) {
       return;
     }
-    if (count > lane.length) {
-      lane = new long[count];
-    }
+    lane = LongArrays.ensureCapacity(lane, count, 0);
     for (int i = 0; i < count; i++) {
       lane[i] = stringBytes.get(i).length;
     }
@@ -329,9 +305,7 @@ final class ChangeLogSlabEncoder {
       if (needed > Integer.MAX_VALUE - 8L) {
         throw new IllegalStateException("Change-log slab exceeds " + (Integer.MAX_VALUE - 8L) + " bytes");
       }
-      if (needed > bytes.length) {
-        bytes = Arrays.copyOf(bytes, (int) Math.min(Integer.MAX_VALUE - 8L, Math.max(needed, 2L * bytes.length)));
-      }
+      bytes = ByteArrays.grow(bytes, (int) needed, size);
     }
 
     /** Room for {@code count} zero bytes; returns where they begin. */

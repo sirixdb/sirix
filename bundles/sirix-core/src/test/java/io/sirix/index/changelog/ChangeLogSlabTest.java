@@ -323,6 +323,37 @@ final class ChangeLogSlabTest {
     assertRefused(head + "01" + "01" + smallest + "02"); // -1 plus 2^64 - 1
   }
 
+  /** More shapes than a small slab has, each used again in the opposite order. */
+  @Test
+  void repeatedShapesAreStoredOnce() {
+    final int shapes = 40;
+    final List<Entry> entries = new ArrayList<>();
+    for (int i = 0; i < 2 * shapes; i++) {
+      final int shape = i < shapes
+          ? i
+          : 2 * shapes - 1 - i;
+      final Row row = new Row(true, 6);
+      for (int bit = 0; bit < 6; bit++) {
+        row.flags[bit] = (byte) (shape >>> bit & 1);
+      }
+      entries.add(new Entry(i, new long[] {0}, null, row));
+    }
+    final byte[] encoded = new ChangeLogSlab(0, 1, 0, new byte[] {1, 1, 1, 1, 1, 1}, entries).encode();
+    // Head 12, count 1, first key 1, gaps 79; 1 + 20 + 240 + 30 + 30 bytes of 40 shapes, 80 numbers of
+    // 6 bits, no strings, and six columns whose values are all 0.
+    assertEquals(12 + 1 + 1 + 79 + (1 + 20 + 240 + 30 + 30) + 60 + 1 + 6 * 2, encoded.length);
+    ChangeLogTestData.assertSameContent(new ChangeLogSlab(0, 1, 0, new byte[] {1, 1, 1, 1, 1, 1}, entries),
+        ChangeLogSlab.decode(encoded));
+  }
+
+  @Test
+  void aShapeNumberAboveTheLastShapeIsRefused() {
+    // Four deletions or insertions of one absent cell: row kinds 1 0, 0 1 and 1 1, then the numbers.
+    final String image = "53434c47" + "0500010001" + "01" + "0400010101" + "03" + "4105" + "000000" + "00" + "00";
+    assertEquals(4, ChangeLogSlab.decode(HexFormat.of().parseHex(image + "24" + "00")).entries().size());
+    assertRefused(image + "e4" + "00"); // 0 1 2 3
+  }
+
   /** Counts that the bytes behind them cannot hold must not lead to an allocation of that size. */
   @Test
   void countsBeyondTheRemainingBytesAreRefused() {
@@ -333,13 +364,15 @@ final class ChangeLogSlabTest {
     assertRefused(set + "010000" + "feffffff0f00" + "0000"); // one set of 2^31 - 1 times string 0, width 0
     assertRefused(set + "010000" + "feffffff0f00" + "000101" + "00"); // the same with one byte of lane
     assertRefused(set + "010000" + "0100" + "0000"); // size -1
-    assertEquals(2, ((String[]) Objects.requireNonNull(ChangeLogSlab
-                                                                    .decode(HexFormat.of()
-                                                                                     .parseHex(set + "010000" + "0400"
-                                                                                         + "000101" + "00"))
-                                                                    .entries()
-                                                                    .getFirst()
-                                                                    .after()).text[0]).length);
+    // The one byte of lane holds eight members, not nine.
+    assertEquals(8, members(set + "010000" + "1000" + "000101" + "00"));
+    assertRefused(set + "010000" + "1200" + "000101" + "00");
+    assertEquals(0, members(set + "00" + "0000")); // no string, one empty set, nothing behind it
+  }
+
+  private static int members(final String image) {
+    final Entry entry = ChangeLogSlab.decode(HexFormat.of().parseHex(image)).entries().getFirst();
+    return ((String[]) Objects.requireNonNull(Objects.requireNonNull(entry.after()).text[0])).length;
   }
 
   private static void assertRefused(final String image) {

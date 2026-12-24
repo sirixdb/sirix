@@ -113,23 +113,29 @@ final class ChangeLogFlagBlockPropertyTest {
     if (stored.length == 0) {
       return null;
     }
-    final long at = new ChangeLogFlagBlock.Index(columns).locate(ChangeLogTestData.nativeCopy(stored[0]), offset);
-    if (at == ChangeLogFlagBlock.ABSENT) {
+    final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index(columns);
+    final int row = index.locate(ChangeLogTestData.nativeCopy(stored[0]), offset);
+    if (row == ChangeLogFlagBlock.ABSENT) {
       return null;
     }
     final byte[] packed = new byte[ChangeLogFlagBlock.rowBytes(columns)];
-    if (at >= 0) {
-      System.arraycopy(stored[0], (int) at, packed, 0, packed.length);
+    if (index.rowsInside()) {
+      System.arraycopy(stored[0], index.rowAt(row), packed, 0, packed.length);
     } else {
       ChangeLogFlagBlock.copyRow(part -> part < stored.length
           ? stored[part]
-          : null, ChangeLogFlagBlock.firstPart(at, columns), packed);
+          : null, ChangeLogFlagBlock.firstPart(row, columns), packed);
     }
     return ChangeLogFlagBlock.decodeRow(packed, 0, columns, new long[columns + 1]);
   }
 
   static ChangeLogFlagBlock load(final byte[][] stored, final int columns) {
     final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
+    load(block, stored);
+    return block;
+  }
+
+  static void load(final ChangeLogFlagBlock block, final byte[][] stored) {
     if (stored.length != 0) {
       final MemorySegment index = ChangeLogTestData.nativeCopy(stored[0]);
       block.loadIndex(index);
@@ -137,7 +143,6 @@ final class ChangeLogFlagBlockPropertyTest {
           ? stored[part]
           : null);
     }
-    return block;
   }
 
   static byte[][] parts(final ChangeLogFlagBlock block) {

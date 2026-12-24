@@ -4,6 +4,7 @@ import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.VarInt;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
@@ -44,8 +45,7 @@ final class ChangeLogSlabDecoder {
   }
 
   ChangeLogSlab decode() {
-    if (remaining() < Integer.BYTES || fixed32() != ChangeLogSlab.MAGIC
-        || unsigned(Integer.MAX_VALUE) != ChangeLogSlab.FORMAT) {
+    if (fixed32() != ChangeLogSlab.MAGIC || unsigned(Integer.MAX_VALUE) != ChangeLogSlab.FORMAT) {
       throw new IllegalStateException("Unsupported change-log slab format");
     }
     final int projection = (int) unsigned(Integer.MAX_VALUE);
@@ -273,20 +273,19 @@ final class ChangeLogSlabDecoder {
   }
 
   private void readSets(final int column, final int sets) {
+    // Each member takes at least one bit behind the three bytes that begin their lane.
+    final long limit = Math.min(Integer.MAX_VALUE, Math.max(0, remaining() - 3L) * Byte.SIZE);
     final int[] sizes = new int[sets];
     long members = 0;
     for (int i = 0; i < sets; i++) {
-      if (lane[i] < 0 || lane[i] > Integer.MAX_VALUE) {
+      if (lane[i] < 0 || lane[i] > limit - members) {
         throw damaged();
       }
       sizes[i] = (int) lane[i];
       members += sizes[i];
     }
     if (members != 0) {
-      if (members > (long) remaining() * Byte.SIZE) {
-        throw damaged(); // Each member takes at least one bit.
-      }
-      numbers(Math.toIntExact(members), 1);
+      numbers((int) members, 1);
     }
     int set = 0;
     int next = 0;
@@ -351,7 +350,7 @@ final class ChangeLogSlabDecoder {
   private int fixed32() {
     int value = 0;
     for (int i = 0; i < Integer.BYTES; i++) {
-      value = value << 8 | (bytes[at++] & 0xff);
+      value = value << 8 | next();
     }
     return value;
   }
@@ -367,23 +366,27 @@ final class ChangeLogSlabDecoder {
 
   private long unsigned() {
     long value = 0;
-    for (int shift = 0; shift < Long.SIZE; shift += 7) {
-      if (remaining() == 0) {
-        throw damaged();
-      }
-      final int next = bytes[at++];
+    // The tenth byte holds bit 63 alone, so that it is the last one or damaged.
+    for (int shift = 0;; shift += 7) {
+      final int next = next();
       if (shift == 63 && (next & ~1) != 0) {
         throw damaged();
       }
-      value |= (long) (next & 127) << shift;
-      if (next >= 0) {
+      value |= (next & 127L) << shift;
+      if ((next & 128) == 0) {
         if (shift != 0 && next == 0) {
           throw damaged();
         }
         return value;
       }
     }
-    throw damaged();
+  }
+
+  private int next() {
+    if (remaining() == 0) {
+      throw damaged();
+    }
+    return bytes[at++] & 0xff;
   }
 
   /**
@@ -411,10 +414,7 @@ final class ChangeLogSlabDecoder {
   /** Read a number lane of {@code values} values into {@link #lane}. */
   private void numbers(final int values, final int leastWidth) {
     final long base = VarInt.zigZagDecode(unsigned());
-    if (remaining() == 0) {
-      throw damaged();
-    }
-    final int width = bytes[at++];
+    final int width = next();
     if (width < leastWidth || width > Long.SIZE) {
       throw damaged();
     }
@@ -439,9 +439,7 @@ final class ChangeLogSlabDecoder {
   }
 
   private void reserveLane(final int values) {
-    if (values > lane.length) {
-      lane = new long[values];
-    }
+    lane = LongArrays.ensureCapacity(lane, values, 0);
   }
 
   private static int bits(final long value) {

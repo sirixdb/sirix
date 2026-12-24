@@ -172,12 +172,13 @@ final class ChangeLogStorageTest {
           final long read = next.slotsRead() - before;
           if (record % 20 == 0) {
             assertEquals(columns + 1, Objects.requireNonNull(found).length);
+            // 40 rows of 251 bytes and more leave part 0; those of 1 and 8 columns stay.
+            assertEquals(columns < 10
+                ? 1
+                : 1 + ChangeLogFlagBlock.rowParts(columns), read);
             assertTrue(read <= 1 + (columns + 2047) / 2048, read + " slots");
           } else {
             assertNull(found);
-            assertEquals(1, read);
-          }
-          if (columns < 10) {
             assertEquals(1, read);
           }
         }
@@ -204,6 +205,7 @@ final class ChangeLogStorageTest {
         last.provenance(record, null);
       }
       last.close();
+      assertTrue(last.slotsWritten() >= 1 + 25 * 2, "the parts of 25 unused rows are emptied");
       try (ChangeLogStorage reader = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
         for (int record = 0; record < 50; record++) {
           final byte[] found = reader.provenance(record);
@@ -219,6 +221,148 @@ final class ChangeLogStorageTest {
     });
   }
 
+  /** The block number takes seven bytes of the key: records far apart must not share a block. */
+  @Test
+  void recordsOfEveryMagnitudeKeepTheirFlags(@TempDir final Path directory) {
+    inStorage(directory, 3, (writer, log) -> {
+      for (int bit = 10; bit < 63; bit++) {
+        log.provenance(1L << bit, flags(3, bit % 2 == 0
+            ? ChangeLogSlab.NON_DOUBLE
+            : ChangeLogSlab.UNREPRESENTABLE));
+      }
+      log.provenance(Long.MAX_VALUE, flags(3, ChangeLogSlab.NON_INTEGRAL));
+      log.close();
+      try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        for (int bit = 10; bit < 63; bit++) {
+          assertEquals(bit % 2 == 0
+              ? ChangeLogSlab.NON_DOUBLE
+              : ChangeLogSlab.UNREPRESENTABLE, Objects.requireNonNull(next.provenance(1L << bit))[1], "bit " + bit);
+          assertNull(next.provenance((1L << bit) + 1));
+        }
+        assertEquals(ChangeLogSlab.NON_INTEGRAL, Objects.requireNonNull(next.provenance(Long.MAX_VALUE))[1]);
+        assertNull(next.provenance(0));
+      }
+    });
+  }
+
+  /** FMT-228: at most 4,096 records are held, then their blocks are written. */
+  @Test
+  void heldRecordsAreBounded(@TempDir final Path directory) {
+    inStorage(directory, 3, (writer, log) -> {
+      final long before = log.slotsWritten();
+      for (long record = 0; record < 4095; record++) {
+        log.provenance(record, flags(3, ChangeLogSlab.NON_DOUBLE));
+      }
+      assertEquals(before, log.slotsWritten());
+      log.provenance(4095, flags(3, ChangeLogSlab.NON_DOUBLE));
+      assertEquals(4, log.slotsWritten() - before);
+      log.close();
+      assertEquals(4 + 1, log.slotsWritten() - before, "only the header is left to write");
+    });
+  }
+
+  /** FMT-228: at most 1 MiB of flags is held; equal flags of neighbouring changes count once. */
+  @Test
+  void heldFlagsAreBounded(@TempDir final Path directory) {
+    final int columns = 4095; // 4,096 bytes of flags with the kind
+    inStorage(directory, columns, (writer, log) -> {
+      final long before = log.slotsWritten();
+      for (int record = 0; record < 600; record++) {
+        log.provenance(record, flags(columns, ChangeLogSlab.NON_DOUBLE));
+      }
+      assertEquals(before, log.slotsWritten(), "600 records share one array");
+      // The shared array and 255 others are 1 MiB.
+      for (int record = 1; record < 256; record++) {
+        assertEquals(before, log.slotsWritten());
+        final ChangeLogSlab.Row row = flags(columns, (byte) 0);
+        row.flags[record] |= ChangeLogSlab.UNREPRESENTABLE;
+        log.provenance(record, row);
+      }
+      assertTrue(log.slotsWritten() > before);
+      log.close();
+      try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        assertEquals(ChangeLogSlab.UNREPRESENTABLE, Objects.requireNonNull(next.provenance(255))[256]);
+        assertEquals(ChangeLogSlab.NON_DOUBLE, Objects.requireNonNull(next.provenance(599))[256]);
+      }
+    });
+  }
+
+  /**
+   * A log whose last exceptional record is gone answers without reading, also after it is opened
+   * again.
+   */
+  @Test
+  void aLogWithoutExceptionalRecordsReadsNoFlagSlot(@TempDir final Path directory) {
+    inStorage(directory, 3, (writer, log) -> {
+      for (long record = 0; record < 5000; record += 500) {
+        log.provenance(record, flags(3, ChangeLogSlab.NON_DOUBLE));
+      }
+      log.close();
+      try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        for (long record = 0; record < 5000; record += 500) {
+          next.provenance(record, record % 1000 == 0
+              ? null
+              : flags(3, (byte) 0));
+        }
+      }
+      try (ChangeLogStorage last = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        final long before = last.slotsRead();
+        assertNull(last.provenance(500));
+        assertEquals(before, last.slotsRead());
+      }
+    });
+  }
+
+  @Test
+  void clearedFlagsIncludeTheOnesNotYetWritten(@TempDir final Path directory) {
+    inStorage(directory, 3, (writer, log) -> {
+      log.provenance(1, flags(3, ChangeLogSlab.NON_DOUBLE));
+      log.close();
+      final ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0);
+      next.provenance(2, flags(3, ChangeLogSlab.NON_DOUBLE));
+      next.clearProvenance();
+      assertNull(next.provenance(1));
+      assertNull(next.provenance(2));
+      next.close();
+      try (ChangeLogStorage last = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+        assertNull(last.provenance(1));
+        assertNull(last.provenance(2));
+      }
+    });
+  }
+
+  @Test
+  void aCellFlagWithoutMeaningIsRefusedAtOnce(@TempDir final Path directory) {
+    inStorage(directory, 3, (writer, log) -> {
+      final ChangeLogSlab.Row row = flags(3, ChangeLogSlab.NON_DOUBLE);
+      row.flags[1] = 16;
+      assertThrows(IllegalArgumentException.class, () -> log.provenance(1, row));
+      assertNull(log.provenance(1));
+      log.close();
+    });
+  }
+
+  /** Slabs whose length is about a whole number of chunks. */
+  @Test
+  void slabsAtTheChunkBoundaryReadBack(@TempDir final Path directory) {
+    inStorage(directory, 1, (writer, log) -> {
+      int revision = 1;
+      for (final int length : new int[] {2047, 2048, 2049, 4095, 4096, 4097}) {
+        final ChangeLogSlab.Row row = new ChangeLogSlab.Row(true, 1);
+        row.flags[0] = ChangeLogSlab.PRESENT;
+        ChangeLogSlab slab = null;
+        for (int size = 2000 + length - 2047; slab == null || slab.encode().length != length; size++) {
+          row.text[0] = "x".repeat(size);
+          slab = new ChangeLogSlab(0, revision, 0, new byte[] {ChangeLogSlab.STRING},
+              List.of(new ChangeLogSlab.Entry(1, new long[] {1}, null, row)));
+        }
+        log.write(slab);
+        ChangeLogTestData.assertSameContent(slab,
+            ChangeLogStorage.read(writer.getStorageEngineWriter(), 0, revision++));
+      }
+    });
+  }
+
   @Test
   void damagedFlagSlotsAreRefusedByReadersAndWriters(@TempDir final Path directory) {
     inStorage(directory, 2, (writer, log) -> {
@@ -227,11 +371,15 @@ final class ChangeLogStorageTest {
       try (ChangeLogStorage damaged = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
         final byte[] key = HexFormat.of().parseHex("01" + "00000000000000" + "0000");
         damaged.put(key, new byte[] {1, 1, 6, 0, 0, 1, 0, 0});
+        final long read = damaged.slotsRead();
         assertThrows(IllegalStateException.class, () -> damaged.provenance(3));
+        assertEquals(1, damaged.slotsRead() - read, "damaged bytes are not read again");
         damaged.put(key, new byte[] {1, 1, 6, 0, 0, 0, 0});
         final long before = damaged.slotsWritten();
         damaged.provenance(4, flags(2, ChangeLogSlab.UNREPRESENTABLE));
+        final long readBefore = damaged.slotsRead();
         assertThrows(IllegalStateException.class, damaged::close);
+        assertEquals(1, damaged.slotsRead() - readBefore, "damaged bytes are not read again");
         assertEquals(before, damaged.slotsWritten(), "a refused block is not written");
       }
     });

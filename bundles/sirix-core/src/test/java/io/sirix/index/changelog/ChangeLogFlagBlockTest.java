@@ -16,6 +16,7 @@ import static io.sirix.index.changelog.ChangeLogFlagBlockPropertyTest.lookup;
 import static io.sirix.index.changelog.ChangeLogFlagBlockPropertyTest.parts;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -135,7 +136,8 @@ final class ChangeLogFlagBlockTest {
 
   /** Fixed seeds of the property, for runs that must repeat exactly. */
   @ParameterizedTest
-  @CsvSource({"1,1,3,40", "2,8,12,300", "3,8,60,1024", "4,33,2,700", "5,17,60,512", "6,2500,6,12", "7,9000,4,12"})
+  @CsvSource({"1,1,3,40", "2,8,12,300", "3,8,60,1024", "4,33,2,700", "5,17,60,512", "6,2500,6,12", "7,9000,4,12",
+      "8,5460,3,20", "9,65535,2,3"})
   void fixedSequencesOfChangesReadBack(final int seed, final int columns, final int distinct, final int size) {
     changes(new Random(seed), columns, distinct, size);
   }
@@ -148,6 +150,7 @@ final class ChangeLogFlagBlockTest {
     assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {3, 2, 0}));
     assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {OBJECT, 1, 0}));
     assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {OBJECT, 16, 0}));
+    assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {OBJECT, 2, 1}));
     assertThrows(IllegalArgumentException.class, () -> block.set(-1, null));
     assertThrows(IllegalArgumentException.class, () -> block.set(1024, null));
     assertEquals(0, block.records());
@@ -186,7 +189,8 @@ final class ChangeLogFlagBlockTest {
 
   /** Damage only a reader of the whole block can see. */
   @ParameterizedTest
-  @ValueSource(strings = {"030206000004" + "01007000", // stride 0: three records at one offset
+  @ValueSource(strings = {"0302060603" + "2004" + "01007000", // unused bit 5 of the residuals: 0 0 1 in 2 bits
+      "030206000004" + "01007000", // stride 0: three records at one offset
       "030206070000" + "01007000", // row 1 unused
       "03020607000c" + "01007000", // unused bit 3 of the row numbers
       "030206070004" + "01007002", // unused bit 9 of row 1
@@ -196,6 +200,56 @@ final class ChangeLogFlagBlockTest {
   void writersRefuseDamagedBlocks(final String image) {
     final byte[] bytes = HexFormat.of().parseHex(image);
     assertThrows(IllegalStateException.class, () -> load(new byte[][] {bytes}, 2));
+  }
+
+  /** One block object serves one stored block after the other, whatever they held. */
+  @Test
+  void aReusedBlockForgetsTheBlockBefore() {
+    final int columns = 6000;
+    final byte[][] rows = new byte[4][columns + 1];
+    for (int i = 0; i < rows.length; i++) {
+      rows[i][0] = OTHER;
+      rows[i][1 + i] = ChangeLogSlab.NON_DOUBLE;
+    }
+    final ChangeLogFlagBlock one = new ChangeLogFlagBlock(columns);
+    one.set(0, rows[0]);
+    one.set(1, rows[1]);
+    one.set(2, rows[2]);
+    final ChangeLogFlagBlock two = new ChangeLogFlagBlock(columns);
+    two.set(7, rows[3]);
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
+    load(block, parts(one));
+    load(block, parts(two));
+    assertEquals(1, block.records());
+    assertEquals(1 + 2, block.storedParts());
+    assertArrayEquals(rows[3], block.row(7));
+    block.set(7, rows[0]);
+    assertTrue(block.changed(1), "row 0 differs from the one this block had");
+    block.set(7, rows[3]);
+    for (int part = 0; part < 3; part++) {
+      assertFalse(block.changed(part), "part " + part);
+    }
+  }
+
+  /** Rows that move out of part 0 are written, whether or not they changed. */
+  @Test
+  void rowsThatLeaveTheFirstPartAreChangedParts() {
+    final int columns = 2500; // 938 bytes a row: two fit, three do not
+    final byte[][] rows = new byte[3][columns + 1];
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
+    for (int i = 0; i < rows.length; i++) {
+      rows[i][0] = OBJECT;
+      rows[i][columns - i] = ChangeLogSlab.NON_INTEGRAL;
+    }
+    block.set(0, rows[0]);
+    block.set(1, rows[1]);
+    assertEquals(1, block.parts());
+    final ChangeLogFlagBlock grown = load(parts(block), columns);
+    grown.set(2, rows[2]);
+    assertEquals(4, grown.parts());
+    for (int part = 0; part < 4; part++) {
+      assertTrue(grown.changed(part), "part " + part);
+    }
   }
 
   @Test
