@@ -946,16 +946,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         storageCommitStarted = true;
         uberPage = storageEngineWriter.commit(commitMessage, commitTimestamp, isAutoCommitting, isIntermediateCommit);
       } catch (final RuntimeException | Error e) {
-        // Hardening did not acknowledge durability; a beacon-write error can still have persisted
-        // the revision (the unresolved TXN-705 case). Preserve dirty accounting so close cannot
-        // silently discard work (#1061). RUNNING alone does not establish safe reuse after a late
-        // storage failure; see the TXN-305 implementation gap.
+        // Hardening did not acknowledge durability.
         if (terminalIfCommitOutcomeUnknown()) {
           // spec: TXN-705 -- the outcome is unknown: this writer is terminal instead of RUNNING, so
           // the commit cannot be retried and a rollback cannot truncate or force the files.
           commitOutcomeUnknownReported = true;
           throw e;
         }
+        // A known failure before the commit point (TXN-305). Preserve dirty accounting so close
+        // cannot silently discard work (#1061). RUNNING alone does not establish safe reuse after a
+        // late storage failure; see the TXN-305 implementation gap.
         state = State.RUNNING;
         if (coordinator && !storageCommitStarted) {
           throw new PrePublicationCommitFailure(e);

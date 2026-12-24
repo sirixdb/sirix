@@ -617,13 +617,13 @@ final class UnknownCommitOutcomeConformanceTest {
 
   /**
    * A history entry answers for itself: a committed revision is {@code COMMITTED} only with its own
-   * timestamp, and a revision beyond the head was not committed.
+   * timestamp, and a revision beyond the head was not committed. A closed session answers nothing.
    */
   @Test
   void aKnownHistoryResolvesWithoutAFailure() {
     final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
-    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
-        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON)) {
+      final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
       final int newest = session.getMostRecentRevisionNumber();
       final Instant timestamp = session.getHistory(1).getFirst().getRevisionTimestamp();
 
@@ -633,6 +633,9 @@ final class UnknownCommitOutcomeConformanceTest {
       assertNotEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(0, timestamp));
       assertThrows(IllegalArgumentException.class, () -> session.resolveCommitOutcome(-1, timestamp));
       assertThrows(NullPointerException.class, () -> session.resolveCommitOutcome(newest, null));
+
+      session.close();
+      assertThrows(IllegalStateException.class, () -> session.resolveCommitOutcome(newest, timestamp));
     } finally {
       Databases.removeDatabase(database);
     }
