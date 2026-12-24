@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class ChangeLogSlabTest {
   @Test
-  void formatFourGoldenSlabPreservesBaseAndBothCells() {
+  void formatFiveGoldenSlabPreservesBaseAndBothCells() {
     final Row before = new Row(true, 2);
     before.flags[0] = ChangeLogSlab.PRESENT;
     before.flags[1] = ChangeLogSlab.PRESENT;
@@ -29,7 +29,7 @@ final class ChangeLogSlabTest {
     final ChangeLogSlab slab = new ChangeLogSlab(3, 9, 2, new byte[] {ChangeLogSlab.LONG, ChangeLogSlab.STRING},
         List.of(new Entry(11, new long[] {1}, before, after), new Entry(15, new long[] {3}, after, null)));
     final byte[] golden = HexFormat.of()
-                                   .parseHex("53434c47000000040000000300000009000000020000000200020102000000010178"
+                                   .parseHex("53434c47000000050000000300000009000000020000000200020102000000010178"
                                        + "0b000000000000000101010d01000101540100" + "040000000000000003010154010000");
     assertArrayEquals(golden, slab.encode());
     final ChangeLogSlab decoded = ChangeLogSlab.decode(golden);
@@ -78,11 +78,11 @@ final class ChangeLogSlabTest {
     row.numbers[0] = 42;
     row.text[1] = "x";
     row.numbers[2] = 1;
-    assertArrayEquals(HexFormat.of().parseHex("0101000000000000002a020000000178030100"),
+    assertArrayEquals(HexFormat.of().parseHex("01412a8101780500"),
         ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
-    row.text[1] = "x".repeat(2023);
-    assertEquals(2041, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
-    row.text[1] = "x".repeat(2031);
+    row.text[1] = "x".repeat(2040);
+    assertEquals(2048, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
+    row.text[1] = "x".repeat(2041);
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
     row.flags[0] |= ChangeLogSlab.UNREPRESENTABLE;
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0)));
@@ -97,15 +97,15 @@ final class ChangeLogSlabTest {
     row.numbers[0] = Long.MIN_VALUE;
     row.numbers[3] = Long.MAX_VALUE;
     row.text[1] = "\u00e9";
-    assertArrayEquals(HexFormat.of().parseHex("010180000000000000000200000002c3a90300017fffffffffffffff"),
+    assertArrayEquals(HexFormat.of().parseHex("013880000000000000008102c3a904487fffffffffffffff"),
         ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
-    row.text[1] = "\u00e9".repeat(1011);
-    assertEquals(2048, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
     row.text[1] = "\u00e9".repeat(1012);
+    assertEquals(2047, Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3))).length);
+    row.text[1] = "\u00e9".repeat(1013);
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
     row.flags[1] = 0;
     row.numbers[2] = -1;
-    assertArrayEquals(HexFormat.of().parseHex("01018000000000000000000301017fffffffffffffff"),
+    assertArrayEquals(HexFormat.of().parseHex("013880000000000000000005487fffffffffffffff"),
         ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
   }
 

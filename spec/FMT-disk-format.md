@@ -1556,9 +1556,9 @@ These notations are used below.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`decodeAt`, `encodeAt`
-- **Verified by:** **Planned:** TemporalAggregatePartFormatConformanceTest (byte fixtures, every width, damaged bytes); TemporalAggregatePartPropertyTest (round trip against a plain model).
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`treePartBytesArePinned`, `candidatePartBytesArePinned`, `aPartWithoutContentHasOnlyItsHeader`, `everyWidthReadsBackInEveryColumn`, `sumsOfEveryWidthUpTo128BitsAreExact`; [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Specified before the code. No fixture exists yet.
+- **Gap/note:** The two fixtures were computed by hand from this text. The plain model of the other tests ([TemporalAggregatePartImage.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartImage.java)) was written from this text and shares no code with the encoder. The frozen corpus (FMT-208) has no resource with a temporal aggregate yet.
 
 A part MUST be the bytes `[kind:u8][height:u8][lanes:u8][endpoints:uv]`, then the fields of its kind,
 then its column descriptors, then one packed region that starts at the next byte. Unused bits of the
@@ -1626,9 +1626,9 @@ three rules: it MUST decode every width in range exactly.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`GroupHead`
-- **Verified by:** **Planned:** TemporalAggregateHeadFormatConformanceTest (byte fixtures, damaged bytes, round trip against a plain model).
+- **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `damagedHeadsAreRefused`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Specified before the code. No fixture exists yet.
+- **Gap/note:** None known.
 
 The value of a group-head slot MUST be
 `[parts:u8][rows:uv][checkpoint weight:uv][delta weight:uv][base:uv][width:u8]`, then one packed region
@@ -1662,9 +1662,9 @@ round-trips against a plain model. Every truncation and every extension of a hea
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`partKey`; [ChangeLogGroupKey.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogGroupKey.java)
-- **Verified by:** **Planned:** TemporalAggregateKeyFormatConformanceTest (byte fixtures, order, one encoding per value).
+- **Verified by:** [TemporalAggregateKeyFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateKeyFormatConformanceTest.java):`partKeyBytesArePinned`, `partKeysSortByPartAndThenByChunk`, `integerItemsArePinnedAtEveryLength`, `integerItemsSortByValue`, `everyItemKindIsPinnedAndReadsBack`, `stringItemsKeepTheirLengthOrderAndTheSizeLimit`, `damagedAndReplacedItemsAreRefused`; [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java):`typedGroupKeysRetainCanonicalBytesAndEnforceInlineSize`, `typedGroupKeysPreserveSignedNumbersAndUtf8AtTheSizeBoundary`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Specified before the code. No fixture exists yet.
+- **Gap/note:** None known.
 
 `ou(v)` is the *ordered unsigned* form `[n:u8]` followed by the `n` significant bytes of `v`, most
 significant first; `n` is 0 for `v = 0`. Its unsigned byte order is the order of the numbers.
@@ -1699,9 +1699,9 @@ integers the order of the keys is the order of the values. Every key in the repl
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
-- **Verified by:** **Planned:** TemporalAggregatePartFormatConformanceTest (chunk boundaries, limits, damaged bytes); TemporalAggregateStorageStrategyTest (all versioning strategies, revert, reopen).
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `numbersAndWidthsOutsideTheirLimitsAreRefused`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Specified before the code. No fixture exists yet.
+- **Gap/note:** No test builds a part of more than 2^31 - 1 bytes; that limit is checked by reading the code.
 
 **Chunks.** A part of `L` bytes MUST be stored in `max(1, ceil((L - 8) / 2040))` chunks. Chunk `i`
 holds the bytes from `2040 * i` up to `2040 * i + 2048` or the end of the part. Neighbouring chunks
@@ -1748,9 +1748,9 @@ damaged image is refused. A value one above the range of a column widens it and 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
-- **Verified by:** **Planned:** TemporalAggregatePartPropertyTest (answers against a plain model); TemporalAggregatePointWorkBudgetTest (chunks and allocation of a point read).
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Specified before the code. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come.
+- **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come.
 
 The stored form MUST NOT change an answer. For every group and every coordinate, the record count, the
 presence, the 128-bit sum, the minimum and the maximum MUST equal those of the live records, whatever

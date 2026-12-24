@@ -1,6 +1,7 @@
 package io.sirix.index.aggregate;
 
 import io.sirix.api.StorageEngineReader;
+import io.sirix.index.changelog.ChangeLogGroupKey;
 import io.sirix.index.projection.GlobalValueDictionary;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexMetadata.SegmentAnchor;
@@ -8,11 +9,9 @@ import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.projection.SegmentDictionaryAnchors;
 import org.jspecify.annotations.Nullable;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -21,6 +20,8 @@ final class TemporalAggregateColumns {
   private final StorageEngineReader reader;
   private final ProjectionIndexMetadata metadata;
   private final SegmentDictionaryAnchors anchors = new SegmentDictionaryAnchors();
+  /** Scratch for the key of one row; an instance belongs to one thread. */
+  private final byte[] group = new byte[ChangeLogGroupKey.MAX_BYTES];
 
   TemporalAggregateColumns(final StorageEngineReader reader, final ProjectionIndexMetadata metadata) {
     this.reader = reader;
@@ -72,43 +73,32 @@ final class TemporalAggregateColumns {
     return Instant.parse(Objects.requireNonNull(string(page, column, row)));
   }
 
+  /** The canonical key of a row's group (FMT-603). */
   byte[] group(final ProjectionIndexRowGroupPage page, final int row, final List<Integer> columns) {
-    final ByteArrayOutputStream bytes = new ByteArrayOutputStream(1 + columns.size() * 9);
-    try (DataOutputStream out = new DataOutputStream(bytes)) {
-      out.writeByte(1);
-      for (final int column : columns) {
-        requireRepresentable(page, column);
-        if (!present(page, column, row)) {
-          out.writeByte(0);
-          continue;
-        }
-        switch (page.columnKind(column)) {
-          case ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG -> {
-            out.writeByte(1);
-            out.writeLong(number(page, column, row));
-          }
+    int offset = ChangeLogGroupKey.start(group);
+    for (final int column : columns) {
+      requireRepresentable(page, column);
+      if (!present(page, column, row)) {
+        offset = ChangeLogGroupKey.putMissing(group, offset);
+      } else {
+        offset = switch (page.columnKind(column)) {
+          case ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG ->
+            ChangeLogGroupKey.putLong(group, offset, number(page, column, row));
           case ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_DICT,
               ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL,
-              ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT -> {
-            final byte[] utf8 = Objects.requireNonNull(string(page, column, row)).getBytes(StandardCharsets.UTF_8);
-            out.writeByte(2);
-            out.writeInt(utf8.length);
-            out.write(utf8);
-          }
-          case ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN -> {
-            out.writeByte(3);
-            out.writeBoolean((page.booleanColumnBits(column)[row >>> 6] & (1L << row)) != 0);
-          }
+              ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT ->
+            ChangeLogGroupKey.putString(group, offset,
+                Objects.requireNonNull(string(page, column, row)).getBytes(StandardCharsets.UTF_8));
+          case ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN ->
+            ChangeLogGroupKey.putBoolean(group, offset, (page.booleanColumnBits(column)[row >>> 6] & (1L << row)) != 0);
           default -> throw new Unservable();
-        }
-        if (bytes.size() > 2048) {
-          throw new Unservable();
-        }
+        };
       }
-      return bytes.toByteArray();
-    } catch (final IOException impossible) {
-      throw new AssertionError(impossible);
+      if (offset < 0) {
+        throw new Unservable();
+      }
     }
+    return Arrays.copyOf(group, offset);
   }
 
   @Nullable
