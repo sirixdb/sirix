@@ -28,9 +28,10 @@
   readers of the session before and after repeated calls, while a second thread holds a reader of its
   own and a shared one, and then reads through both.
   `./gradlew :sirix-query:test --tests 'io.sirix.query.ReaderOwnership*' --tests 'io.sirix.query.RoutedReaderOwnershipTest'`.
-  Before the fix 39 of 42 cases fail, for example with `open node transactions: the bitemporal opener
-  ==> expected: <2> but was: <11>` after three calls and `the borrowed session stays open: clearing
-  the statistics`; the three that pass are controls that hand a reader out.
+  With `releaseOwner` added and nothing else fixed, 44 of 50 cases fail, for example with
+  `open node transactions: the bitemporal opener ==> expected: <2> but was: <11>` after three calls
+  and `the borrowed session stays open: clearing the statistics`. The six that pass are controls:
+  calls that hand their readers out, and `releaseOwner` itself.
 - Fix: one rule, QRY-804. The code that opens a reader closes it unless the value it returns reads
   through it, and nobody closes a session they borrowed. `ThreadSafeJsonReadOnlyTrx.releaseOwner`
   closes the reader behind a document and nothing else; it uses the owner release the proxy already
@@ -39,7 +40,8 @@
   QRY-801 requires (`jn:doc('db','r',99)`), which breaks other threads' readers and needs a decision
   about QRY-801; a failed write closes the session of its resource; readers handed out by a
   successful query stay open until the session closes (QRY-802). `xn:diff` closes the session it
-  borrowed; it is repaired under issue 1617 and not touched here. The callers in the REST server, the MCP server and the command
-  line close their store or session per request and leave no reader open.
+  borrowed; it is repaired under issue 1617 and not touched here. The callers in
+  the REST server, the MCP server and the command line close their store or session per request and
+  leave no reader open.
 - Lesson: a session obtained from a database is borrowed; a reader has one owner; test both by
   counting while another thread reads; see [LESSONS.md](../LESSONS.md).
