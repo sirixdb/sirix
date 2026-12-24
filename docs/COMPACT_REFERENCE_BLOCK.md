@@ -22,7 +22,10 @@ bytes and in variable-length integers. A checksum keeps its eight bytes.
 What does not change:
 
 - The information. A decoded page holds the same references, with the same keys, checksums and
-  fragment lists. Nothing that reads a decoded page changes.
+  fragment lists. Nothing that reads a decoded page changes. Decoding allocates the same bytes as
+  before: counted on both builds for nine pages, for example 217,560 bytes for a parent of 1,024
+  children with two fragments each (`IndirectPageDecodeAllocationMain`). Writing a block allocates
+  nothing ([ReferenceBlockWriteAllocationBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java)).
 - The read path. A parent is still one page, read once; the keys of all older fragments are known
   as soon as the parent is in memory, so the head and the older fragments are still requested
   together. No page is read that was not read before.
@@ -172,9 +175,11 @@ the case in which the two forms differ most; the [counted bytes](#counted-bytes)
 | Commit | `ParentPageReadBenchmark.commit`, one changed string per commit, on a copy of the store | the full parent is encoded and written |
 | Decode, encode | `IndirectPageReadBenchmark.decode` and `encode`, 1,024 references with checksums and 2 or 31 fragments | the work on the page alone, without a store around it |
 
-Allocation is judged exactly for the warm point read, decode and encode, in one fresh process per
-arm with the allocation profiler and no timing. The two other store cases cannot run the 100,000
-operations per batch that leg needs.
+Allocation is judged exactly for the warm point read and for encode, in one fresh process per arm
+with the allocation profiler and no timing. Decode allocates the decoded page, so it has no such
+leg: `IndirectPageDecodeAllocationMain` counts its bytes per decode on both arms, and the program
+fails if the candidate allocates more. The uncached read and the commit cannot run the 100,000
+operations per batch that the allocation leg needs, and are not judged for allocation.
 
 **Not covered, and why.** Small trees: a parent with up to four children differs by tens of bytes,
 which is counted and not timed. INCREMENTAL and DIFFERENTIAL: their lists are no longer than
@@ -192,7 +197,10 @@ bundles/sirix-benchmarks/scripts/parent-page-timing.sh <baseline SHA> <candidate
 
 It builds one benchmark archive per arm, builds the stores, and runs two campaigns, `cold` and
 `warm`, each as alternating fresh-process pairs recorded with `bench_ledger.py`
-([CONV-303](../spec/CONV-conventions.md#conv-303--results-ledger-and-conditions-record)). The run
+([CONV-303](../spec/CONV-conventions.md#conv-303--results-ledger-and-conditions-record)). It needs
+the results ledger named in `SIRIX_BENCH_LEDGER` and an entry for the machine in the
+[conditions record](bench/CONDITIONS.md). Both arms run with the same heap, 4 GB unless `HEAP`
+says otherwise. The run
 length follows the stop rule: at least 10 accepted pairs, then until every judged benchmark's
 threshold is at most 3 %, at most 20. A pair is rejected, recorded and replaced when more than 5 %
 of the machine's processor time was in use in the two seconds before either of its processes; the
@@ -206,8 +214,12 @@ exact. A cold or uncached point read at window 32 that comes out `unstable` is n
 decision then waits for a run that judges it. Otherwise the fixed-width form stays and this branch
 is dropped.
 
-**What is not checked here.** The benchmarks compile against this branch. Neither they nor the
-script have been run yet.
+**What is checked here, and what is not.** The program was started once on this branch at a small
+size (20,000 objects, restore window 3, one pair per campaign): both arms built, each built its
+stores, the eviction emptied the cache of the store's files, every benchmark ran and was recorded,
+and the ledger refused a verdict for a single pair, as it must. No figure of that start is a
+result. Not checked: a run at full size, more than one pair, and restore window 32 in the store
+benchmarks.
 
 ## Open choices
 
@@ -236,7 +248,8 @@ Each with a recommendation. None is decided.
 6. **Heap bound of cached parent pages**
    ([MEM-303](../spec/MEM-memory-pool.md#mem-303--heap-bound-of-cached-parent-pages)). It is not the
    same code: the cache counts entries, not bytes (`PageCache`, `DEFAULT_MAX_ENTRIES` 50,000), and a
-   decoded parent holds one object per fragment in either form. It is not built here, because a
+   decoded parent holds one object per fragment in either form: decoding a parent of 1,024 children
+   with 31 fragments each allocates 2,060,760 bytes on both builds. It is not built here, because a
    changed cache in one arm would spoil the paired timing. *Recommendation:* a separate change
    against `main`, before 1.0, whichever form is frozen; until then the timing runs both arms with
    the same heap.
