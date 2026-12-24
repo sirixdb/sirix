@@ -81,8 +81,8 @@ public class ParentPageReadBenchmark {
     @Param({"3", "32"})
     public int window;
 
-    /** Objects of the array; 330,000 give more than 1,024 leaf pages. */
-    @Param({"330000"})
+    /** Objects of the array; 360,000 give more than 1,024 leaf pages. */
+    @Param({"360000"})
     public int objects;
 
     @Param({"SLIDING_SNAPSHOT"})

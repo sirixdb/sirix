@@ -15,9 +15,9 @@
 # on a quiet machine. A pair whose machine was busy before either of its processes is recorded as
 # rejected and replaced.
 #
-# Environment: OBJECTS (default 330000), WINDOWS (default "3 32"), HEAP (default 4g, both arms),
+# Environment: OBJECTS (default 360000), WINDOWS (default "3 32"), HEAP (default 4g, both arms),
 # MAX_BUSY_PERCENT (default 5), MAX_ATTEMPTS (default 40 pairs per campaign), CAMPAIGNS (default
-# "cold warm").
+# "cold warm"), GRADLE_ARGS (extra arguments of the two builds).
 set -euo pipefail
 
 if (($# != 3)); then
@@ -28,7 +28,7 @@ old=$1
 new=$2
 out=$(mkdir -p "$3" && cd "$3" && pwd)
 root=$(git rev-parse --show-toplevel)
-objects=${OBJECTS:-330000}
+objects=${OBJECTS:-360000}
 read -r -a windows <<< "${WINDOWS:-3 32}"
 max_busy=${MAX_BUSY_PERCENT:-5}
 max_attempts=${MAX_ATTEMPTS:-40}
@@ -48,7 +48,8 @@ build() { # <arm> <commit>
     git -C "$root" archive "$2" | tar -x -C "$tree"
     git -C "$root" archive "$new" "$sources/ParentPageReadBenchmark.java" "$sources/IndirectPageReadBenchmark.java" \
       | tar -x -C "$tree"
-    "$tree/gradlew" -p "$tree" --no-daemon --quiet :sirix-benchmarks:jmhJar
+    # shellcheck disable=SC2086
+    "$tree/gradlew" -p "$tree" --no-daemon --quiet ${GRADLE_ARGS:-} :sirix-benchmarks:jmhJar
     local jars=("$tree"/bundles/sirix-benchmarks/build/libs/*-jmh.jar)
     cp "${jars[0]}" "$out/$1.jar"
   fi
@@ -154,7 +155,8 @@ for arm in ('baseline', 'candidate'):
               f"{row['secondaryMetrics']['gc.alloc.rate.norm']['score']:.0f} bytes allocated per operation")
 PY
   fi
-  "${ledger[@]}" judge --run "$run"
+  # A regression, or a run the ledger refuses to judge, fails the script after both campaigns ran.
+  "${ledger[@]}" judge --run "$run" || status=$?
 }
 
 build baseline "$old"
@@ -169,6 +171,6 @@ for arm in baseline candidate; do
 done
 status=0
 for name in ${CAMPAIGNS:-cold warm}; do
-  campaign "$name" || status=$?
+  campaign "$name"
 done
 exit "$status"

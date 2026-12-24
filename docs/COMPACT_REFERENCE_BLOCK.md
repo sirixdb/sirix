@@ -70,9 +70,80 @@ test.
 
 ## Counted bytes
 
-Filled in by a later commit of this branch, once the block is implemented: bytes of parent pages
-per commit and of one full parent, at restore windows 3, 8 and 32, on a small and on a wide tree,
-against `main`.
+A parent with every slot in use takes about two thirds of the fixed-width bytes when few of its
+children list older fragments, and about one third when every child lists the 31 of restore
+window 32. All figures are bytes, counted by a program; none is an estimate.
+
+| Tree and changes | Versioning, window | Parents per commit | Parent bytes per commit: fixed width | compact | compact / fixed | Largest parent: children, longest list | Its bytes: fixed width | compact | compact / fixed | All bytes of the commit: fixed width | compact |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| small (600 objects) | SLIDING_SNAPSHOT, 3 | 3 | 391 | 178 | 45.5 % | 9, 2 | 249 | 98 | 39.3 % | 3,099 | 2,751 |
+| small (600 objects) | SLIDING_SNAPSHOT, 8 | 3 | 765 | 275 | 35.9 % | 13, 7 | 445 | 153 | 34.3 % | 2,269 | 1,628 |
+| small (600 objects) | SLIDING_SNAPSHOT, 32 | 3 | 2,405 | 736 | 30.6 % | 22, 31 | 1,075 | 338 | 31.4 % | 4,201 | 2,106 |
+| small (600 objects) | INCREMENTAL, 3 | 3 | 367 | 171 | 46.5 % | 9, 2 | 225 | 93 | 41.3 % | 12,518 | 12,231 |
+| small (600 objects) | INCREMENTAL, 8 | 3 | 717 | 264 | 36.8 % | 13, 5 | 421 | 149 | 35.3 % | 13,204 | 12,626 |
+| small (600 objects) | INCREMENTAL, 32 | 3 | 2,069 | 653 | 31.5 % | 22, 6 | 763 | 262 | 34.3 % | 15,660 | 13,895 |
+| wide (360,000 objects) | SLIDING_SNAPSHOT, 3 | 7 | 38,039 | 25,353 | 66.6 % | 1,024, 2 | 18,590 | 12,430 | 66.8 % | 45,527 | 32,508 |
+| wide (360,000 objects) | SLIDING_SNAPSHOT, 8 | 7 | 38,279 | 25,413 | 66.3 % | 1,024, 7 | 18,650 | 12,445 | 66.7 % | 39,785 | 26,706 |
+| wide (360,000 objects) | SLIDING_SNAPSHOT, 32 | 7 | 39,719 | 25,775 | 64.8 % | 1,024, 31 | 19,094 | 12,557 | 65.7 % | 42,056 | 27,673 |
+| wide (360,000 objects) | INCREMENTAL, 3 | 7 | 38,015 | 25,346 | 66.6 % | 1,024, 2 | 18,590 | 12,430 | 66.8 % | 56,190 | 43,179 |
+| wide (360,000 objects) | INCREMENTAL, 8 | 7 | 38,195 | 25,391 | 66.4 % | 1,024, 7 | 18,650 | 12,445 | 66.7 % | 50,862 | 37,828 |
+| wide (360,000 objects) | INCREMENTAL, 32 | 7 | 39,059 | 25,609 | 65.5 % | 1,024, 31 | 19,094 | 12,557 | 65.7 % | 53,103 | 39,199 |
+| wide, every leaf (360,000 objects) | SLIDING_SNAPSHOT, 3 | 6 | 88,998 | 42,401 | 47.6 % | 1,024, 2 | 43,142 | 20,573 | 47.6 % | 736,266 | 689,560 |
+| wide, every leaf (360,000 objects) | SLIDING_SNAPSHOT, 8 | 6 | 215,598 | 84,596 | 39.2 % | 1,024, 7 | 104,582 | 41,053 | 39.2 % | 842,822 | 711,711 |
+| wide, every leaf (360,000 objects) | SLIDING_SNAPSHOT, 32 | 6 | 823,278 | 287,158 | 34.8 % | 1,024, 31 | 399,494 | 139,357 | 34.8 % | 1,456,402 | 920,173 |
+| wide, every leaf (360,000 objects) | INCREMENTAL, 3 | 6 | 88,998 | 42,402 | 47.6 % | 1,024, 2 | 43,142 | 20,573 | 47.6 % | 748,124 | 701,419 |
+| wide, every leaf (360,000 objects) | INCREMENTAL, 8 | 6 | 215,598 | 84,602 | 39.2 % | 1,024, 7 | 104,582 | 41,053 | 39.2 % | 880,003 | 748,898 |
+| wide, every leaf (360,000 objects) | INCREMENTAL, 32 | 6 | 823,278 | 287,158 | 34.8 % | 1,024, 31 | 399,494 | 139,357 | 34.8 % | 1,465,523 | 929,294 |
+
+- *Small* is an array of 600 objects, *wide* one of 360,000, which gives more than 1,024 leaf pages
+  and so one indirect page with all 1,024 slots in use. A commit of the first two series changes
+  three values and sometimes adds or removes an object; a commit of *every leaf* changes one string
+  in every leaf page. Each series has the window plus six commits; the
+  per-commit figures are the median of the commits behind the filled window.
+- *Parents* are the indirect pages and HOT indirect pages a commit writes. A commit writes the
+  parents of two trees of the same shape, the document index and the record-to-revisions index
+  (`RevisionRootPage`, slots 0 and 2), so the wide series write two full parents.
+- *Largest parent* is the parent of the last commit with the most children; *longest list* is the
+  longest fragment list among its children.
+- *All bytes of the commit* is every page the commit wrote, of any kind. It shrinks by more than
+  the parents do, because the revision root and the index root pages store their references in
+  the same block.
+
+What the figures say:
+
+- The full parent whose children all list 31 fragments shrinks from 399,494 to 139,357 bytes, and
+  the commit that writes two of them from 1,456,402 to 920,173 bytes.
+- The full parent with few lists shrinks from 18,590 to 12,430 bytes. Of those, 8,192 are the
+  1,024 checksums, which keep their eight bytes; about four bytes per child remain for its key.
+- A small change in a wide tree is mostly parent bytes in either form: at window 3 the commit is
+  45,527 bytes fixed-width and 32,508 compact, of which 38,039 and 25,353 are parents. No form that
+  writes a parent whole avoids this; the owner-link form (FMT-231) is the one that would.
+- In a small tree the parents are a few hundred bytes per commit in either form.
+
+How it was counted:
+
+```bash
+./gradlew :sirix-core:test --tests 'io.sirix.budget.ParentPageBytesCountTest' \
+  -Dsirix.parentBytes.report=<file>          # on this branch
+./gradlew :sirix-core:test --tests 'io.sirix.budget.ParentPageBytesCountTest' \
+  -Dsirix.parentBytes.report=<file> -Dsirix.parentBytes.stored=fixed   # on main
+```
+
+The run on `main` needs the test and its two helpers, `ParentPageStores` and
+`ReferenceBlockImages`, copied into a checkout of `main`; they use nothing the two builds do not
+share. Each build reports the form it stores from the stored page images, and the other form computed
+from the decoded children of the same pages. The two runs agree: the fixed-width figures that
+`main` stores equal the ones computed on this branch in all 18 rows, and the compact figures that
+this branch stores differ from the ones computed on `main` by at most 5 bytes, because a key
+is an offset, the offsets differ between the two files, and the length of a distance depends on
+its value. The table shows the stored figure of each form.
+
+Not counted: stores with DIFFERENTIAL versioning, with block compression, with DeweyIDs, and the
+heap a decoded parent takes, which is the same object graph in both forms.
+
+[ParentPageBytesBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java)
+holds the bound in every build: the block of every stored parent is the block of its children, is
+within the bound of FMT-230 and is no larger than the fixed-width form.
 
 ## Timing plan
 
@@ -83,8 +154,9 @@ Nothing is timed on this branch. The plan is written before the run, as
 candidate arm is the head of this branch. Both arms run the same benchmark sources, taken from the
 candidate. Each arm builds its own stores, because neither form reads the other's files.
 
-**The stores.** An array of 330,000 small objects, which gives more than 1,024 leaf pages and so
-one indirect page with every slot in use. SLIDING_SNAPSHOT, restore windows 3 and 32, the default
+**The stores.** An array of 360,000 small objects, which gives more than 1,024 leaf pages and so
+one indirect page with every slot in use, in the document index and in the record-to-revisions
+index beside it. SLIDING_SNAPSHOT, restore windows 3 and 32, the default
 configuration otherwise (no block compression, `ResourceConfiguration.selectDefaultByteHandler`),
 FILE_CHANNEL storage. The window plus six commits, each of which changes a string in every leaf
 page, so every child of the full parent lists as many older fragments as the window allows. This is
