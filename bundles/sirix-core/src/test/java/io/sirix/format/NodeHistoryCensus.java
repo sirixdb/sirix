@@ -126,12 +126,13 @@ public final class NodeHistoryCensus {
 
     final int at = image.position();
     final int codes = shortLists + longLists + (flags & 1);
-    lane("starts", storedRuns);
+    final int startBytes = Math.min(storedRuns, 128);
+    lane("starts", startBytes);
     lane("codes", packed(storedRuns, bits(codes)));
     lane("first revisions", packed(shortLists, firstWidth));
     lane("list ends", packed(shortLists + 1, bits(deltas)));
     lane("gaps", packed(deltas, deltaWidth));
-    final int lanesEnd = at + storedRuns + packed(storedRuns, bits(codes)) + packed(shortLists, firstWidth)
+    final int lanesEnd = at + startBytes + packed(storedRuns, bits(codes)) + packed(shortLists, firstWidth)
         + packed(shortLists + 1, bits(deltas)) + packed(deltas, deltaWidth);
     final int longBytes = longLists == 0
         ? 0

@@ -1102,7 +1102,7 @@ fields below in this order and ends after the last one.
 | firsts | lane, S values, width F | first revision of each short list minus the base |
 | ends | lane, S+1 values, width bits(T) | only when T > 0: value 0 is 0, value i the number of deltas of the short lists 1 to i |
 | deltas | lane, T values, width W | for each short list in turn, each revision after the first minus its predecessor minus 1 |
-| starts | R | the first slot of each run, modulo 256, in ascending slot order |
+| starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
 | long ends | 4·L | only with flag `0x02`: for each long list the number of words of the long lists up to and including it |
 | long words | 4 each | only with flag `0x02`: each long list as the words of the revision list of record kind 35, whose first word is the number of revisions |
 | overflow count, slots, keys | varint, 2 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the slots in ascending order; the keys of their overflow pages in the same order. Such a slot has no entry in the runs |
@@ -1125,7 +1125,7 @@ values beside the lists, or an encoding of the whole page, would take one of the
 
 **Acceptance criteria.** Pin the bytes of an empty page, a full page of one run, a page with every
 section, and a page whose lists use width 0 and width 31. For arbitrary contents compare the page
-with a plain map after writing and reading; cover every width, 0, 1 and 1,024 runs, lists of 10 and
+with a plain map after writing and reading; cover every width, 0, 1, 128, 129 and 1,024 runs, lists of 10 and
 11 revisions, revisions 0 and 2^31 - 1 and both sides of the inline limit. Require equal images
 for equal contents whatever the order of the writes. Require the same histories under each
 versioning strategy, after deletes, reverts, a crash and a cold reopen. Require that a page of kind
@@ -1149,7 +1149,8 @@ field it describes, and it MUST NOT return an empty or shortened history for a r
 1. The envelope, every count and every width of FMT-241 is within its limits, every varint has its
    minimal length, and the image ends exactly after its last field. The lanes fit the largest page
    frame, 256 KiB.
-2. Within each quarter of the slots the starts ascend strictly.
+2. Within each quarter of the slots the starts ascend strictly. A map of starts has in each quarter
+   as many bits as the run count of the quarter says.
 3. No run's code exceeds the largest code of the page, neighbouring runs have different codes, and
    the first run has an entry.
 4. Lists are numbered in the order of first use and every list is used. With flag `0x01` some run is

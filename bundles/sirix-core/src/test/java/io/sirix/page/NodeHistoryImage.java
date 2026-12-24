@@ -42,6 +42,10 @@ final class NodeHistoryImage {
   int deltaWidth;
   long longCount;
   int[] starts;
+
+  /** The map of starts, for more than 128 runs. */
+  byte[] startMap;
+
   int codeWidth;
   long[] codes;
   long[] firsts = {};
@@ -96,6 +100,12 @@ final class NodeHistoryImage {
       }
     }
 
+    if (starts.size() > 128) {
+      image.startMap = new byte[128];
+      for (final int slot : starts) {
+        image.startMap[slot / 8] |= (byte) (1 << slot % 8);
+      }
+    }
     image.starts = starts.stream().mapToInt(slot -> slot % 256).toArray();
     image.shortCount = shortLists.size();
     image.longCount = longLists.size();
@@ -216,8 +226,12 @@ final class NodeHistoryImage {
       lane(out, ends, endWidth);
       lane(out, deltas, deltaWidth);
     }
-    for (final int start : starts) {
-      out.write(start);
+    if (startMap != null) {
+      out.writeBytes(startMap);
+    } else {
+      for (final int start : starts) {
+        out.write(start);
+      }
     }
     if ((flags & FLAG_LONG_LISTS) != 0) {
       for (final int end : longEnds) {

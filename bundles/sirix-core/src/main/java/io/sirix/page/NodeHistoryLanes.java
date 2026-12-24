@@ -19,6 +19,9 @@ final class NodeHistoryLanes {
   /** The longest list whose revisions are packed; a longer one keeps the words of record kind 35. */
   static final int MAX_SHORT_REVISIONS = 10;
 
+  /** With more runs the starts are a map of the slots, which has this many bytes. */
+  static final int MAX_LISTED_STARTS = PageLayout.SLOT_COUNT / Byte.SIZE;
+
   final int[] runCounts = new int[QUARTERS];
   boolean removed;
   int shortLists;
@@ -52,9 +55,13 @@ final class NodeHistoryLanes {
     endsAt = firstsAt + laneBytes(shortLists, firstWidth);
     deltasAt = endsAt + laneBytes(shortLists + 1, endWidth);
     startsAt = deltasAt + laneBytes(deltas, deltaWidth);
-    longEndsAt = startsAt + runs;
+    longEndsAt = startsAt + Math.min(runs, MAX_LISTED_STARTS);
     longWordsAt = longEndsAt + longLists * Integer.BYTES;
     length = longWordsAt + longWords * Integer.BYTES;
+  }
+
+  boolean hasStartMap() {
+    return runs > MAX_LISTED_STARTS;
   }
 
   /** The largest code a run of the page can have; removed runs have it when the page has any. */

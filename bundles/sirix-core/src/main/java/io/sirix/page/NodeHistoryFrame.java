@@ -35,8 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <pre>
  *   0  page header (32), slot bitmap (128), preservation bitmap (128, always zero)
- * 288  offsets of the long ends, the long words and the starts, 3 x i32
- * 300  ends of the run ranges of the four quarters, 4 x u16
+ * 288  offsets of the long ends and the long words, 2 x i32
  * 320  start map, 1,024 bits
  * 448  directory: base, widths and the number of short lists in one word
  * 456             offsets of firsts, ends and deltas, 3 x i32
@@ -51,9 +50,7 @@ final class NodeHistoryFrame {
 
   private static final int LONG_ENDS_AT = PageLayout.DIR_OFF;
   private static final int LONG_WORDS_AT = LONG_ENDS_AT + Integer.BYTES;
-  private static final int STARTS_AT = LONG_WORDS_AT + Integer.BYTES;
 
-  private static final int QUARTER_ENDS = STARTS_AT + Integer.BYTES;
 
   private static final int RUN_STARTS = 320;
   private static final int SHAPE = RUN_STARTS + PageLayout.BITMAP_WORDS * Long.BYTES;
@@ -270,19 +267,9 @@ final class NodeHistoryFrame {
         : frame.get(LE.INT, longEndsAt + (long) list * Integer.BYTES);
   }
 
-  /** Exclusive end of the runs that start in {@code quarter}. */
-  static int quarterEnd(final MemorySegment frame, final int quarter) {
-    return (int) (frame.get(LE.LONG, QUARTER_ENDS) >>> quarter * Short.SIZE) & 0xFFFF;
-  }
-
-  /** Where the starts of the runs lie. */
-  static int startsAt(final MemorySegment frame) {
-    return frame.get(LE.INT, STARTS_AT);
-  }
-
-  /** The start of a run within its quarter. */
-  static int start(final MemorySegment frame, final int startsAt, final int run) {
-    return frame.get(ValueLayout.JAVA_BYTE, startsAt + (long) run) & 0xFF;
+  /** The slots of one word of the start map at which a run starts. */
+  static long startWord(final MemorySegment frame, final int word) {
+    return frame.get(LE.LONG, RUN_STARTS + (long) word * Long.BYTES);
   }
 
   static int code(final MemorySegment frame, final int run) {
@@ -327,13 +314,6 @@ final class NodeHistoryFrame {
     PageLayout.setHeapUsed(frame, lanes.length);
     frame.set(LE.LONG, PageLayout.OFF_SALT, salt);
 
-    long quarterEnds = 0;
-    int end = 0;
-    for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
-      end += lanes.runCounts[quarter];
-      quarterEnds |= (long) end << quarter * Short.SIZE;
-    }
-    frame.set(LE.LONG, QUARTER_ENDS, quarterEnds);
     frame.set(LE.LONG, SHAPE,
         lanes.base | (long) lanes.codeWidth << CODE_WIDTH_SHIFT | (long) lanes.firstWidth << FIRST_WIDTH_SHIFT
             | (long) lanes.endWidth << END_WIDTH_SHIFT | (long) lanes.deltaWidth << DELTA_WIDTH_SHIFT
@@ -343,7 +323,6 @@ final class NodeHistoryFrame {
     frame.set(LE.INT, DELTAS_AT, LANES + lanes.deltasAt);
     frame.set(LE.INT, LONG_ENDS_AT, LANES + lanes.longEndsAt);
     frame.set(LE.INT, LONG_WORDS_AT, LANES + lanes.longWordsAt);
-    frame.set(LE.INT, STARTS_AT, LANES + lanes.startsAt);
     return frame;
   }
 
@@ -363,15 +342,20 @@ final class NodeHistoryFrame {
   }
 
   /**
-   * Check the runs (FMT-242, rules 2 to 4), mark the slots that have an entry and map the starts.
+   * Check the runs (FMT-242, rules 2 to 4), map their starts and mark the slots that have an entry.
    *
    * @return the first rule that is broken, or {@code null}
    */
   static @Nullable String checkRunsAndMarkSlots(final MemorySegment frame, final NodeHistoryLanes lanes) {
+    final String brokenStarts = lanes.hasStartMap()
+        ? takeStartMap(frame, lanes)
+        : mapListedStarts(frame, lanes);
+    if (brokenStarts != null) {
+      return brokenStarts;
+    }
     final int shortLists = lanes.shortLists;
     final int lists = shortLists + lanes.longLists;
     final int largestCode = lanes.largestCode();
-    final int startsAt = LANES + lanes.startsAt;
     int usedShort = 0;
     int usedLong = shortLists;
     boolean removed = false;
@@ -379,16 +363,11 @@ final class NodeHistoryFrame {
     int previousSlot = 0;
     int populated = 0;
     int run = 0;
-    for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
-      final int end = run + lanes.runCounts[quarter];
-      int previousStart = -1;
-      for (; run < end; run++) {
-        final int start = start(frame, startsAt, run);
-        if (start <= previousStart) {
-          return "the starts of its runs do not ascend";
-        }
-        previousStart = start;
-        final int code = (int) value(frame, LANES, lanes.codeWidth, run);
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      frame.set(LE.SHORT, RUNS_BEFORE + (long) word * Short.BYTES, (short) run);
+      for (long starts = startWord(frame, word); starts != 0; starts &= starts - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
+        final int code = (int) value(frame, LANES, lanes.codeWidth, run++);
         if (code == previousCode) {
           return "two neighbouring runs say the same";
         }
@@ -408,9 +387,6 @@ final class NodeHistoryFrame {
           }
           usedShort = Math.max(usedShort, code);
         }
-        final int slot = quarter * NodeHistoryLanes.QUARTER_SLOTS + start;
-        final long startWord = RUN_STARTS + (long) (slot >>> 6) * Long.BYTES;
-        frame.set(LE.LONG, startWord, frame.get(LE.LONG, startWord) | 1L << slot);
         if (previousCode != 0) {
           markSlots(frame, previousSlot, slot);
           populated += slot - previousSlot;
@@ -427,16 +403,40 @@ final class NodeHistoryFrame {
       return "it holds a list or a flag that no run uses";
     }
     PageLayout.setPopulatedCount(frame, populated);
-    countRunsBefore(frame);
     return null;
   }
 
-  private static void countRunsBefore(final MemorySegment frame) {
-    int runs = 0;
-    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
-      frame.set(LE.SHORT, RUNS_BEFORE + (long) word * Short.BYTES, (short) runs);
-      runs += Long.bitCount(frame.get(LE.LONG, RUN_STARTS + (long) word * Long.BYTES));
+  private static @Nullable String mapListedStarts(final MemorySegment frame, final NodeHistoryLanes lanes) {
+    long at = LANES + lanes.startsAt;
+    for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
+      final long quarterMap = RUN_STARTS + (long) quarter * NodeHistoryLanes.QUARTER_SLOTS / Byte.SIZE;
+      int previousStart = -1;
+      for (final long end = at + lanes.runCounts[quarter]; at < end; at++) {
+        final int start = frame.get(ValueLayout.JAVA_BYTE, at) & 0xFF;
+        if (start <= previousStart) {
+          return "the starts of its runs do not ascend";
+        }
+        previousStart = start;
+        final long word = quarterMap + (start >>> 6) * Long.BYTES;
+        frame.set(LE.LONG, word, frame.get(LE.LONG, word) | 1L << start);
+      }
     }
+    return null;
+  }
+
+  private static @Nullable String takeStartMap(final MemorySegment frame, final NodeHistoryLanes lanes) {
+    MemorySegment.copy(frame, LANES + lanes.startsAt, frame, RUN_STARTS, NodeHistoryLanes.MAX_LISTED_STARTS);
+    int word = 0;
+    for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
+      int runs = 0;
+      for (final int end = word + NodeHistoryLanes.QUARTER_SLOTS / Long.SIZE; word < end; word++) {
+        runs += Long.bitCount(startWord(frame, word));
+      }
+      if (runs != lanes.runCounts[quarter]) {
+        return "a quarter of its start map has " + runs + " runs, its count says " + lanes.runCounts[quarter];
+      }
+    }
+    return null;
   }
 
   private static void markSlots(final MemorySegment frame, final int from, final int to) {

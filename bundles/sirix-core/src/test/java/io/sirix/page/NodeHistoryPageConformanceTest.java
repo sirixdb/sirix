@@ -167,6 +167,33 @@ final class NodeHistoryPageConformanceTest {
     }
   }
 
+  private static Object[] alternating(final int runs) {
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = 0; slot < runs; slot++) {
+      entries[slot] = list(1 + (slot & 1));
+    }
+    Arrays.fill(entries, runs, SLOTS, entries[runs - 1]);
+    return entries;
+  }
+
+  @Test
+  void bytesOfPagesOnBothSidesOfTheStartMapArePinned() {
+    final String header = "15 00 00" + "00 02" + "0000000000000000";
+    final String lists = "02 01 01 00"; // two short lists; base 1, width 1, no deltas
+    final StringBuilder starts = new StringBuilder();
+    for (int run = 0; run < 128; run++) {
+      starts.append("%02x".formatted(run));
+    }
+    // Codes 1 2 1 2 in 2 bits: 01 10 01 10; firsts 0 1 in 1 bit.
+    assertEquals(hex(header + "8001 00 00 00" + lists + "99".repeat(32) + "02" + starts),
+        HexFormat.of().formatHex(assertRoundTrip(0, 2, alternating(128))));
+    assertEquals(hex(
+        header + "8101 00 00 00" + lists + "99".repeat(32) + "01" + "02" + "ff".repeat(16) + "01" + "00".repeat(111)),
+        HexFormat.of().formatHex(assertRoundTrip(0, 2, alternating(129))));
+    assertEquals(hex(header + "8002 8002 8002 8002" + lists + "99".repeat(256) + "02" + "ff".repeat(128)),
+        HexFormat.of().formatHex(assertRoundTrip(0, 2, alternating(SLOTS))));
+  }
+
   // -------------------------------------------------------------------------------------------
   // Round trips
   // -------------------------------------------------------------------------------------------

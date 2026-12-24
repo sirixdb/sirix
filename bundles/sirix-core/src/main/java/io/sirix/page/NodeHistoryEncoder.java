@@ -64,7 +64,7 @@ final class NodeHistoryEncoder {
   private final long[] firsts = new long[PageLayout.SLOT_COUNT];
   private final long[] ends = new long[PageLayout.SLOT_COUNT + 1];
   private long[] deltas = new long[RETAINED_INTEGERS];
-  private final byte[] starts = new byte[PageLayout.SLOT_COUNT];
+  private final int[] starts = new int[PageLayout.SLOT_COUNT];
   private byte[] encoded = new byte[RETAINED_LANE_BYTES];
 
   private NodeHistoryEncoder() {}
@@ -104,17 +104,15 @@ final class NodeHistoryEncoder {
   private void addRuns(final MemorySegment frame) {
     final int allLists = NodeHistoryFrame.shortLists(frame) + NodeHistoryFrame.longLists(frame);
     Arrays.fill(numberOf, 0, allLists + 1, NOTHING);
-    final int startsAt = NodeHistoryFrame.startsAt(frame);
     int run = 0;
     int from = 0;
     int code = 0;
-    for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
-      final int end = NodeHistoryFrame.quarterEnd(frame, quarter);
-      for (; run < end; run++) {
-        final int slot = quarter * NodeHistoryLanes.QUARTER_SLOTS + NodeHistoryFrame.start(frame, startsAt, run);
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      for (long starts = NodeHistoryFrame.startWord(frame, word); starts != 0; starts &= starts - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
         addRun(frame, from, slot, code, allLists);
         from = slot;
-        code = NodeHistoryFrame.code(frame, run);
+        code = NodeHistoryFrame.code(frame, run++);
       }
     }
     addRun(frame, from, PageLayout.SLOT_COUNT, code, allLists);
@@ -314,7 +312,7 @@ final class NodeHistoryEncoder {
         continue;
       }
       before = entry;
-      starts[run] = (byte) slot;
+      starts[run] = slot;
       lanes.runCounts[slot / NodeHistoryLanes.QUARTER_SLOTS]++;
       codes[run++] = entry;
       if (entry == REMOVED) {
@@ -384,11 +382,11 @@ final class NodeHistoryEncoder {
     if (encoded.length < lanes.length) {
       encoded = new byte[lanes.length];
     }
-    System.arraycopy(starts, 0, encoded, lanes.startsAt, lanes.runs);
     BitUnpackSimd.pack(encoded, 0, codes, 0, lanes.runs, 0, lanes.codeWidth);
     BitUnpackSimd.pack(encoded, lanes.firstsAt, firsts, 0, lanes.shortLists, lanes.base, lanes.firstWidth);
     BitUnpackSimd.pack(encoded, lanes.endsAt, ends, 0, lanes.shortLists + 1, 0, lanes.endWidth);
     BitUnpackSimd.pack(encoded, lanes.deltasAt, deltas, 0, lanes.deltas, 0, lanes.deltaWidth);
+    encodeStarts();
     final MemorySegment target = MemorySegment.ofArray(encoded);
     int words = 0;
     for (int i = 0; i < lanes.longLists; i++) {
@@ -398,6 +396,20 @@ final class NodeHistoryEncoder {
           count);
       words += count;
       target.set(LE.INT, lanes.longEndsAt + (long) i * Integer.BYTES, words);
+    }
+  }
+
+  private void encodeStarts() {
+    final int at = lanes.startsAt;
+    if (!lanes.hasStartMap()) {
+      for (int run = 0; run < lanes.runs; run++) {
+        encoded[at + run] = (byte) starts[run];
+      }
+      return;
+    }
+    Arrays.fill(encoded, at, at + NodeHistoryLanes.MAX_LISTED_STARTS, (byte) 0);
+    for (int run = 0; run < lanes.runs; run++) {
+      encoded[at + (starts[run] >>> 3)] |= (byte) (1 << (starts[run] & 7));
     }
   }
 

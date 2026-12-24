@@ -185,6 +185,34 @@ final class NodeHistoryPageRefusalConformanceTest {
     })).toList();
   }
 
+  /** Runs of two slots, so that the page has a map of starts. */
+  private static NodeHistoryImage imageWithStartMap() {
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = 0; slot < SLOTS; slot++) {
+      entries[slot] = (slot & 2) == 0
+          ? new int[] {1}
+          : new int[] {2};
+    }
+    return NodeHistoryImage.of(PAGE_KEY, 2, 0, entries, new TreeMap<>());
+  }
+
+  @Test
+  void aStartMapThatDisagreesWithTheRunCountsIsRefused() {
+    read(UNSALTED, imageWithStartMap().bytes()).close();
+    for (final int quarter : new int[] {0, 1, 2, 3}) {
+      final NodeHistoryImage more = imageWithStartMap();
+      more.startMap[32 * quarter + 31] |= (byte) 0x80;
+      assertRefused(more.bytes(), "2: one start more in quarter " + quarter);
+      final NodeHistoryImage fewer = imageWithStartMap();
+      fewer.startMap[32 * quarter] &= (byte) ~0x04;
+      assertRefused(fewer.bytes(), "2: one start fewer in quarter " + quarter);
+    }
+    final NodeHistoryImage moved = imageWithStartMap();
+    moved.startMap[0] &= (byte) ~0x04;
+    moved.startMap[127] |= (byte) 0x80;
+    assertRefused(moved.bytes(), "2: a start in another quarter, the same number in the page");
+  }
+
   @Test
   void theRefusalNamesThePageKey() {
     final NodeHistoryImage image = image();

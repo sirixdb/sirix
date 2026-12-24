@@ -85,12 +85,75 @@ memory a lookup touches. One JVM, one machine; the ranges are over pages and rou
 
 Both forms execute fewer instructions than today. The direct form saves about 40 more, and touches
 about two lines more than runs because its codes are spread over the page. Runs therefore are the
-form that is not worse than today in either count, and the smaller one. A first runs prototype that
-read each lane offset from the header took about 390 instructions, more than today; the offsets are
-therefore kept packed in 32 bytes in front of the lanes in memory. A search over eight starts at a
-time in one word gave no steady gain over the plain binary search and was dropped.
+form that is not worse than today in either count, and the smaller one.
+
+The prototype was optimistic. With the binary search in the production code a lookup executed 409
+instructions against 421 today, and 495 against 443 in a page of 1,024 runs. The page in memory
+therefore holds a map of the run starts with ranks, built while the runs are checked, and a lookup
+searches nothing:
+
+| Production code, commit `ec88c10` against runs | Before | After |
+| --- | ---: | ---: |
+| Instructions, `getValue`, 48 pages of `contracts` | 421 | 346 |
+| Instructions, `getRecord` through the reader, same nodes | 1,003 | 925 |
+| Instructions, `getValue`, 48 pages of the meter log | 461 | 341 |
+| Instructions, `getValue`, one page of 1,024 runs | 443 | 361 |
+| Cache lines of the page, mean over all 2,661,958 nodes of `contracts` | 3.13 | 3.09 |
+| Cache lines of the page, most in one lookup of `contracts` | 4 | 6 |
+| Allocated bytes per lookup, `getValue` / `getRecord` | 88 / 175 | 48 / 135 |
+| Instructions to load and merge a page of `contracts` (three fragments) | 852,000 | 84,000 |
+| Allocated bytes for the same | 7,859 | 3,675 |
+
+The instructions include about 70 per lookup for the measuring loop, and are equal in repeated
+rounds. 1.4 % of the lookups in `contracts` touch five or six lines, one or two more than any did
+before: their codes and lists lie in different lines of a page with many lists. The page reads of a
+lookup are the same as before in every revision and under every strategy
+([budget](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)).
 
 These are counts, not timings. A paired timing on a quiet machine has to follow before a merge.
+
+## After
+
+The same stores, written by the code of this change (page kind 21). Entries, runs, distinct lists and
+pages are the same as before.
+
+| Lane | SH1 100k | Meter log, sliding snapshot |
+| --- | ---: | ---: |
+| Codes | 763,004 | 25,081 |
+| Counts, base and widths | 377,015 | 22,232 |
+| First revisions | 430 | 763 |
+| Frame length and alignment | 318,535 | 18,625 |
+| Gaps | 121,737 | 12,490 |
+| Kind, version, flags | 126,591 | 7,431 |
+| List ends | 104,698 | 7,856 |
+| Long lists | 0 | 3,308 |
+| Overflow references | 0 | 0 |
+| Page key, revision | 121,871 | 4,954 |
+| Salt | 337,576 | 19,816 |
+| Starts | 1,767,971 | 55,809 |
+| **Total** | **4,039,428** | **178,365** |
+
+| Store | Before | After |
+| --- | ---: | ---: |
+| SH1 100k | 14,436,332 | 4,039,428 |
+| Meter log, sliding snapshot | 755,868 | 178,365 |
+| Meter log, incremental | 983,279 | 192,596 |
+| Meter log, differential | 858,860 | 166,701 |
+| Meter log, full | 1,393,296 | 294,829 |
+
+Node-history bytes of a commit that changes one value, mean of 13 commits on 5,000 readings: 225 before
+and 36 after with sliding snapshot and incremental, 256 and 38 with differential, 298 and 36 with
+full. The whole commit
+falls from 1,843 to 1,650 bytes with sliding snapshot, from 3,184 to 2,965 with differential and
+from 6,353 to 6,090 with full.
+
+**Pages of many runs.** These stores have few (at most 226 runs), but updating one field of every record makes them.
+The same 5,000 readings with four commits that each rewrite two fields of every reading: 250 to 450
+runs per page, 27,679 bytes before. With one byte per start they took 49,703 bytes, 1.8 times as
+much as today. Above 128 runs the starts are therefore a map of 128 bytes, and the store takes
+19,790 bytes (full: 31,013 before, 23,613 after). The one content found that is still larger than
+today is a page whose nodes alternate strictly between two lists: about 410 bytes against 291,
+because the general-purpose compression of the slotted page recognises the period.
 
 ## Choices a maintainer could take differently
 
@@ -101,7 +164,7 @@ These are counts, not timings. A paired timing on a quiet machine has to follow 
 | Runs or direct codes | Runs | Direct: about 40 instructions fewer and two cache lines more per lookup, 2.9 times the bytes in `contracts`, 4.3 times in the meter log |
 | A page kind of its own (21) or a body form inside page kind 1 | Page kind 21 | A form inside kind 1 needs a discriminator there, and every reader of kind 1 has to test it. A new kind uses up one ID |
 | Starts of 1 byte with counts per 256 slots, or of 10 or 16 bits | 1 byte | 10 bits: 8 % more bytes and an unaligned read per search step. 16 bits: 41 % more |
-| A 144-byte bitmap of run starts on disk for pages with more than 140 runs | No | It would shorten the few densest pages, and the page reader would need a second form. In memory every page has that bitmap |
+| Starts of a page with more than 128 runs as a map of 128 bytes | Yes | Bytes only: 1.8 times today's size when one field of every record is updated. The map costs a second form of one lane, which only the loader and the encoder see |
 | Starts in front of the codes, or behind the lanes that a lookup reads | Behind | In front they push codes and lists into a second cache line; same bytes |
 | Keep the 8-byte page salt | Keep | Without it 42,197 pages of SH1 save 338 KB, and equal pages have equal images again (FMT-206) |
 | Lists of more than 10 revisions in the current integer encoding, or packed with their own widths | Current encoding | Own widths could be smaller for lists between about 11 and 31 revisions; long lists would be decoded by new code whose speed is not known. SH1 has no such list |
