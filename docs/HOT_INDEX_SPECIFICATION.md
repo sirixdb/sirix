@@ -1176,7 +1176,8 @@ the structural validator checks.
 For fanout up to 32, phase 3 below compares at most two minima per discarded level and seven at
 the deciding level. Phase 3 above and each level of phase 4 compare at most six minima each.
 Phase 3 above can resume at a higher ancestor after exhausting a last child. A minimum costs one
-memo hit or one leftmost descent.
+memo hit or one leftmost descent. Within one node the search excludes already compared
+children from the binary search, including on a writer with no memo.
 
 ### 4.4 Range scan
 

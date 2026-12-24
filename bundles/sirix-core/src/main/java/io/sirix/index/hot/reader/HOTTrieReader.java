@@ -753,7 +753,8 @@ public final class HOTTrieReader implements AutoCloseable {
           return insertionPoint;
         }
         if (successorStartsAbove) {
-          return firstEntryOfNextLeaf();
+          advanceToNextLeaf(); // a later child on the path is known to exist
+          return 0;
         }
         // searchKey sorts above the whole subtree this descent started in, and that subtree is the
         // last child of its node: continue to the right of it by key order.

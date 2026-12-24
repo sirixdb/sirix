@@ -74,8 +74,6 @@ final class HOTBoundConsumerTest {
     final var endpoints = new HotOrderedStore(ValidTimeKey.STORE_LOWER, null, valid);
     final List<Long> matches = new ArrayList<>();
     endpoints.scan(0, 0x6800, 0x7700, matches::add);
-    final List<String> hits = new ArrayList<>();
-    names.range(new QNm("h"), new QNm("w")).forEachRemaining(entry -> hits.add(entry.getKey().getLocalName()));
     // The logical PATH API has equality and iteration. Exercise ordered physical slots directly.
     final var paths = HOTLongIndexReader.create(storage, IndexType.PATH, 0);
     final List<Long> slots = new ArrayList<>();
@@ -87,7 +85,32 @@ final class HOTBoundConsumerTest {
     }
     assertAll(() -> assertEquals(List.of(0x76c4L), slots, "path slots"),
         () -> assertEquals(List.of(2L), matches, "endpoint range"),
-        () -> assertEquals(List.of("v"), hits, "name range"));
+        () -> checkNameRanges(names));
+  }
+
+  private static void checkNameRanges(final HOTIndexReader<QNm> names) {
+    final List<String> all = new ArrayList<>();
+    names.iterator().forEachRemaining(entry -> all.add(entry.getKey().getLocalName()));
+    assertEquals(516, all.size());
+    for (final boolean lower : new boolean[] {false, true}) {
+      for (final boolean upper : new boolean[] {false, true}) {
+        for (final String start : List.of("h", "v", "w")) {
+          for (final String end : List.of("v", "w", "x")) {
+            final List<String> expected = new ArrayList<>();
+            for (final String name : all) {
+              if ((name.compareTo(start) > 0 || lower && name.equals(start))
+                  && (name.compareTo(end) < 0 || upper && name.equals(end))) {
+                expected.add(name);
+              }
+            }
+            final List<String> hits = new ArrayList<>();
+            names.range(new QNm(start), new QNm(end), lower, upper)
+                 .forEachRemaining(entry -> hits.add(entry.getKey().getLocalName()));
+            assertEquals(expected, hits, () -> (lower ? "[" : "(") + start + "," + end + (upper ? "]" : ")"));
+          }
+        }
+      }
+    }
   }
 
   private static byte[] pathPrefix(final long pcr) {

@@ -289,10 +289,76 @@ final class HOTTrieReaderBoundContractTest {
       assertEquals("76", HEX.formatHex(initial));
       cursor.restartAtComposite(key(0x79));
       assertFalse(cursor.hasNext());
+      cursor.restartAtComposite(key(0x78));
+      assertEquals("78", HEX.formatHex(cursor.next().keyBytes()));
+      assertFalse(cursor.hasNext());
       cursor.restartAtComposite(key(0x68));
       assertEquals("76", HEX.formatHex(cursor.next().keyBytes()));
       assertEquals("78", HEX.formatHex(cursor.next().keyBytes()));
       assertFalse(cursor.hasNext());
+    }
+  }
+
+  /**
+   * LB7 requires only ordered disjoint runs. Exercise that stronger precondition separately from
+   * writer fixtures. The routing bits intentionally point at the opposite run even for stored keys.
+   * In particular, equality at a child minimum still has to distinguish lower from upper bound.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void boundsRequireOnlyOrderedDisjointChildren(final boolean firstKeyMemo) {
+    final List<byte[]> ordered = new ArrayList<>();
+    final PageReference[] children = new PageReference[8];
+    for (int i = 0; i < children.length; i++) {
+      final PageReference[] group = new PageReference[4];
+      for (int j = 0; j < group.length; j++) {
+        final int first = (i << 5) | (j << 3) | (7 - i);
+        final byte[] minimum = key(first);
+        final byte[] extension = key(first, 0);
+        ordered.add(minimum);
+        ordered.add(extension);
+        group[j] = ref(leaf(minimum, extension));
+      }
+      children[i] = ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(3, 4),
+          new int[] {0, 1, 2, 3}, group, 1));
+    }
+    final PageReference root = ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(5, 6, 7),
+        new int[] {0, 1, 2, 3, 4, 5, 6, 7}, children, 2));
+    final Trie trie = new Trie(root, ordered);
+    try (var reader = reader(firstKeyMemo)) {
+      for (final byte[] stored : ordered) {
+        assertTrue(reader.navigateToLeaf(root, stored).findEntry(stored) < 0);
+        assertSeekMatchesOracle(reader, trie, stored);
+        assertRange(reader, trie, stored, null);
+      }
+    }
+  }
+
+  @Test
+  void aWriterSkipsAlreadyComparedChildrenDuringTheFloorDescent() {
+    final HOTLeafPage first = leaf(0x60, 0x61);
+    final HOTLeafPage second = spy(leaf(0x72, 0x73));
+    final HOTLeafPage right = leaf(0x78);
+    final HOTIndirectPage inner = HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(first), ref(second), 1);
+    final Trie trie = trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(inner), ref(right), 2),
+        first, second, right);
+    final byte[] probe = key(0x68);
+    try (var reader = reader(false)) {
+      assertSame(second, reader.lowerBound(trie.root, probe).leaf);
+      verify(second).compareKeyWithBound(0, probe, 1);
+    }
+  }
+
+  @Test
+  void aCachedMinimumCannotSubstituteForAnUnresolvableFloorPage() {
+    for (final Page page : new Page[] {null, mock(Page.class)}) {
+      final PageReference missing = new PageReference();
+      missing.setPage(page);
+      final HOTIndirectPage node = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, missing, ref(leaf(0x78)), 1);
+      node.cacheChildFirstKey(0, key(0x61));
+      try (var reader = reader(true)) {
+        assertCorruption(() -> reader.lowerBound(ref(node), key(0x68)));
+      }
     }
   }
 

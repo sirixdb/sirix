@@ -85,9 +85,14 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
 | Derived revisions | With out-of-order mapping writes in both stores, floor at `7700` with lag `0f00` returned null instead of the mapping at `76c4`. Ordinary ascending publication and the derived-lag query tests showed no discrepancy. |
 
 The reader predates the valid-time index (890d566c1, first in beta3), descriptor range
-collection (3bdd4a958, August 16) and derived mapping (2edd1776d, October 15). The latter
-two entry points appeared after beta7. These are introduction dates for exposed paths.
+collection (3bdd4a958, August 22) and derived mapping (2edd1776d, October 15). The latter
+two entry points appeared after beta7. Mapping floor arrived on October 22 (10b6ee67e)
+and its wide-window existence probes on October 28 (f205b3265). These are introduction dates for exposed paths.
 The synthetic cases establish reachability through storage APIs only.
+
+On the same 516-title documents on main, both `jn:scan-path-index` and
+`jn:scan-name-index` and their XML `xn:` counterparts counted all 516 titles, matching
+unoptimized traversal. Both explicit CAS range scans on those documents returned nothing.
 
 ## Why the tests missed it
 
