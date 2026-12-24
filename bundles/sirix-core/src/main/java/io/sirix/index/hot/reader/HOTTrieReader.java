@@ -767,7 +767,11 @@ public final class HOTTrieReader implements AutoCloseable {
       }
       // Usually searchKey sorts above the whole subtree, so try the last child first. Child 0 starts
       // at or below searchKey: its first key is the node's.
-      final int lastChild = node.getNumChildren() - 1;
+      final int numChildren = node.getNumChildren();
+      if (numChildren == 0) {
+        throw structuralCorruption("lower-bound floor descent reached an empty indirect page");
+      }
+      final int lastChild = numChildren - 1;
       final int child;
       if (lastChild == 0 || compareFirstKeyOfChild(node, lastChild, searchKey, searchKeyLen) <= 0) {
         child = lastChild;

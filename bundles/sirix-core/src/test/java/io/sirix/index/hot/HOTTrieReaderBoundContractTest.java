@@ -362,6 +362,26 @@ final class HOTTrieReaderBoundContractTest {
     }
   }
 
+  /**
+   * A page on the floor descent that reports no children is structural corruption, as on every other
+   * descent of this reader: the memoized minimum carries the seek past the sibling comparison, and
+   * the descent has to refuse that page instead of indexing into it (§4.3.1 error case).
+   */
+  @Test
+  void anEmptyIndirectPageOnTheFloorDescentIsCorruption() {
+    final HOTIndirectPage floorNode =
+        spy(HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(leaf(0x61)), ref(leaf(0x66)), 1));
+    when(floorNode.getNumChildren()).thenReturn(0);
+    final HOTIndirectPage root =
+        HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(floorNode), ref(leaf(0x78)), 2);
+    root.cacheChildFirstKey(0, key(0x61));
+    try (var reader = reader(true)) {
+      // 68 is routed to the right leaf and sorts below it, so its bound lies in the floor subtree.
+      assertCorruption(() -> reader.lowerBound(ref(root), key(0x68)));
+      assertCorruption(() -> reader.upperBound(ref(root), key(0x68)));
+    }
+  }
+
   @Test
   void aColdSeekLoadsEachRequiredLeafOnlyOnce() {
     final PageReference left = new PageReference().setKey(101);
