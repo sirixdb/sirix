@@ -28,6 +28,8 @@
   they opened: a document whose construction fails, and the earlier documents of a sequence that
   fails at a later resource. A document that the XML collection had cached for exactly the revision
   that failed is dropped from the cache; its reader stays open for whoever holds it.
+  When closing a reader reports an error too, that error is attached to the one of the lookup. It
+  used to replace it, and in a sequence it kept the remaining documents open.
 - Why tests missed it: a test asserted the close, as the rule asked. It held readers of the same
   thread only and checked that they were closed. No test failed an open and then used the session.
 - Regression tests: `FailedLookupTest`, `ReaderOwnershipPropertyTest` with failing lookups, the
