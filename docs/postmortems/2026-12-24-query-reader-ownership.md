@@ -35,9 +35,10 @@
   through it, and nobody closes a session they borrowed. `ThreadSafeJsonReadOnlyTrx.releaseOwner`
   closes the reader behind a document and nothing else; it uses the owner release the proxy already
   had. No reference counting.
-- Siblings examined and left: a lookup that fails to open its reader closes the shared session, as
-  QRY-801 requires (`jn:doc('db','r',99)`), which breaks other threads' readers and needs a decision
-  about QRY-801; a failed write closes the session of its resource; readers handed out by a
+- Siblings: a lookup that failed to open its reader closed the shared session, as QRY-801 then
+  required. The maintainer changed that rule on 2026-12-24; see
+  [the write-up](2026-12-24-failed-lookup-closes-session.md).
+- Siblings examined and left: a failed write closes the session of its resource; readers handed out by a
   successful query stay open until the session closes (QRY-802). `xn:diff` closes the session it
   borrowed; it is repaired under issue 1617 and not touched here. The callers in
   the REST server, the MCP server and the command line close their store or session per request and
