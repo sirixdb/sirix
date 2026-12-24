@@ -96,8 +96,8 @@ final class CursorDeweyIdAllocationBudgetTest {
           document + " prepared record, DeweyIDs stored: " + deweyIds, MOVES, 2, (operations, plantedObjects) -> {
             long bound = 0;
             for (int i = 0; i < operations; i++) {
-              final DataRecord record = engine.prepareRecordForModification(i % nodes, IndexType.DOCUMENT, -1);
-              if (((FlyweightNode) record).isBound()) {
+              final DataRecord prepared = engine.prepareRecordForModification(i % nodes, IndexType.DOCUMENT, -1);
+              if (((FlyweightNode) prepared).isBound()) {
                 bound++;
               }
               if (i < plantedObjects) {

@@ -11,9 +11,11 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
@@ -113,6 +115,50 @@ final class CursorDeweyIdTest {
           }
         }
       }
+    }
+  }
+
+  /** The check of JAPI-111 walks its target with the cursor of the transaction and moves it back. */
+  @ParameterizedTest
+  @EnumSource(DeweyIdDocuments.class)
+  void aConditionalWriteCheckKeepsTheDeweyIdOfThePosition(final DeweyIdDocuments document) {
+    try (final Database<?> database = document.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true);
+        final NodeTrx writer = beginWriter(session)) {
+      document.insert(writer, FEW_GROUPS);
+      writer.commit();
+      final int head = session.getMostRecentRevisionNumber();
+      final long incarnation = session.getResourceConfig().getIncarnationId();
+      // A pending edit makes the check read the records of its target instead of the revision alone.
+      editOf(editsOf(document).findFirst().orElseThrow()).accept(writer);
+      final NodeCursor cursor = cursor(writer);
+      assertTrue(cursor.moveToDocumentRoot() && cursor.moveToFirstChild());
+      final long root = cursor.getNodeKey();
+      int accepted = 0;
+      for (long key = 0; key <= writer.getMaxNodeKey(); key++) {
+        final SirixDeweyID stored = storedDeweyId(writer, key);
+        assertTrue(cursor.moveTo(key));
+        if (key != 0 && isUnchanged(writer, WritePrecondition.subtreeUnchanged(incarnation, head, key))) {
+          accepted++;
+        }
+        assertEquals(key, cursor.getNodeKey());
+        assertEquals(stored, writer.getDeweyID(), "node " + key + " after a check of its own subtree");
+        assertTrue(cursor.moveTo(key));
+        assertFalse(isUnchanged(writer, WritePrecondition.subtreeUnchanged(incarnation, head, root)));
+        assertEquals(key, cursor.getNodeKey());
+        assertEquals(stored, writer.getDeweyID(), "node " + key + " after a check of the whole tree");
+      }
+      assertTrue(accepted > 0, "some subtrees must be unchanged");
+      writer.rollback();
+    }
+  }
+
+  private static boolean isUnchanged(final NodeTrx writer, final WritePrecondition precondition) {
+    try {
+      writer.checkPrecondition(precondition);
+      return true;
+    } catch (final SirixPreconditionFailedException refused) {
+      return false;
     }
   }
 
@@ -239,9 +285,9 @@ final class CursorDeweyIdTest {
       final StorageEngineWriter engine = writer.getStorageEngineWriter();
       for (long key = 0; key <= writer.getMaxNodeKey(); key++) {
         final SirixDeweyID stored = storedDeweyId(writer, key);
-        final DataRecord record = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        assertEquals(stored, record.getDeweyID(), "node " + key);
-        assertEquals(stored, new SirixDeweyID(record.getDeweyIDAsBytes()), "node " + key);
+        final DataRecord prepared = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        assertEquals(stored, prepared.getDeweyID(), "node " + key);
+        assertEquals(stored, new SirixDeweyID(prepared.getDeweyIDAsBytes()), "node " + key);
 
         final DataRecord bytesFirst = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
         assertArrayEquals(stored.toBytes(), bytesFirst.getDeweyIDAsBytes(), "node " + key);
@@ -339,9 +385,9 @@ final class CursorDeweyIdTest {
       // The document node is left out: its DeweyID is always the root ID.
       for (long key = 1; key <= writer.getMaxNodeKey(); key++) {
         final SirixDeweyID longer = storedDeweyId(writer, key).getNewChildID().getNewChildID();
-        final Node record = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        record.setDeweyID(longer);
-        assertEquals(longer, record.getDeweyID(), "node " + key);
+        final Node prepared = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        prepared.setDeweyID(longer);
+        assertEquals(longer, prepared.getDeweyID(), "node " + key);
         assertEquals(longer, storedDeweyId(writer, key), "node " + key);
         assertTrue(cursor.moveTo(key));
         assertEquals(longer, writer.getDeweyID(), "node " + key);
