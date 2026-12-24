@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.page.recordpagefragmentrevisionchecktest",
+      "kind": "fail-before",
+      "commit": "a32e705d65099c5f0520c056574682e0bf1fb084",
+      "base": "5e8a20a2d9978c1df7f0e62115d873d2c45be0eb",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.page.RecordPageFragmentRevisionCheckTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 9,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 9,
+      "base_failed": 6
+    }
+  ]
+}
