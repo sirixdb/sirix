@@ -1,6 +1,6 @@
 # Change-log encoding: counts and choices
 
-This report belongs to the requirements [FMT-227 to FMT-230](../spec/FMT-disk-format.md#fmt-227--change-log-slab-columns).
+This report belongs to the requirements [FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-227--change-log-slab-columns).
 It counts the bytes of the projection change log (index type 13) lane by lane, before and after the
 log was stored as columns and flag blocks. It contains counts only, no timings.
 
@@ -95,3 +95,25 @@ slot. The estimate counts 30 bytes per written block for header, dictionary, key
 On the own store larger blocks are smaller in total (139,502 bytes at 1,024 keys, 103,913 at 4,096),
 because its commits touch most blocks anyway. A small commit rewrites the block of each record it
 changes, so a larger block costs a small commit more. 1,024 is also the key range of a document page.
+
+## Choices
+
+Each line is a decision a maintainer could take differently. The recommendation is what the
+specification says and the code does.
+
+| # | Question | Recommendation | What the other choice costs |
+|---:|---|---|---|
+| 1 | Record keys per flag block | 1,024 | 256: 10 % more bytes on SH1, less rewritten by a one-record change. 4,096: 15 % more on SH1, 25 % less on the own store, and a one-record change rewrites up to four times as much |
+| 2 | Offsets inside a block | stride and packed residual | Plain 10-bit offsets: 0.9 MB more on SH1. A bitmap: 2.2 MB more, but a lookup needs no search |
+| 3 | Scope of the flag dictionary | one per block | One per leaf, as the study proposed, needs the lane mode of the leaf (FMT-229), and still a key per record: 0.7 million keys on SH1 100k |
+| 4 | A default flag row for the whole log | none | Would remove most flag blocks of SH1, where every record carries flags and few different rows occur; not counted. Then the unexceptional records are the ones that must be stored, and the choice of the default row must be kept right as data changes |
+| 5 | Common divisor in number lanes | yes | Without it 1.55 MB more on SH1. With it one byte per lane where it does not help, and one 64-bit division per stored value on write |
+| 6 | Value dictionary in number lanes | no | 0.8 % less on SH1, nothing on the own store, for a second form of every lane |
+| 7 | Before and after values in one lane or two | one | Two: 0.03 MB less on SH1, 0.001 MB more on the own store, and one more lane header per column in every small commit |
+| 8 | Record keys of a slab | variable-length gaps | Packed gaps: 20 % more on SH1, 12 % less on the own store. A slab is always read from its start, so random access has no user |
+| 9 | Date and time text as numbers | no | Would shrink the `text` store, where time strings are most of a slab. Needs an exact text codec for ISO times with fractions and zones; the one in main covers dates and one fixed form |
+| 10 | Slab reader | expands into the entries the maintainers already use | A column view read in place would avoid the row objects. It changes five consumers; no bytes change, so it can follow after 1.0 |
+| 11 | Unpacking of slab lanes | 64-bit loads on the assembled bytes | Vector kernels need native memory. A slab is assembled from 2,048-byte slots into an array and is read once per maintenance |
+| 12 | Checks of a flag lookup | header, length and the values it meets | All checks on every lookup would read the whole block; the page checksum already covers the bytes |
+| 13 | Flag changes held in memory | up to 4,096 records per maintenance | Writing at once would rewrite a block for each record in it. A larger buffer saves nothing on ordered data |
+| 14 | Changed-cell bits beyond the last column | dropped | Keeping them costs up to 63 bits per shape for bits that nothing reads |

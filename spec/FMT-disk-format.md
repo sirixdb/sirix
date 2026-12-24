@@ -1058,6 +1058,170 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
+### FMT-227 — Change-log slab columns
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java):`encode`, `decode`; [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
+- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash)
+- **Evidence class:** code+test
+- **Gap/note:** Sizes and the choices a maintainer can decide differently: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md). A slab above 2^31 - 9 bytes is refused by construction of the buffer and is not tested. The change log exists for JSON resources only.
+
+A slab is the set of record changes of one source projection in one revision. It MUST be stored as
+the byte sequence below, in chunks of 2,048 bytes under the slab keys of the change-log tree
+([DISK_FORMAT](../docs/DISK_FORMAT.md)). Exactly this form exists.
+
+Notation. `uvar` is the canonical unsigned stop-bit integer of `VarInt`, `svar` the same over the
+zig-zag value. `lane(w, n)` is `n` unsigned values of `w` bits, value `i` at bit `i * w`, bits
+counted from the least significant bit of the first byte. It takes `ceil(n * w / 8)` bytes, zero
+bytes for `w = 0`, and the unused high bits of its last byte are zero. `bits(x)` is the position of
+the highest set bit of `x`, 0 for 0.
+
+| # | Field | Encoding | Limits |
+|---:|---|---|---|
+| 1 | magic | `53 43 4c 47` | |
+| 2 | format | uvar | 5 |
+| 3 | projection id | uvar | 0 to 2^31 - 1 |
+| 4 | revision | uvar | 1 to 2^31 - 1 |
+| 5 | base revision | uvar | 0 to revision - 1 |
+| 6 | columns `C` | uvar | 1 to 65,535 |
+| 7 | cell kinds | lane(3, C) | 1 to 7 |
+| 8 | entries `N` | uvar | 0 to 2^31 - 1; with 0 the slab ends here |
+| 9 | record keys | uvar first key, then N - 1 uvar gaps | gap at least 1, last key at most 2^63 - 1 |
+| 10 | shapes `E` | uvar | 1 to N |
+| 11 | row kinds | lane(2, 2E): before, after of each shape | 0 absent, 1 object, 2 unsupported |
+| 12 | cell flags | lane(4, 2EC): the before row, then the after row of each shape | an absent row has only zeros |
+| 13 | changed cells | lane(1, EC) | |
+| 14 | differing cells | lane(1, EC) | 1 only if both cells carry a value |
+| 15 | shape of each entry | lane(bits(E - 1), N) | below E; shapes are numbered by first use |
+| 16 | strings `S` | uvar | 0 to 2^31 - 1 |
+| 17 | string lengths, then the UTF-8 bytes | number lane of S values, bytes | absent if S is 0; strings are numbered by first use in field 18 |
+| 18 | column values, column by column | see below | |
+
+A cell *carries a value* if it is present and either representable or of kind timestamp. The value
+lane of a column holds, for each entry in order, the before value if that cell carries one, then
+the after value if that cell carries one, except where both carry one and the differing bit is 0:
+the after value then equals the before value and MUST NOT be stored again. A column without values
+occupies no byte.
+
+A *number lane* of `n > 0` values is `svar base`, `u8 width` and, if the width is not 0,
+`uvar divisor` and `lane(width, n)`. Value `i` is `base + divisor * lane[i]`. The writer MUST use the
+smallest value as base, the greatest common divisor of all distances from it as divisor, and the
+smallest width from 0 to 64 that holds the largest quotient. Kinds long, boolean, double, timestamp
+and date store the 64-bit value of the cell. Kind string stores string numbers. Kind string set
+stores a number lane of set sizes, then, if their sum `T` is not 0, a number lane of `T` string
+numbers whose width is at least 1.
+
+Bits of a changed-cell mask beyond the last column carry no meaning and are not stored.
+
+*Invariants.* Decoding an encoded slab yields its projection, revision, base, kinds, record keys,
+masks (columns only), row kinds, flags and every carried value. Encoding is a function of that
+content: equal content gives equal bytes.
+
+*Limits.* A revision whose slab would need more than 2^31 - 9 bytes MUST be refused before any
+of its slots is written. Every other limit of the table is one the capture cannot exceed; the
+constructor of a slab refuses a violation.
+
+*Damage.* The reader MUST refuse, with an error and without returning any entry, a slab that has
+another magic or format, a number outside its limits, a non-canonical stop-bit integer, a non-zero
+unused bit, a shape or string that no entry uses or that is out of order, a value whose
+reconstruction leaves the signed 64-bit range, a truncated lane or a trailing byte, and a chunk
+directory whose length, chunk count or chunk sizes disagree. It MUST NOT allocate for a set or an entry
+count that the remaining bytes cannot hold.
+
+**Acceptance criteria.** Round trips of generated slabs against the entries they were built from;
+frozen bytes of an empty slab and of one slab with every kind; each width from 0 to 64; the extreme
+values of every kind; refusal of every truncation, of a trailing byte and of each rule under
+*Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy.
+
+### FMT-228 — Change-log flag blocks
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ChangeLogFlagBlock.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogFlagBlock.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`provenance`
+- **Verified by:** [ChangeLogFlagBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogFlagBlockPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockPropertyTest.java) (sequences of changes against a map); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java); [ChangeLogStorageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogStorageTest.java) (wide rows, slots per maintenance, lookups per read)
+- **Evidence class:** code+test
+- **Gap/note:** The writer reads every flag row of a block whose rows do not fit its first slot. Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md).
+
+A record is *exceptional* if it is not an object or one of its cells carries a flag other than
+presence. The change log MUST keep the kind and the flags of every exceptional record and nothing
+about any other. The exceptional records of one range of 1,024 record keys, `block = key >>> 10`,
+MUST share one flag block. Its slots have the 10-byte key
+`01 | block u56 big-endian | part u16 big-endian`. Exactly this form exists.
+
+Part 0 holds, in the notation of FMT-227:
+
+| # | Field | Encoding | Limits |
+|---:|---|---|---|
+| 1 | records `n` | uvar | 1 to 1,024 |
+| 2 | flag rows `D` | uvar | 1 to n |
+| 3 | base | svar | |
+| 4 | stride | uvar | 0 to 1,023 |
+| 5 | width `w` | u8 | 0 to 10 |
+| 6 | residuals | lane(w, n) | |
+| 7 | row of each record | lane(bits(D - 1), n) | below D |
+| 8 | flag rows | D rows of `ceil((1 + 3C) / 8)` bytes | only if part 0 stays within 2,048 bytes |
+
+The offset of record `i` in its block is `base + i * stride + residual[i]`; offsets ascend strictly
+within 0 to 1,023. The writer MUST use `floor((last - first) / (n - 1))` as stride, 0 for one record.
+Bit 0 of a flag row is 1 for a record that is not an object; bits `1 + 3c` to `3 + 3c` are the flags
+unrepresentable, non-integral and non-double of column `c`. Rows are distinct, each is
+used, and none is that of an unexceptional record.
+
+If field 8 would exceed part 0, part 0 ends after field 7 and row `d` MUST occupy the parts
+`1 + d * R` to `d * R + R`, `R = ceil(row bytes / 2,048)`, each full except the last. Fields 1 to 7
+fit part 0 for every legal block, and part numbers stay below 13,313.
+
+A block without records has an empty part 0. Parts that a block no longer uses MUST be empty.
+A flag row keeps its number while a record uses it, so that a change of one record writes part 0 and
+at most the parts of two rows.
+
+*Reads.* Looking up one record MUST read part 0 and, only if the rows lie outside it, the parts of that
+record's row. It MUST decode in place, without expanding the block, and MUST NOT need more slot
+lookups than one directory slot and one slot per 2,048 columns.
+
+*Writes.* One maintenance MUST write each part at most once per 4,096 changed records, and only
+if its bytes change. Changes MUST be visible to reads of the same maintenance at once.
+
+*Damage.* A lookup MUST refuse a part 0 whose fields 1 to 5 leave their limits, whose length is not
+the one these fields determine, or whose offset or row number met on the way leaves its limit, and
+a missing or shortened row part. A writer that changes a block MUST in addition refuse offsets that do
+not ascend, a row that no record uses, a row without a flag and non-zero unused bits. It then
+writes nothing. A lookup leaves those four checks to the page checksum (FMT-202).
+
+**Acceptance criteria.** Generated sequences of insert, change and delete against a map, with reads
+between them; frozen bytes; every record count; blocks at the 2,048-byte boundary; 1 to 65,535
+columns; each rule under *Damage*; counts of slots written and looked up; commit, reopen, revert and
+an unfinished commit under every versioning strategy.
+
+### FMT-229 — Change-log leaves as integer lanes
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** None. It needs the leaf mode that stores a HOT leaf as lanes.
+- **Verified by:** No existing test mapped. **Planned:** [ChangeLogLeafLaneTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogLeafLaneTest.java), disabled until that mode exists.
+- **Evidence class:** none
+- **Gap/note:** After FMT-227 and FMT-228 this concerns few bytes: 0.18 MB of the 55.6 MB counted in [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md) are keys, directory entries and length fields of other slots than flags, plus those of the flag blocks themselves.
+
+A leaf of index type 13 MUST store its slot directory, its key-suffix lengths, its value lengths and
+its key suffixes as integer lanes in a leaf mode of FMT-210. Let `n` be the number of slots. The bytes
+of the leaf that are neither slot values, common prefix nor the header of FMT-211 MUST NOT exceed
+64 plus, for each of the four lanes, `ceil(n * w / 8)`, where `w` is the width of the largest
+difference to the smallest value in that lane. A lane whose values are all equal takes no byte per slot.
+Suffixes of more than 8 bytes, and leaves with suffixes of different lengths, count as one lane per 8
+bytes of the longest suffix.
+
+Slot values MUST stay contiguous and unencoded, because flag blocks and operand blocks are read in
+place. A lookup MUST search the encoded keys; a cached leaf MUST keep its stored size. Every rule of
+FMT-211 about order, limits and exact consumption applies.
+
+**Acceptance criteria.** A leaf count over a store with slabs, flag blocks and operand blocks meets
+the bound; every slot reads back after commit and reopen under every versioning strategy; the cached
+leaf is not larger than its stored image plus its fixed header.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -1483,6 +1647,8 @@ The forms removed with this requirement:
 | value-dictionary header record (record kind 39) | a 12-byte trailer without the rank-table key | refuses every trailer length other than 0 and 20 |
 | path-statistics trailer of a path-summary record | a record that ends before the page-key bitmap length | refuses the truncated record |
 | number region of a record page | encodings 0 and 1, without per-tag bounds | refuses them as it refuses any encoding it does not know |
+| change-log header and slab | format 4, entries as rows | refuses every format other than 5 |
+| change-log flags | two slots per exceptional record, keys of 13 bytes | never looks these keys up; the header of format 4 is refused first |
 
 **Acceptance criteria.** For each row write, by hand, an image in the removed form and require a
 refusal; write the image a 1.0 writer emits for the same content and require that it reads back.
@@ -1608,6 +1774,9 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
+| FMT-227 | See [FMT-227 evidence and remaining gaps](#fmt-227--change-log-slab-columns). | partial |
+| FMT-228 | See [FMT-228 evidence and remaining gaps](#fmt-228--change-log-flag-blocks). | partial |
+| FMT-229 | No existing test mapped. **Planned:** ChangeLogLeafLaneTest, disabled until HOT leaves can be stored as lanes. | proposed |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

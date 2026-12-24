@@ -247,7 +247,7 @@ host byte order:
   stream reads and a byte-swapped LE-short access on `MemorySegment`; in-blob column length
   prefixes use explicit shifts. HOT discriminative keys use BE loads for lexicographic
   `compareUnsigned`. Temporal aggregate slot payloads, part headers and summary scalars, and
-  change-log headers and fixed-width slab fields also use explicit big-endian encoding.
+  change-log keys and headers also use explicit big-endian encoding.
   These are defined wire byte sequences, not host-order dependent.
 - The superblock's endianness check remains as a fail-fast guard for headers written by
   pre-pin dev builds on BE hosts (none exist in practice).
@@ -449,10 +449,9 @@ fail-fast lookups, never ordinals.
   [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) for declaration, maintenance and admission semantics.
 - **Projection change log** (`IndexType` id 13, container `PageKind` id 19): revision-root
   reference offset 12, one HOT tree per source projection id. The prefix-0 header holds big-endian
-  `(format i32=4, first revision i32, column count i32, exceptional row count i64)`.
-  Prefix 1 `(record key i64, chunk i32)` holds sparse row-local provenance: object/unsupported
-  kind byte, then one flag byte per column (without presence), in chunks of at most 2,048 bytes.
-  Chunk -1 holds the total length as i32; a zero-length directory removes an exception.
+  `(format i32=5, first revision i32, column count i32, exceptional row count i64)`.
+  Prefix 1 `(block u56, part u16)` holds the flag blocks: the kind and flags of every record that is
+  not an object or has a cell the projection cannot reproduce, one block per 1,024 record keys.
   Prefix 2 `(revision i32, chunk i32)` holds change slabs in chunks of at most 2,048 bytes; chunk
   -1 is the 24-byte `(total byte length i32, chunk count i32, identity high i64, identity low i64)` extent.
   Its random 128-bit publication identity prevents a derived mapping from matching a truncated and
@@ -460,26 +459,24 @@ fail-fast lookups, never ordinals.
   Prefix 5 in physical change-log tree zero uses `(5, -1 i32)` for the next aggregate id (i32),
   and `(5, aggregate id i32)` with value `1 u8` for each reserved declaration;
   this keeps declarations from allocating aggregate pages in the source. All roots are revision owned.
-  A slab begins with `SCLG` magic, format 4, projection id, revision, base revision and entry count
-  (all i32), followed by a u16 column count, normalized u8 cell kinds and a slab-local UTF-8
-  dictionary (i32 count, unsigned-varint byte lengths). Entries are sorted by record key and hold
-  unsigned-varint key deltas accumulated from zero, big-endian u64 changed-column bitmap words,
-  then old and new rows. An empty slab occupies 30 bytes plus one byte per column.
-  Row kind 0 is absent, 1 object, 2 unsupported; present rows carry per-cell flag bytes (presence,
-  unrepresentable, non-integral, non-double-source). Representable present cells carry zig-zag
-  varint primitive lanes or unsigned-varint dictionary ids; sets carry an unsigned-varint count
-  and ids. Present timestamp cells also retain their epoch-second lane when the unrepresentable
-  flag is set; that flag can describe lexical reconstruction rather than an unusable epoch.
-  Kinds 1..7 are long, string, boolean, double transform bits, string set, timestamp, date.
+  The bytes of a slab and of a flag block, their limits and what a reader refuses are specified in
+  [FMT-227](../spec/FMT-disk-format.md#fmt-227--change-log-slab-columns) and
+  [FMT-228](../spec/FMT-disk-format.md#fmt-228--change-log-flag-blocks). In short: a slab begins with
+  the `SCLG` magic and format 5, then the entries as columns. Record kinds, flags and changed cells
+  form a dictionary of shapes; each projection column is one bit-packed lane relative to its smallest value;
+  a cell that a change left alone is stored once. Kinds 1..7 are long, string, boolean, double
+  transform bits, string set, timestamp, date. A present timestamp cell retains its epoch-second
+  value when the unrepresentable flag is set; that flag can describe lexical reconstruction rather
+  than an unusable epoch.
   The log records projected cells, including unsupported flags, rather than duplicating arbitrary
   document subtrees. `base revision` records the represented revision after a revert, rather than
   assuming the immediately preceding published revision. Repeated maintenance barriers replace
   the current slab with the coalesced first-old/final-new cells. No-op revisions have empty slabs.
   Slabs are written only while a declared aggregate consumes the projection; the first-revision
-  header does not imply gap-free coverage. Redeclaration rebuilds sparse provenance, retaining
+  header does not imply gap-free coverage. Redeclaration rebuilds the flag blocks, retaining
   earlier slabs and historical roots.
-  `ChangeLogSlabTest` pins format 4 with a golden byte fixture. Earlier formats are rejected;
-  this unreleased layout has no backward-compatibility reader.
+  `ChangeLogSlabTest` and `ChangeLogFlagBlockTest` pin format 5 with golden byte fixtures. Earlier
+  formats are rejected; this unreleased layout has no backward-compatibility reader.
   Compact temporal operands use prefix 7 `(revision i32, aggregate id i32)` for a 60-byte header:
   `TAS1` magic, revision, represented base, aggregate id, group count, block count, chunk count,
   total serialized bytes including the header (all i32), signed unsupported-row delta (i64),
