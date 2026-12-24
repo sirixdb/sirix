@@ -29,6 +29,7 @@ import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.await;
 import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.declareSimple;
 import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.setNumber;
 import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.state;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -149,7 +150,7 @@ final class DerivedIndexTruncateFenceTest {
         setNumber(writer, 20);
         writer.commit();
         // What the commit announced would be held back here, and the wait would time out.
-        notifications.awaitIdle(Duration.ofMillis(1));
+        assertDoesNotThrow(() -> notifications.awaitIdle(Duration.ofMillis(1)));
       }
     }
   }

@@ -182,7 +182,7 @@ final class TruncateReaderFenceConformanceTest {
 
   @ParameterizedTest
   @MethodSource("stores")
-  void aRefusedTruncationLeavesTheWriterAbleToCommit(final Model model, final StorageType storage) throws Exception {
+  void aRefusedTruncationLeavesTheWriterAbleToCommit(final Model model, final StorageType storage) {
     try (Fixture fixture = new Fixture(model, storage)) {
       try (NodeTrx writer = fixture.session.beginNodeTrx();
           NodeReadOnlyTrx reader = fixture.session.beginNodeReadOnlyTrx(HEAD)) {
@@ -299,7 +299,7 @@ final class TruncateReaderFenceConformanceTest {
 
   @ParameterizedTest
   @EnumSource(Model.class)
-  void theViewOfARunningPostCommitHookBlocksWithoutAWait(final Model model) throws Exception {
+  void theViewOfARunningPostCommitHookBlocksWithoutAWait(final Model model) {
     try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL)) {
       final CountDownLatch entered = new CountDownLatch(1);
       final CountDownLatch finish = new CountDownLatch(1);
@@ -331,7 +331,7 @@ final class TruncateReaderFenceConformanceTest {
 
   @ParameterizedTest
   @EnumSource(Model.class)
-  void anUnsupportedBackendIsRefusedBeforeItsReadersAreAsked(final Model model) throws Exception {
+  void anUnsupportedBackendIsRefusedBeforeItsReadersAreAsked(final Model model) {
     try (Fixture fixture = new Fixture(model, StorageType.IN_MEMORY);
         NodeReadOnlyTrx reader = fixture.session.beginNodeReadOnlyTrx(HEAD);
         NodeTrx writer = fixture.session.beginNodeTrx()) {
@@ -364,7 +364,7 @@ final class TruncateReaderFenceConformanceTest {
   /** A reader that arrives while the check walks the open readers waits for its result only. */
   @ParameterizedTest
   @EnumSource(Model.class)
-  void aReaderThatArrivesDuringTheCheckMeetsItsDecision(final Model model) throws Exception {
+  void aReaderThatArrivesDuringTheCheckMeetsItsDecision(final Model model) {
     try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL);
         NodeTrx writer = fixture.session.beginNodeTrx()) {
       final FutureTask<String> removed = new FutureTask<>(() -> fixture.labelAt(HEAD));
@@ -432,8 +432,7 @@ final class TruncateReaderFenceConformanceTest {
 
   @ParameterizedTest
   @MethodSource("stores")
-  void aReaderDuringTheRemovalFailsWithoutWaitingUnlessItsRevisionStays(final Model model, final StorageType storage)
-      throws Exception {
+  void aReaderDuringTheRemovalFailsWithoutWaitingUnlessItsRevisionStays(final Model model, final StorageType storage) {
     try (Fixture fixture = new Fixture(model, storage); NodeTrx writer = fixture.session.beginNodeTrx()) {
       final AtomicReference<NodeReadOnlyTrx> kept = new AtomicReference<>();
       onStage("truncation.removing", () -> {
@@ -479,8 +478,7 @@ final class TruncateReaderFenceConformanceTest {
   /** The reader has read its revision root, but nobody can see it when the truncation runs. */
   @ParameterizedTest
   @MethodSource("stores")
-  void aReaderOvertakenByATruncationDoesNotOpenTheRemovedRevision(final Model model, final StorageType storage)
-      throws Exception {
+  void aReaderOvertakenByATruncationDoesNotOpenTheRemovedRevision(final Model model, final StorageType storage) {
     try (Fixture fixture = new Fixture(model, storage);
         Suspended reader = new Suspended(fixture, HEAD, "reader.constructed")) {
       fixture.truncate(TARGET);
@@ -514,7 +512,7 @@ final class TruncateReaderFenceConformanceTest {
    */
   @ParameterizedTest
   @MethodSource("stores")
-  void aPathSummaryNeverComesFromADestroyedHistory(final Model model, final StorageType storage) throws Exception {
+  void aPathSummaryNeverComesFromADestroyedHistory(final Model model, final StorageType storage) {
     try (Fixture fixture = new Fixture(model, storage)) {
       // Without a stored diff, the commit that reuses the number opens no path summary before we do.
       fixture.withoutStoredDiffs();
@@ -534,7 +532,7 @@ final class TruncateReaderFenceConformanceTest {
 
   @ParameterizedTest
   @EnumSource(Model.class)
-  void compensationOutlastsTheViewsOfItsOwnCommits(final Model model) throws Exception {
+  void compensationOutlastsTheViewsOfItsOwnCommits(final Model model) {
     try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL);
         TransactionManagerImpl manager = new TransactionManagerImpl()) {
       final NodeTrx first = fixture.session.beginNodeTrx();
@@ -576,7 +574,7 @@ final class TruncateReaderFenceConformanceTest {
 
   @ParameterizedTest
   @EnumSource(Model.class)
-  void compensationReportsAnotherReaderOfItsCommit(final Model model) throws Exception {
+  void compensationReportsAnotherReaderOfItsCommit(final Model model) {
     try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL);
         TransactionManagerImpl manager = new TransactionManagerImpl()) {
       final NodeTrx first = fixture.session.beginNodeTrx();
@@ -610,7 +608,9 @@ final class TruncateReaderFenceConformanceTest {
       final AtomicInteger aborts = new AtomicInteger();
       observeIndexMaintenance(fixture, writer, new ChangeListener() {
         @Override
-        public void listen(final IndexController.ChangeType type, final ImmutableNode node, final long pathNodeKey) {}
+        public void listen(final IndexController.ChangeType type, final ImmutableNode node, final long pathNodeKey) {
+          // Only the end of the maintenance matters here.
+        }
 
         @Override
         public void transactionAborted() {

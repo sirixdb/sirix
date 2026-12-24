@@ -2128,7 +2128,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       final NodeStorageEngineReader storageEngineReader;
       try {
         assertAccess(revision);
-        storageEngineReader = createStorageEngineReader(revision);
+        storageEngineReader = openStorageEngineReader(revision, storage.createReader());
       } catch (final RuntimeException failure) {
         if (truncationFence.isCurrent(admission)) {
           throw failure;
@@ -2143,9 +2143,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
-  private NodeStorageEngineReader createStorageEngineReader(final int revision) {
+  /** Takes over {@code pageReader}: the returned reader closes it, and so does an open that fails. */
+  private NodeStorageEngineReader openStorageEngineReader(final int revision, final Reader pageReader) {
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
-    final Reader pageReader = storage.createReader();
     final NodeStorageEngineReader storageEngineReader;
     try {
       storageEngineReader = new NodeStorageEngineReader(currentStorageEngineID, this, lastCommittedUberPage.get(),
