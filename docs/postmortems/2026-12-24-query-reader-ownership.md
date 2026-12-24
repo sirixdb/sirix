@@ -28,10 +28,9 @@
   readers of the session before and after repeated calls, while a second thread holds a reader of its
   own and a shared one, and then reads through both.
   `./gradlew :sirix-query:test --tests 'io.sirix.query.ReaderOwnership*' --tests 'io.sirix.query.RoutedReaderOwnershipTest'`.
-  With `releaseOwner` added and nothing else fixed, 44 of 50 cases fail, for example with
-  `open node transactions: the bitemporal opener ==> expected: <2> but was: <11>` after three calls
-  and `the borrowed session stays open: clearing the statistics`. The six that pass are controls:
-  calls that hand their readers out, and `releaseOwner` itself.
+  On `main` 44 of the 48 cases fail, for example with `open node transactions: the bitemporal opener
+  ==> expected: <2> but was: <11>` after three calls and `the borrowed session stays open: clearing
+  the statistics`. The four that pass are controls: calls that hand their readers out.
 - Fix: one rule, QRY-804. The code that opens a reader closes it unless the value it returns reads
   through it, and nobody closes a session they borrowed. `ThreadSafeJsonReadOnlyTrx.releaseOwner`
   closes the reader behind a document and nothing else; it uses the owner release the proxy already

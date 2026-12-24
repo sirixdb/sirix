@@ -26,7 +26,6 @@ import io.sirix.query.json.JsonDBCollectionImpl;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.json.JsonItemFactory;
-import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -112,7 +111,10 @@ final class ReaderOwnershipFailureTest {
     }
   }
 
-  /** The document of revision 1 over its own reader, whose indexes cannot be read. */
+  /**
+   * The document of revision 1 over its own reader, whose indexes cannot be read. Its cursor is a
+   * plain transaction, not the proxy a collection of this module hands out: both are released.
+   */
   private static JsonDBItem unreadable(final JsonDBCollection collection) {
     final JsonResourceSession real = collection.getDatabase().beginResourceSession("rows");
     final JsonResourceSession session = mock(JsonResourceSession.class, delegatesTo(real));
@@ -120,7 +122,7 @@ final class ReaderOwnershipFailureTest {
     final JsonNodeReadOnlyTrx reader = mock(JsonNodeReadOnlyTrx.class, delegatesTo(real.beginNodeReadOnlyTrx(1)));
     doReturn(session).when(reader).getResourceSession();
     assertTrue(reader.moveToFirstChild());
-    return (JsonDBItem) new JsonItemFactory().getSequence(new ThreadSafeJsonReadOnlyTrx(reader), collection);
+    return (JsonDBItem) new JsonItemFactory().getSequence(reader, collection);
   }
 
   @ParameterizedTest

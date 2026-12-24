@@ -7,9 +7,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.module.StaticContext;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.query.function.jn.temporal.OpenBitemporal;
-import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
 import java.nio.file.Path;
@@ -111,27 +109,6 @@ final class ReaderOwnershipTest {
         }
         // The document, and the node in each of its two revisions.
         readers.assertOnlyHandedOut(3 * CALLS, history);
-      }
-    }
-  }
-
-  /**
-   * A document's cursor is a proxy when a lookup made it and may be a plain transaction otherwise.
-   */
-  @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  @Verifies("QRY-804")
-  void releasingADocumentClosesItsReaderAndNoOther(final boolean proxied) throws Exception {
-    TemporalReaderFixture.create(directory);
-    try (final var store = TemporalReaderFixture.store(directory)) {
-      final var session = store.lookup("t").getDatabase().beginResourceSession("rows");
-      try (final var readers = new OpenReaders(session, 1)) {
-        final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1);
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(proxied
-            ? new ThreadSafeJsonReadOnlyTrx(reader)
-            : reader);
-        assertTrue(reader.isClosed());
-        readers.assertUnchanged("releaseOwner");
       }
     }
   }

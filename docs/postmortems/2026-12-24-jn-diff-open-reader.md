@@ -37,8 +37,8 @@
 - Siblings examined: `xn:diff` does not leak but closes the borrowed session and every transaction
   on it; `jn:valid-at` and `jn:open-bitemporal` keep the reader of a document they refuse for lack
   of valid-time configuration; `RoutedGroupRequest` and `TemporalAggregateRoute` keep the reader of
-  a document they open for its configuration and index keys. These are recorded in QRY-803's note
-  and are not fixed here. `sdb:item-history` and `sdb:is-deleted` close their probe readers; the
+  a document they open for its configuration and index keys. Except for `xn:diff`, which
+  issue 1617 covers, they are fixed under QRY-804 ([write-up](2026-12-24-query-reader-ownership.md)). `sdb:item-history` and `sdb:is-deleted` close their probe readers; the
   readers item history keeps back the items it returns. The revert helpers open writers, not readers.
 - Lesson: a function that opens a document only to reach its session or its metadata owns that
   document's reader; see [LESSONS.md](../LESSONS.md).
