@@ -13,4 +13,6 @@ section: Fixed
   an empty `query`. The REST test suites check every response against the schema
   ([REST-101](spec/REST-api.md#rest-101--one-rest-schema-baseline),
   [REST-208](spec/REST-api.md#rest-208--json-only-diff),
-  [REST-218](spec/REST-api.md#rest-218--missing-node-hash-precondition)).
+  REST-218, retired in [spec/RETIRED.md](spec/RETIRED.md)). The node-hash half is superseded in the
+  same release by the revision token: `ETag` and `If-Match` carry `"<incarnation-hex>.<revision>"`
+  and `metadata.hash` is no longer read as a precondition in any form.
