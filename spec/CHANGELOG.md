@@ -15,6 +15,13 @@
   declarations in the stable manifest, and
   [REST-209](REST-api.md#rest-209--error-status-and-safe-response) the response of an unknown
   outcome.
+- Amend [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) with one
+  exception to "an uncovered mutant is never dispositioned": a mutant that removes a call which ends
+  the JVM (`System.exit`, `Runtime.exit`, `Runtime.halt`) may have a `killed-out-of-lane` entry,
+  whose named test runs the program in its own process. The reporter decides it from the reported
+  mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
+  and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
+  other uncovered mutant stays refused.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

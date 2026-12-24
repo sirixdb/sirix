@@ -755,6 +755,12 @@ FIELD_TYPE = r'(?:[BCDFIJSZ]|L[^;.\[\]<>\s*?{}|\\]+;)'
 METHOD_DESCRIPTOR = re.compile(rf'\((?:\[*{FIELD_TYPE})*\)(?:V|\[*{FIELD_TYPE})')
 TEST_NAME = re.compile(rf'({IDENTIFIER}(?:\.{IDENTIFIER})*)#({IDENTIFIER})')
 SHA256 = re.compile(r'[0-9a-f]{64}')
+# CONV-202's one exception to "NO_COVERAGE is never dispositioned": a removed call that ends the
+# JVM, as the exact mutator and description PIT reports (`removed call to <owner>::<name>`).
+# Kotlin's inline `exitProcess` compiles to `System.exit`. Never read from an entry's justification.
+VOID_CALL_MUTATOR = 'org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator'
+PROCESS_ENDING_CALLS = frozenset('removed call to ' + call for call in (
+    'java/lang/System::exit', 'java/lang/Runtime::exit', 'java/lang/Runtime::halt'))
 # Entry states that fail the run (CONV-202); every other state is reported only.
 FAILING_STATES = ('stale', 'contradicted', 'superseded', 'needs re-confirmation', 'unconfirmed')
 SUMMARY_JUSTIFICATION_LIMIT = 300
@@ -1140,6 +1146,15 @@ def static_staleness(compiled, entry, tests):
     return None
 
 
+def dispositionable(mutant, kind):
+    """Whether an entry of `kind` may dispose of this undetected mutant (CONV-202)."""
+    if mutant['status'] == 'SURVIVED':
+        return True
+    return (mutant['status'] == 'NO_COVERAGE' and kind == 'killed-out-of-lane'
+            and mutant['identity'][3] == VOID_CALL_MUTATOR
+            and mutant['identity'][5] in PROCESS_ENDING_CALLS)
+
+
 def judge_entry(entry, context):
     """(state, action) of one valid entry under CONV-202's rules, first matching rule wins."""
     identity = identity_of(entry)
@@ -1177,7 +1192,7 @@ def judge_entry_scope(entry, context, mutant, added):
             + ('' if mutant or censused or not complete
                else '; no reported mutant matches it any more, so ' + REMAP_HINT))
     if mutant:
-        return judge_matched_mutant(mutant, added)
+        return judge_matched_mutant(mutant, added, entry['kind'])
     if censused:
         if evidence is not None and not complete:
             return 'not judged', evidence.action
@@ -1190,20 +1205,22 @@ def judge_entry_scope(entry, context, mutant, added):
     return judge_unmatched_entry(entry, context, added)
 
 
-def judge_matched_mutant(mutant, added):
+def judge_matched_mutant(mutant, added, kind):
     if mutant['detected']:
         return 'detected-other', f"matches a {mutant['status']} mutant; reported, not failed"
-    if mutant['status'] == 'SURVIVED':
+    if dispositionable(mutant, kind):
         evidence = mutant['evidence']
         if not evidence.permits('rule_1_status') or not evidence.permits('acceptance'):
-            return 'not judged', 'matches a preserved SURVIVED status; ' + evidence.action
+            return 'not judged', (f"matches a preserved {mutant['status']} status; "
+                                  + evidence.action)
         if added:
             return 'accepted', ('on a changed line' if mutant['changed']
                                 else 'on an unchanged line of a changed file')
         return 'advisory', 'disposes of an unchanged-line survivor; advisory only'
     if added:
         return 'unconfirmed', (f"matches a {mutant['status']} mutant; only SURVIVED mutants "
-                               f'can be dispositioned (NO_COVERAGE: see CONV-202)')
+                               f'can be dispositioned, and NO_COVERAGE only for a removed call '
+                               f'that ends the JVM, by a killed-out-of-lane entry (CONV-202)')
     return 'inactive', f"matches a {mutant['status']} mutant of an unchanged method"
 
 
@@ -1281,7 +1298,7 @@ def apply_dispositions(result, accepted, judged):
         entry = accepted.get(mutant['identity'])
         judgement = ('dispositioned_equivalent' if entry and entry['kind'] == 'equivalent'
                      else 'dispositioned_out_of_lane')
-        if (mutant['status'] == 'SURVIVED' and entry
+        if (entry and dispositionable(mutant, entry['kind'])
                 and mutant['evidence'].permits('rule_1_status')
                 and mutant['evidence'].permits(judgement)):
             target = equivalent if entry['kind'] == 'equivalent' else out_of_lane
@@ -1293,7 +1310,8 @@ def apply_dispositions(result, accepted, judged):
         if mutant['status'] == 'NO_COVERAGE':
             reason = ('NO_COVERAGE is never dispositioned: test the specified behaviour that '
                       'needs this code, remove code with no specified behaviour, or associate '
-                      'the existing tests that cover it (CONV-202, CONV-204)')
+                      'the existing tests that cover it (CONV-202, CONV-204); only a removed '
+                      'call that ends the JVM may have a killed-out-of-lane entry instead')
         elif mutant['status'] != 'SURVIVED':
             reason = f"{mutant['status']} is not a dispositionable status"
         elif matched:

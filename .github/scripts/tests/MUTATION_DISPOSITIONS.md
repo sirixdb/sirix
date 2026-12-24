@@ -594,3 +594,35 @@ CONV-202 forbids.
 |---|---|---|---|
 | `x_add_requirement_tests__mutmut_19` | 952 | 'lists of exact top-level test classes') | 'XXlists of exact top-level test classesXX') |
 | `x_add_requirement_tests__mutmut_20` | 952 | 'lists of exact top-level test classes') | 'LISTS OF EXACT TOP-LEVEL TEST CLASSES') |
+
+## Process-ending call round (CONV-202)
+
+Run: mutmut 3.8.1 against `test_pr_mutation*.py` (`source_paths = pr_mutation.py`) on
+`pr_mutation.py` blob `f2119308debad99490e893137f14c58e51ad30aa` with `test_pr_mutation_dispositions.py` blob
+`1115ddf61056cf8cdafdaa7b0b55cdad7341c054`, scoped by mutant name to the four functions this change wrote or edited:
+`dispositionable`, `judge_entry_scope`, `judge_matched_mutant` and `apply_dispositions`. Measured:
+310 mutants, 287 killed, 23 survived, 0 without a covering test. 6 survivors sit on lines this
+change wrote and are recorded below; the other 17 sit on lines it did not change and remain
+advisory debt, as in the Java lane. `dispositionable`, which holds the comparison of the mutator
+and the description, has no survivor.
+
+The first round measured 336 mutants, 303 killed and 33 survived, 13 of them on written lines, all
+in a branch that gave an uncovered process-ending mutant a failure reason of its own: three changed
+the kind passed to that branch, two replaced or bypassed the reason it chose, and eight changed its
+wording. No requirement specifies a separate reason, so the branch was removed and the general
+reason gained one clause instead.
+
+### equivalent (wording): 6
+
+CONV-202 fixes that a failing mutant is listed with a reason, not the reason's words. The clause
+added to the reason of an uncovered mutant is prose for the author; the tests read
+`never dispositioned` from the unchanged start of that reason.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_apply_dispositions__mutmut_108` | 1313 | 'the existing tests that cover it (CONV-202, CONV-204); only a removed ' | 'XXthe existing tests that cover it (CONV-202, CONV-204); only a removed XX' |
+| `x_apply_dispositions__mutmut_109` | 1313 | 'the existing tests that cover it (CONV-202, CONV-204); only a removed ' | 'the existing tests that cover it (conv-202, conv-204); only a removed ' |
+| `x_apply_dispositions__mutmut_110` | 1313 | 'the existing tests that cover it (CONV-202, CONV-204); only a removed ' | 'THE EXISTING TESTS THAT COVER IT (CONV-202, CONV-204); ONLY A REMOVED ' |
+| `x_apply_dispositions__mutmut_111` | 1314 | 'call that ends the JVM may have a killed-out-of-lane entry instead') | 'XXcall that ends the JVM may have a killed-out-of-lane entry insteadXX') |
+| `x_apply_dispositions__mutmut_112` | 1314 | 'call that ends the JVM may have a killed-out-of-lane entry instead') | 'call that ends the jvm may have a killed-out-of-lane entry instead') |
+| `x_apply_dispositions__mutmut_113` | 1314 | 'call that ends the JVM may have a killed-out-of-lane entry instead') | 'CALL THAT ENDS THE JVM MAY HAVE A KILLED-OUT-OF-LANE ENTRY INSTEAD') |

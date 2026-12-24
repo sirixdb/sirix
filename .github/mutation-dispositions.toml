@@ -1,7 +1,9 @@
 # Reviewed mutation dispositions for the PR mutation lane (spec/CONV-conventions.md, CONV-201 to
 # CONV-203; workflow in docs/VERIFICATION.md#pr-mutation-testing). Entries are rare exceptions:
 # behaviour, budget and latency tests detect most mutants, and tests are never written to cover
-# lines or kill mutants for their own sake. NO_COVERAGE mutants are never dispositioned.
+# lines or kill mutants for their own sake. NO_COVERAGE mutants are never dispositioned, with one
+# exception (CONV-202): a removed call that ends the JVM (System.exit, Runtime.exit, Runtime.halt)
+# may have a "killed-out-of-lane" entry whose test runs the program in its own process.
 #
 # One [[mutant]] table per mutant. The six identity fields are copied exactly from PIT's
 # mutations.xml (no patterns, no line numbers):
