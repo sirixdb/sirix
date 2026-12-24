@@ -5,7 +5,8 @@
 - Add [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns),
   [FMT-238](FMT-disk-format.md#fmt-238--change-log-flag-blocks) and
   [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). A change-log slab stores
-  its entries as columns and an unchanged cell once. The flags of exceptional records are kept in blocks of
+  its entries as columns and an unchanged cell once, and a leaf that a new slot only passes on its way
+  is no longer stored again in full. The flags of exceptional records are kept in blocks of
   1,024 record keys with a dictionary of flag rows. Both replace the forms of change-log format 4,
   which is no longer read (FMT-404). The third is proposed: it needs HOT leaves stored as lanes.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).

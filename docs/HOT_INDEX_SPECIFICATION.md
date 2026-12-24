@@ -937,7 +937,10 @@ Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
 5. On failure the original fragment list is restored and the copy retired; window images are released
    in `finally` (`#combineHOTLeafPagesForModification`, "releaseHOTLeafFragments(windowFragments, hotLeaf)").
 
-The serialized result is sparse unless FULL, no `completePageRef`, or no dirty entry (§3.2.3).
+The serialized result is sparse unless FULL, no `completePageRef`, or no dirty entry (§3.2.3). The last
+case is a leaf that a branch insert copied and left unchanged: it is stored as a full image. The change log
+marks one entry of such a leaf instead (`hot/AbstractHOTIndexWriter.java#storePassedLeafAsFragment`,
+[FMT-237](../spec/FMT-disk-format.md#fmt-237--change-log-slab-columns)).
 
 ### 3.6 HOT format and integrity
 
