@@ -20,7 +20,7 @@ final class TemporalAggregateHeadFormatConformanceTest {
   @Test
   @Verifies("FMT-602")
   void headBytesArePinned() {
-    // One part: id 1000 in tier 1, 25 rows, 300 checkpoint bytes, no delta.
+    // One part: id 1000 in tier 1, 25 rows, 300 checkpoint weight, no delta.
     final byte[] single = new GroupHead(25, 1, new long[] {1000}, new byte[] {1}, 300, 0).encode();
     assertEquals("01" + "19" + "ac02" + "00" + "e807" + "00" + "01", HexFormat.of().formatHex(single));
     // Ids 1000, 1003, 1010 in tiers 2, 0, 1: ten differences need four bits, so seven bits a row.
@@ -52,8 +52,8 @@ final class TemporalAggregateHeadFormatConformanceTest {
       final GroupHead decoded = GroupHead.decode(bytes);
       assertEquals(head.rows(), decoded.rows());
       assertEquals(tier, decoded.checkpointTier());
-      assertEquals(head.checkpointBytes(), decoded.checkpointBytes());
-      assertEquals(head.deltaBytes(), decoded.deltaBytes());
+      assertEquals(head.checkpointWeight(), decoded.checkpointWeight());
+      assertEquals(head.deltaWeight(), decoded.deltaWeight());
       assertArrayEquals(ids, decoded.parts());
       assertArrayEquals(tiers, decoded.tiers());
     }
@@ -64,7 +64,7 @@ final class TemporalAggregateHeadFormatConformanceTest {
     final long[] ids = head.parts();
     out.write(ids.length);
     final long base = Arrays.stream(ids).min().orElseThrow();
-    for (final long number : new long[] {head.rows(), head.checkpointBytes(), head.deltaBytes(), base}) {
+    for (final long number : new long[] {head.rows(), head.checkpointWeight(), head.deltaWeight(), base}) {
       TemporalAggregatePartImage.unsigned(out, BigInteger.valueOf(number));
     }
     final int width = TemporalAggregatePartImage.bits(Arrays.stream(ids).max().orElseThrow() - base);

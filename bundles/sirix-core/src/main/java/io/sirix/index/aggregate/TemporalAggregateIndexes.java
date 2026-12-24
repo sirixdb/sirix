@@ -46,7 +46,12 @@ import java.util.Map;
  * sources reserve declarations and log changes; the derived resource runs the aggregate kernel.
  */
 public final class TemporalAggregateIndexes {
-  private static final int FORMAT = 5;
+  private static final int FORMAT = 6;
+  /**
+   * Parts of fewer than 16 units of this weight are in tier 0, of fewer than 256 in tier 1, and so
+   * on.
+   */
+  private static final int TIER_UNIT = 256;
   private static final TemporalAggregateDomain DOMAIN = new TemporalAggregateDomain();
   private static volatile MaintenanceWork lastMaintenance = new MaintenanceWork(0, 0, 0, 0, 0, 0, 0);
 
@@ -519,10 +524,10 @@ public final class TemporalAggregateIndexes {
           checkpoint.merge(storage.reader().parts(), part);
         }
         final byte[] encoded = checkpoint.encode(true);
-        final int tier = Maintenance.tierForBytes(encoded.length) + 1;
+        final int tier = Maintenance.tierForWeight(checkpoint.weight()) + 1;
         storage.putPart(next, encoded);
-        storage.put(key,
-            new GroupHead(head.rows(), tier, new long[] {next}, new byte[] {(byte) tier}, encoded.length, 0).encode());
+        storage.put(key, new GroupHead(head.rows(), tier, new long[] {next}, new byte[] {(byte) tier},
+            checkpoint.weight(), 0).encode());
         next = Math.incrementExact(next);
       }
       storage.put(TemporalAggregateStorage.HEADER,
@@ -882,9 +887,13 @@ public final class TemporalAggregateIndexes {
       }
     }
 
-    private static int tierForBytes(final int bytes) {
-      final long chunks = (bytes + (long) TemporalAggregateParts.CHUNK_BYTES - 1) / TemporalAggregateParts.CHUNK_BYTES;
-      return (Long.SIZE - 1 - Long.numberOfLeadingZeros(chunks)) / 4;
+    /**
+     * A tier follows the content of a part, not its bytes. If it followed the bytes, narrower columns
+     * would lower the checkpoint's tier and rewrite the checkpoint after fewer changes.
+     */
+    private static int tierForWeight(final long weight) {
+      final long units = (weight + TIER_UNIT - 1) / TIER_UNIT;
+      return Math.min(TemporalAggregateParts.MAX_TIERS - 1, (Long.SIZE - 1 - Long.numberOfLeadingZeros(units)) / 4);
     }
 
     private void finish() {
@@ -898,7 +907,7 @@ public final class TemporalAggregateIndexes {
         if (group.delta.isEmpty()) {
           if (prior != null && group.rows != prior.rows()) {
             storage.put(entry.getKey(), new GroupHead(group.rows, prior.checkpointTier(), prior.parts(), prior.tiers(),
-                prior.checkpointBytes(), prior.deltaBytes()).encode());
+                prior.checkpointWeight(), prior.deltaWeight()).encode());
           }
           continue;
         }
@@ -912,7 +921,7 @@ public final class TemporalAggregateIndexes {
             ? 0
             : prior.checkpointTier();
         byte[] encoded = group.delta.encode(prior == null);
-        int tier = tierForBytes(encoded.length);
+        int tier = tierForWeight(group.delta.weight());
         boolean checkpoint = prior == null;
         while (!checkpoint && foldCandidate == null) {
           if (tier >= checkpointTier) {
@@ -944,12 +953,12 @@ public final class TemporalAggregateIndexes {
           ids = Arrays.copyOf(ids, retained);
           tiers = Arrays.copyOf(tiers, retained);
           encoded = group.delta.encode(false);
-          tier = Math.max(tier + 1, tierForBytes(encoded.length));
+          tier = Math.max(tier + 1, tierForWeight(group.delta.weight()));
         }
         final long id = nextPart;
         nextPart = Math.incrementExact(nextPart);
         if (checkpoint) {
-          checkpointTier = tierForBytes(encoded.length) + 1;
+          checkpointTier = tierForWeight(group.delta.weight()) + 1;
           ids = new long[] {id};
           tiers = new byte[] {(byte) checkpointTier};
         } else {
@@ -976,16 +985,16 @@ public final class TemporalAggregateIndexes {
           tiers[tiers.length - 1] = (byte) tier;
         }
         storage.putPart(id, encoded);
-        final long checkpointBytes = checkpoint
-            ? encoded.length
-            : Objects.requireNonNull(prior).checkpointBytes();
-        final long deltaBytes = checkpoint
+        final long checkpointWeight = checkpoint
+            ? group.delta.weight()
+            : Objects.requireNonNull(prior).checkpointWeight();
+        final long deltaWeight = checkpoint
             ? 0
-            : Math.addExact(Objects.requireNonNull(prior).deltaBytes(), encoded.length);
+            : Math.addExact(Objects.requireNonNull(prior).deltaWeight(), group.delta.weight());
         storage.put(entry.getKey(),
-            new GroupHead(group.rows, checkpointTier, ids, tiers, checkpointBytes, deltaBytes).encode());
+            new GroupHead(group.rows, checkpointTier, ids, tiers, checkpointWeight, deltaWeight).encode());
         if (foldCandidate != null && (ids.length > TemporalAggregateParts.FAN_IN
-            || ids.length > TemporalAggregateParts.MAX_PARTS - 24 || deltaBytes > checkpointBytes / 2)) {
+            || ids.length > TemporalAggregateParts.MAX_PARTS - 24 || deltaWeight > checkpointWeight / 2)) {
           foldCandidate.accept(entry.getKey(), ids.length);
         }
         endpointsRead += group.delta.endpointsRead();

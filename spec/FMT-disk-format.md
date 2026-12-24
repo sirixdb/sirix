@@ -1631,7 +1631,7 @@ three rules: it MUST decode every width in range exactly.
 - **Gap/note:** Specified before the code. No fixture exists yet.
 
 The value of a group-head slot MUST be
-`[parts:u8][rows:uv][checkpoint bytes:uv][delta bytes:uv][base:uv][width:u8]`, then one packed region
+`[parts:u8][rows:uv][checkpoint weight:uv][delta weight:uv][base:uv][width:u8]`, then one packed region
 with a row for each part: the part id as the column `(width, base)`, then its tier in 3 bits. Unused
 bits of the last byte MUST be zero, and the value MUST end there.
 
@@ -1639,6 +1639,16 @@ The first part is the checkpoint, and its tier is the checkpoint tier, 1 to 6. `
 `base` MUST be the smallest part id and `width` the smallest that holds every difference. The limits of
 the tier directory do not change: the tier of every later part is below the checkpoint tier, and fewer
 than 16 later parts share a tier.
+
+The *weight* of a part counts the 64-bit numbers of its content, whatever their widths: 4 for the
+header; for each endpoint 2, 1 for each lane and 2 more for each sum lane; for each node of a tree part
+2, and 2 for each extrema lane; 2 for each entry of a distinct vector; in a candidate part 2 for each
+extrema lane and 4 for each candidate. This is the size of the part in the replaced eight-byte form,
+divided by 8. The checkpoint weight is that of the first part and the delta weight the sum over the
+later ones. The tier of a new part MUST follow its weight `W`: `min(5, floor(log2(ceil(W / 256)) / 4))`
+or the tier above the one that was merged into it, whichever is higher, and one more for a checkpoint. It MUST
+NOT follow the stored bytes: narrower columns would then merge checkpoints after fewer changes and
+read and write more numbers for the same history.
 
 A reader MUST refuse a head whose length differs from the length its fields give, whose unused bits are
 not zero, or whose fields break one of these limits.
@@ -1719,7 +1729,7 @@ need more than 2^31 - 1 bytes is refused by the writer in the same way.
 - a child outside the node table, a node that lies outside the domain, or a descent of more than
   `height + 1` nodes;
 - a vector that ends outside the vector table, or has more than one entry in a table that stores no
-  bit per entry; candidates that are not ordered, and a candidate whose
+  bit per entry; candidates whose values do not ascend, and a candidate whose
   from rank is not below its to rank or whose to rank is not below `endpoints`;
 - while a part is folded, endpoints that do not ascend strictly or lie outside the domain;
 - a combined record count, presence or frequency below zero.

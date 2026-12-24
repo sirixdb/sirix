@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The stored bytes of aggregate parts, their limits, and the refusal of damaged ones. */
 final class TemporalAggregatePartFormatConformanceTest {
@@ -68,6 +69,8 @@ final class TemporalAggregatePartFormatConformanceTest {
     final TemporalAggregateParts.Builder builder = parts.builder();
     builder.add(10, 20, new long[] {7}, 1, 1);
     assertEquals(HexFormat.of().formatHex(hex(TREE)), HexFormat.of().formatHex(builder.encode(true)));
+    // 4 for the header, 2 endpoints with 5 numbers, 5 nodes with 4 and one shared vector entry with 2.
+    assertEquals(4 + 2 * 5 + 5 * 4 + 2, builder.weight());
     for (int point = 0; point < 256; point++) {
       final AggregateSummary answer = point(parts, point, hex(TREE));
       final boolean live = 10 <= point && point < 20;
@@ -96,6 +99,8 @@ final class TemporalAggregatePartFormatConformanceTest {
     builder.add(10, 20, new long[] {9}, 1, 1);
     builder.add(10, 20, new long[] {5}, 1, -1);
     assertEquals(HexFormat.of().formatHex(hex(CANDIDATES)), HexFormat.of().formatHex(builder.encode(false)));
+    // 4 for the header, 2 endpoints with 3 numbers, 2 for the lane and 2 candidates with 4.
+    assertEquals(4 + 2 * 3 + 2 + 2 * 4, builder.weight());
     final byte[] first = initial.encode(true);
     assertEquals(9, point(parts, 10, first, hex(CANDIDATES)).min(0));
     assertEquals(9, point(parts, 19, first, hex(CANDIDATES)).max(0));
@@ -206,7 +211,6 @@ final class TemporalAggregatePartFormatConformanceTest {
   @Verifies("FMT-604")
   void aValueOutsideTheRangeOfAColumnWidensIt() {
     final TemporalAggregateParts parts = parts(8, List.of(ALL));
-    int previous = 0;
     for (int width = 1; width <= 64; width++) {
       final long top = Long.MIN_VALUE + (width == 64
           ? -1L
@@ -218,8 +222,6 @@ final class TemporalAggregatePartFormatConformanceTest {
       final byte[] stored = builder.encode(true);
       assertAnswer(parts, new byte[][] {stored}, changes, List.of(ALL), 77);
       assertArrayEquals(TemporalAggregatePartImage.of(8, List.of(ALL), changes, true).encode(), stored);
-      assertEquals(true, stored.length >= previous);
-      previous = stored.length;
     }
   }
 
@@ -351,7 +353,7 @@ final class TemporalAggregatePartFormatConformanceTest {
       builder.add(row * 3L, 16_000 - row, new long[] {row * 0x0123_4567_89ABL}, 1, 1);
     }
     final byte[] stored = builder.encode(true);
-    assertEquals(true, TemporalAggregateParts.chunkCount(stored.length) > 2);
+    assertTrue(TemporalAggregateParts.chunkCount(stored.length) > 2);
     final TemporalAggregateParts.Store shortened = (part, chunk) -> {
       final byte[] bytes = TemporalAggregateParts.chunk(stored, chunk);
       return chunk == 0
@@ -427,8 +429,6 @@ final class TemporalAggregatePartFormatConformanceTest {
   @Test
   @Verifies("FMT-604")
   void damagedTreeNodesAreRefused() {
-    final TemporalAggregatePartImage image = treeImage();
-    final int last = image.nodes.size() - 1;
     // Every node of the way to coordinate 15 that is not a leaf sends the read back to the root.
     final TemporalAggregatePartImage cycle = treeImage();
     cycle.nodes.replaceAll(node -> new Node(node.id(), 0, 0, node.vectors()));
@@ -442,13 +442,12 @@ final class TemporalAggregatePartFormatConformanceTest {
       identity.nodes.set(0, new Node(id, root.left(), root.right(), root.vectors()));
       refused(identity.encode());
     }
-    assertEquals(true, last > 0);
   }
 
   /** A child number the link width can hold and the node table cannot. */
   private static int beyond(final TemporalAggregatePartImage image) {
     final int largest = (1 << TemporalAggregatePartImage.bits(image.nodes.size())) - 2;
-    assertEquals(true, largest >= image.nodes.size());
+    assertTrue(largest >= image.nodes.size());
     return largest;
   }
 
@@ -471,7 +470,7 @@ final class TemporalAggregatePartFormatConformanceTest {
         refusals++;
       }
     }
-    assertEquals(true, refusals > 0);
+    assertTrue(refusals > 0);
     // A table without a bit per entry can hold one entry only: 2^31 - 1 would be a silent loop.
     refused(hex("010801000100" + "0001" + "1f" + "000e" + "0000" + "fcffffff01"));
   }

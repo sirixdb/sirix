@@ -128,12 +128,12 @@ final class TemporalAggregateStorageStrategyTest {
     final long id = nextPart++ * 100;
     storage.putPart(id, part);
     if (fold) {
-      storage.put(key, new GroupHead(live.size(), 3, new long[] {id}, new byte[] {3}, part.length, 0).encode());
+      storage.put(key, new GroupHead(live.size(), 3, new long[] {id}, new byte[] {3}, builder.weight(), 0).encode());
     } else {
       final long[] ids = Arrays.copyOf(head.parts(), head.parts().length + 1);
       final byte[] tiers = Arrays.copyOf(head.tiers(), ids.length);
       ids[ids.length - 1] = id;
-      storage.put(key, new GroupHead(live.size(), 3, ids, tiers, head.checkpointBytes(), part.length).encode());
+      storage.put(key, new GroupHead(live.size(), 3, ids, tiers, head.checkpointWeight(), builder.weight()).encode());
     }
   }
 
@@ -156,7 +156,7 @@ final class TemporalAggregateStorageStrategyTest {
           final List<Change> live = history.get(revision).get(group);
           final GroupHead head = GroupHead.decode(Objects.requireNonNull(storage.get(GROUPS[group])));
           assertEquals(live.size(), head.rows());
-          severalChunks |= head.checkpointBytes() > 3 * 2048;
+          severalChunks |= storage.parts().read(head.parts()[0], 3) != null;
           for (final long point : Stream.concat(live.stream().limit(12).map(Change::from),
               live.stream().limit(12).map(Change::to)).toList()) {
             final AggregateSummary answer = parts.point(storage.parts(), head.parts(), point);

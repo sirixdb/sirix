@@ -5,19 +5,24 @@ import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
+import io.sirix.index.aggregate.TemporalAggregatePacking.Output;
 import io.sirix.index.hot.AbstractHOTIndexWriter;
 import io.sirix.page.PageReference;
 import io.sirix.page.TemporalAggregateIndexPage;
+import io.sirix.page.pax.BitUnpackSimd;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Objects;
-import java.util.Arrays;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Supplier;
+
+import static io.sirix.index.aggregate.TemporalAggregatePacking.bits;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.octetAt;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.unsignedAt;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.unsignedSize;
 
 /**
  * Small raw HOT slots; all mutation and revision ownership use the standard secondary-index path.
@@ -103,16 +108,20 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   }
 
   public void putPart(final long id, final byte[] bytes) {
-    for (int offset = 0, chunk = 0; offset < bytes.length; offset += TemporalAggregateParts.CHUNK_BYTES, chunk++) {
-      put(partKey(id, chunk),
-          Arrays.copyOfRange(bytes, offset, Math.min(bytes.length, offset + TemporalAggregateParts.CHUNK_BYTES)));
+    final int chunks = TemporalAggregateParts.chunkCount(bytes.length);
+    for (int chunk = 0; chunk < chunks; chunk++) {
+      put(partKey(id, chunk), TemporalAggregateParts.chunk(bytes, chunk));
     }
   }
 
   // Defensive accessors own the primitive arrays; this carrier is not a value-equality key.
   @SuppressWarnings("ArrayRecordComponent")
-  public record GroupHead(long rows, int checkpointTier, long[] parts, byte[] tiers, long checkpointBytes,
-      long deltaBytes) {
+  public record GroupHead(long rows, int checkpointTier, long[] parts, byte[] tiers, long checkpointWeight,
+      long deltaWeight) {
+    private static final int TIER_BITS = 3;
+    /** Part count, four numbers of at most ten bytes and the width of the ids. */
+    private static final int HEADER_LIMIT = 42;
+
     public GroupHead(final long rows, final int checkpointTier, final long[] parts, final byte[] tiers) {
       this(rows, checkpointTier, parts, tiers, 1, 0);
     }
@@ -120,7 +129,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     public GroupHead {
       Objects.requireNonNull(parts);
       Objects.requireNonNull(tiers);
-      if (checkpointBytes < 1 || deltaBytes < 0 || rows < 0 || checkpointTier < 1
+      if (checkpointWeight < 1 || deltaWeight < 0 || rows < 0 || checkpointTier < 1
           || checkpointTier > TemporalAggregateParts.MAX_TIERS || parts.length == 0
           || parts.length > TemporalAggregateParts.MAX_PARTS || tiers.length != parts.length
           || tiers[0] != checkpointTier) {
@@ -147,35 +156,65 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
       return tiers.clone();
     }
 
+    /** The bytes of FMT-602. */
     public byte[] encode() {
-      final ByteBuffer bytes = ByteBuffer.allocate(32 + parts.length * (Long.BYTES + 1));
-      bytes.putLong(rows).putInt(checkpointTier).putInt(parts.length).putLong(checkpointBytes).putLong(deltaBytes);
-      for (int index = 0; index < parts.length; index++) {
-        bytes.putLong(parts[index]).put(tiers[index]);
+      long base = parts[0];
+      long largest = base;
+      for (final long part : parts) {
+        base = Math.min(base, part);
+        largest = Math.max(largest, part);
       }
-      return bytes.array();
+      final int width = bits(largest - base);
+      final Output out = new Output(HEADER_LIMIT).octet(parts.length)
+                                                 .unsigned(rows)
+                                                 .unsigned(checkpointWeight)
+                                                 .unsigned(deltaWeight)
+                                                 .unsigned(base)
+                                                 .octet(width)
+                                                 .reserve((long) parts.length * (width + TIER_BITS));
+      for (int index = 0; index < parts.length; index++) {
+        out.packed(parts[index] - base, width).packed(tiers[index], TIER_BITS);
+      }
+      return out.toByteArray();
     }
 
     public static GroupHead decode(final byte[] value) {
-      if (value.length < 41 || value.length > 32 + TemporalAggregateParts.MAX_PARTS * (Long.BYTES + 1)) {
-        throw new IllegalStateException("Invalid temporal aggregate group head length");
+      final int count = octetAt(value, 0);
+      int at = 1;
+      final long rows = unsignedAt(value, at);
+      at += unsignedSize(rows);
+      final long checkpointWeight = unsignedAt(value, at);
+      at += unsignedSize(checkpointWeight);
+      final long deltaWeight = unsignedAt(value, at);
+      at += unsignedSize(deltaWeight);
+      final long base = unsignedAt(value, at);
+      at += unsignedSize(base);
+      final int width = octetAt(value, at++);
+      if (count > TemporalAggregateParts.MAX_PARTS || width >= Long.SIZE) {
+        throw new IllegalStateException("Temporal aggregate group head has too many parts or too wide ids");
       }
-      final ByteBuffer bytes = ByteBuffer.wrap(value);
-      final long rows = bytes.getLong();
-      final int checkpointTier = bytes.getInt();
-      final int count = bytes.getInt();
-      if (count < 1 || count > TemporalAggregateParts.MAX_PARTS || value.length != 32 + count * (Long.BYTES + 1)) {
-        throw new IllegalStateException("Invalid temporal aggregate group part count");
+      final int bits = count * (width + TIER_BITS);
+      final int padding = -bits & 7;
+      if (value.length != at + (bits + padding) / Byte.SIZE
+          || (value[value.length - 1] & 0xFF) >>> (Byte.SIZE - padding) != 0) {
+        throw new IllegalStateException("Invalid temporal aggregate group head length or padding");
       }
-      final long checkpointBytes = bytes.getLong();
-      final long deltaBytes = bytes.getLong();
       final long[] parts = new long[count];
       final byte[] tiers = new byte[count];
+      long position = (long) at << 3;
       for (int index = 0; index < count; index++) {
-        parts[index] = bytes.getLong();
-        tiers[index] = bytes.get();
+        parts[index] = base + BitUnpackSimd.decodeAt(value, position, width);
+        tiers[index] = (byte) BitUnpackSimd.decodeAt(value, position + width, TIER_BITS);
+        position += width + TIER_BITS;
       }
-      return new GroupHead(rows, checkpointTier, parts, tiers, checkpointBytes, deltaBytes);
+      final int checkpointTier = count == 0
+          ? 0
+          : tiers[0];
+      try {
+        return new GroupHead(rows, checkpointTier, parts, tiers, checkpointWeight, deltaWeight);
+      } catch (final IllegalArgumentException damaged) {
+        throw new IllegalStateException("Invalid temporal aggregate group head", damaged);
+      }
     }
   }
 
@@ -298,8 +337,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     }
 
     public TemporalAggregateParts.Store parts() {
-      return (part, chunk) -> Objects.requireNonNull(get(partKey(part, chunk)),
-          "Missing temporal aggregate part chunk");
+      return (part, chunk) -> get(partKey(part, chunk));
     }
 
     @Override
@@ -308,7 +346,31 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     }
   }
 
+  private static int significantBytes(final long value) {
+    return (bits(value) + 7) >>> 3;
+  }
+
+  /**
+   * Length, then the significant bytes: the byte order of these forms is the order of the numbers.
+   */
+  private static void ordered(final byte[] key, final int offset, final long value, final int length) {
+    key[offset] = (byte) length;
+    for (int at = length; at > 0; at--) {
+      key[offset + at] = (byte) (value >>> ((length - at) << 3));
+    }
+  }
+
+  /** The key of FMT-603 for one chunk of a part. */
   static byte[] partKey(final long part, final int chunk) {
-    return ByteBuffer.allocate(13).put((byte) 3).putLong(part).putInt(chunk).array();
+    if (part < 0 || chunk < 0) {
+      throw new IllegalArgumentException("Negative temporal aggregate part or chunk number");
+    }
+    final int partBytes = significantBytes(part);
+    final int chunkBytes = significantBytes(chunk);
+    final byte[] key = new byte[3 + partBytes + chunkBytes];
+    key[0] = 3;
+    ordered(key, 1, part, partBytes);
+    ordered(key, 2 + partBytes, chunk, chunkBytes);
+    return key;
   }
 }
