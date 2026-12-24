@@ -13,10 +13,10 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.index.IndexType;
+import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -255,9 +255,10 @@ final class CursorDeweyIdTest {
           assertEquals(stored, grown.getDeweyID(), "node " + key + " after its record shrank");
         }
 
-        // Unbinding keeps the DeweyID although the record no longer has a page to read it from.
-        final DataRecord unbound = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        ((FlyweightNode) unbound).unbind();
+        // A record in the state a cursor move leaves it in keeps the DeweyID when it leaves the page.
+        final AbstractFlyweightNode unbound = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        unbound.leaveDeweyIDOnPage();
+        unbound.unbind();
         assertEquals(stored, unbound.getDeweyID(), "node " + key + " after it left its page");
         assertEquals(stored, storedDeweyId(writer, key), "node " + key);
       }
