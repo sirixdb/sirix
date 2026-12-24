@@ -72,6 +72,29 @@
   binary that carries no host path in any form it could take — UTF-8 or UTF-16 text, raw or inside
   an embedded gzip member — and no unreviewed dependency, the package manifest, and loadability with
   the engine probe. The runtime requirements NATIVE-101 to NATIVE-501 are unchanged.
+- Implement the conditional-write token: [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions),
+  [JAPI-111](JAPI-java-api.md#japi-111--conditional-write-precondition),
+  [CONF-109](CONF-configuration.md#conf-109--required-preconditions-setting),
+  [REST-204](REST-api.md#rest-204--conditional-write-token-preconditions),
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output),
+  [REST-211](REST-api.md#rest-211--conditional-write-failure-response) and
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) move to partial with mapped tests.
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) now evaluates the token on
+  `PUT /{database}/{resource}` against the resource the replacement would destroy, requires that state again
+  when the replacement is published so a commit that lands while the body is read is answered 412 and kept
+  ([TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement)), answers 428 when that
+  resource persists `requirePreconditions` and the request carries none, carries the setting over to the
+  published replacement, and refuses a multipart upload naming such a resource before any file is
+  imported; the contradicting statement that a token-valued `If-Match` is answered 400 is gone.
+  [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
+  updates without a node target and, for queries, at the engine's write boundary; it stays partial for
+  one recorded residual: what a function committed earlier in the same query stays when a later step
+  is refused. REST-212, and with it
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries), are amended to
+  require the refusal on every mutating route that names no single resource — the creation of a
+  database and the multipart bulk creation beside the two deletes and the database-wide query route —
+  and to name `If-None-Match` beside `If-Match` and the legacy request `ETag` there.
+  Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
 
 - Correct the promotion condition of the [MEM](MEM-memory-pool.md) chapter preamble and of the
   Gap/note of [VER-201](VER-versioning-bitemporal.md#ver-201--timestamp-precision-and-persistence):
@@ -116,9 +139,9 @@
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
-- Clarify [REST-218](REST-api.md#rest-218--missing-node-hash-precondition): `If-Match` takes the decimal node hash of the
+- Clarify REST-218: `If-Match` takes the decimal node hash of the
   `ETag` response header and never the hexadecimal `metadata.hash`; every 400 states the accepted form.
-- Correct [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) on document-root targets. The sentence that such a
+- Correct REST-218 on document-root targets. The sentence that such a
   target keeps accepting the request without the header held only for deletes: an update re-targets a document root that has a
   child to that child and is checked against its hash, so only an update of an empty document root skips the check. A delete
   addressed at the document root reads no precondition and then fails with 500, recorded as an open server defect.
@@ -591,7 +614,7 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
   POSTORDER is removed from `HashType`, its parsers, the hash maintenance, the OpenAPI enum and the
   candidate manifest. Their tests are enabled (descendant-count step 1) and their statuses move
   from proposed to partial. No requirement text changes.
-- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
+- Add REST-218 (retired later in this release, see [RETIRED](RETIRED.md)) for the interim node-hash
   precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
   not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
 - Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON
