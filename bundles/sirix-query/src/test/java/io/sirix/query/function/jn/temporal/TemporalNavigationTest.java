@@ -13,6 +13,7 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DynamicTest;
@@ -56,6 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The oracle never uses the temporal axes: it reads the node with {@code sdb:select-item} in each
  * revision and applies the spec's revision rules.
  */
+@Verifies("VER-208")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 final class TemporalNavigationTest {
 

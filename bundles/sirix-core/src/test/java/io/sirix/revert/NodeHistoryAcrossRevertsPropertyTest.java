@@ -23,6 +23,7 @@ import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
@@ -49,6 +50,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * same write of a node exactly when they show the same value. The readers are checked on the open
  * resource, after a cold reopen, and on an identity history copy.
  */
+@Verifies("VER-207")
+@Verifies("VER-208")
+@Verifies("TXN-406")
 final class NodeHistoryAcrossRevertsPropertyTest {
 
   private static final long OBJECT = 1;

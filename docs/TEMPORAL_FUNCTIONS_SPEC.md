@@ -63,9 +63,9 @@ allocated once, so a node that was removed comes back only when a revert republi
 revision; the functions then yield the revisions before the removal and the revisions from the
 revert on, and skip the revisions between.
 [VER-208](../spec/VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) owns the
-rule and its cost. Until December 2026 this document said that the three functions stop at the
-first revision without the node; `jn:all-times` of an item read after a revert then left out the
-item's own revision.
+rule and its cost. The maintainer decided it on 2026-12-24. It replaces the rule of 2026-11-16,
+under which the three functions stopped at the first revision without the node; `jn:all-times` of
+an item read after a revert then left out the item's own revision.
 
 Invariants:
 

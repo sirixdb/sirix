@@ -19,8 +19,9 @@ import static java.util.Objects.requireNonNull;
  * <ul>
  * <li>Walks revisions 1 through the most-recent revision in ascending order.</li>
  * <li>Yields the rtx for each revision in which {@code moveTo(nodeKey)} succeeds.</li>
- * <li>Terminates once a {@code moveTo} fails after at least one prior success (the node was
- * deleted) — the consumer keeps the previously-yielded rtxs.</li>
+ * <li>A revision without the node after one with it does not end the axis when a later revision
+ * published a revert: the axis continues at that revision (VER-208). Without one it ends there; the
+ * consumer keeps the previously-yielded rtxs.</li>
  * <li>Closes any rtx it opened that is not yielded to the consumer (no leak).</li>
  * </ul>
  *

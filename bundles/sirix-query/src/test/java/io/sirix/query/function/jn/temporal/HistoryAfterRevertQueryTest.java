@@ -13,6 +13,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
@@ -45,6 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 3. The entry stored in revision 5 names 1, 2 and 5 for {@code a} and 1 and 2 for {@code z}: the
  * second revert republished the entries of revision 2.
  */
+@Verifies("VER-207")
+@Verifies("VER-208")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 final class HistoryAfterRevertQueryTest {
 

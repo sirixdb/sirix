@@ -18,6 +18,7 @@ import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.RevisionReferencesNode;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,6 +50,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * from storage; every measurement starts cold. The allocation half of the rule is
  * {@link NodeHistoryReadAllocationBudgetTest}, in the JVM without a top compilation tier.
  */
+@Verifies("VER-207")
+@Verifies("VER-208")
 @Isolated
 final class NodeHistoryReadWorkBudgetTest {
 

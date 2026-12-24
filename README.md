@@ -520,8 +520,9 @@ derive from that same snapshot, which remains stable for the context's lifetime.
 Navigate a node's history across revisions — `jn:previous`, `jn:next`, `jn:first`, `jn:last`,
 `jn:first-existing`, `jn:last-existing`, `jn:past`, `jn:future`, `jn:all-times`. They work on every
 stored item, including numbers, strings, booleans and `null` (for example
-`jn:previous(jn:doc('mydb','myresource').users[0].age)`); see the
-[specification](docs/TEMPORAL_FUNCTIONS_SPEC.md):
+`jn:previous(jn:doc('mydb','myresource').users[0].age)`). `jn:past`, `jn:future` and `jn:all-times`
+yield every revision of their range in which the node exists, also when a revert brought it back
+after a removal; see the [specification](docs/TEMPORAL_FUNCTIONS_SPEC.md):
 
 ```xquery
 (: iterate through all versions of a node :)

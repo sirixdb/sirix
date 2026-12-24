@@ -13,6 +13,7 @@ import io.sirix.axis.temporal.FutureAxis;
 import io.sirix.axis.temporal.PastAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -29,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The smallest cases for the history of one node after a revert: the temporal axes (VER-208) and
  * the stored history (VER-207). Both failed before the fix that these tests started.
  */
+@Verifies("VER-207")
+@Verifies("VER-208")
 final class NodeHistoryAfterRevertTest {
 
   private static final String RESOURCE = "resource";

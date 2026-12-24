@@ -14,6 +14,7 @@ import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * TXN-406: a history copy publishes the last-revert revision of every copied revert, so the copy
  * answers history questions as its source does.
  */
+@Verifies("TXN-406")
 final class HistoryCopyLastRevertConformanceTest {
 
   private static final long[] KEYS = {RevertScript.JSON_OBJECT, RevertScript.JSON_A, RevertScript.JSON_C,

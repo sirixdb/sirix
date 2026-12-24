@@ -18,6 +18,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * revert. Checked through the public transaction surface for JSON and XML, every versioning
  * strategy, warm and after a cold reopen.
  */
+@Verifies("VER-104")
 final class NodeKeyAfterRevertConformanceTest {
 
   private static final String RESOURCE = "resource";

@@ -26,6 +26,7 @@ import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * revert opened or closed does not end it. The expectations are the existence tables of
  * {@link RevertScript}: z is in revisions 1, 3, 4, 7, 10 and 14, n in revision 4, m in 5, 6 and 9.
  */
+@Verifies("VER-208")
 final class TemporalAxesAcrossRevertsConformanceTest {
 
   @TempDir

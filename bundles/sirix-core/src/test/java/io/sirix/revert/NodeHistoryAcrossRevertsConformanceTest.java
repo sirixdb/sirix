@@ -16,6 +16,7 @@ import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.page.pax.PreparedLongReader;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * reverts. Each reader of the history is compared with the tables of {@link RevertScript}, which
  * state what a walk over all revisions sees.
  */
+@Verifies("VER-207")
 final class NodeHistoryAcrossRevertsConformanceTest {
 
   private static final long[] JSON_KEYS = {RevertScript.JSON_OBJECT, RevertScript.JSON_A, RevertScript.JSON_C,

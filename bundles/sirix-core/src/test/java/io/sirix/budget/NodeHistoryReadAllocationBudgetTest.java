@@ -4,6 +4,7 @@ import com.sun.management.ThreadMXBean;
 import io.sirix.access.Databases;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * writes it. The same fixture with one revert is the control that the measure sees one array per
  * lookup when one is due. Fixture and page-read half: {@link NodeHistoryReadWorkBudgetTest}.
  */
+@Verifies("VER-207")
 @Isolated
 final class NodeHistoryReadAllocationBudgetTest {
 

@@ -9,9 +9,9 @@
   a revert's target and the revert, and the revert itself; a reader completes the stored
   record-to-revisions entry from the last-revert revisions and does the work of one lookup when
   there was no revert. A temporal axis yields every revision of its range that holds the node; a
-  gap that a revert opened or closed does not end it; this replaces the rule of
-  `docs/TEMPORAL_FUNCTIONS_SPEC.md` that `jn:past`, `jn:future` and `jn:all-times` stop at the
-  first revision without the node. A history copy publishes the last-revert revision of every
+  gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
+  2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
+  `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
   copied revert. No stored byte changes.
 - Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
   Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.

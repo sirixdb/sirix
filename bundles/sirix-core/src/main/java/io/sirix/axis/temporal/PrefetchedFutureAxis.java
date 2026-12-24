@@ -13,8 +13,9 @@ import static java.util.Objects.requireNonNull;
 /**
  * Look-ahead-prefetch variant of {@link FutureAxis}. Walks revisions ascending from
  * (currentRevision + 1) (or currentRevision when {@code includeSelf == YES}) up to the most-recent
- * revision, yielding the rtx in each revision in which {@code moveTo(nodeKey)} succeeds. Terminates
- * on the first failure (deletion).
+ * revision, yielding the rtx in each revision in which {@code moveTo(nodeKey)} succeeds. A revision
+ * without the node does not end the axis when a later revision published a revert: the axis
+ * continues at that revision (VER-208). Without one it ends there.
  *
  * <p>
  * The look-ahead overlaps the per-revision trx-open cost with consumer-side work via
