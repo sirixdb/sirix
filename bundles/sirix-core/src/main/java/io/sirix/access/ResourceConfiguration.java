@@ -1625,10 +1625,16 @@ public final class ResourceConfiguration {
     }
 
     /**
-     * Set the maximum number of revisions to restore.
+     * Set the restore window: the largest number of stored fragments one page is restored from. It
+     * bounds the work of a read, not the number of revisions kept.
      *
-     * @param revisionsToRestore number of versions to restore
+     * <p>
+     * A larger window stores smaller changes and reads more fragments. With a window of 1 every changed
+     * page is stored in full under every versioning type. {@link VersioningType#FULL} always does so.
+     *
+     * @param revisionsToRestore the restore window, at least 1
      * @return reference to the builder object
+     * @throws IllegalArgumentException if the window is zero or negative
      */
     public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore) {
       checkArgument(revisionsToRestore > 0, "revisionsToRestore must be > 0!");

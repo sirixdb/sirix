@@ -217,9 +217,9 @@ on close without closing the caller's pin. No change list or stable field assump
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`maxNumberOfRevisionsToRestore`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window.
-- **Evidence class:** code+test (source inspection)
-- **Gap/note:** Source and mapped assertions inspected; no fresh runtime conformance claim.
+- **Verified by:** [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java); [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java).
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** What a window of n promises for the stored form is [VER-307](#ver-307--what-a-restore-window-promises).
 
 maxNumberOfRevisionsToRestore MUST be strictly positive and MUST control fragment reconstruction/checkpointing, not the count of historical revisions retained. Revisions older than the window MUST remain readable unless explicitly pruned or truncated. Default strategy/window MUST be SLIDING_SNAPSHOT/3 until CONF changes the persisted contract.
 
@@ -246,6 +246,29 @@ Retention tombstones MUST preserve revision numbers and timestamps without renum
 - **Gap/note:** Source and mapped assertions inspected; no fresh runtime conformance claim.
 
 Revert MUST stage retained historical state for a new commit and preserve intervening history; current-head revert MUST still append when committed. Truncate MUST remove later history only under TXN-404: open readers of removed revisions cause immediate rejection identifying those readers, no waiting and no changes. APIs MUST distinguish these operations and MUST NOT implement revert as truncate.
+
+### VER-307 — What a restore window promises
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`olderFragmentKeys`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java):`requireWithinRestoreWindow`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getRecordPageFragmentRegions`
+- **Verified by:** [RestoreWindowConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowConformanceTest.java); [RestoreWindowPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/RestoreWindowPropertyTest.java); [AsyncFlushOwnedFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushOwnedFragmentChainTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** With `StringCompressionType.FSST`, a window of 2 or more loses a string that is longer than a record in a page may be, but was compressed to fit, when the merge of several fragments is written as a full page. The defect is older than this requirement and has another cause. The [postmortem](../docs/postmortems/2026-12-24-restore-window-of-one.md#found-on-the-way) describes it.
+
+A restore window of n bounds how many stored pages one page is restored from: the newest one and at
+most n - 1 older fragments. Every n from 1 on is a valid window for every versioning type. The window
+changes how pages are stored and how many of them a read needs. It MUST NOT change what a revision
+holds: each revision reads the same for every n and every versioning type, in the session that wrote
+it and after reopening.
+
+For n = 1 one stored page restores a page. Every changed page MUST then be stored in full and name no
+older fragment, under every versioning type.
+
+A record page that names more older fragments than its window admits cannot be trusted to be
+complete. Under INCREMENTAL and SLIDING_SNAPSHOT, reading it and writing to it MUST fail with an error
+that names the page and the window. The fragments MUST NOT be combined.
 
 ### VER-401 — Transaction time and valid time are distinct
 
@@ -326,7 +349,8 @@ verification flags.
 | VER-205 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`restoresJsonAndXmlAndPreservesHistoryAfterColdReopen` **Planned:** HistoryMetadataConformance: range/limit/invalid bounds, author/message escaping, microsecond-separated timestamps and tombstones; adjusted imports expose original and effective timestamps separately after cold reopen and backup/restore; timestamp-only history matches effective full-history values. | partial |
 | VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
-| VER-302 | [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window. | partial |
+| VER-302 | See [VER-302 verification](#ver-302--restore-window-is-not-retention) above. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | VER-304 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevertTruncateDifferentialConformance: identical JSON/XML fixtures, intervening history preserved by revert; protected reader prevents truncate without changing state; closing it permits truncate while older readers remain usable. | partial |
+| VER-307 | See [VER-307 verification and gaps](#ver-307--what-a-restore-window-promises) above. | partial |
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |

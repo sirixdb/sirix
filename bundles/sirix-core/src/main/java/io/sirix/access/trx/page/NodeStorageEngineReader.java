@@ -2458,11 +2458,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Newest first, and the chain read WHOLE — exactly what getPageFragments hands to
     // combineRecordPages. Capping it here would be a silent undercount: a slot living only in a
     // fragment past the cap would vanish from the merge, where the record path would still find
-    // it. The bound below is a corruption guard, not a policy.
-    if (1 + fragmentKeys.size() > MAX_FRAGMENT_CHAIN) {
+    // it. The bounds below are corruption guards, not a policy: a chain longer than the restore
+    // window goes to the record path, which refuses it (VER-307).
+    final int count = 1 + fragmentKeys.size();
+    if (count > MAX_FRAGMENT_CHAIN || count > resourceConfig.maxNumberOfRevisionsToRestore) {
       return null;
     }
-    final int count = 1 + fragmentKeys.size();
     final RegionsOnlyPage[] fragments = new RegionsOnlyPage[count];
     // Every fragment offset is known here; hint them together so their (partial) reads below find
     // the bytes in the page cache instead of each waiting its own device round trip.

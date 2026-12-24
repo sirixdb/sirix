@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-307](VER-versioning-bitemporal.md#ver-307--what-a-restore-window-promises). A restore window
+  of n bounds how many stored pages one page is restored from, for every n from 1 on. With a window of
+  1 every changed page is stored in full. The window never changes what a revision holds, and a record
+  page that names more fragments than its window admits is refused.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

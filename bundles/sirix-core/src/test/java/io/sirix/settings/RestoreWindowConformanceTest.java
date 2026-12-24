@@ -1,0 +1,464 @@
+package io.sirix.settings;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.cache.PageContainer;
+import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageReference;
+import io.sirix.page.interfaces.PageFragmentKey;
+import io.sirix.page.pax.RegionTable;
+import io.sirix.settings.RestoreWindowHistories.History;
+import io.sirix.settings.RestoreWindowHistories.PageKind;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * VER-302, VER-307: what a restore window promises, for every versioning type, every page kind
+ * stored as fragments, and windows from the smallest value on.
+ *
+ * <p>
+ * Every history runs {@code 2 * window + 2} commits, so for each window the revisions
+ * {@code window - 1}, {@code window} and {@code window + 1} commits after a full page are all read.
+ */
+@Verifies("VER-302")
+@Verifies("VER-307")
+final class RestoreWindowConformanceTest {
+
+  private static final String RESOURCE = "restore-window";
+
+  private static final int DATABASE_ID = 1;
+  private static final int RESOURCE_ID = 2;
+
+  /** Values far below the overflow threshold, on one page. */
+  private static final int SMALL_VALUES = 100;
+
+  @TempDir
+  Path directory;
+
+  @AfterEach
+  void clearCaches() {
+    Databases.clearGlobalCaches();
+  }
+
+  static Stream<Arguments> kindsTypesAndWindows() {
+    final Stream.Builder<Arguments> arguments = Stream.builder();
+    for (final PageKind kind : PageKind.values()) {
+      for (final VersioningType type : VersioningType.values()) {
+        for (final int window : new int[] {1, 2, 3, 5}) {
+          arguments.add(Arguments.of(kind, type, window));
+        }
+      }
+    }
+    return arguments.build();
+  }
+
+  @ParameterizedTest(name = "{0}, {1}, window {2}: every revision reads as the model")
+  @MethodSource("kindsTypesAndWindows")
+  void everyRevisionReadsAsTheModel(final PageKind kind, final VersioningType type, final int window) {
+    final Path path = directory.resolve("history");
+    final History history = kind.newHistory();
+    final List<Map<String, String>> revisions = new ArrayList<>();
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      final var builder = configuration(type, window);
+      history.configure(builder);
+      database.createResource(builder.build());
+      try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
+        history.create(session, writer);
+        writer.commit();
+        revisions.add(history.expected());
+        for (int commit = 2; commit <= 2 * window + 2; commit++) {
+          history.change(writer, commit);
+          writer.commit();
+          revisions.add(history.expected());
+        }
+        assertEveryRevision(session, history, revisions, "same session");
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      assertEveryRevision(session, history, revisions, "reopened");
+      // A page is written from what a cold read restores, too.
+      try (final var writer = session.beginNodeTrx()) {
+        history.change(writer, revisions.size() + 1);
+        writer.commit();
+        revisions.add(history.expected());
+      }
+      assertEveryRevision(session, history, revisions, "written after reopening");
+    }
+  }
+
+  private static void assertEveryRevision(final JsonResourceSession session, final History history,
+      final List<Map<String, String>> revisions, final String when) {
+    assertEquals(revisions.size(), session.getMostRecentRevisionNumber());
+    for (int revision = 1; revision <= revisions.size(); revision++) {
+      try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+        assertEquals(revisions.get(revision - 1), history.read(session, reader), "revision " + revision + ", " + when);
+      }
+    }
+  }
+
+  static Stream<Arguments> typesAndWindows() {
+    return Stream.of(VersioningType.values())
+                 .flatMap(type -> Stream.of(1, 2, 3, 4, 8).map(window -> Arguments.of(type, window)));
+  }
+
+  /**
+   * The stored form, not only the content: how many older fragments each revision of a page names. A
+   * page that names none and still reads completely was stored in full.
+   */
+  @ParameterizedTest(name = "{0}, window {1}: a page names as many older fragments as the window admits")
+  @MethodSource("typesAndWindows")
+  void aPageNamesAsManyOlderFragmentsAsTheWindowAdmits(final VersioningType type, final int window) {
+    final Path path = directory.resolve("fragments");
+    final int revisions = 2 * window + 2;
+    final long[] keys = createSmallValues(path, type, window, revisions);
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= revisions; revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          final PageReference reference = documentPage(reader);
+          final int older = reference.getPageFragments().size();
+          assertEquals(olderFragments(type, window, revision), older, "older fragments of revision " + revision);
+          assertSmallValues(reader, keys, revision);
+        }
+      }
+    }
+  }
+
+  /**
+   * A value that is stored compressed inside its page, but is longer than a record in a page may be.
+   * Writing the page again must neither lose it nor store it anywhere else.
+   */
+  @ParameterizedTest(name = "{0}: a long value compressed into a full page survives every rewrite")
+  @EnumSource(VersioningType.class)
+  void aLongCompressedValueSurvivesEveryRewriteOfAPageStoredInFull(final VersioningType type) {
+    final Path path = directory.resolve("compressed");
+    final int values = 1_100;
+    final String longValue = "y".repeat(Constants.MAX_RECORD_SIZE + 1);
+    final long[] keys = new long[values];
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(configuration(type, 1).stringCompressionType(StringCompressionType.FSST).build());
+      try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
+        final long array = writer.insertArrayAsFirstChild().getNodeKey();
+        for (int i = 0; i < values; i++) {
+          assertTrue(writer.moveTo(array));
+          keys[i] = writer.insertStringValueAsFirstChild(longValue + i).getNodeKey();
+        }
+        writer.commit();
+        for (int revision = 2; revision <= 4; revision++) {
+          assertTrue(writer.moveTo(keys[revision]));
+          writer.setStringValue("changed-" + revision);
+          writer.commit();
+        }
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= 4; revision++) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          for (int i = 0; i < values; i++) {
+            assertTrue(reader.moveTo(keys[i]), "value " + i + " of revision " + revision);
+            assertEquals(i >= 2 && i <= revision
+                ? "changed-" + i
+                : longValue + i, reader.getValue());
+          }
+          final var page =
+              reader.getStorageEngineReader().getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision));
+          assertTrue(((KeyValueLeafPage) page.page()).getReferencesMap().isEmpty(),
+              "revision " + revision + " keeps the compressed values in the page");
+        }
+      }
+    }
+  }
+
+  /** Resource creation commits revision 0, which already stores the first page of the document. */
+  private static int olderFragments(final VersioningType type, final int window, final int revision) {
+    return switch (type) {
+      case FULL -> 0;
+      case DIFFERENTIAL -> revision % window == 0
+          ? 0
+          : 1;
+      case INCREMENTAL, SLIDING_SNAPSHOT -> Math.min(window - 1, revision);
+    };
+  }
+
+  /**
+   * A store whose pages name more fragments than its window admits, as earlier versions wrote for a
+   * window of one: it is refused, never read or written as if it were complete.
+   */
+  @ParameterizedTest(name = "{0}: a chain longer than the window is refused")
+  @EnumSource(value = VersioningType.class, names = {"INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void aStoredChainLongerThanTheWindowIsRefused(final VersioningType type) throws IOException {
+    final Path path = directory.resolve("too-long");
+    final int revisions = 4;
+    final long[] keys = createSmallValues(path, type, 3, revisions);
+    shrinkPersistedWindow(path, 1);
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      for (int revision = 1; revision <= revisions; revision++) {
+        final int read = revision;
+        final var failure = assertThrows(RuntimeException.class, () -> {
+          try (final var reader = session.beginNodeReadOnlyTrx(read)) {
+            reader.moveTo(keys[0]);
+          }
+        }, "revision " + revision);
+        assertRefusal(failure);
+      }
+      final var failure = assertThrows(RuntimeException.class, () -> {
+        try (final var writer = session.beginNodeTrx()) {
+          writer.moveTo(keys[0]);
+          writer.setStringValue("never stored");
+          writer.commit();
+        }
+      });
+      assertRefusal(failure);
+      assertEquals(revisions, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  private static void assertRefusal(final Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof SirixIOException && String.valueOf(cause.getMessage()).contains("restore window is 1")) {
+        return;
+      }
+    }
+    throw new AssertionError("the refusal names the restore window", failure);
+  }
+
+  /**
+   * The column path reads the fragments itself; it must leave such a page to the path that refuses
+   * it.
+   */
+  @ParameterizedTest(name = "columns of two fragments, window {0}")
+  @CsvSource({"1, false", "2, true", "3, true"})
+  void columnsAreServedOnlyFromAChainWithinTheWindow(final int window, final boolean served) throws IOException {
+    final Path path = directory.resolve("columns");
+    createSmallValues(path, VersioningType.SLIDING_SNAPSHOT, 2, 3);
+    shrinkPersistedWindow(path, window);
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var reader = session.beginStorageEngineReader()) {
+      final var fragments =
+          reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 0, 0, reader.getRevisionNumber()),
+              RegionTable.maskOf(RegionTable.KIND_STRING));
+      if (served) {
+        assertNotNull(fragments);
+        assertEquals(2, fragments.length);
+        for (final var fragment : fragments) {
+          fragment.close();
+        }
+      } else {
+        assertNull(fragments);
+      }
+    }
+  }
+
+  @ParameterizedTest(name = "{0}: {1} fragments, window {2}")
+  @CsvSource({"INCREMENTAL, 2, 1", "INCREMENTAL, 3, 2", "INCREMENTAL, 5, 3", "SLIDING_SNAPSHOT, 2, 1",
+      "SLIDING_SNAPSHOT, 3, 2", "SLIDING_SNAPSHOT, 5, 3"})
+  void combiningMoreFragmentsThanTheWindowIsRefusedWithoutAnEffect(final VersioningType type, final int fragments,
+      final int window) {
+    final ResourceConfiguration config = configuration(type, window).build();
+    final StorageEngineReader reader = reader(config, fragments);
+    final List<KeyValueLeafPage> pages = pages(config, fragments);
+    try {
+      final PageReference reference = new PageReference().setKey(99L);
+      final List<PageFragmentKey> chain =
+          List.of(new PageFragmentKeyImpl(fragments - 1, 88L, DATABASE_ID, RESOURCE_ID));
+      reference.setPageFragments(new ArrayList<>(chain));
+      final TransactionIntentLog log = mock(TransactionIntentLog.class);
+
+      final var read = assertThrows(SirixIOException.class, () -> type.combineRecordPages(pages, window, reader));
+      final var write = assertThrows(SirixIOException.class,
+          () -> type.combineRecordPagesForModification(pages, window, reader, reference, log));
+
+      assertEquals(
+          "DOCUMENT page 0 of revision " + fragments + " is stored as " + fragments
+              + " fragments, but the restore window is " + window + ": records may be missing from the chain",
+          read.getMessage());
+      assertEquals(read.getMessage(), write.getMessage());
+      assertEquals(chain, reference.getPageFragments());
+      verify(log, never()).put(any(), any());
+    } finally {
+      pages.forEach(KeyValueLeafPage::close);
+    }
+  }
+
+  /**
+   * The chain a page is given when it is written: the fragment it came from, then the newest older
+   * ones.
+   */
+  @ParameterizedTest(name = "{0}: {1} fragments, window {2}")
+  @CsvSource({"INCREMENTAL, 1, 1", "INCREMENTAL, 1, 2", "INCREMENTAL, 2, 2", "INCREMENTAL, 2, 3", "INCREMENTAL, 3, 3",
+      "INCREMENTAL, 3, 5", "SLIDING_SNAPSHOT, 1, 1", "SLIDING_SNAPSHOT, 1, 2", "SLIDING_SNAPSHOT, 2, 2",
+      "SLIDING_SNAPSHOT, 2, 3", "SLIDING_SNAPSHOT, 3, 3", "SLIDING_SNAPSHOT, 3, 5"})
+  void aWrittenPageNamesItsNewestPredecessors(final VersioningType type, final int fragments, final int window) {
+    final ResourceConfiguration config = configuration(type, window).build();
+    final StorageEngineReader reader = reader(config, fragments);
+    final List<KeyValueLeafPage> pages = pages(config, fragments);
+    final List<PageFragmentKey> older = new ArrayList<>();
+    for (int revision = fragments - 1; revision >= 1; revision--) {
+      older.add(new PageFragmentKeyImpl(revision, 10L * revision, DATABASE_ID, RESOURCE_ID));
+    }
+    final List<PageFragmentKey> expected = new ArrayList<>();
+    expected.add(new PageFragmentKeyImpl(fragments, 10L * fragments, DATABASE_ID, RESOURCE_ID));
+    expected.addAll(older);
+    PageContainer container = null;
+    try {
+      final PageReference reference = new PageReference().setKey(10L * fragments);
+      reference.setPageFragments(new ArrayList<>(older));
+      container =
+          type.combineRecordPagesForModification(pages, window, reader, reference, mock(TransactionIntentLog.class));
+      assertEquals(expected.subList(0, Math.min(expected.size(), window - 1)), reference.getPageFragments());
+    } finally {
+      if (container != null) {
+        container.getModified().close();
+        container.getComplete().close();
+      }
+      pages.forEach(KeyValueLeafPage::close);
+    }
+  }
+
+  @Test
+  void aWindowBelowOneIsRefused() {
+    final var builder = ResourceConfiguration.newBuilder(RESOURCE).maxNumberOfRevisionsToRestore(1);
+    assertThrows(IllegalArgumentException.class, () -> builder.maxNumberOfRevisionsToRestore(0));
+    assertThrows(IllegalArgumentException.class, () -> builder.maxNumberOfRevisionsToRestore(-1));
+    assertEquals(1, builder.build().maxNumberOfRevisionsToRestore, "a refused value changes nothing");
+  }
+
+  private static ResourceConfiguration.Builder configuration(final VersioningType type, final int window) {
+    // No diff log: computing it copies every record of a touched page into the page being written,
+    // which hides a record that the restore window lost.
+    return ResourceConfiguration.newBuilder(RESOURCE)
+                                .versioningApproach(type)
+                                .maxNumberOfRevisionsToRestore(window)
+                                .storeDiffs(false);
+  }
+
+  /** One page of values; every later revision rewrites the value with the revision's index. */
+  private static long[] createSmallValues(final Path path, final VersioningType type, final int window,
+      final int revisions) {
+    final long[] keys = new long[SMALL_VALUES];
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(configuration(type, window).build());
+      try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
+        final long array = writer.insertArrayAsFirstChild().getNodeKey();
+        for (int i = 0; i < SMALL_VALUES; i++) {
+          assertTrue(writer.moveTo(array));
+          keys[i] = writer.insertStringValueAsFirstChild("original-" + i).getNodeKey();
+        }
+        writer.commit();
+        for (int revision = 2; revision <= revisions; revision++) {
+          assertTrue(writer.moveTo(keys[revision]));
+          writer.setStringValue("changed-" + revision);
+          writer.commit();
+        }
+      }
+    }
+    return keys;
+  }
+
+  private static void assertSmallValues(final JsonNodeReadOnlyTrx reader, final long[] keys, final int revision) {
+    final HashSet<Long> distinct = new HashSet<>();
+    for (int i = 0; i < SMALL_VALUES; i++) {
+      assertTrue(reader.moveTo(keys[i]), "value " + i + " of revision " + revision);
+      assertEquals(i >= 2 && i <= revision
+          ? "changed-" + i
+          : "original-" + i, reader.getValue());
+      distinct.add(keys[i]);
+    }
+    assertEquals(SMALL_VALUES, distinct.size());
+  }
+
+  private static PageReference documentPage(final JsonNodeReadOnlyTrx reader) {
+    final PageReference reference = reader.getStorageEngineReader().getLeafPageReference(0, 0, IndexType.DOCUMENT);
+    assertNotNull(reference);
+    return reference;
+  }
+
+  private static void shrinkPersistedWindow(final Path database, final int window) throws IOException {
+    final Path file = database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile())
+                              .resolve(RESOURCE)
+                              .resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
+    final JsonObject settings = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+    final JsonObject revisioning = settings.getAsJsonObject("revisioning");
+    final String member = "numbersOfRevisiontoRestore";
+    assertTrue(revisioning.has(member), settings.toString());
+    revisioning.addProperty(member, window);
+    Files.writeString(file, settings.toString());
+  }
+
+  private static StorageEngineReader reader(final ResourceConfiguration config, final int revision) {
+    @SuppressWarnings("rawtypes")
+    final ResourceSession session = mock(ResourceSession.class);
+    when(session.getResourceConfig()).thenReturn(config);
+    final StorageEngineReader reader = mock(StorageEngineReader.class);
+    when(reader.getResourceSession()).thenReturn(session);
+    when(reader.getRevisionNumber()).thenReturn(revision);
+    when(reader.getDatabaseId()).thenReturn((long) DATABASE_ID);
+    when(reader.getResourceId()).thenReturn((long) RESOURCE_ID);
+    return reader;
+  }
+
+  /** Empty fragments of one page, newest first. */
+  private static List<KeyValueLeafPage> pages(final ResourceConfiguration config, final int fragments) {
+    final List<KeyValueLeafPage> pages = new ArrayList<>(fragments);
+    for (int revision = fragments; revision >= 1; revision--) {
+      pages.add(new KeyValueLeafPage(0L, IndexType.DOCUMENT, config, revision, null, null, false));
+    }
+    return pages;
+  }
+}

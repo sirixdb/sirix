@@ -24,6 +24,7 @@ package io.sirix.settings;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer;
 import io.sirix.node.interfaces.DataRecord;
@@ -390,7 +391,7 @@ public enum VersioningType {
     @Override
     public <V extends DataRecord, T extends KeyValuePage<V>> T combineRecordPages(final List<T> pages,
         final int revToRestore, final StorageEngineReader storageEngineReader) {
-      assert pages.size() <= revToRestore;
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
@@ -472,16 +473,10 @@ public enum VersioningType {
     public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification(
         final List<T> pages, final int revToRestore, final StorageEngineReader storageEngineReader,
         PageReference reference, final TransactionIntentLog log) {
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference.
       // NOTE (F7, re-deferred 2026-06-10): resetting this chain to empty on a full dump
@@ -493,7 +488,7 @@ public enum VersioningType {
       // Versioning/diff). The chain reset must be gated on the SAME predicate the serializer
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(olderFragmentKeys(firstPage, revToRestore, storageEngineReader, reference));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
@@ -612,7 +607,7 @@ public enum VersioningType {
     @Override
     public <V extends DataRecord, T extends KeyValuePage<V>> T combineRecordPages(final List<T> pages,
         final int revToRestore, final StorageEngineReader storageEngineReader) {
-      assert pages.size() <= revToRestore;
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
@@ -738,19 +733,13 @@ public enum VersioningType {
     public <V extends DataRecord, T extends KeyValuePage<V>> PageContainer combineRecordPagesForModification(
         final List<T> pages, final int revToRestore, final StorageEngineReader storageEngineReader,
         final PageReference reference, final TransactionIntentLog log) {
+      requireWithinRestoreWindow(pages, revToRestore);
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(olderFragmentKeys(firstPage, revToRestore, storageEngineReader, reference));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
@@ -835,7 +824,9 @@ public enum VersioningType {
         assert outOfWindowPage.getPageKey() == recordPageKey;
 
         final KeyValueLeafPage outOfWindowKvp = (KeyValueLeafPage) outOfWindowPage;
-        final FsstAwareSlotCopier outCopier = new FsstAwareSlotCopier(outOfWindowKvp.getFsstSymbolTable());
+        final FsstAwareSlotCopier outCopier = singleFragment
+            ? null
+            : new FsstAwareSlotCopier(outOfWindowKvp.getFsstSymbolTable());
         final int[] populatedSlots = outOfWindowKvp.populatedSlots();
 
         for (final int offset : populatedSlots) {
@@ -873,11 +864,11 @@ public enum VersioningType {
         modifyingKvp.setCompletePageRef(completeKvp);
       }
 
-      // Single-fragment only: completePage / modifyingPage are byte-identical
-      // to firstPage and can share its FSST table. Multi-fragment combines
-      // apply decompress-on-merge so completePage carries no compressed strings
+      // Single-fragment only (with a window of one that is the out-of-window fragment): completePage /
+      // modifyingPage are byte-identical to firstPage and can share its FSST table. Multi-fragment
+      // combines apply decompress-on-merge so completePage carries no compressed strings
       // and no FSST table; modifyingPage rebuilds its own table at commit.
-      if (singleFragment && !hasOutOfWindowPage) {
+      if (singleFragment) {
         propagateFsstSymbolTable(firstPage, completePage);
         propagateFsstSymbolTable(firstPage, modifyingPage);
       }
@@ -988,6 +979,48 @@ public enum VersioningType {
     SLOT_COPY_NANOS.reset();
     REGION_REBUILD_NANOS.reset();
     SLOTS_COPIED.reset();
+  }
+
+  /**
+   * The older fragments a record page written by this transaction names, newest first: the fragment
+   * it was read from, then as many of that fragment's own predecessors as the restore window has room
+   * for. A window of {@code n} admits {@code n - 1} of them.
+   *
+   * <p>
+   * A window of one admits none. The combine then has a single fragment and
+   * {@code pages.size() == revToRestore}, so it carries every record into the page it hands out for
+   * writing, and what is stored is a full page (VER-307).
+   */
+  private static <V extends DataRecord, T extends KeyValuePage<V>> List<PageFragmentKey> olderFragmentKeys(
+      final T newestFragment, final int revToRestore, final StorageEngineReader storageEngineReader,
+      final PageReference reference) {
+    if (revToRestore == 1) {
+      return List.of();
+    }
+    final List<PageFragmentKey> predecessors = reference.getPageFragments();
+    final int predecessorCount = predecessors.size();
+    final var olderFragmentKeys = new ArrayList<PageFragmentKey>(predecessorCount + 1);
+    olderFragmentKeys.add(new PageFragmentKeyImpl(newestFragment.getRevision(), reference.getKey(),
+        (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
+    for (int i = 0; i < predecessorCount && olderFragmentKeys.size() < revToRestore - 1; i++) {
+      olderFragmentKeys.add(predecessors.get(i));
+    }
+    return olderFragmentKeys;
+  }
+
+  /**
+   * Refuse a chain of fragments longer than the restore window (VER-307). No writer produces one, but
+   * earlier versions did for a window of one, and dropped the fragments that did not fit: such a
+   * chain no longer says which records are missing, so combining it could return or store a page
+   * without them. An error rather than an assertion for that reason. One comparison per combine.
+   */
+  private static void requireWithinRestoreWindow(final List<? extends KeyValuePage<?>> pages, final int revToRestore) {
+    if (pages.size() > revToRestore) {
+      final KeyValuePage<?> newest = pages.getFirst();
+      throw new SirixIOException(newest.getIndexType() + " page " + newest.getPageKey() + " of revision "
+          + newest.getRevision() + " is stored as " + pages.size() + " fragments, but the restore window is "
+          + revToRestore + ": records may be missing from the chain");
+    }
   }
 
   /**
