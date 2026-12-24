@@ -1148,7 +1148,7 @@ tests = ["io.sirix.access.trx.node.json.JsonConditionalWriteConformanceTest", "i
 
 [[association]]
 class = "io.sirix.rest.crud.ConditionalWriteKt"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.PutConditionalReplaceTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.PutConditionalReplaceTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ConditionalToken"
@@ -1200,4 +1200,4 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
-tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]

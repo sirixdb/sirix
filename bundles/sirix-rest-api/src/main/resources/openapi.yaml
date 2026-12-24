@@ -136,8 +136,8 @@ paths:
         With a non-empty `query`: compiles and
         executes the JSONiq/XQuery expression against the whole store. The
         response format follows the `Accept` header. Preconditions are handled
-        as on `POST /`: `If-Match` is refused with 400, and a write to a
-        resource that requires preconditions with 428.
+        as on `POST /`: `If-Match` (and `If-None-Match`) is refused with 400,
+        and a write to a resource that requires preconditions with 428.
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
@@ -197,8 +197,8 @@ paths:
         format, as described below.
 
         Preconditions (REST-212): this route names no resource, so `If-Match`
-        (or a request `ETag`) is refused with 400; send a conditional query to
-        `/{database}/{resource}`. A query without a precondition may not write
+        (or `If-None-Match`, or a request `ETag`) is refused with 400; send a
+        conditional query to `/{database}/{resource}`. A query without a precondition may not write
         to a resource configured with `requirePreconditions`: the write is
         refused with 428 before it starts, and everything the query had not
         yet committed is rolled back.
@@ -291,10 +291,10 @@ paths:
         server's storage location. Requires the global `delete` role.
         A `nodeId` query parameter is rejected with 400 and nothing is removed.
         This request addresses no single resource, so it can carry no
-        conditional-write token: a supplied `If-Match` (or the legacy request
-        `ETag` header) is rejected with 400. A database holding a resource that
-        requires preconditions is refused with 428; every database is judged
-        before the first one is removed.
+        conditional-write token: a supplied `If-Match`, `If-None-Match` (or the
+        legacy request `ETag` header) is rejected with 400. A database holding a
+        resource that requires preconditions is refused with 428; every database
+        is judged before the first one is removed.
       operationId: deleteAllDatabases
       responses:
         '204':
@@ -483,8 +483,9 @@ paths:
         201. Requests with any other `Content-Type` match no route and yield
         404.
         This request addresses no single resource, so it can carry no
-        conditional-write token: a supplied `If-Match` (or the legacy request
-        `ETag` header) is rejected with 400 and no database is created.
+        conditional-write token: a supplied `If-Match`, `If-None-Match` (or the
+        legacy request `ETag` header) is rejected with 400 and no database is
+        created.
       operationId: createDatabase
       requestBody:
         required: false
@@ -519,10 +520,10 @@ paths:
         (`requirePreconditions`) is answered 428 before the database or the
         first file is touched: replace that resource with
         `PUT /{database}/{resource}` and its `If-Match` token. This request
-        addresses no single resource either, so a *supplied* `If-Match` (or the
-        legacy request `ETag` header) belongs to none of the resources its
-        uploads may replace: it is rejected with 400 before any upload file is
-        staged, rather than read and then ignored.
+        addresses no single resource either, so a *supplied* `If-Match`,
+        `If-None-Match` (or the legacy request `ETag` header) belongs to none of
+        the resources its uploads may replace: it is rejected with 400 before any
+        upload file is staged, rather than read and then ignored.
         Files are imported in order:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
@@ -562,10 +563,10 @@ paths:
       description: |
         A `nodeId` query parameter is rejected with 400 and nothing is removed.
         This request addresses no single resource, so it can carry no
-        conditional-write token: a supplied `If-Match` (or the legacy request
-        `ETag` header) is rejected with 400. A database holding a resource that
-        requires preconditions is refused with 428 before anything is removed;
-        delete that resource with its own `If-Match` first.
+        conditional-write token: a supplied `If-Match`, `If-None-Match` (or the
+        legacy request `ETag` header) is rejected with 400. A database holding a
+        resource that requires preconditions is refused with 428 before anything
+        is removed; delete that resource with its own `If-Match` first.
       operationId: deleteDatabase
       responses:
         '204':
