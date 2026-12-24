@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.truncatereaderfenceconformancetest",
       "kind": "fail-before",
-      "commit": "8e942ef68c631bee18ffc1154b099694ba65cd40",
+      "commit": "738d6007278f09a1031a65157d9d7a88247f3a8e",
       "base": "57a8560a1f37532c906ce70aa1cb5dc5ccdec10a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.property.truncatereaderfencepropertytest",
       "kind": "fail-before",
-      "commit": "8e942ef68c631bee18ffc1154b099694ba65cd40",
+      "commit": "738d6007278f09a1031a65157d9d7a88247f3a8e",
       "base": "57a8560a1f37532c906ce70aa1cb5dc5ccdec10a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.property.TruncateReaderFencePropertyTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.aggregate.derivedindextruncatefencetest",
       "kind": "fail-before",
-      "commit": "8e942ef68c631bee18ffc1154b099694ba65cd40",
+      "commit": "738d6007278f09a1031a65157d9d7a88247f3a8e",
       "base": "57a8560a1f37532c906ce70aa1cb5dc5ccdec10a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.aggregate.DerivedIndexTruncateFenceTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.budget.readeropenworkbudgettest",
       "kind": "fail-before",
-      "commit": "8e942ef68c631bee18ffc1154b099694ba65cd40",
+      "commit": "738d6007278f09a1031a65157d9d7a88247f3a8e",
       "base": "57a8560a1f37532c906ce70aa1cb5dc5ccdec10a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.budget.ReaderOpenWorkBudgetTest",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.io.memorymapped.mappedtruncaterefusalconformancetest",
       "kind": "fail-before",
-      "commit": "8e942ef68c631bee18ffc1154b099694ba65cd40",
+      "commit": "738d6007278f09a1031a65157d9d7a88247f3a8e",
       "base": "57a8560a1f37532c906ce70aa1cb5dc5ccdec10a",
       "task": ":sirix-core:test",
       "filter": "io.sirix.io.memorymapped.MappedTruncateRefusalConformanceTest",
