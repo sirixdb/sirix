@@ -141,22 +141,25 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                         throw knownAfterRollback(failure, resPathName)
                     }
                 }
-                var imported = false
+                val replacement = database.beginResourceReplacement(resPathName)
                 try {
-                    database.beginResourceReplacement(resPathName).use { replacement ->
-                        val staged = replacement.stagedResourceName()
-                        check(database.createResource(resConfig(staged))) {
-                            "Could not stage the replacement of resource '$resPathName'"
-                        }
-                        val result = runBlocking { block(staged) }
-                        imported = true
-                        replacement.publish()
-                        return result
+                    val staged = replacement.stagedResourceName()
+                    check(database.createResource(resConfig(staged))) {
+                        "Could not stage the replacement of resource '$resPathName'"
                     }
-                } catch (failure: Exception) {
-                    // Closing the replacement discarded the staging resource; a failure of the
-                    // publication itself is not an import failure and passes unchanged.
-                    throw if (imported) failure else knownAfterRollback(failure, resPathName)
+                    val result = runBlocking { block(staged) }
+                    replacement.publish()
+                    replacement.close()
+                    return result
+                } catch (failure: Throwable) {
+                    // Closing an unpublished replacement discards the staging resource.
+                    try {
+                        replacement.close()
+                    } catch (cleanup: Exception) {
+                        failure.addSuppressed(cleanup)
+                        throw failure
+                    }
+                    throw knownAfterRollback(failure, resPathName)
                 }
             }
         }
@@ -167,7 +170,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * The client is then told a plain failure, which it may repeat, instead of an outcome to
          * resolve. Any other failure passes unchanged.
          */
-        internal fun knownAfterRollback(failure: Exception, resource: String): Exception {
+        internal fun knownAfterRollback(failure: Throwable, resource: String): Throwable {
             val unknown = CommitOutcomeUnknownException.findIn(failure) ?: return failure
             val known = IllegalStateException(
                 "Could not write resource '$resource': a commit could not be made durable. " +

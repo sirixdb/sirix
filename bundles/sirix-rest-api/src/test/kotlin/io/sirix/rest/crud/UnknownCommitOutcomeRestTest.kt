@@ -139,10 +139,49 @@ class UnknownCommitOutcomeRestTest {
         }
     }
 
-    private suspend fun put(client: WebClient, port: Int, resource: String): HttpResponse<Buffer> =
+    @Test
+    fun aReplacementWithAnUnknownOutcomeKeepsItsTargetAndIsAnsweredAsAPlainFailure() = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            faults.arm(0, Loss.KEPT)
+            create(client, port, "reference")
+            val before = faults.barriers()
+            assertEquals(200, put(client, port, "reference", "[1]").statusCode())
+            val barriers = faults.barriers() - before
+            assertTrue(barriers > 0, "a replacement issues a durability barrier")
+
+            var kept = 0
+            for (barrier in 1..barriers) {
+                val resource = "doc-$barrier"
+                faults.arm(0, Loss.KEPT)
+                create(client, port, resource)
+                faults.arm(barrier, Loss.LOST)
+
+                val response = put(client, port, resource, "[1]")
+
+                assertTrue(faults.fired(), "barrier $barrier of $barriers was never reached")
+                assertEquals(0, faults.barriersAfterFailure(), "a barrier followed the failed one: ${faults.trace()}")
+                faults.arm(0, Loss.KEPT)
+                if (response.statusCode() == 200) {
+                    assertEquals("[1]", read(client, port, resource))
+                    continue
+                }
+                kept++
+                assertEquals(500, response.statusCode(), response.bodyAsString())
+                assertFalse(response.bodyAsJsonObject()!!.containsKey("commitOutcome"), response.bodyAsString())
+                assertEquals("[0]", read(client, port, resource), "the target of the failed replacement changed")
+                assertEquals(setOf(1), history(client, port, resource).keys)
+                // The plain failure is true: the same request can simply be sent again.
+                assertEquals(200, put(client, port, resource, "[1]").statusCode())
+                assertEquals("[1]", read(client, port, resource))
+            }
+            assertTrue(kept > 0, "no barrier of the replacement failed the request")
+        }
+    }
+
+    private suspend fun put(client: WebClient, port: Int, resource: String, document: String = "[0]"): HttpResponse<Buffer> =
         client.put(port, "127.0.0.1", "/db/$resource?hashType=NONE")
             .putHeader("content-type", "application/json")
-            .sendBuffer(Buffer.buffer("[0]")).coAwait()
+            .sendBuffer(Buffer.buffer(document)).coAwait()
 
     private suspend fun create(client: WebClient, port: Int, resource: String) {
         val response = put(client, port, resource)
