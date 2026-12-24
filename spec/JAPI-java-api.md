@@ -316,6 +316,26 @@ A source that resolves to the document node of an empty document copies nothing:
 
 A copy is no import. `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling`, `replaceNode(XMLEventReader)` and `XmlShredder` read a document: they trim each run of character data, and drop a run that is then empty and an empty comment. This requirement does not change them, and a copy MUST NOT apply those rules.
 
+### JAPI-305 — Stored DeweyIDs follow the document
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlDeweyIDManager.java):`computeNewDeweyIDs`; [JsonDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonDeweyIDManager.java):`computeNewDeweyIDs`; [AbstractDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractDeweyIDManager.java); [SirixDeweyID.java](../bundles/sirix-core/src/main/java/io/sirix/node/SirixDeweyID.java):`newBetween`
+- **Verified by:** [XmlMoveDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlMoveDeweyIdTest.java); [XmlDeweyIdHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlDeweyIdHistoryTest.java); [XmlDeweyIdHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlDeweyIdHistoryPropertyTest.java); [JsonMoveDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonMoveDeweyIdTest.java); [SirixDeweyIDRelationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/SirixDeweyIDRelationsTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane.
+
+On a resource that stores DeweyIDs, every document node MUST have one. In every committed revision, and in a write transaction after each edit that returned normally, the DeweyIDs MUST satisfy:
+
+1. They are distinct.
+2. Ascending DeweyIDs are document order: a node, its namespaces in stored order, its attributes in stored order, then its children in sibling order, each with its subtree. Comparing DeweyIDs and comparing their encoded bytes give the same order.
+3. Every node lies below its parent. The parent of the DeweyID of a child or namespace is the DeweyID of its parent node; the DeweyID of an attribute lies below the attribute root of its element.
+
+`moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST give the moved node and every node below it, namespaces and attributes included, a DeweyID of the new position. An insert, a removal, a copy and a move MUST leave the DeweyID of every other node as it was, and so MUST a move to the position the subtree already has.
+
+This holds wherever the edit falls in the transaction: before and after an explicit or automatic commit, a rollback and a `revertTo`, and for any number of moves of one subtree. Such a boundary MUST NOT make an edit fail. [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary) says where an automatic commit may fall.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -354,3 +374,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
+| JAPI-305 | See [JAPI-305 verification](#japi-305--stored-deweyids-follow-the-document). | partial |

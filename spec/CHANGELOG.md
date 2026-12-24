@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-305](JAPI-java-api.md#japi-305--stored-deweyids-follow-the-document): on a resource that
+  stores DeweyIDs they are distinct, rise in document order and lie below their parent's, in every
+  revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
+  falls between commits, rollbacks and reverts.
+- Amend [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary): an automatic
+  commit does not split a removal that merges two texts either.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

@@ -917,9 +917,12 @@ public final class SirixDeweyID implements Comparable<SirixDeweyID>, SimpleDewey
 
         divisionValues[divisions - 1] = deweyID1.divisionValues[divisions - 1]
             + (deweyID2.divisionValues[divisions - 1] - deweyID1.divisionValues[divisions - 1]) / 2;
-        // take care that division is odd
+        // Take care that the division is odd. An odd left division and a distance of three put the
+        // middle right behind the left ID: one less would be the left ID itself.
         if ((divisionValues[divisions - 1] % 2) == 0)
-          divisionValues[divisions - 1] -= 1;
+          divisionValues[divisions - 1] += divisionValues[divisions - 1] - 1 == deweyID1.divisionValues[divisions - 1]
+              ? 1
+              : -1;
       } else if (deweyID2.divisionValues[i] - deweyID1.divisionValues[i] == 2) {
         // only one division number fits between
         // perhaps an odd division fits in

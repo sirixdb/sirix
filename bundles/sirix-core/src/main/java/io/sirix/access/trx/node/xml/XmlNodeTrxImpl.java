@@ -2232,7 +2232,14 @@ final class XmlNodeTrxImpl extends
     moveTo(rightKey);
     builder.append(getValue());
     moveTo(leftKey);
-    setValue(builder.toString());
+    // setValue() may commit on its own: here that would publish a removed subtree that is still
+    // linked, and close the writer this removal goes on with.
+    beginCompoundOperation();
+    try {
+      setValue(builder.toString());
+    } finally {
+      endCompoundOperation();
+    }
     return true;
   }
 

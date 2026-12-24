@@ -650,6 +650,11 @@ tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest"]
 class = "io.sirix.access.trx.node.json.WtxBulkRecordSink"
 tests = ["io.sirix.access.trx.node.json.RevisionFixupPagePressureTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest"]
 
+# JAPI-305: stored DeweyIDs follow the document over moves and transaction boundaries.
+[[association]]
+class = "io.sirix.access.trx.node.xml.XmlDeweyIDManager"
+tests = ["io.sirix.access.trx.node.xml.XmlMoveDeweyIdTest", "io.sirix.access.trx.node.xml.XmlDeweyIdHistoryTest"]
+
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeFactoryImpl"
 tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest"]
