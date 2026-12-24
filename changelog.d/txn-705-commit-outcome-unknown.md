@@ -11,7 +11,7 @@ section: Fixed
   used to read as "nothing committed". The REST API answers 500 with `commitOutcome`, `revision`
   and `commitTimestamp` instead of 400 or a generic 500 and no longer removes anything but what
   the failed request itself created; an MCP tool returns `commit_outcome_unknown`; the command line
-  ends with exit status 3; the query store keeps the report through its wrappers and no longer
-  commits again at close
+  ends with exit status 3; the query store keeps the report through its wrappers and throws it
+  from its close instead of logging it
   ([TXN-705](spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
   [postmortem](docs/postmortems/2026-12-commit-force-failure-retried.md)).

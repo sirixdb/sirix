@@ -52,7 +52,7 @@
   foreground-failure path, which reported the foreground failure and hid the hardening failure;
   publication of the beacon head at writer close; and in the callers the removal of an existing
   resource's replacement target, the dropped exception type in the query store's document
-  failures, and the commit-then-rollback at store close. Named and left: a failed force of an
+  failures, and the store close that logged the report away. Named and left: a failed force of an
   index catalogue or a directory makes the outcome unknown but is not itself fenced against a
   later call on that path.
 - Lesson: a failed durability barrier is a state of the file, not of the call. See

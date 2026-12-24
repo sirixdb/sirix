@@ -63,7 +63,7 @@ class UnknownCommitOutcomeRestTest {
             var unknownOutcomes = 0
             var committed = 0
             for (barrier in 1..barriers) {
-                for (loss in Loss.entries) {
+                for (loss in arrayOf(Loss.KEPT, Loss.LOST)) {
                     val resource = "doc-$barrier-$loss"
                     faults.arm(0, Loss.KEPT)
                     create(client, port, resource)
