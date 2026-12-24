@@ -14,10 +14,13 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.Transaction;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.exception.SirixPreconditionFailedException.Failure;
 import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.exception.SirixRevisionInUseException.OpenReader;
 import io.sirix.exception.SirixRevisionInUseException.ReaderKind;
@@ -62,6 +65,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -194,6 +198,31 @@ final class TruncateReaderFenceConformanceTest {
       fixture.reopenCold();
       for (int revision = 1; revision <= 5; revision++) {
         assertEquals("r" + revision, fixture.labelAt(revision));
+      }
+    }
+  }
+
+  /** A write token of TXN-311 names a history: a refusal keeps that history, a truncation ends it. */
+  @ParameterizedTest
+  @MethodSource("stores")
+  void aWriteTokenOutlivesARefusalAndEndsWithTheTruncation(final Model model, final StorageType storage) {
+    try (Fixture fixture = new Fixture(model, storage)) {
+      final WritePrecondition token =
+          WritePrecondition.resourceUnchanged(fixture.session.getResourceConfig().getIncarnationId(), HEAD);
+      try (NodeTrx writer = fixture.session.beginNodeTrx()) {
+        try (NodeReadOnlyTrx reader = fixture.session.beginNodeReadOnlyTrx(HEAD)) {
+          assertThrows(SirixRevisionInUseException.class, () -> writer.truncateTo(TARGET));
+          assertEquals("r4", label(reader));
+        }
+        assertDoesNotThrow(() -> writer.checkPrecondition(token));
+        writer.truncateTo(TARGET);
+        writer.rollback();
+      }
+      fixture.commit("new3");
+      fixture.commit("new4");
+      try (NodeTrx writer = fixture.session.beginNodeTrx()) {
+        assertEquals(Failure.INCARNATION_MISMATCH,
+            assertThrows(SirixPreconditionFailedException.class, () -> writer.checkPrecondition(token)).getFailure());
       }
     }
   }
