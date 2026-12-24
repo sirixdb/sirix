@@ -22,6 +22,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.channels.FileChannel;
+import java.util.Locale;
 
 import static java.lang.foreign.ValueLayout.JAVA_INT;
 import static java.lang.foreign.ValueLayout.JAVA_LONG;
@@ -99,7 +100,7 @@ final class PosixFadvise {
     boolean supported = false;
     MemorySegment h = null;
 
-    final String os = System.getProperty("os.name", "").toLowerCase();
+    final String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
     if (os.contains("linux")) {
       try {
         final Linker linker = Linker.nativeLinker();

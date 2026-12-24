@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.Locale;
 import io.sirix.utils.LogWrapper;
 import org.slf4j.LoggerFactory;
 
@@ -123,7 +124,7 @@ public final class JsonSerializerProperties {
             LOGGER.error("Properties file has no '=' sign in line -- parsing error!");
           }
 
-          final String key = line.substring(0, equals).toUpperCase();
+          final String key = line.substring(0, equals).toUpperCase(Locale.ROOT);
           final Object value = line.substring(equals + 1);
 
           mProps.put(key, value);

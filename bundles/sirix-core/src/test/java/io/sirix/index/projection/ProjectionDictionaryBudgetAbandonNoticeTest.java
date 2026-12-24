@@ -260,6 +260,8 @@ final class ProjectionDictionaryBudgetAbandonNoticeTest {
   private static long flushPeakForDistinctValues(final int distinct) {
     final GlobalValueDictionaryWriter writer = new GlobalValueDictionaryWriter(0, Long.MAX_VALUE);
     try {
+      // A load writes its values without a lookup index, which it builds once at its end.
+      writer.markDecodeOnly();
       for (int ordinal = 0; ordinal < distinct; ordinal++) {
         writer.intern(value(ordinal));
       }
