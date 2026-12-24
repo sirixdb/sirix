@@ -1064,7 +1064,7 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryLanes.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NODE_HISTORY_PAGE`, `writeNodeHistory`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`REVISION_REFERENCES_NODE`
-- **Verified by:** [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java); [NodeHistoryCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/NodeHistoryCrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java)
+- **Verified by:** [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java); [NodeHistoryCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/NodeHistoryCrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [NodeHistoryFirstPageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-24 and partial until a paired timing exists; the layout and the choices behind it await the maintainer's decision. It replaces the slotted record page (page kind 1) for index type 3; stores written before are not read (FMT-401, FMT-404). The counts behind it and the choices a maintainer could take differently are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md). XML resources write no node history ([VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)), so the page holds JSON history only.
 
@@ -1073,8 +1073,10 @@ page*: page kind `21`. A page of kind 1 MUST NOT carry index type 3 and a reader
 that does. A node-history page covers the 1,024 consecutive node keys of its page key. For each of
 them it says one of three things: *no entry*, *removed*, or a *revision list*, which is one or more
 strictly ascending revisions from 0 to 2^31 - 1. "Removed" and "no entry" differ in a page
-fragment: a removed entry hides an older fragment's entry, a missing one does not. A new resource's
-first page is empty; it holds no document root.
+fragment: a removed entry hides an older fragment's entry, a missing one does not. The document
+root, node 0, has no history. The first page of a new resource MUST say "removed" for it and
+nothing else: a fragment that says something of all 1,024 nodes is complete and is read without
+older ones, and the first page would otherwise never be.
 
 *Runs.* A *run* is a maximal group of neighbouring node keys that say the same. Only the first slot
 of a run and what the run says are stored. Slots before the first stored run have no entry, and the

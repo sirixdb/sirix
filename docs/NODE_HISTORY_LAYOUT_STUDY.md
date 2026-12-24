@@ -107,7 +107,7 @@ These are counts, not timings. A paired timing on a quiet machine has to follow 
 | Say "removed" with a code, or drop the entry | A code | A dropped entry would let an older fragment's list show through |
 | Oversized lists stay in overflow pages from 1,023 bytes on | Keep the limit | A higher limit saves a page read for lists of some thousand revisions, and rewrites the whole list with every change of the page |
 | A bit for the integer values of pull request 1610 | Leave the bits unassigned | A reserved bit would fix a layout nobody has specified; an unassigned one is refused in the same way |
-| Remove the document root from the first page of the index | Remove | Keeping it needs a second record form in this page; no reader looks for it there |
+| The document root in the first page of the index | Say "removed" for it | Keeping the record needs a second record form in this page, and no reader looks for it there. Saying nothing leaves the page incomplete for ever, so its lookups read an older fragment more in every second revision under the incremental strategy |
 | Unpack pages under modification into the slotted working form | Unpack | Editing in place would save copying, and every write path would need a second form |
 | Record XML node history | Not in this change | It is missing today (VER-207) and changes what an XML commit writes |
 

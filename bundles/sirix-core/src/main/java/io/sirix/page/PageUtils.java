@@ -7,7 +7,9 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
+import io.sirix.node.DeletedNode;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.node.BytesIn;
 import io.sirix.api.StorageEngineReader;
@@ -93,9 +95,13 @@ public final class PageUtils {
         ? SirixDeweyID.newRootID()
         : null;
 
-    // Create a {@link DocumentRootNode}. Node history starts empty: its pages hold revision lists only
-    // (FMT-241).
-    if (indexType != IndexType.RECORD_TO_REVISIONS) {
+    if (indexType == IndexType.RECORD_TO_REVISIONS) {
+      // The document root has no history. The page says so, because a page that says something of all
+      // of its nodes is read without older fragments (FMT-241).
+      recordPage.setRecord(new DeletedNode(new NodeDelegate(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), -1, null, -1,
+          storageEngineReader.getRevisionNumber(), (SirixDeweyID) null)));
+    } else {
+      // Create a {@link DocumentRootNode}.
       recordPage.setRecord(databaseType.getDocumentNode(id));
     }
 
