@@ -16,6 +16,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.io.StorageType;
+import io.sirix.spec.Verifies;
 import io.sirix.utils.OS;
 import io.brackit.query.atomic.QNm;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +47,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
  * TXN-404 on a platform that does not shorten a mapped file. The tests take the decision of that
  * platform; on Windows it is the real one.
  */
+@Verifies("TXN-404")
 final class MappedTruncateRefusalConformanceTest {
   private static final String RESOURCE = "resource";
   private static final int TARGET = 1;
