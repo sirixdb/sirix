@@ -132,8 +132,9 @@ Every surviving or uncovered changed-line mutant is resolved in exactly one of f
 1. **A behaviour test, derived from a requirement, detects it.** The normal outcome. The mutant has
    pointed at a requirement whose test was too weak, so the fix is a better oracle for that
    requirement — not a test aimed at the mutant. Sometimes such a test already exists and the lane
-   simply did not select it; then the fix is an association that makes the lane run it, never a
-   record claiming the mutant is harmless.
+   simply did not select it; then the fix is a `@Verifies` citation of the changed source's
+   requirement, or an association, that makes the lane run it — never a record claiming the mutant
+   is harmless.
 2. **It is recorded as equivalent, with a reason.** The argument must come from the specification,
    the public contract or a documented invariant, and must show that no input the contract admits
    can tell the original from the mutant. Observable behaviour includes results, errors, persisted
@@ -151,8 +152,9 @@ Every surviving or uncovered changed-line mutant is resolved in exactly one of f
    code has none either.
 
 An *uncovered* changed-line mutant is never recorded as either kind: a mutant that no test executed
-has shown nothing about the code, so only a behaviour test, a lane association that makes existing
-tests run, or removing the code resolves it. Untested new code is a finding, not the absence of one.
+has shown nothing about the code, so only a behaviour test, a requirement citation or lane
+association that makes existing tests run, or removing the code resolves it. Untested new code is a
+finding, not the absence of one.
 
 Both kinds of record are per-mutant, reviewed beside the diff and re-confirmed when their method
 changes. There are no class-, file-, line- or mutator-wide waivers, because a waiver that broad
