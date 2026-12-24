@@ -1271,7 +1271,10 @@ For every main source a pull request changes, the PR mutation lane MUST also run
 verify the source's requirements: those whose *Code* field links the source, and those the source
 names (CONV-401). A test is derived only when the standard `test` task of the source's own module
 runs it without a further condition (CONV-403), because the lane reproduces that task; a test that
-would be skipped there proves nothing about a mutant.
+would be skipped there proves nothing about a mutant. A changed main source that CONV-205 keeps
+out of the lane's mutation — a source of a bundle the build does not include, or one whose changes
+are only comments and white space — selects no test here either, because the lane mutates none of
+its classes and so has no mutant for such a test to judge.
 
 Derived tests join the source's candidates exactly as CONV-204's associations do: they count toward
 the source's candidate limit, resolve a source no name-based rule matched, and never replace a
