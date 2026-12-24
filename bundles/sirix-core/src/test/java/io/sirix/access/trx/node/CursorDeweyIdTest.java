@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.node;
 
+import com.sun.management.ThreadMXBean;
 import io.brackit.query.atomic.QNm;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
@@ -12,11 +13,12 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.index.IndexType;
-import io.sirix.node.AbstractFlyweightNode;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -50,9 +52,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-114 clauses 1 to 3: the DeweyID of a cursor position is the stored one, in read and write
- * transactions of both models, for every node kind, after moves, edits and commits; a node taken
- * from the cursor keeps its DeweyID.
+ * JAPI-114: the DeweyID of a cursor position is the stored one, in read and write transactions of
+ * both models, for every node kind, after moves, edits and commits; a node taken from the cursor
+ * keeps its DeweyID; and a scan that asks for none copies none.
  */
 @Verifies("JAPI-114")
 final class CursorDeweyIdTest {
@@ -254,15 +256,74 @@ final class CursorDeweyIdTest {
           node.setRightSiblingKey(sibling);
           assertEquals(stored, grown.getDeweyID(), "node " + key + " after its record shrank");
         }
-
-        // A record in the state a cursor move leaves it in keeps the DeweyID when it leaves the page.
-        final AbstractFlyweightNode unbound = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
-        unbound.leaveDeweyIDOnPage();
-        unbound.unbind();
-        assertEquals(stored, unbound.getDeweyID(), "node " + key + " after it left its page");
         assertEquals(stored, storedDeweyId(writer, key), "node " + key);
       }
       writer.rollback();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DeweyIdDocuments.class)
+  void aRecordUnderTheCursorKeepsItsDeweyIdWhenItLeavesItsPage(final DeweyIdDocuments document) {
+    try (final Database<?> database = document.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true)) {
+      try (final NodeTrx writer = beginWriter(session)) {
+        document.insert(writer, FEW_GROUPS);
+        writer.commit();
+      }
+      try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        for (long key = 0; key <= reader.getMaxNodeKey(); key++) {
+          final SirixDeweyID stored = storedDeweyId(reader, key);
+          assertTrue(cursor(reader).moveTo(key));
+          final ImmutableNode node = ((AbstractNodeReadOnlyTrx<?, ?, ?>) reader).getCurrentNodeView();
+          ((FlyweightNode) node).unbind();
+          assertEquals(stored, node.getDeweyID(), "node " + key);
+        }
+      }
+    }
+  }
+
+  /**
+   * The part of clause 4 that holds in any JVM: an array takes at least 16 bytes, so a scan that
+   * copies the DeweyIDs allocates at least that much more per node. The exact bound is held by
+   * {@code CursorDeweyIdAllocationBudgetTest} in a JVM without a top-tier compiler.
+   */
+  @ParameterizedTest
+  @EnumSource(DeweyIdDocuments.class)
+  void aScanThatAsksForNoDeweyIdCopiesNone(final DeweyIdDocuments document) {
+    final long[] without = scan(document, false);
+    final long[] with = scan(document, true);
+    assertEquals(without[0], with[0], "both scans must visit the same nodes");
+    assertTrue(with[1] - without[1] < with[0] * Long.BYTES, "a scan of " + with[0] + " nodes allocated " + with[1]
+        + " bytes with stored DeweyIDs and " + without[1] + " without");
+  }
+
+  /** Nodes and allocated bytes of a warm scan of a document of several pages. */
+  private long[] scan(final DeweyIdDocuments document, final boolean deweyIds) {
+    try (final Database<?> database = document.open(directory.resolve("scan-" + deweyIds));
+        final ResourceSession<?, ?> session = createResource(database, deweyIds)) {
+      try (final NodeTrx writer = beginWriter(session)) {
+        document.insert(writer, MANY_GROUPS);
+        writer.commit();
+      }
+      final ThreadMXBean bean = ZeroAllocationBudget.counter();
+      final long thread = Thread.currentThread().threadId();
+      try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        final NodeCursor cursor = cursor(reader);
+        long visited = 0;
+        long bytes = 0;
+        for (int round = 0; round < 3; round++) {
+          final long before = bean.getThreadAllocatedBytes(thread);
+          visited = 0;
+          for (long key = 0, last = reader.getMaxNodeKey(); key <= last; key++) {
+            if (cursor.moveTo(key)) {
+              visited++;
+            }
+          }
+          bytes = bean.getThreadAllocatedBytes(thread) - before;
+        }
+        return new long[] {visited, bytes};
+      }
     }
   }
 

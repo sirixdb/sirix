@@ -22,9 +22,10 @@
 - Regression test: `CursorDeweyIdAllocationBudgetTest`, run by
   `./gradlew :sirix-core:zeroAllocationBudgetTest --tests 'io.sirix.budget.CursorDeweyIdAllocationBudgetTest'`.
   Before the change its eight cases that involve stored DeweyIDs fail: 3,003,984 bytes for 16,384 XML moves
-  and as many for 16,384 prepared XML records, 3,008,768 for JSON, where zero is required. The
-  values are held by `CursorDeweyIdTest` and `XmlCursorDeweyIdPropertyTest`, which pass before and
-  after.
+  and as many for 16,384 prepared XML records, 3,008,768 for JSON, where zero is required. In
+  the ordinary test task `CursorDeweyIdTest.aScanThatAsksForNoDeweyIdCopiesNone` compares a scan with
+  and without stored DeweyIDs and fails before the change as well. The other tests of
+  `CursorDeweyIdTest`, and `XmlCursorDeweyIdPropertyTest`, hold the values.
 - Lesson: Compare what a hot path allocates with an optional feature on and off, over the same
   document; see [LESSONS.md](../LESSONS.md).
 
