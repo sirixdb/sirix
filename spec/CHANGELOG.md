@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Implement [TXN-614](TXN-transactions-durability.md#txn-614--backup-start-snapshot-and-fail-fast-resource-drop),
+  moving its status from `designed` to `partial`. The requirement paragraph is unchanged. New clauses
+  say when the start instant is, who holds the pins and for how long, what counts as a drop (removing
+  or replacing the resource, removing its database), how the pinned bytes stay available while writers
+  go on, and what is not covered. Truncating below a running backup's pin is left undecided; the backup
+  detects it and fails. TXN-613 now refers to the common start instant.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
