@@ -5384,6 +5384,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : NumberRegion.lookupTag(h, key);
   }
 
+  private static int tagInKeySpace(final NumberZoneMapRegion.Header h, final boolean pathTagged, final long pathNodeKey,
+      final int nameKey) {
+    final int key = regionLookupTag(pathTagged, pathNodeKey, nameKey);
+    return key == Integer.MIN_VALUE
+        ? -1
+        : NumberZoneMapRegion.lookupTag(h, key);
+  }
+
   private static int tagInKeySpace(final DoubleRegion.Header h, final boolean pathTagged, final long pathNodeKey,
       final int nameKey) {
     final int key = regionLookupTag(pathTagged, pathNodeKey, nameKey);
@@ -5863,6 +5871,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // Resolve the fully-qualified path for the anchor field. See parallelAggregate.
     final long anchorPathNodeKey = resolveTargetPathNodeKey(sourcePath, cp.fieldNames[0]);
     final SourcePathMatcher structuralSourceMatcher = structuralSourcePathMatcher(sourcePath, anchorPathNodeKey);
+    if (anchorPathNodeKey != -1L && structuralSourceMatcher == null) {
+      final NumberAggregatePlan numberPlan = planNumberAggregate(cp, func, aggFieldIdx);
+      if (numberPlan != null) {
+        final MixedAgg values = parallelNumberAggregate(cp, numberPlan, anchorNameKey, anchorPathNodeKey);
+        return checkedAggregateResult(sourcePath, predicate, aggField, func, values, false);
+      }
+    }
 
     final long maxNodeKey = getMaxNodeKey();
     final long totalPages = (maxNodeKey >>> Constants.INP_REFERENCE_COUNT_EXPONENT) + 1;
@@ -5971,6 +5986,342 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       merged.merge(a);
     }
     return checkedAggregateResult(sourcePath, predicate, aggField, func, merged, sawNonNumeric[0]);
+  }
+
+  /**
+   * An aggregate over one field that the same field's integer interval filters (QRY-901).
+   *
+   * @param lo smallest matching long, inclusive; above {@code hi} when no integer matches
+   * @param hi largest matching long, inclusive
+   * @param needsSum whether the function reads the sum; without it the bounds of a page whose every
+   *        value matches already answer the page
+   */
+  private record NumberAggregatePlan(long lo, long hi, boolean needsSum) {
+  }
+
+  /** The plan of QRY-901, or {@code null} for every other shape. */
+  private static @Nullable NumberAggregatePlan planNumberAggregate(final CompiledPredicate cp, final String func,
+      final int aggFieldIdx) {
+    if (cp.fieldNames.length != 1 || aggFieldIdx != 0) {
+      return null;
+    }
+    final RegionCountPlan interval = foldNumericInterval(cp);
+    return interval == null
+        ? null
+        : new NumberAggregatePlan(interval.lo(), interval.hi(), "sum".equals(func) || "avg".equals(func));
+  }
+
+  /** Pages a worker may send back to the records before the answered ones have to pay for them. */
+  private static final int NUMBER_AGGREGATE_FREE_DECLINES = 4;
+
+  /**
+   * Scan the scheduled pages for a {@link NumberAggregatePlan}: each page from its number column
+   * where that column is complete, from its records otherwise. Both read every occurrence of the
+   * anchor field with its own value, so a page's share does not depend on the way it is answered.
+   */
+  private MixedAgg parallelNumberAggregate(final CompiledPredicate cp, final NumberAggregatePlan plan,
+      final int anchorNameKey, final long anchorPathNodeKey) throws Exception {
+    final long totalPages = (getMaxNodeKey() >>> Constants.INP_REFERENCE_COUNT_EXPONENT) + 1;
+    final int eff = (int) Math.min(threads, Math.max(1, totalPages));
+    final MixedAgg[] perThread = new MixedAgg[eff];
+    final boolean columnsEnabled = regionOnlyCountEnabled;
+    // The filtered count's masks, so both share the pages its cache holds.
+    final Map<Long, RegionsOnlyPage> regionCache = columnsEnabled
+        ? regionCacheFor(REGION_COUNT_MASK)
+        : null;
+    final PageScanSchedule schedule = planPageScan(anchorNameKey, anchorPathNodeKey, totalPages, eff);
+    final long scheduleSize = schedule.scheduleSize();
+    final long pagesPerWorker = Math.ceilDiv(scheduleSize, (long) eff);
+
+    parallel(eff, idx -> {
+      final IndexLogKey reusableKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision);
+      final long from = (long) idx * pagesPerWorker;
+      final long to = Math.min(from + pagesPerWorker, scheduleSize);
+      final JsonNodeReadOnlyTrx rtx = workerTrx();
+      final var reader = rtx.getStorageEngineReader();
+      final EvalScratch scratch = new EvalScratch(1, cp.ops.length);
+      final MixedAgg acc = new MixedAgg();
+      perThread[idx] = acc;
+      final RoaringBitmap recordBuf = schedule.recordBufferOrNull(idx);
+      final NumberColumnScratch columns = columnsEnabled
+          ? new NumberColumnScratch()
+          : null;
+      boolean useColumns = columnsEnabled;
+      int served = 0;
+      int declined = 0;
+      // Record pages are prefetched only once this worker reads nothing else: a prefetched page
+      // that the column route then answers would have been read for nothing.
+      long[] prefetchWindow = useColumns
+          ? null
+          : prefetchWindowOrNull(reader);
+      long nextPrefetch = from;
+      for (long j = from; j < to; j++) {
+        final long pk = schedule.pageAt(j);
+        if (useColumns) {
+          final int anchorSlots = aggregatePageFromColumns(reader, reusableKey, pk, plan, regionCache, anchorNameKey,
+              anchorPathNodeKey, columns, acc);
+          if (anchorSlots >= 0) {
+            served++;
+            if (recordBuf != null && anchorSlots > 0) {
+              recordBuf.add((int) pk);
+            }
+            continue;
+          }
+          declined++;
+          if (declined > NUMBER_AGGREGATE_FREE_DECLINES + (served >>> 3)) {
+            useColumns = false;
+            prefetchWindow = prefetchWindowOrNull(reader);
+            nextPrefetch = j;
+          }
+        }
+        if (prefetchWindow != null && j >= nextPrefetch) {
+          nextPrefetch = Math.min(j + prefetchWindow.length, to);
+          prefetchScheduledPages(reader, schedule, j, nextPrefetch, prefetchWindow);
+        }
+        final var res = reader.getRecordPage(reusableKey.setRecordPageKey(pk));
+        if (res == null || !(res.page() instanceof KeyValueLeafPage kv)) {
+          continue;
+        }
+        final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
+        if (matches.length == 0) {
+          continue;
+        }
+        if (recordBuf != null) {
+          recordBuf.add((int) pk);
+        }
+        final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
+        for (final int slot : matches) {
+          if (kv.getObjectKeyPathNodeKeyFromSlot(slot, base + slot) == anchorPathNodeKey) {
+            foldAnchorValue(kv, slot, base + slot, rtx, cp, scratch, acc);
+          }
+        }
+      }
+    });
+    schedule.publish(anchorNameKey);
+
+    final MixedAgg merged = new MixedAgg();
+    for (final MixedAgg a : perThread) {
+      merged.merge(a);
+    }
+    return merged;
+  }
+
+  /**
+   * Fold the value of one anchor slot from its record, when it is a number the predicate selects.
+   * Nothing else can satisfy a numeric comparison.
+   */
+  private static void foldAnchorValue(final KeyValueLeafPage page, final int slot, final long anchorNodeKey,
+      final JsonNodeReadOnlyTrx rtx, final CompiledPredicate cp, final EvalScratch scratch, final MixedAgg acc) {
+    if (page.getSlotNodeKindId(slot) != KeyValueLeafPage.FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
+      return;
+    }
+    final long value = page.getFusedObjectNamedNumberValueLongFromSlot(slot);
+    // The accessor answers Long.MIN_VALUE for everything it cannot read inline; the cursor decides
+    // that case, the stored smallest long included.
+    if (value != Long.MIN_VALUE) {
+      scratch.longVals[0] = value;
+      scratch.fieldKind[0] = FK_LONG;
+      if (evalCompiled(cp, 0, scratch)) {
+        acc.addLong(value);
+      }
+      return;
+    }
+    if (!rtx.moveTo(anchorNodeKey)) {
+      return;
+    }
+    final Number n = rtx.getNumberValue();
+    scratch.fieldKind[0] = 0;
+    loadNumberIntoScratch(scratch, cp, 0, n);
+    if (!evalCompiled(cp, 0, scratch)) {
+      return;
+    }
+    switch (scratch.fieldKind[0]) {
+      case FK_LONG -> acc.addLong(scratch.longVals[0]);
+      case FK_DOUBLE -> acc.addDouble(scratch.dblVals[0]);
+      default -> acc.addDecimal(scratch.decVals[0]);
+    }
+  }
+
+  /** What one worker reuses for every page it answers from the number column. */
+  private static final class NumberColumnScratch {
+    final NumberRegion.Header number = new NumberRegion.Header();
+    final NumberZoneMapRegion.Header numberZoneMap = new NumberZoneMapRegion.Header();
+    final long[] aggregate = new long[NumberRegionSimd.AGG_SLOTS];
+    /** What a merge of fragments needs; a resource without fragmented pages never pays for it. */
+    private @Nullable FragmentMergeScratch merge;
+
+    FragmentMergeScratch merge() {
+      if (merge == null) {
+        merge = new FragmentMergeScratch();
+      }
+      return merge;
+    }
+  }
+
+  /** Buffers for one page's merge, sized for the page. */
+  private static final class FragmentMergeScratch {
+    /** The page's share, folded into the worker's total only once every fragment proved complete. */
+    final MixedAgg page = new MixedAgg();
+    /** Slots a newer fragment defines. */
+    final long[] ownedSlots = new long[Constants.NDP_NODE_COUNT >>> 6];
+    final long[] liveBits = new long[Constants.NDP_NODE_COUNT >>> 6];
+    final int[] slots = new int[Constants.NDP_NODE_COUNT];
+  }
+
+  /**
+   * Answer one page from its number column.
+   *
+   * @return the anchor slots the page holds, or {@code -1} when its records have to decide it; the
+   *         accumulator is then untouched
+   */
+  private int aggregatePageFromColumns(final StorageEngineReader reader, final IndexLogKey reusableKey, final long pk,
+      final NumberAggregatePlan plan, final @Nullable Map<Long, RegionsOnlyPage> regionCache, final int anchorNameKey,
+      final long anchorPathNodeKey, final NumberColumnScratch columns, final MixedAgg acc) {
+    RegionsOnlyPage page = regionCache == null
+        ? null
+        : regionCache.get(pk);
+    boolean closePage = false;
+    if (page == null) {
+      page = reader.getRecordPageRegionsOnly(reusableKey.setRecordPageKey(pk), REGION_COUNT_MASK, NUMBER_COLUMN_DEFER
+          ? RegionTable.maskOf(RegionTable.KIND_NUMBER)
+          : 0);
+      closePage = page != null && !admitToRegionCache(regionCache, pk, page);
+    }
+    final int anchorSlots;
+    if (page != null) {
+      try {
+        anchorSlots = aggregatePageFromNumberColumn(page, plan, anchorNameKey, anchorPathNodeKey, columns, acc);
+      } finally {
+        if (closePage) {
+          page.close();
+        }
+      }
+    } else {
+      final RegionsOnlyPage[] fragments =
+          reader.getRecordPageFragmentRegions(reusableKey.setRecordPageKey(pk), REGION_COUNT_MASK);
+      if (fragments == null) {
+        anchorSlots = -1;
+      } else {
+        try {
+          anchorSlots =
+              aggregateFragmentedPageFromNumberColumn(fragments, plan, anchorNameKey, anchorPathNodeKey, columns, acc);
+        } finally {
+          closeRegionPages(fragments);
+        }
+        if (anchorSlots >= 0) {
+          FILTERED_AGGREGATE_MERGED.increment();
+        }
+      }
+    }
+    if (anchorSlots < 0) {
+      FILTERED_AGGREGATE_DECLINED.increment();
+    } else {
+      FILTERED_AGGREGATE_SERVED.increment();
+    }
+    return anchorSlots;
+  }
+
+  /**
+   * Fold a page stored in one piece. Its bounds come first: they settle a page without a match, and
+   * where no sum is asked for a page of nothing but matches, and leave the column compressed.
+   */
+  private static int aggregatePageFromNumberColumn(final RegionsOnlyPage page, final NumberAggregatePlan plan,
+      final int anchorNameKey, final long anchorPathNodeKey, final NumberColumnScratch columns, final MixedAgg acc) {
+    final MemorySegment nameKeys = page.nameKeyPayload();
+    if (nameKeys == null) {
+      return -1;
+    }
+    final int anchorSlots = ObjectKeyNameKeyRegion.countMatchingSlots(nameKeys, anchorNameKey);
+    if (anchorSlots == 0) {
+      return 0;
+    }
+    final NumberZoneMapRegion.Header zones = page.numberZoneMapInto(columns.numberZoneMap);
+    if (zones != null) {
+      final int tag =
+          tagInKeySpace(zones, zones.tagKind == NumberRegion.TAG_KIND_PATH_NODE, anchorPathNodeKey, anchorNameKey);
+      if (tag < 0 || zones.tagCount[tag] != anchorSlots) {
+        return -1;
+      }
+      final long min = zones.tagMin[tag];
+      final long max = zones.tagMax[tag];
+      if (max < plan.lo() || min > plan.hi()) {
+        FILTERED_AGGREGATE_BOUNDS.increment();
+        return anchorSlots;
+      }
+      if (!plan.needsSum() && min >= plan.lo() && max <= plan.hi()) {
+        acc.addLongBatch(anchorSlots, 0L, 0L, min, max);
+        FILTERED_AGGREGATE_BOUNDS.increment();
+        return anchorSlots;
+      }
+    }
+    return aggregateNumberTag(page, plan, anchorNameKey, anchorPathNodeKey, anchorSlots, null, columns, acc)
+        ? anchorSlots
+        : -1;
+  }
+
+  /**
+   * Fold the anchor's values of one page or fragment through the one kernel that knows how they are
+   * stored.
+   *
+   * @param liveBits the values to include, counted from the first one, or {@code null} for all
+   * @return whether the column holds all {@code anchorSlots} values and the kernel reads its layout
+   */
+  private static boolean aggregateNumberTag(final RegionsOnlyPage page, final NumberAggregatePlan plan,
+      final int anchorNameKey, final long anchorPathNodeKey, final int anchorSlots, final long @Nullable [] liveBits,
+      final NumberColumnScratch columns, final MixedAgg acc) {
+    final NumberRegion.Header h = page.numberHeaderInto(columns.number);
+    if (h == null) {
+      return false;
+    }
+    final int tag = tagInKeySpace(h, h.tagKind == NumberRegion.TAG_KIND_PATH_NODE, anchorPathNodeKey, anchorNameKey);
+    if (tag < 0 || h.tagCount[tag] != anchorSlots) {
+      return false;
+    }
+    final long[] out = columns.aggregate;
+    if (!NumberRegionSimd.aggregateMatching(page.regionPayload(RegionTable.KIND_NUMBER), h, tag, plan.lo(), plan.hi(),
+        liveBits, out)) {
+      return false;
+    }
+    acc.addLongBatch(out[NumberRegionSimd.AGG_COUNT], out[NumberRegionSimd.AGG_SUM_HI],
+        out[NumberRegionSimd.AGG_SUM_LO], out[NumberRegionSimd.AGG_MIN], out[NumberRegionSimd.AGG_MAX]);
+    return true;
+  }
+
+  /**
+   * Fold a page stored in several fragments, newest first: a slot belongs to the newest fragment that
+   * defines it, with or without a value, exactly as {@link #countFragmentedPageFromRegions} merges
+   * them.
+   */
+  private static int aggregateFragmentedPageFromNumberColumn(final RegionsOnlyPage[] fragments,
+      final NumberAggregatePlan plan, final int anchorNameKey, final long anchorPathNodeKey,
+      final NumberColumnScratch columns, final MixedAgg acc) {
+    final FragmentMergeScratch merge = columns.merge();
+    final long[] ownedSlots = merge.ownedSlots;
+    Arrays.fill(ownedSlots, 0L);
+    final MixedAgg page = merge.page;
+    page.clearLongs();
+    int anchorSlots = 0;
+    for (final RegionsOnlyPage fragment : fragments) {
+      final MemorySegment nameKeys = fragment.nameKeyPayload();
+      if (nameKeys == null) {
+        return -1;
+      }
+      final int[] slots = merge.slots;
+      final int matched = ObjectKeyNameKeyRegion.findMatchingSlots(nameKeys, anchorNameKey, slots);
+      if (matched > 0) {
+        final long[] liveBits = merge.liveBits;
+        final int live = fillLiveBits(liveBits, slots, matched, ownedSlots);
+        if (!aggregateNumberTag(fragment, plan, anchorNameKey, anchorPathNodeKey, matched, live == matched
+            ? null
+            : liveBits, columns, page)) {
+          return -1;
+        }
+        anchorSlots += live;
+      }
+      claimSlots(ownedSlots, fragment);
+    }
+    acc.addLongBatch(page.longCount, page.longSumHi, page.longSumLo, page.longMin, page.longMax);
+    return anchorSlots;
   }
 
   /** Validate once per result, after all workers have joined and before a result is cached. */
@@ -24235,17 +24586,27 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     /** Fold a range whose sum was proven to fit a signed long, without touching each value. */
     void addLongBatch(final long count, final long sum, final long min, final long max) {
+      addLongBatch(count, sum >> 63, sum, min, max);
+    }
+
+    /** Fold values already reduced to their count, exact 128-bit sum and extremes. */
+    void addLongBatch(final long count, final long sumHi, final long sumLo, final long min, final long max) {
       if (count <= 0L) {
         return;
       }
       longCount = Math.addExact(longCount, count);
-      add128(sum < 0L
-          ? -1L
-          : 0L, sum);
-      if (min < longMin)
-        longMin = min;
-      if (max > longMax)
-        longMax = max;
+      add128(sumHi, sumLo);
+      longMin = Math.min(longMin, min);
+      longMax = Math.max(longMax, max);
+    }
+
+    /** Forget the long lane. */
+    void clearLongs() {
+      longCount = 0L;
+      longSumHi = 0L;
+      longSumLo = 0L;
+      longMin = Long.MAX_VALUE;
+      longMax = Long.MIN_VALUE;
     }
 
     /** Add one signed 128-bit value. At most {@code Long.MAX_VALUE} longs can never overflow it. */
@@ -25643,6 +26004,34 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static final LongAdder REGION_ONLY_UNAVAILABLE = new LongAdder();
 
+  /** Pages of a filtered aggregate (QRY-901) answered without their records. */
+  private static final LongAdder FILTERED_AGGREGATE_SERVED = new LongAdder();
+
+  /** The served pages whose bounds settled them, so that the number column stayed compressed. */
+  private static final LongAdder FILTERED_AGGREGATE_BOUNDS = new LongAdder();
+
+  /** The served pages that were stored in several versioned fragments. */
+  private static final LongAdder FILTERED_AGGREGATE_MERGED = new LongAdder();
+
+  /** Pages of a filtered aggregate whose columns were read and then left to the records. */
+  private static final LongAdder FILTERED_AGGREGATE_DECLINED = new LongAdder();
+
+  public static long filteredAggregatePagesServed() {
+    return FILTERED_AGGREGATE_SERVED.sum();
+  }
+
+  public static long filteredAggregatePagesFromBounds() {
+    return FILTERED_AGGREGATE_BOUNDS.sum();
+  }
+
+  public static long filteredAggregatePagesMerged() {
+    return FILTERED_AGGREGATE_MERGED.sum();
+  }
+
+  public static long filteredAggregatePagesDeclined() {
+    return FILTERED_AGGREGATE_DECLINED.sum();
+  }
+
   public static long regionOnlyPagesServed() {
     return REGION_ONLY_PAGES.sum();
   }
@@ -25656,6 +26045,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   public static void resetRegionOnlyCounters() {
+    FILTERED_AGGREGATE_SERVED.reset();
+    FILTERED_AGGREGATE_BOUNDS.reset();
+    FILTERED_AGGREGATE_MERGED.reset();
+    FILTERED_AGGREGATE_DECLINED.reset();
     REGION_ONLY_PAGES.reset();
     REGION_TREE_PAGES.reset();
     REGION_SCATTER_PAGES.reset();
