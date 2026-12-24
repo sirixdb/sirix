@@ -308,7 +308,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     }
   }
 
-  private static byte[] partKey(final long part, final int chunk) {
+  static byte[] partKey(final long part, final int chunk) {
     return ByteBuffer.allocate(13).put((byte) 3).putLong(part).putInt(chunk).array();
   }
 }

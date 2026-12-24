@@ -1599,12 +1599,14 @@ holds its fields next to each other, so one row lies in one place.
 The meaning of the values is this.
 
 - Endpoints are strictly ascending coordinates. The sums row of an endpoint holds the totals over all
-  changes at or before it. *Missing values* are the record count minus the number of records that have
+  changes at or before it. An endpoint whose totals equal those before it MUST be absent, unless it is
+  an end of a candidate. *Missing values* are the record count minus the number of records that have
   a value in the lane.
 - Node rows are ordered by ascending identity, so row 0 is the root. A node of identity `i` at depth
   `d = bits(i) - 1` covers the coordinates `[(i - 2^d) << (height - d), (i - 2^d + 1) << (height - d))`.
 - The start of a vector is a bit offset from the start of the vector table; it is 0 for size 0.
-  Equal vectors of one lane MUST share their entries. Entries ascend strictly by value. The *excess
+  Equal vectors of one lane MUST share their entries, and distinct vectors lie in the order of their
+  first use, by node and then by lane. Entries ascend strictly by value. The *excess
   count* of entry `k`, counted from 0, is the sum of the frequencies of entries 0 to `k`, minus `k + 1`.
 - A candidate's interval runs from the endpoint at its from rank to the endpoint at its to rank. A
   candidate part MUST store an endpoint for both ends of every candidate, also where the totals do not
@@ -1716,7 +1718,8 @@ need more than 2^31 - 1 bytes is refused by the writer in the same way.
 - a chunk that is missing, or whose length differs from the one the header gives;
 - a child outside the node table, a node that lies outside the domain, or a descent of more than
   `height + 1` nodes;
-- a vector that ends outside the vector table, candidates that are not ordered, and a candidate whose
+- a vector that ends outside the vector table, or has more than one entry in a table that stores no
+  bit per entry; candidates that are not ordered, and a candidate whose
   from rank is not below its to rank or whose to rank is not below `endpoints`;
 - while a part is folded, endpoints that do not ascend strictly or lie outside the domain;
 - a combined record count, presence or frequency below zero.

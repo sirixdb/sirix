@@ -1,0 +1,130 @@
+package io.sirix.index.aggregate;
+
+import io.sirix.index.aggregate.TemporalAggregateStorage.GroupHead;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.SplittableRandom;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** The stored bytes of aggregate group heads and the refusal of damaged ones (FMT-602). */
+final class TemporalAggregateHeadFormatConformanceTest {
+  @Test
+  @Verifies("FMT-602")
+  void headBytesArePinned() {
+    // One part: id 1000 in tier 1, 25 rows, 300 checkpoint bytes, no delta.
+    final byte[] single = new GroupHead(25, 1, new long[] {1000}, new byte[] {1}, 300, 0).encode();
+    assertEquals("01" + "19" + "ac02" + "00" + "e807" + "00" + "01", HexFormat.of().formatHex(single));
+    // Ids 1000, 1003, 1010 in tiers 2, 0, 1: ten differences need four bits, so seven bits a row.
+    final byte[] several =
+        new GroupHead(25, 2, new long[] {1000, 1003, 1010}, new byte[] {2, 0, 1}, 5000, 129).encode();
+    assertEquals("03" + "19" + "8827" + "8101" + "e807" + "04" + "a08106", HexFormat.of().formatHex(several));
+  }
+
+  @Test
+  @Verifies("FMT-602")
+  void headsRoundTripWithTheBytesOfThePlainModel() {
+    final SplittableRandom random = new SplittableRandom(602);
+    for (int run = 0; run < 2000; run++) {
+      final int tier = 1 + random.nextInt(TemporalAggregateParts.MAX_TIERS);
+      final int count = 1 + random.nextInt(15 * tier + 1);
+      final long[] ids = new long[count];
+      final byte[] tiers = new byte[count];
+      final long origin = 1 + (random.nextLong() >>> (1 + random.nextInt(62)));
+      for (int at = 0; at < count; at++) {
+        ids[at] = Math.max(1, origin + (random.nextLong() >>> 1 + random.nextInt(63)) & Long.MAX_VALUE);
+        tiers[at] = (byte) (at == 0
+            ? tier
+            : (at - 1) / 15);
+      }
+      final GroupHead head = new GroupHead(random.nextLong() >>> 1 + random.nextInt(63), tier, ids, tiers,
+          1 + (random.nextLong() >>> 2 + random.nextInt(62)), random.nextLong() >>> 1 + random.nextInt(63));
+      final byte[] bytes = head.encode();
+      assertArrayEquals(model(head), bytes);
+      final GroupHead decoded = GroupHead.decode(bytes);
+      assertEquals(head.rows(), decoded.rows());
+      assertEquals(tier, decoded.checkpointTier());
+      assertEquals(head.checkpointBytes(), decoded.checkpointBytes());
+      assertEquals(head.deltaBytes(), decoded.deltaBytes());
+      assertArrayEquals(ids, decoded.parts());
+      assertArrayEquals(tiers, decoded.tiers());
+    }
+  }
+
+  private static byte[] model(final GroupHead head) {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    final long[] ids = head.parts();
+    out.write(ids.length);
+    final long base = Arrays.stream(ids).min().orElseThrow();
+    for (final long number : new long[] {head.rows(), head.checkpointBytes(), head.deltaBytes(), base}) {
+      TemporalAggregatePartImage.unsigned(out, BigInteger.valueOf(number));
+    }
+    final int width = TemporalAggregatePartImage.bits(Arrays.stream(ids).max().orElseThrow() - base);
+    out.write(width);
+    BigInteger packed = BigInteger.ZERO;
+    for (int at = ids.length - 1; at >= 0; at--) {
+      packed = packed.shiftLeft(3).or(BigInteger.valueOf(head.tiers()[at]));
+      packed = packed.shiftLeft(width).or(BigInteger.valueOf(ids[at] - base));
+    }
+    for (int at = 0; at < (ids.length * (width + 3) + 7) / 8; at++) {
+      out.write(packed.shiftRight(8 * at).intValue());
+    }
+    return out.toByteArray();
+  }
+
+  @Test
+  @Verifies("FMT-602")
+  void damagedHeadsAreRefused() {
+    final byte[] stored = new GroupHead(25, 2, new long[] {1000, 1003, 1010}, new byte[] {2, 0, 1}, 5000, 129).encode();
+    for (int length = 0; length < stored.length; length++) {
+      final byte[] damaged = Arrays.copyOf(stored, length);
+      assertThrows(IllegalStateException.class, () -> GroupHead.decode(damaged));
+    }
+    refused(Arrays.copyOf(stored, stored.length + 1));
+    refused(changed(stored, 0, 0));
+    refused(changed(stored, 0, 92));
+    refused(changed(stored, stored.length - 1, 0x26));
+    refused(changed(stored, stored.length - 1, 0x86));
+    refused(HexFormat.of().parseHex("01" + "9900" + "ac02" + "00" + "e807" + "00" + "01"));
+    refused(HexFormat.of().parseHex("01" + "19" + "00" + "00" + "e807" + "00" + "01"));
+    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "00" + "00" + "01"));
+    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "00" + "00"));
+    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "00" + "07"));
+    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "40" + "01" + "00".repeat(8)));
+    // A base and a difference whose sum leaves the range of part ids.
+    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "ffffffffffffffff7f" + "01" + "03"));
+    refused(HexFormat.of().parseHex("01" + "80808080808080808001" + "ac02" + "00" + "e807" + "00" + "01"));
+  }
+
+  @Test
+  @Verifies("FMT-404")
+  void aHeadInTheEightByteFormIsRefused() {
+    refused(ByteBuffer.allocate(41)
+                      .putLong(25)
+                      .putInt(1)
+                      .putInt(1)
+                      .putLong(300)
+                      .putLong(0)
+                      .putLong(1000)
+                      .put((byte) 1)
+                      .array());
+  }
+
+  private static byte[] changed(final byte[] stored, final int at, final int value) {
+    final byte[] copy = stored.clone();
+    copy[at] = (byte) value;
+    return copy;
+  }
+
+  private static void refused(final byte[] stored) {
+    assertThrows(IllegalStateException.class, () -> GroupHead.decode(stored), HexFormat.of().formatHex(stored));
+  }
+}

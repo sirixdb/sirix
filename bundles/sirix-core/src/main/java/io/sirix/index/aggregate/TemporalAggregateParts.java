@@ -40,6 +40,16 @@ public final class TemporalAggregateParts {
     byte[] read(long part, int chunk);
   }
 
+  /** Number of chunks that hold a part of this length. */
+  public static int chunkCount(final int length) {
+    return (length + CHUNK_BYTES - 1) / CHUNK_BYTES;
+  }
+
+  /** The bytes of one chunk of an encoded part. */
+  public static byte[] chunk(final byte[] part, final int chunk) {
+    return Arrays.copyOfRange(part, chunk * CHUNK_BYTES, Math.min(part.length, (chunk + 1) * CHUNK_BYTES));
+  }
+
   private final TemporalAggregateSpec spec;
   private final int height;
   private final int lanes;

@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** Packing and point decoding on heap arrays, against the bits written out by hand and BigInteger. */
+/**
+ * Packing and point decoding on heap arrays, against the bits written out by hand and BigInteger.
+ */
 final class BitUnpackSimdHeapTest {
   /** A value and the width it is packed in. */
   private record Field(int width, long value) {

@@ -9,6 +9,31 @@ import java.util.Objects;
 
 /** Canonical typed group bytes shared by log addressing and aggregate maintenance. */
 public final class ChangeLogGroupKey {
+  public static final int MISSING = 0;
+  public static final int INTEGER = 1;
+  public static final int STRING = 2;
+  public static final int BOOLEAN = 3;
+
+  public static int kind(final byte[] key, final int offset) {
+    throw new UnsupportedOperationException("FMT-603");
+  }
+
+  public static int end(final byte[] key, final int offset) {
+    throw new UnsupportedOperationException("FMT-603");
+  }
+
+  public static long longAt(final byte[] key, final int offset) {
+    throw new UnsupportedOperationException("FMT-603");
+  }
+
+  public static boolean booleanAt(final byte[] key, final int offset) {
+    throw new UnsupportedOperationException("FMT-603");
+  }
+
+  public static String stringAt(final byte[] key, final int offset) {
+    throw new UnsupportedOperationException("FMT-603");
+  }
+
   private ChangeLogGroupKey() {}
 
   public static byte @Nullable [] encode(final ChangeLogSlab.Row row, final byte[] kinds, final List<Integer> columns) {
