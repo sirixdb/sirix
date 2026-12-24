@@ -12,6 +12,9 @@ import io.sirix.page.StoreFeatures;
  */
 final class RevertRevisions {
 
+  /** The answer of {@link #nextAfter} when no revert follows. */
+  static final int NONE = -1;
+
   private RevertRevisions() {}
 
   /**
@@ -25,7 +28,7 @@ final class RevertRevisions {
 
   /**
    * The first revision after {@code after} and at most {@code maxRevision} that published a revert,
-   * or {@code -1} when there is none.
+   * or {@link #NONE} when there is none.
    *
    * <p>
    * A resource that never published a revert answers from the store features in memory, without
@@ -38,9 +41,9 @@ final class RevertRevisions {
   static int nextAfter(final NodeReadOnlyTrx rtx, final int after, final int maxRevision) {
     final StorageEngineReader reader = rtx.getStorageEngineReader();
     if ((reader.getUberPage().getFeatures().readOnlyCompat() & StoreFeatures.CONDITIONAL_WRITE_METADATA) == 0) {
-      return -1;
+      return NONE;
     }
-    int next = -1;
+    int next = NONE;
     int revert = reader.loadRevRoot(maxRevision).getLastRevertRevision();
     while (revert > after) {
       next = revert;

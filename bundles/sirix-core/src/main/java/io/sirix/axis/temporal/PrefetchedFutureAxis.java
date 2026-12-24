@@ -69,9 +69,7 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
     while (!drained) {
       final RtxResult<R> result = prefetcher.poll();
       if (result == null) {
-        drained = true;
-        prefetcher.close();
-        return endOfData();
+        break;
       }
       if (result.nodeFound) {
         return result.rtx;
@@ -80,13 +78,16 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
       // that published one. A resource without a revert ends here, as it always did.
       final int next = RevertRevisions.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
       result.rtx.close();
-      prefetcher.close();
-      if (next < 0) {
-        drained = true;
-        return endOfData();
+      if (next == RevertRevisions.NONE) {
+        break;
       }
+      // Release what was fetched ahead inside the gap, then fetch from the revert on.
+      prefetcher.close();
       prefetcher = ascendingFrom(next);
     }
+    // The end: release what was fetched ahead and not consumed.
+    drained = true;
+    prefetcher.close();
     return endOfData();
   }
 

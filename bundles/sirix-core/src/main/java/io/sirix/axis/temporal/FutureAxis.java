@@ -68,8 +68,8 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
       // that published one. A resource without a revert ends here, as it always did.
       final int next = RevertRevisions.nextAfter(rtx, revision, resourceSession.getMostRecentRevisionNumber());
       rtx.close();
-      if (next < 0) {
-        return endOfData();
+      if (next == RevertRevisions.NONE) {
+        break;
       }
       revision = next;
     }

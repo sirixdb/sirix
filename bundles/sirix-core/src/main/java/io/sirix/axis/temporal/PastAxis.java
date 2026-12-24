@@ -76,7 +76,7 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       if (!aboveIsRevert) {
         // The node is in the revision above and not here, and that revision published no revert:
         // it created the node, and no older revision can hold it.
-        return endOfData();
+        break;
       }
       // VER-208: a revert brought the node back above this gap, so older revisions may hold it.
     }

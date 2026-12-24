@@ -1,6 +1,9 @@
 package io.sirix.revert;
 
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -57,6 +60,7 @@ final class NodeHistoryAcrossRevertsConformanceTest {
       for (int revision = 1; revision <= RevertScript.HEAD; revision++) {
         try (final StorageEngineReader reader = session.beginStorageEngineReader(revision);
             final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(revision)) {
+          final int openReaders = openStorageReaders(session);
           for (int i = 0; i < JSON_KEYS.length; i++) {
             final int[] expected = RevertScript.upTo(JSON_HISTORIES[i], revision);
             assertArrayEquals(expected, RecordRevisionsLookup.revisionsFor(reader, JSON_KEYS[i]),
@@ -64,6 +68,8 @@ final class NodeHistoryAcrossRevertsConformanceTest {
             assertArrayEquals(expected, RecordRevisionsLookup.revisionsFor(cursor, JSON_KEYS[i]),
                 "key " + JSON_KEYS[i] + " read through a cursor at revision " + revision);
           }
+          assertEquals(openReaders, openStorageReaders(session),
+              "a history read closes the readers it opened: revision " + revision);
         }
       }
     }
@@ -124,6 +130,97 @@ final class NodeHistoryAcrossRevertsConformanceTest {
       }
       final long boundBytes = (long) RevertScript.WRITTEN_HISTORY.length * (Integer.BYTES + Long.BYTES) + Long.BYTES;
       assertEquals(boundBytes, reader.historyBytes(), "the reader bound the complete history of c");
+    }
+  }
+
+  /**
+   * Two members of one name on one page, with different histories: {@code c} of the first object
+   * changed in revisions 1, 2 and 4, {@code c} of the second in 1, 3, 4 and 5. Revision 4 is a revert
+   * to revision 1. The reader binds both histories in one pass over the page.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aPreparedLongReaderCompletesTheHistoryOfEveryMemberOfAPage(final VersioningType versioning) {
+    final Path path = temporary.resolve("members-" + versioning);
+    final long first = 3;
+    final long second = 5;
+    try (final Database<JsonResourceSession> database = RevertScript.createJson(path, versioning);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"c\":10},{\"c\":100}]"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit(); // 1
+      assertTrue(writer.moveTo(first));
+      writer.setNumberValue(20);
+      writer.commit(); // 2
+      assertTrue(writer.moveTo(second));
+      writer.setNumberValue(300);
+      writer.commit(); // 3
+      writer.revertTo(1);
+      writer.commit(); // 4
+      assertTrue(writer.moveTo(second));
+      writer.setNumberValue(500);
+      writer.commit(); // 5
+    }
+    Databases.clearGlobalCaches();
+    final long[] firstValues = {0, 10, 20, 20, 10, 10};
+    final long[] secondValues = {0, 100, 100, 300, 100, 500};
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx();
+        final StorageEngineReader pin = session.beginStorageEngineReader()) {
+      assertTrue(cursor.moveTo(second));
+      final int nameKey = cursor.getNameKey();
+      final long pathKey = cursor.getPathNodeKey();
+      assertTrue(cursor.moveTo(first));
+      assertEquals(nameKey, cursor.getNameKey(), "fixture: key " + first + " is the first member c");
+      assertArrayEquals(new int[] {1, 2, 4}, RecordRevisionsLookup.revisionsFor(pin, first));
+      assertArrayEquals(new int[] {1, 3, 4, 5}, RecordRevisionsLookup.revisionsFor(pin, second));
+
+      final int openReaders = openStorageReaders(session);
+      final PreparedLongReader reader =
+          PreparedLongReader.forPersistentMembers(pin, nameKey, pathKey, 1 << 16, first, second);
+      for (int revision = 1; revision <= 5; revision++) {
+        assertTrue(reader.tryRead(first, revision), "first c at revision " + revision);
+        assertEquals(firstValues[revision], reader.value(), "first c at revision " + revision);
+        assertTrue(reader.tryRead(second, revision), "second c at revision " + revision);
+        assertEquals(secondValues[revision], reader.value(), "second c at revision " + revision);
+      }
+      final long boundBytes = (3L + 4L) * (Integer.BYTES + Long.BYTES) + 2L * Long.BYTES;
+      assertEquals(boundBytes, reader.historyBytes(), "the reader bound the complete history of each member");
+      assertEquals(openReaders, openStorageReaders(session), "binding closes the readers it opened");
+    }
+  }
+
+  /**
+   * A JSON resource created without stored node history has no list to complete: the session reports
+   * none and its scans look at every revision, so they are right across reverts as they are.
+   */
+  @Test
+  void aJsonResourceWithoutStoredHistoryIsScannedRevisionByRevision() {
+    final Path path = temporary.resolve("no-history");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RevertScript.RESOURCE)
+                                                              .storeNodeHistory(false)
+                                                              .buildPathSummary(true)
+                                                              .build()));
+      try (final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        RevertScript.writeJson(writer);
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      assertArrayEquals(new int[0], session.getRecordChangeRevisions(RevertScript.JSON_Z));
+      try (final JsonNodeReadOnlyTrx head = session.beginNodeReadOnlyTrx()) {
+        assertNull(RecordRevisionsLookup.revisionsFor(head, RevertScript.JSON_A));
+      }
+      assertEquals(list(RevertScript.Z_REVISIONS), visited(session, RevertScript.JSON_Z));
+      assertEquals(list(RevertScript.M_REVISIONS), visited(session, RevertScript.JSON_M));
+      assertEquals(List.of("1-1", "3-3", "4-4", "7-7", "10-10", "14-14"), runs(session, RevertScript.JSON_Z));
+      assertEquals(RevertScript.HEAD, visited(session, RevertScript.JSON_A).size(), "a is in every revision");
     }
   }
 
@@ -200,6 +297,11 @@ final class NodeHistoryAcrossRevertsConformanceTest {
     }
     Databases.clearGlobalCaches();
     return Databases.openJsonDatabase(path);
+  }
+
+  /** The storage readers the session tracks as open; a reader that was not closed stays in it. */
+  private static int openStorageReaders(final JsonResourceSession session) {
+    return ((AbstractResourceSession<?, ?>) session).activeStorageEngineReaderCount();
   }
 
   private static List<Integer> visited(final JsonResourceSession session, final long key) {

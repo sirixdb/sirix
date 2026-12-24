@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertSame;
 
 public final class RevisionReferencesNodeTest {
 
@@ -60,6 +61,25 @@ public final class RevisionReferencesNodeTest {
     final var otherUnequalNodeDueToValue = new RevisionReferencesNode(1, new int[] {3, 7, 8});
     assertNotEquals(node, otherUnequalNodeDueToValue);
     assertNotEquals(otherUnequalNodeDueToValue, node);
+  }
+
+  /** VER-207: a revision is listed once however often its commit writes the record. */
+  @Test
+  public void aRevisionIsListedOnceHoweverOftenItIsAdded() {
+    final var node = new RevisionReferencesNode(1, new int[] {3, 7});
+    assertSame(node, node.addRevision(8));
+    assertSame("adding the newest revision again changes nothing and still answers with the node", node,
+        node.addRevision(8));
+    assertArrayEquals(new int[] {3, 7, 8}, node.getRevisions());
+    node.addRevision(9);
+    assertArrayEquals(new int[] {3, 7, 8, 9}, node.getRevisions());
+  }
+
+  @Test
+  public void aNodeWithoutRevisionsTakesItsFirst() {
+    final var node = new RevisionReferencesNode(1, new int[] {});
+    assertSame(node, node.addRevision(4));
+    assertArrayEquals(new int[] {4}, node.getRevisions());
   }
 
   @Test(expected = UnsupportedOperationException.class)

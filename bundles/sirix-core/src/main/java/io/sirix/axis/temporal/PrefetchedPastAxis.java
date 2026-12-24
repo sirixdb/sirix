@@ -59,9 +59,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
     while (!drained) {
       final RtxResult<R> result = prefetcher.poll();
       if (result == null) {
-        drained = true;
-        prefetcher.close();
-        return endOfData();
+        break;
       }
       if (result.nodeFound) {
         aboveIsRevert = RevertRevisions.publishedBy(result.rtx);
@@ -69,13 +67,14 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
       }
       result.rtx.close();
       if (!aboveIsRevert) {
-        // The revision above created the node: no older revision can hold it. Release the rest.
-        prefetcher.close();
-        drained = true;
-        return endOfData();
+        // The revision above created the node: no older revision can hold it.
+        break;
       }
       // VER-208: a revert brought the node back above this gap, so older revisions may hold it.
     }
+    // The end: release what was fetched ahead and not consumed.
+    drained = true;
+    prefetcher.close();
     return endOfData();
   }
 

@@ -71,9 +71,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     while (!drained) {
       final RtxResult<R> result = prefetcher.poll();
       if (result == null) {
-        drained = true;
-        prefetcher.close();
-        return endOfData();
+        break;
       }
       if (result.nodeFound) {
         hasMoved = true;
@@ -88,13 +86,16 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       // continues at the next revision that published one; without a revert it ends here.
       final int next = RevertRevisions.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
       result.rtx.close();
-      prefetcher.close();
-      if (next < 0) {
-        drained = true;
-        return endOfData();
+      if (next == RevertRevisions.NONE) {
+        break;
       }
+      // Release what was fetched ahead inside the gap, then fetch from the revert on.
+      prefetcher.close();
       prefetcher = ascendingFrom(next);
     }
+    // The end: release what was fetched ahead and not consumed.
+    drained = true;
+    prefetcher.close();
     return endOfData();
   }
 

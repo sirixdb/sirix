@@ -15,6 +15,7 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,6 +52,9 @@ final class HistoryAfterRevertQueryTest {
 
   private static final String RES = "res";
 
+  /** The same history in a resource that stores no node history. */
+  private static final String PLAIN = "plain";
+
   private static final long A = 2;
 
   private static final long Z = 3;
@@ -66,33 +70,40 @@ final class HistoryAfterRevertQueryTest {
     final Path path = directory.resolve(DB);
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
-      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RES).storeNodeHistory(true).build()));
-      try (final JsonResourceSession session = database.beginResourceSession(RES);
-          final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertObjectAsFirstChild();
-        writer.insertObjectRecordAsLastChild("a", new StringValue("one"));
-        assertEquals(A, writer.getNodeKey());
-        assertTrue(writer.moveTo(1));
-        writer.insertObjectRecordAsLastChild("z", new StringValue("zed"));
-        assertEquals(Z, writer.getNodeKey());
-        writer.commit(); // 1
-        assertTrue(writer.moveTo(A));
-        writer.setStringValue("two");
-        assertTrue(writer.moveTo(Z));
-        writer.remove();
-        writer.commit(); // 2
-        writer.revertTo(1);
-        writer.commit(); // 3
-        writer.revertTo(2);
-        writer.commit(); // 4
-        assertTrue(writer.moveTo(A));
-        writer.setStringValue("five");
-        writer.commit(); // 5
-      }
+      write(database, RES, true);
+      write(database, PLAIN, false);
     }
     store = BasicJsonDBStore.newBuilder().location(directory).build();
     ctx = SirixQueryContext.createWithJsonStore(store);
     chain = SirixCompileChain.createWithJsonStore(store);
+  }
+
+  private static void write(final Database<JsonResourceSession> database, final String resource,
+      final boolean storeNodeHistory) {
+    assertTrue(
+        database.createResource(ResourceConfiguration.newBuilder(resource).storeNodeHistory(storeNodeHistory).build()));
+    try (final JsonResourceSession session = database.beginResourceSession(resource);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      writer.insertObjectRecordAsLastChild("a", new StringValue("one"));
+      assertEquals(A, writer.getNodeKey());
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsLastChild("z", new StringValue("zed"));
+      assertEquals(Z, writer.getNodeKey());
+      writer.commit(); // 1
+      assertTrue(writer.moveTo(A));
+      writer.setStringValue("two");
+      assertTrue(writer.moveTo(Z));
+      writer.remove();
+      writer.commit(); // 2
+      writer.revertTo(1);
+      writer.commit(); // 3
+      writer.revertTo(2);
+      writer.commit(); // 4
+      assertTrue(writer.moveTo(A));
+      writer.setStringValue("five");
+      writer.commit(); // 5
+    }
   }
 
   @AfterAll
@@ -145,8 +156,27 @@ final class HistoryAfterRevertQueryTest {
     assertEquals("\"one\" \"two\" \"one\" \"two\" \"five\"", query("jn:all-times(" + item(A, 1) + ")"));
   }
 
+  @Test
+  void withoutAStoredHistoryTheTemporalFunctionsAndLastExistingScanTheRevisions() {
+    assertEquals("1 3", revisionsOf("jn:all-times(" + item(PLAIN, Z, 1) + ")"));
+    assertEquals("3", revisionsOf("jn:future(" + item(PLAIN, Z, 1) + ")"));
+    assertEquals("1", revisionsOf("jn:past(" + item(PLAIN, Z, 3) + ")"));
+    assertEquals("3", query("sdb:revision(jn:last-existing(" + item(PLAIN, Z, 1) + "))"));
+  }
+
+  @Test
+  @Disabled("Known defect: without a stored history sdb:item-history follows the last-modified stamps, which a revert republishes, and omits the revisions a revert changed")
+  void withoutAStoredHistoryTheItemHistoryNamesEveryRevisionThatChangedTheNode() {
+    assertEquals("1 2 3 4 5", revisionsOf("sdb:item-history(" + item(PLAIN, A, 5) + ")"));
+    assertEquals("1 3", revisionsOf("sdb:item-history(" + item(PLAIN, Z, 1) + ")"));
+  }
+
   private static String item(final long key, final int revision) {
-    return "sdb:select-item(jn:doc('" + DB + "','" + RES + "', " + revision + "), " + key + ")";
+    return item(RES, key, revision);
+  }
+
+  private static String item(final String resource, final long key, final int revision) {
+    return "sdb:select-item(jn:doc('" + DB + "','" + resource + "', " + revision + "), " + key + ")";
   }
 
   private String revisionsOf(final String items) {

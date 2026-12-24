@@ -71,8 +71,8 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
         // revision that published one. A resource without a revert ends here, as it always did.
         final int next = RevertRevisions.nextAfter(rtx, revision, maxRevision);
         rtx.close();
-        if (next < 0) {
-          return endOfData();
+        if (next == RevertRevisions.NONE) {
+          break;
         }
         revision = next;
       } else {

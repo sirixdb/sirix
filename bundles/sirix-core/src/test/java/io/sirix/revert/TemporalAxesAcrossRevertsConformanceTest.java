@@ -208,6 +208,7 @@ final class TemporalAxesAcrossRevertsConformanceTest {
       final ResourceSession<R, W> session, final int start, final long key,
       final Function<R, AbstractTemporalAxis<R, W>> axisOf) {
     final List<Integer> revisions = new ArrayList<>();
+    final int openBefore = session.activeTrxCount();
     try (final R at = session.beginNodeReadOnlyTrx(start)) {
       assertTrue(at.moveTo(key), "fixture: key " + key + " is in revision " + start);
       try (final AbstractTemporalAxis<R, W> axis = axisOf.apply(at)) {
@@ -217,8 +218,13 @@ final class TemporalAxesAcrossRevertsConformanceTest {
           revisions.add(yielded.getRevisionNumber());
           yielded.close();
         }
+        // VER-208: at its end an axis has closed every transaction it opened and did not yield;
+        // the caller closed the yielded ones, so only the start cursor is left.
+        assertEquals(openBefore + 1, session.activeTrxCount(),
+            "an axis at its end holds no read transaction: key " + key + " from revision " + start);
       }
     }
+    assertEquals(openBefore, session.activeTrxCount());
     return revisions;
   }
 
