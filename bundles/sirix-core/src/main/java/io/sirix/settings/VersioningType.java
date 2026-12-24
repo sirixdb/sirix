@@ -74,7 +74,7 @@ public enum VersioningType {
       // Use populatedSlots() for O(k) bitmap-driven iteration
       final int[] populated = srcKvl.populatedSlots();
       for (final int i : populated) {
-        copySlotPreservingMetadata(srcKvl, dstKvl, i, srcKvl.getSlotNodeKindId(i), null);
+        copySlotPreservingMetadata(srcKvl, dstKvl, i, null);
       }
 
       // Overflow records (> MAX_RECORD_SIZE) live as page REFERENCES, not slots — they must
@@ -115,7 +115,7 @@ public enum VersioningType {
       // Copy data once (not twice) - use populatedSlots() for O(k) iteration
       final int[] populated = srcKvl.populatedSlots();
       for (final int i : populated) {
-        copySlotPreservingMetadata(srcKvl, dstKvl, i, srcKvl.getSlotNodeKindId(i), null);
+        copySlotPreservingMetadata(srcKvl, dstKvl, i, null);
       }
 
       // Overflow records (> MAX_RECORD_SIZE) live as page REFERENCES, not slots. Unlike the
@@ -180,7 +180,7 @@ public enum VersioningType {
         final int[] latestSlots = latestKvp.populatedSlots();
         for (int i = 0; i < latestSlots.length; i++) {
           final int offset = latestSlots[i];
-          copySlotPreservingMetadata(latestKvp, returnKvp, offset, latestKvp.getSlotNodeKindId(offset), null);
+          copySlotPreservingMetadata(latestKvp, returnKvp, offset, null);
         }
 
         for (final Map.Entry<Long, PageReference> entry : latest.referenceEntrySet()) {
@@ -201,7 +201,7 @@ public enum VersioningType {
       final int[] latestSlots = latestKvp.populatedSlots();
       for (int i = 0; i < latestSlots.length; i++) {
         final int offset = latestSlots[i];
-        copySlotPreservingMetadata(latestKvp, returnKvp, offset, latestKvp.getSlotNodeKindId(offset), latestCopier);
+        copySlotPreservingMetadata(latestKvp, returnKvp, offset, latestCopier);
       }
 
       for (final Map.Entry<Long, PageReference> entry : latest.referenceEntrySet()) {
@@ -227,8 +227,7 @@ public enum VersioningType {
             continue;
           }
 
-          copySlotPreservingMetadata(fullDumpKvp, returnKvp, offset, fullDumpKvp.getSlotNodeKindId(offset),
-              fullDumpCopier);
+          copySlotPreservingMetadata(fullDumpKvp, returnKvp, offset, fullDumpCopier);
         }
 
         for (final Entry<Long, PageReference> entry : fullDump.referenceEntrySet()) {
@@ -294,7 +293,7 @@ public enum VersioningType {
       final int[] latestSlots = latestKvp.populatedSlots();
       for (int i = 0; i < latestSlots.length; i++) {
         final int offset = latestSlots[i];
-        copySlotPreservingMetadata(latestKvp, completeKvp, offset, latestKvp.getSlotNodeKindId(offset), latestCopier);
+        copySlotPreservingMetadata(latestKvp, completeKvp, offset, latestCopier);
         if (carryLatest) {
           modifiedKvp.markSlotForPreservation(offset);
         }
@@ -325,8 +324,7 @@ public enum VersioningType {
             continue;
           }
 
-          copySlotPreservingMetadata(fullDumpKvp, completeKvp, offset, fullDumpKvp.getSlotNodeKindId(offset),
-              fullDumpCopier);
+          copySlotPreservingMetadata(fullDumpKvp, completeKvp, offset, fullDumpCopier);
 
           if (isFullDumpRevision) {
             modifiedKvp.markSlotForPreservation(offset);
@@ -433,7 +431,7 @@ public enum VersioningType {
             continue;
           }
 
-          copySlotPreservingMetadata(kvPage, returnPage, offset, kvPage.getSlotNodeKindId(offset), copier);
+          copySlotPreservingMetadata(kvPage, returnPage, offset, copier);
           filledBitmap[offset >>> 6] |= (1L << (offset & 63));
           filledSlotCount++;
 
@@ -532,7 +530,7 @@ public enum VersioningType {
             continue;
           }
 
-          copySlotPreservingMetadata(kvPage, completeKvp, offset, kvPage.getSlotNodeKindId(offset), copier);
+          copySlotPreservingMetadata(kvPage, completeKvp, offset, copier);
           filledBitmap[offset >>> 6] |= (1L << (offset & 63));
           filledSlotCount++;
 
@@ -694,7 +692,7 @@ public enum VersioningType {
             continue;
           }
 
-          copySlotPreservingMetadata(kvPage, returnKvp, offset, kvPage.getSlotNodeKindId(offset), copier);
+          copySlotPreservingMetadata(kvPage, returnKvp, offset, copier);
           filledBitmap[offset >>> 6] |= (1L << (offset & 63));
           filledSlotCount++;
 
@@ -800,7 +798,7 @@ public enum VersioningType {
             continue;
           }
 
-          copySlotPreservingMetadata(kvPage, completeKvp, offset, kvPage.getSlotNodeKindId(offset), copier);
+          copySlotPreservingMetadata(kvPage, completeKvp, offset, copier);
           filledBitmap[offset >>> 6] |= (1L << (offset & 63));
           filledSlotCount++;
 
@@ -841,8 +839,7 @@ public enum VersioningType {
         for (final int offset : populatedSlots) {
           if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0 && !(claimedReferences > 0
               && slotShadowedByNewerOverflowReference(completePage, recordPageKey, offset))) {
-            copySlotPreservingMetadata(outOfWindowKvp, completeKvp, offset, outOfWindowKvp.getSlotNodeKindId(offset),
-                outCopier);
+            copySlotPreservingMetadata(outOfWindowKvp, completeKvp, offset, outCopier);
             filledBitmap[offset >>> 6] |= (1L << (offset & 63));
           }
 
@@ -1109,24 +1106,25 @@ public enum VersioningType {
    * @param src source fragment
    * @param dst target page being assembled
    * @param offset slot index (0-1023)
-   * @param nodeKindId directory {@code nodeKindId} for the slot on the source
    * @param copier per-fragment copier carrying {@code src}'s parsed FSST table; may be {@code null}
    *        or inactive when the source has no table or the target preserves its binding. Callers
    *        reuse the copier across the fragment loop to amortize the symbol-table parse
    */
   protected static void copySlotPreservingMetadata(final KeyValueLeafPage src, final KeyValueLeafPage dst,
-      final int offset, final int nodeKindId, final @Nullable FsstAwareSlotCopier copier) {
-    // The fused overflow descriptor carries no FSST payload even when its source page has a table.
-    // Raw-copy it together with its companion reference; sending marker 2 through the ordinary
-    // "could not decompress" branch can falsely reject a safe cross-table fragment merge.
-    if (src.isFusedOverflowDescriptor(offset)) {
+      final int offset, final @Nullable FsstAwareSlotCopier copier) {
+    // A raw copy moves the record and its inline DeweyID trailer in one allocation. It also handles
+    // the DeweyID-only slot used beside an overflow reference (record length zero, kind zero), a
+    // fused overflow descriptor with its companion reference, and a source that holds node history
+    // as runs: such a page has no symbol table, so its copier is never active.
+    if (copier == null || !copier.active()) {
       dst.copySlotFromPage(src, offset);
       return;
     }
 
-    // A raw copy moves the record and its inline DeweyID trailer in one allocation. It also handles
-    // the DeweyID-only slot used beside an overflow reference (record length zero, kind zero).
-    if (copier == null || !copier.active()) {
+    // The fused overflow descriptor carries no FSST payload even when its source page has a table.
+    // Raw-copy it together with its companion reference; sending marker 2 through the ordinary
+    // "could not decompress" branch can falsely reject a safe cross-table fragment merge.
+    if (src.isFusedOverflowDescriptor(offset)) {
       dst.copySlotFromPage(src, offset);
       return;
     }
@@ -1136,6 +1134,7 @@ public enum VersioningType {
       dst.copySlotFromPage(src, offset);
       return;
     }
+    final int nodeKindId = src.getSlotNodeKindId(offset);
     final byte[] rewritten = copier.decompressSlot(slot, nodeKindId);
     if (rewritten != null) {
       dst.copyDecompressedStringSlotFrom(src, offset, nodeKindId, rewritten);
@@ -1218,10 +1217,9 @@ public enum VersioningType {
     final KeyValueLeafPage modifyingKvp = (KeyValueLeafPage) container.getModified();
     final FsstAwareSlotCopier copier = ownedFragmentCopier(ownedKvp, completeKvp, modifyingKvp);
     for (final int offset : ownedKvp.populatedSlots()) {
-      final int nodeKindId = ownedKvp.getSlotNodeKindId(offset);
-      copySlotPreservingMetadata(ownedKvp, completeKvp, offset, nodeKindId, copier);
+      copySlotPreservingMetadata(ownedKvp, completeKvp, offset, copier);
       if (modifyingKvp != completeKvp) {
-        copySlotPreservingMetadata(ownedKvp, modifyingKvp, offset, nodeKindId, copier);
+        copySlotPreservingMetadata(ownedKvp, modifyingKvp, offset, copier);
       }
     }
     for (final Entry<Long, PageReference> entry : owned.referenceEntrySet()) {

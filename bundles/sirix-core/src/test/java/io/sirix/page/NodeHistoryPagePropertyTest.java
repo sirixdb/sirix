@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
@@ -15,6 +16,7 @@ import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.LongRange;
 
+import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
@@ -28,6 +30,7 @@ import static io.sirix.page.NodeHistoryPageFixture.workingPage;
 import static io.sirix.page.NodeHistoryPageFixture.write;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -228,12 +231,16 @@ final class NodeHistoryPagePropertyTest {
       pages.forEach(KeyValueLeafPage::close);
     }
     try {
+      assertFalse(merged.holdsNodeHistoryRuns(), "fixture: the lanes exceed the largest frame");
       int spilled = 0;
       for (int slot = 0; slot < SLOTS; slot++) {
         final long key = PAGE_KEY * SLOTS + slot;
         final PageReference reference = merged.getPageReference(key);
         if (reference == null) {
-          final DataRecord said = merged.readNodeHistory(key);
+          final MemorySegment inline = merged.getSlot(slot);
+          final DataRecord said = inline == null
+              ? null
+              : config.recordPersister.deserialize(new MemorySegmentBytesIn(inline), key, null, config);
           if (expected[slot] == null) {
             assertNull(said);
           } else {

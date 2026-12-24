@@ -533,7 +533,7 @@ fail-fast lookups, never ordinals.
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
   comparison), overflow pointers, optional FSST symbol table.
-- **Node-history page** (page kind 21, proposed;
+- **Node-history page** (page kind 21;
   [FMT-241](../spec/FMT-disk-format.md#fmt-241--node-history-page)): the leaf page of the
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same
   revision list: the first slot of each run in one byte with a run count per 256 slots, a bit-packed

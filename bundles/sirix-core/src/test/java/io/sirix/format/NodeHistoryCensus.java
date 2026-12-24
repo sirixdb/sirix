@@ -13,11 +13,11 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.index.IndexType;
 import io.sirix.io.IOStorage;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageKind;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 
@@ -42,7 +42,7 @@ public final class NodeHistoryCensus {
   private long entries;
   private long runs;
   private long lists;
-  private long documentRoots;
+  private long bodyBytes;
 
   private NodeHistoryCensus() {}
 
@@ -78,8 +78,8 @@ public final class NodeHistoryCensus {
         final long[] kind = kinds.computeIfAbsent(image.get(0) & 0xFF, _ -> new long[2]);
         kind[0]++;
         kind[1] += framed;
-        if (image.get(0) == 1) {
-          countRecordPage(config, image, framed);
+        if (image.get(0) == PageKind.NODE_HISTORY_PAGE.getID()) {
+          countHistoryPage(config, image, framed);
         }
         previousEnd = end;
         position = (end + FRAME_ALIGNMENT - 1) & -FRAME_ALIGNMENT;
@@ -87,55 +87,97 @@ public final class NodeHistoryCensus {
     }
   }
 
-  private void countRecordPage(final ResourceConfiguration config, final ByteBuffer image, final long framed)
+  /** Lanes in the order of FMT-241; {@code image} is read with its own position. */
+  private void countHistoryPage(final ResourceConfiguration config, final ByteBuffer image, final long framed)
       throws IOException {
-    int at = 3;
-    while (image.get(at++) < 0) {
-      // the page key is a variable-length integer
-    }
-    at += Integer.BYTES;
-    if (image.get(at++) != IndexType.RECORD_TO_REVISIONS.getID()) {
-      return;
-    }
     pages++;
     bytes += framed;
-    lane("frame length and alignment", framed - image.capacity());
+    final long before = bodyBytes;
+    final int flags = image.get(2);
+    image.position(3);
     lane("kind, version, flags", 3);
-    lane("page key, revision, index type", at - 3L);
-    lane("header (with 8-byte salt)", 32);
-    lane("slot bitmap", 128);
-    at += 160;
-    final int bodyPrefix = image.get(at + 8) == 0
-        ? 13
-        : 9;
-    if (bodyPrefix == 9) {
-      // The bootstrap page of the trie holds a document root, whose body has another form.
-      documentRoots++;
-      lane("body of a page that holds a document root", image.capacity() - at);
-    } else {
-      lane("body counts and sizes", bodyPrefix + 5L);
-      final int body = image.getInt(at + bodyPrefix);
-      lane("records and their directory (compressed)", body);
-      lane("region table, overflow and FSST trailers", image.capacity() - at - bodyPrefix - 5L - body);
+    varint(image);
+    varint(image);
+    lane("page key, revision", image.position() - 3L);
+    lane("salt", Long.BYTES);
+    image.position(image.position() + Long.BYTES);
+
+    final int shapeAt = image.position();
+    int storedRuns = 0;
+    for (int quarter = 0; quarter < 4; quarter++) {
+      storedRuns += varint(image);
+    }
+    final int shortLists = varint(image);
+    int firstWidth = 0;
+    int deltas = 0;
+    int deltaWidth = 0;
+    if (shortLists > 0) {
+      varint(image);
+      firstWidth = image.get();
+      deltas = varint(image);
+      deltaWidth = deltas > 0
+          ? image.get()
+          : 0;
+    }
+    final int longLists = (flags & 2) != 0
+        ? varint(image)
+        : 0;
+    lane("counts, base and widths", image.position() - shapeAt);
+
+    final int at = image.position();
+    final int codes = shortLists + longLists + (flags & 1);
+    lane("starts", storedRuns);
+    lane("codes", packed(storedRuns, bits(codes)));
+    lane("first revisions", packed(shortLists, firstWidth));
+    lane("list ends", packed(shortLists + 1, bits(deltas)));
+    lane("gaps", packed(deltas, deltaWidth));
+    final int lanesEnd = at + storedRuns + packed(storedRuns, bits(codes)) + packed(shortLists, firstWidth)
+        + packed(shortLists + 1, bits(deltas)) + packed(deltas, deltaWidth);
+    final int longBytes = longLists == 0
+        ? 0
+        : 4 * (longLists + image.getInt(lanesEnd + 4 * (longLists - 1)));
+    lane("long lists", longBytes);
+    lane("overflow references", image.capacity() - lanesEnd - longBytes);
+    lane("frame length and alignment", framed - image.capacity());
+    if (bodyBytes - before != framed) {
+      throw new IllegalStateException("the lanes of a page have " + (bodyBytes - before) + " of " + framed + " bytes");
     }
 
     final KeyValueLeafPage page = (KeyValueLeafPage) new PagePersister().deserializePage(config,
         new ByteArrayBytesIn(image.array()), SerializationType.DATA);
     try {
-      countRuns(config, page);
+      countRuns(page);
     } finally {
       page.close();
     }
   }
 
-  private void countRuns(final ResourceConfiguration config, final KeyValueLeafPage page) {
+  private static int varint(final ByteBuffer image) {
+    int value = 0;
+    int shift = 0;
+    byte next;
+    do {
+      next = image.get();
+      value |= (next & 0x7F) << shift;
+      shift += 7;
+    } while (next < 0);
+    return value;
+  }
+
+  private static int bits(final int value) {
+    return Integer.SIZE - Integer.numberOfLeadingZeros(value);
+  }
+
+  private static int packed(final int values, final int width) {
+    return (values * width + 7) / 8;
+  }
+
+  private void countRuns(final KeyValueLeafPage page) {
     final Set<String> distinct = new HashSet<>();
     int previousSlot = -2;
     int[] previous = null;
     for (final int slot : page.populatedSlots()) {
-      final var node = config.recordPersister.deserialize(new ByteArrayBytesIn(page.getSlotAsByteArray(slot)),
-          (page.getPageKey() << 10) + slot, null, config);
-      if (!(node instanceof RevisionReferencesNode history)) {
+      if (!(page.readNodeHistory((page.getPageKey() << 10) + slot) instanceof RevisionReferencesNode history)) {
         continue;
       }
       final int[] revisions = history.getRevisions();
@@ -154,13 +196,14 @@ public final class NodeHistoryCensus {
 
   private void lane(final String name, final long size) {
     lanes.merge(name, size, Long::sum);
+    bodyBytes += size;
   }
 
   private void print(final String resource) {
     System.out.printf("%s%n", resource);
     kinds.forEach((kind, of) -> System.out.printf("  page kind %-3d %,12d pages %,15d bytes%n", kind, of[0], of[1]));
-    System.out.printf("  node history  %,12d pages %,15d bytes; entries %,d, runs %,d, distinct lists %,d, "
-        + "pages with a document root %,d%n", pages, bytes, entries, runs, lists, documentRoots);
+    System.out.printf("  node history  %,12d pages %,15d bytes; entries %,d, runs %,d, distinct lists %,d%n", pages,
+        bytes, entries, runs, lists);
     lanes.forEach((lane, size) -> System.out.printf("    %-44s %,15d%n", lane, size));
     System.out.printf("  list lengths  %s%n", listLengths);
   }

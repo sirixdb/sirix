@@ -1515,6 +1515,7 @@ public enum NodeKind implements DeweyIdSerializer {
         final ResourceConfiguration resourceConfiguration) {
       final var revisionRefNode = (RevisionReferencesNode) record;
       final var revisions = revisionRefNode.getRevisions();
+      requireHistory(record.getNodeKey(), revisions);
       final int[] compressedRevisions;
       if (revisions.length > 10) {
         compressedRevisions = INTEGRATED_INT_COMPRESSOR.compress(revisions);
@@ -1527,6 +1528,21 @@ public enum NodeKind implements DeweyIdSerializer {
       sink.writeInt(compressedRevisions.length);
       for (int compressedRevision : compressedRevisions) {
         sink.writeInt(compressedRevision);
+      }
+    }
+
+    /** FMT-241: a history is one or more strictly ascending revisions, none negative. */
+    private static void requireHistory(final long nodeKey, final int[] revisions) {
+      int previous = -1;
+      for (final int revision : revisions) {
+        if (revision <= previous) {
+          throw new IllegalStateException(
+              "The history of node " + nodeKey + " has revision " + revision + " after " + previous);
+        }
+        previous = revision;
+      }
+      if (revisions.length == 0) {
+        throw new IllegalStateException("The history of node " + nodeKey + " is empty");
       }
     }
   },

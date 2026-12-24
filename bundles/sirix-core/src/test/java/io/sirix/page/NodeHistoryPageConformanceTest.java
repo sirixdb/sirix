@@ -237,7 +237,7 @@ final class NodeHistoryPageConformanceTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {10, 11, 12, 31, 32, 33, 64, 127, 128, 129, 200, 256, 257, 1000, 5000})
+  @ValueSource(ints = {10, 11, 12, 31, 32, 33, 64, 127, 128, 129, 200, 256, 257, 1000, 3000})
   void listsOnBothSidesOfTheShortLimitRoundTrip(final int length) {
     final Object[] entries = new Object[SLOTS];
     Arrays.fill(entries, 10, 300, ascending(1, length, 1));
@@ -249,13 +249,14 @@ final class NodeHistoryPageConformanceTest {
   /** The inline limit stays where the slotted page has it: 1,023 bytes of record image. */
   @Test
   void aListBeyondTheInlineLimitGoesToAnOverflowPage() {
-    // Gaps of 2^30 do not compress: a list of n takes about n words.
-    final int[] fits = irregular(238);
-    final int[] tooLarge = irregular(300);
-    final int fitWords = NodeHistoryImage.of(0, 0, 0, entriesOf(fits), NO_OVERFLOW).longWords.length;
-    final int largeWords = NodeHistoryImage.of(0, 0, 0, entriesOf(tooLarge), NO_OVERFLOW).longWords.length;
-    assertTrue(6 + 4 * fitWords <= Constants.MAX_RECORD_SIZE, "fixture: " + fitWords + " words");
-    assertTrue(6 + 4 * largeWords > Constants.MAX_RECORD_SIZE, "fixture: " + largeWords + " words");
+    int wide = 0;
+    while (6 + 4 * wordsOf(irregular(319, wide + 1)) <= Constants.MAX_RECORD_SIZE) {
+      wide++;
+    }
+    final int[] fits = irregular(319, wide);
+    final int[] tooLarge = irregular(319, wide + 1);
+    assertEquals(254, wordsOf(fits), "fixture: the longest list that fits");
+    assertEquals(255, wordsOf(tooLarge), "fixture: the shortest list that does not");
     assertRoundTrip(1, 7, entriesOf(fits));
 
     final Object[] entries = entriesOf(tooLarge);
@@ -284,19 +285,30 @@ final class NodeHistoryPageConformanceTest {
     }
   }
 
+  private static int wordsOf(final int[] list) {
+    return NodeHistoryImage.of(0, 0, 0, entriesOf(list), NO_OVERFLOW).longWords.length;
+  }
+
   private static Object[] entriesOf(final int[] list) {
     final Object[] entries = new Object[SLOTS];
     entries[900] = list;
     return entries;
   }
 
-  /** Revisions whose gaps span 24 bits in every block. */
-  private static int[] irregular(final int length) {
+  /**
+   * Revisions whose gaps span 24 bits in every block of 32. The codec packs blocks and appends the
+   * revisions after the last one byte by byte, so each of the last gaps that is wide adds less than a
+   * word.
+   */
+  private static int[] irregular(final int length, final int wideGapsAtTheEnd) {
     final int[] list = new int[length];
     for (int i = 1; i < length; i++) {
-      list[i] = list[i - 1] + (i % 16 == 0
+      final int gap = i % 16 == 0
           ? 1 << 24
-          : 1);
+          : 1;
+      list[i] = list[i - 1] + (i >= length - wideGapsAtTheEnd
+          ? Math.max(gap, 1 << 21)
+          : gap);
     }
     return list;
   }

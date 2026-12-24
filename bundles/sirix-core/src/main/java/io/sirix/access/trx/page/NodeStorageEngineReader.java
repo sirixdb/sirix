@@ -604,11 +604,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // $CASES-OMITTED$
     // One record key in, one record out: the load may stop after the page's metadata and expand
     // only the chunk this record lives in.
-    final PageReferenceToPage pageReferenceToPage = switch (indexType) {
-      case DOCUMENT, CHANGED_NODES, RECORD_TO_REVISIONS, PATH_SUMMARY, NAME, VECTOR ->
-        getRecordPage(reusableIndexLogKey, true);
+    final PageReferenceToPage pageReferenceToPage;
+    switch (indexType) {
+      case DOCUMENT, CHANGED_NODES, PATH_SUMMARY, NAME, VECTOR ->
+        pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
+      case RECORD_TO_REVISIONS -> {
+        pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
+        if (pageReferenceToPage != null && pageReferenceToPage.page instanceof final KeyValueLeafPage page
+            && page.holdsNodeHistoryRuns()) {
+          return (V) checkItemIfDeleted(getEncodedNodeHistory(page, recordKey));
+        }
+      }
       default -> throw new IllegalStateException();
-    };
+    }
 
     if (pageReferenceToPage == null || pageReferenceToPage.page == null) {
       if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS) {
@@ -618,7 +626,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
 
-    final var dataRecord = getValue(((KeyValueLeafPage) pageReferenceToPage.page), recordKey);
+    final var dataRecord = getSlottedValue(((KeyValueLeafPage) pageReferenceToPage.page), recordKey);
 
     // noinspection unchecked
     return (V) checkItemIfDeleted(dataRecord);
@@ -626,6 +634,28 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Override
   public DataRecord getValue(final KeyValuePage<? extends DataRecord> page, final long nodeKey) {
+    return page instanceof final KeyValueLeafPage recordPage && recordPage.holdsNodeHistoryRuns()
+        ? getEncodedNodeHistory(recordPage, nodeKey)
+        : getSlottedValue(page, nodeKey);
+  }
+
+  /**
+   * One node's history out of a page that holds it as runs (FMT-243). An entry the page does not hold
+   * may live in an overflow page of its own.
+   */
+  private @Nullable DataRecord getEncodedNodeHistory(final KeyValueLeafPage page, final long nodeKey) {
+    final DataRecord entry = page.readNodeHistory(nodeKey);
+    if (entry != null || page.getReferencesMap().isEmpty()) {
+      return entry;
+    }
+    final PageReference reference = page.getPageReference(nodeKey);
+    return isReadableOverflowReference(reference)
+        ? getDataRecord(nodeKey, StorageEngineReader.recordPageOffset(nodeKey),
+            readOverflowPage(reference, page).getData(), page)
+        : null;
+  }
+
+  private DataRecord getSlottedValue(final KeyValuePage<? extends DataRecord> page, final long nodeKey) {
     final var offset = StorageEngineReader.recordPageOffset(nodeKey);
     DataRecord record = page.getRecord(offset);
     if (record == null) {
@@ -2888,7 +2918,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final long combineStart = VERSIONING_DIAG
           ? System.nanoTime()
           : 0L;
-      final Page completePage = versioningApproach.combineRecordPages(result.pages(), maxRevisionsToRestore, this);
+      final Page completePage = combineRecordPages(versioningApproach, result.pages(), maxRevisionsToRestore);
       if (VERSIONING_DIAG) {
         COMBINE_NANOS.add(System.nanoTime() - combineStart);
         COMBINES.increment();
@@ -2910,6 +2940,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
   }
 
+  /**
+   * The page a reader sees out of its fragments, newest first. Node history is merged in its encoded
+   * form, which gives the same answer under every versioning strategy: the strategies differ in which
+   * fragments they hand over, and the newest entry wins in each of them (FMT-243).
+   */
+  private Page combineRecordPages(final VersioningType versioningApproach, final List<KeyValuePage<DataRecord>> pages,
+      final int maxRevisionsToRestore) {
+    return pages.getFirst() instanceof final KeyValueLeafPage newest && newest.holdsNodeHistoryRuns()
+        ? KeyValueLeafPage.mergeNodeHistory(pages, revisionNumber)
+        : versioningApproach.combineRecordPages(pages, maxRevisionsToRestore, this);
+  }
+
   KeyValueLeafPage readRecordPageFromExactReference(final PageReference pageReference) {
     assertNotClosed();
     checkArgument(pageReference.getKey() != Constants.NULL_ID_LONG, "Page reference must have a durable key");
@@ -2918,8 +2960,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final PageFragmentsResult result = getOwnedPageFragments(pageReference);
     try {
       resolveFsstSymbolTables(result.pages());
-      return (KeyValueLeafPage) resourceConfig.versioningType.combineRecordPages(result.pages(),
-          resourceConfig.maxNumberOfRevisionsToRestore, this);
+      return (KeyValueLeafPage) combineRecordPages(resourceConfig.versioningType, result.pages(),
+          resourceConfig.maxNumberOfRevisionsToRestore);
     } finally {
       for (final KeyValuePage<DataRecord> page : result.pages()) {
         ((KeyValueLeafPage) page).close();
@@ -3071,6 +3113,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Nullable
   DataRecord readDetachedRecord(final KeyValueLeafPage page, final long recordKey) {
+    if (page.holdsNodeHistoryRuns()) {
+      return checkItemIfDeleted(getEncodedNodeHistory(page, recordKey));
+    }
     final int offset = StorageEngineReader.recordPageOffset(recordKey);
     DataRecord record = null;
     final MemorySegment slottedPage = page.getSlottedPage();

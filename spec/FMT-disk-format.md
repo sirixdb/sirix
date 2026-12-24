@@ -1061,12 +1061,12 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 ### FMT-241 — Node-history page
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** none yet
-- **Verified by:** **Planned:** golden bytes, a round trip against a plain model, limits and every versioning strategy.
-- **Evidence class:** none
-- **Gap/note:** Proposed on 2026-12-24 and awaits the maintainer's decision. It replaces the slotted record page (page kind 1) for index type 3; stores written before are not read (FMT-401, FMT-404). The counts behind it and the choices a maintainer could take differently are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md). XML resources write no node history ([VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)), so the page holds JSON history only.
+- **Code:** [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryLanes.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NODE_HISTORY_PAGE`, `writeNodeHistory`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`REVISION_REFERENCES_NODE`
+- **Verified by:** [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java); [NodeHistoryCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/NodeHistoryCrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-24 and partial until a paired timing exists; the layout and the choices behind it await the maintainer's decision. It replaces the slotted record page (page kind 1) for index type 3; stores written before are not read (FMT-401, FMT-404). The counts behind it and the choices a maintainer could take differently are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md). XML resources write no node history ([VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)), so the page holds JSON history only.
 
 A leaf page of the record-to-revisions index (index type 3) MUST be written as a *node-history
 page*: page kind `21`. A page of kind 1 MUST NOT carry index type 3 and a reader MUST refuse one
@@ -1132,12 +1132,12 @@ versioning strategy, after deletes, reverts, a crash and a cold reopen. Require 
 ### FMT-242 — Refusal of a damaged node-history page
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** none yet
-- **Verified by:** **Planned:** one image per rule, every truncation and seeded byte changes.
-- **Evidence class:** none
-- **Gap/note:** Proposed on 2026-12-24 with FMT-241. The page checksum (FMT-202) finds accidental damage first; these rules hold when the checksum is off or matches.
+- **Code:** [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`read`, `checkRunsAndMarkSlots`, `checkShortLists`, `checkLongLists`, `lookup`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readSlottedIndexType`
+- **Verified by:** [NodeHistoryPageRefusalConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageRefusalConformanceTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-24 with FMT-241. The page checksum (FMT-202) finds accidental damage first; these rules hold when the checksum is off or matches.
 
 A reader MUST check a node-history page before it exposes any entry, and MUST refuse the page with
 an error that names the page key when one of the following does not hold. It MUST check a count
@@ -1145,7 +1145,8 @@ against its limit and against the bytes that remain before it allocates for the 
 field it describes, and it MUST NOT return an empty or shortened history for a refused page.
 
 1. The envelope, every count and every width of FMT-241 is within its limits, every varint has its
-   minimal length, and the image ends exactly after its last field.
+   minimal length, and the image ends exactly after its last field. The lanes fit the largest page
+   frame, 256 KiB.
 2. Within each quarter of the slots the starts ascend strictly.
 3. No run's code exceeds the largest code of the page, neighbouring runs have different codes, and
    the first run has an entry.
@@ -1172,12 +1173,12 @@ refuses; no other error and no allocation beyond the bounds above.
 ### FMT-243 — Node history is read in place
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** none yet
-- **Verified by:** **Planned:** page-read and allocation budgets, and the merge against a plain model.
-- **Evidence class:** none
-- **Gap/note:** Proposed on 2026-12-24 with FMT-241. Instruction and cache-line counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#work-per-lookup); they are counts of named pages on one machine, and a paired timing has to follow.
+- **Code:** [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`lookup`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`readNodeHistory`, `mergeNodeHistory`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getEncodedNodeHistory`
+- **Verified by:** [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryLookupAllocationBudgetTest.java); [NodeHistoryReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadWorkBudgetTest.java); [NodeHistoryReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadAllocationBudgetTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-24 with FMT-241. Instruction and cache-line counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#work-per-lookup); they are counts of named pages on one machine, and a paired timing has to follow.
 
 A page read from storage MUST keep the lanes of FMT-241 encoded in memory, as they are stored. A
 lookup finds its run by a binary search over the starts of one quarter of the slots, at most eight
@@ -1191,7 +1192,8 @@ array, for a list of at most 10 revisions, and MUST read no page that the same l
 page would not read. Reading a page whose fragments have to be merged MUST combine them in the
 encoded form: for each node key the newest fragment that says something wins, whether it says a
 list, "removed" or an overflow reference. The result MUST answer as the pages of the versioning
-strategy (VER chapter) answer.
+strategy (VER chapter) answer. A merged page that exceeds the largest page frame takes the slotted
+form of a page under modification, and an entry without room there an overflow page in memory.
 
 **Acceptance criteria.** Budgets for page reads and for allocated bytes of a lookup, cold and warm.
 For arbitrary fragments, in which a newer one adds, replaces, removes and moves entries to overflow
@@ -1748,9 +1750,9 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
-| FMT-241 | See [FMT-241 evidence and remaining gaps](#fmt-241--node-history-page). | proposed |
-| FMT-242 | See [FMT-242 evidence and remaining gaps](#fmt-242--refusal-of-a-damaged-node-history-page). | proposed |
-| FMT-243 | See [FMT-243 evidence and remaining gaps](#fmt-243--node-history-is-read-in-place). | proposed |
+| FMT-241 | See [FMT-241 evidence and remaining gaps](#fmt-241--node-history-page). | partial |
+| FMT-242 | See [FMT-242 evidence and remaining gaps](#fmt-242--refusal-of-a-damaged-node-history-page). | partial |
+| FMT-243 | See [FMT-243 evidence and remaining gaps](#fmt-243--node-history-is-read-in-place). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

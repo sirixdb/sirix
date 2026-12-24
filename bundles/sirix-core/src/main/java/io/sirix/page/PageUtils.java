@@ -93,8 +93,11 @@ public final class PageUtils {
         ? SirixDeweyID.newRootID()
         : null;
 
-    // Create a {@link DocumentRootNode}.
-    recordPage.setRecord(databaseType.getDocumentNode(id));
+    // Create a {@link DocumentRootNode}. Node history starts empty: its pages hold revision lists only
+    // (FMT-241).
+    if (indexType != IndexType.RECORD_TO_REVISIONS) {
+      recordPage.setRecord(databaseType.getDocumentNode(id));
+    }
 
     log.put(reference, PageContainer.getInstance(recordPage, recordPage));
   }
