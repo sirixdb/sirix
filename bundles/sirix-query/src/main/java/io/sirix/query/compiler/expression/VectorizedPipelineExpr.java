@@ -122,13 +122,7 @@ public final class VectorizedPipelineExpr implements Expr {
     final int resolvedRevision = revision == null || revision == -1
         ? jsonItemStore.implicitRevisions().revision(resourceSession)
         : revision;
-    final JsonNodeReadOnlyTrx rtx;
-    try {
-      rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
-    } catch (final Exception e) {
-      resourceSession.close();
-      throw e;
-    }
+    final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
 
     // QRY-804: the returned items read lazily through the rtx, so an answer hands it out and the
     // session closes it. No answer (no row, or a failure) hands out nothing and closes the rtx here;
