@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
+  document has at most one root element. Whether an element may become a child of the document node
+  depends on the document, not on the insert position, so the root element can be replaced beside
+  comments and processing instructions, and a second root element is refused at every position.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
