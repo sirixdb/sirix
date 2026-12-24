@@ -14,6 +14,6 @@
   - `XmlDBNode.append(NodeSubtreeParser)` on a node without children inserts beside that node instead of below it.
   - `XmlDBNode.replaceWith(Kind, …)` on a first child inserts beside the parent.
   - Calls that insert, move or rename a single node do not check for a second root element.
-  - The XML `replace` mode of the server's update request and of the command line closes its transaction without a commit, so it fails for every node, not only for the root element.
+  - The XML `replace` mode of the command line closes its transaction without a commit, so it fails for every node, not only for the root element. The server's update request had the [same fault](xml-rest-replace-uncommitted.md), fixed separately; the root element is now replaced through it too.
 - Regression test: `XmlRootElementTest`, `XmlRootElementPropertyTest`, `FMSERootElementTest` (`:sirix-core:test`), `XmlRootElementQueryTest`, `XmlRootReplacementPropertyTest` (`:sirix-query:test`), `XmlRootElementUpdateTest` (`:sirix-rest-api:test`). The failing runs on the base commit are recorded in `.github/evidence/xml-root-element.json`.
 - Lesson: a check must ask for the invariant it protects, from the state it is about, and not for a position that happens to imply it. Test such a check in both directions: each state it must refuse and each it must allow, reached by every route. See [LESSONS](../LESSONS.md).

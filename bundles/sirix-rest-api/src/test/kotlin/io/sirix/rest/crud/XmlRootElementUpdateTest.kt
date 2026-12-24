@@ -35,7 +35,8 @@ import java.nio.file.Path
 /**
  * JAPI-304 (spec/JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element) through the
  * update request: an element is inserted beside a comment or a processing instruction of a document
- * without a root element, and a second root element is refused and commits nothing.
+ * without a root element, the root element is replaced while such nodes stand beside it, and a second
+ * root element is refused and commits nothing.
  */
 @Tag("offline")
 @Timeout(120)
@@ -76,8 +77,44 @@ class XmlRootElementUpdateTest {
         assertEquals("<!--c--><r><?p x?>", document())
     }
 
-    /** Commits one revision with a comment and an instruction around the root; returns the children's keys. */
-    private fun createResource(withRoot: Boolean): List<Long> {
+    /** The replace mode, named and by default; the nodes beside the root element keep their keys. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "true|false|replace|<!--c--><s>",
+            "false|true|replace|<s><?p x?>",
+            "true|true|replace|<!--c--><s><?p x?>",
+            "true|true||<!--c--><s><?p x?>",
+        ]
+    )
+    fun theRootElementIsReplacedBesideOtherNodes(before: Boolean, after: Boolean, insert: String?, expected: String) =
+        runBlocking {
+            val keys = createResource(withRoot = true, before, after)
+            val root = if (before) 1 else 0
+            assertEquals(200, update(keys[root], insert))
+            assertEquals(2, revision())
+            assertEquals(expected, document())
+            val replaced = childKeys()
+            assertEquals(keys.filterIndexed { i, _ -> i != root }, replaced.filterIndexed { i, _ -> i != root })
+        }
+
+    /**
+     * An element in place of a node beside the root element would be a second one. Without a node key
+     * the request addresses the first child of the document, here the comment.
+     */
+    @ParameterizedTest
+    @CsvSource("0", "2", "NULL", nullValues = ["NULL"])
+    fun aNodeBesideTheRootElementIsNotReplacedByAnElement(child: Int?) = runBlocking {
+        val keys = createResource(withRoot = true)
+        val status = update(child?.let { keys[it] }, "replace")
+        assertTrue(status >= 400, "status $status")
+        assertEquals(1, revision())
+        assertEquals("<!--c--><r><?p x?>", document())
+    }
+
+    /** Commits one revision with the wanted nodes around the root; returns the children's keys. */
+    private fun createResource(withRoot: Boolean, before: Boolean = true, after: Boolean = true): List<Long> {
         val path = location.resolve("db")
         Databases.createXmlDatabase(DatabaseConfiguration(path))
         return Databases.openXmlDatabase(path).use { db ->
@@ -86,9 +123,9 @@ class XmlRootElementUpdateTest {
                 session.beginNodeTrx().use { wtx ->
                     wtx.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r/>"), XmlNodeTrx.Commit.No)
                     val root = wtx.nodeKey
-                    wtx.insertCommentAsLeftSibling("c")
+                    if (before) wtx.insertCommentAsLeftSibling("c")
                     wtx.moveTo(root)
-                    wtx.insertPIAsRightSibling("p", "x")
+                    if (after) wtx.insertPIAsRightSibling("p", "x")
                     if (!withRoot) {
                         wtx.moveTo(root)
                         wtx.remove()
@@ -126,12 +163,19 @@ class XmlRootElementUpdateTest {
             }
         }
 
+    private fun childKeys(): List<Long> =
+        Databases.openXmlDatabase(location.resolve("db")).use { db ->
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeReadOnlyTrx().use { rtx -> children(rtx) { it.nodeKey } }
+            }
+        }
+
     private fun revision(): Int =
         Databases.openXmlDatabase(location.resolve("db")).use { db ->
             db.beginResourceSession("res").use { it.mostRecentRevisionNumber }
         }
 
-    private suspend fun update(nodeKey: Long, insert: String): Int {
+    private suspend fun update(nodeKey: Long?, insert: String?): Int {
         val vertx = Vertx.vertx()
         val client: WebClient = OpenApiResponses.client(vertx)
         try {
@@ -144,8 +188,10 @@ class XmlRootElementUpdateTest {
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
             try {
-                val response = client.post(server.actualPort(), "localhost", "/db/res?nodeId=$nodeKey&insert=$insert")
-                    .sendBuffer(Buffer.buffer("<s/>")).coAwait()
+                val request = client.post(server.actualPort(), "localhost", "/db/res")
+                nodeKey?.let { request.addQueryParam("nodeId", it.toString()) }
+                insert?.let { request.addQueryParam("insert", it) }
+                val response = request.sendBuffer(Buffer.buffer("<s/>")).coAwait()
                 return response.statusCode()
             } finally {
                 server.close().coAwait()

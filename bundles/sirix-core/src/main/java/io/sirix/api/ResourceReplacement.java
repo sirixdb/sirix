@@ -1,6 +1,7 @@
 package io.sirix.api;
 
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixUsageException;
 
 /**
@@ -55,6 +56,31 @@ public interface ResourceReplacement extends AutoCloseable {
    *         exception does not establish which history was published
    */
   void publish();
+
+  /**
+   * Publish the staged content over the target as {@link #publish()} does, but only while the target
+   * still holds the state a precondition was decided against: the same resource incarnation id
+   * (FMT-209) and the same most recent revision.
+   *
+   * <p>
+   * The comparison reads the target's own durable state under the publish's exclusion, after the
+   * target is known to hold no session and before anything is recorded or moved, so a commit that
+   * landed on the target while the new content was being staged is refused rather than discarded
+   * (REST-217). A refusal publishes nothing: the target keeps its content, its history and its
+   * metadata, and {@link #close()} discards the staged copy as it does for a replacement that was
+   * never published.
+   * </p>
+   *
+   * @param expectedIncarnationId the incarnation id the target must still carry
+   * @param expectedHeadRevision the most recent revision the target must still be at
+   * @throws SirixPreconditionFailedException if the target carries another incarnation id or another
+   *         most recent revision, leaving the target and its metadata unchanged
+   * @throws SirixUsageException if no content was staged, the handle was already published or closed,
+   *         staging is in-memory, or a session holds the target
+   * @throws SirixIOException if publication or cleanup fails; consult TXN-405 for recovery, since an
+   *         exception does not establish which history was published
+   */
+  void publish(long expectedIncarnationId, int expectedHeadRevision);
 
   /**
    * Release the handle and discard unpublished staging with its derived state. If relocation recovery
