@@ -672,7 +672,7 @@ The prompt MUST return after a failure without waiting for a store, database or 
 - **Code:** `execute` and `requireDocument` of [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
 - **Verified by:** [DiffReaderReleaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/diff/DiffReaderReleaseTest.java)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** Issue 1650 ([write-up](../docs/postmortems/2026-12-24-jn-diff-open-reader.md)). Partial until the test has passed in a default CI lane. Only `jn:diff` is claimed. Not covered, and found leaking or over-releasing while this was written: `jn:valid-at` and `jn:open-bitemporal` keep the reader of the document they refuse when the resource has no valid-time configuration; the routed temporal group aggregation (`RoutedGroupRequest`, `TemporalAggregateRoute`) opens a document to read its configuration and index keys and keeps its reader; `xn:diff` closes the shared resource session it borrowed, and with it every transaction open on that session.
+- **Gap/note:** Issue 1650 ([write-up](../docs/postmortems/2026-12-24-jn-diff-open-reader.md)). Partial until the test has passed in a default CI lane. Only `jn:diff` is claimed here. The functions found leaking or over-releasing while this was written, and the general rule, are QRY-804.
 
 `jn:diff` answers a value that holds no node read transaction. When a call returns, every read
 transaction it opened MUST be closed, on both of its routes - the stored per-revision diff and the
@@ -682,6 +682,42 @@ of open node transactions and of open storage readers MUST equal the numbers bef
 often it is called. The call MUST NOT close a transaction it did not open - a document an earlier
 expression read stays readable - and MUST NOT close the resource session, which it borrows from the
 database. Releasing MUST NOT add a read transaction or a page read to the call.
+
+### QRY-804 — Every reader a query opens has one owner
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `releaseOwner` of [ThreadSafeJsonReadOnlyTrx.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/ThreadSafeJsonReadOnlyTrx.java); [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/OpenBitemporal.java); [ValidTimeIntervalIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidTimeIntervalIndex.java):`routedKeys`; [RoutedGroupRequest.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/RoutedGroupRequest.java); [TemporalAggregateRoute.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/TemporalAggregateRoute.java):`point`; [SirixGroupAggregateExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixGroupAggregateExpr.java):`serveRouted`; [SirixValidTimeScanExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixValidTimeScanExpr.java) and [SirixValidTimeRangeExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixValidTimeRangeExpr.java):`routedKeys`; [ItemHistory.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/ItemHistory.java); [VectorizedPipelineExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/VectorizedPipelineExpr.java):`evaluate`; [HistogramCollector.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/HistogramCollector.java):`collect`; [SirixStatisticsProvider.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/SirixStatisticsProvider.java):`clearCaches`; [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java):`openRevisions`, `importResource`, `addAll`; [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java)
+- **Verified by:** [ReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipTest.java); [RoutedReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RoutedReaderOwnershipTest.java); [ReaderOwnershipFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipFailureTest.java); [ReaderOwnershipPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipPropertyTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2026-12-24-query-reader-ownership.md). Partial until the tests have passed in a default CI lane. Not covered: `xn:diff`, which still closes the session it borrowed and is repaired separately under issue 1617; a lookup that fails to open its reader closes the shared session under QRY-801, and with it the readers of other threads - `jn:doc` with a revision above the head does this; the readers of a query that succeeded stay open until their session closes (QRY-802), also those of a descendant step or of a lazy sequence nobody reads; a routed valid-time slice that finds no usable index falls back and keeps the reader its lazy sequence holds. Writers that an updating expression or an index function opens are not readers and are not claimed.
+
+A *reader* is a node read transaction or a storage reader (a path summary holds one). In sirix-query
+every reader and every session has exactly one owner, and only the owner closes it:
+
+| What | Opened by | Closed by | When |
+|---|---|---|---|
+| Resource session | `Database.beginResourceSession`, for whoever asks first | the database handle | when that handle closes |
+| A session's per-thread shared readers | the session, for a thread that reads an item another thread opened | the session | when the session closes |
+| A reader that a function, expression or optimizer stage opens, itself or through a document lookup | that code | **handed out:** the session it was opened on | when the session closes |
+| | | **not handed out:** the code that opened it | before it returns or throws |
+| A reader opened by a holder named in QRY-802 | the holder | the holder | when the holder closes |
+
+A reader is *handed out* when the value the code returns reads through it: an item, or a sequence
+that reads lazily, even one that turns out to be empty. It is not handed out when the code refuses,
+fails, or returns only what it read - a configuration, record keys, a count, atomic values.
+
+- Code that borrows a resource session MUST NOT close it. Three cases are not borrowing: a call that
+  removes or replaces the resource, a call whose write into the resource failed, and a lookup that
+  fails to open its reader, for which QRY-801 requires the session to be released.
+- Code MUST close every reader it opened and does not hand out, on success, refusal and exception.
+  After such a call the session's number of open node transactions and of open storage readers MUST
+  equal the numbers before it, however often it is called.
+- Closing such a reader MUST close only that reader. A document item's `close` also closes the
+  session's shared readers of its revision, which other threads read through, so code that is not
+  their owner MUST NOT use it to release a document.
+- A reader that another thread holds, an earlier document and the session MUST stay usable across
+  every call, whether it succeeds, refuses or fails.
+- Releasing MUST NOT open another reader or read another page.
 
 ## Requirements — diff functions
 
@@ -783,6 +819,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
 | QRY-803 | `DiffReaderReleaseTest` | partial |
+| QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 

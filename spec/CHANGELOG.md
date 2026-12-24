@@ -11,6 +11,10 @@
   requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
   bundle is outside the build or its changes are only comments and white space, selects no test.
 
+- Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
+  sirix-query the database handle owns a resource session, and the code that opens a reader closes
+  it on success, refusal and exception unless the value it returns reads through it. Closing one
+  leaves the session and the readers of other threads open. QRY-803 stays the `jn:diff` case.
 - Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
   refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
   transaction it opened on the source's session.
