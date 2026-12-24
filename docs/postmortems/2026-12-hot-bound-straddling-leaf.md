@@ -1,0 +1,147 @@
+# HOT range scans could skip a key inside a sibling leaf
+
+[Issue 1666](https://github.com/sirixdb/sirix/issues/1666) ·
+[Bound contract, LB1–LB7](../HOT_INDEX_SPECIFICATION.md#431-contract) ·
+[Previous repair](2026-11-hot-lower-bound-below-leaf.md)
+
+## Symptom and trigger
+
+On 8c95bedb4, 36 incremental puts of two-byte keys with 2,040-byte payloads build four
+leaves. The last two contain `{6139, 76c4}` and `{787f}`. Seeking `6800` yields `787f`.
+The cursor for `[6800, 7700]` consequently stops before returning anything. The correct
+result is `76c4`. Both lower and upper bounds are wrong. The bytes are intact and the
+repair needs no rebuild or format change.
+
+## Root cause
+
+PEXT chooses a child using selected bits. Those bits distinguish stored keys but can route
+a missing key to either side of its sorted position. The November fix removed the shortcut
+for insertion point zero. It then grouped sibling subtrees by comparing their minima at
+the first bit where the probe and routed minimum differ. That reasoning came from a trie
+with one key per leaf.
+
+Here `6800` and `787f` differ at bit 3, counting from the most significant bit as zero.
+The preceding minimum `6139` differs from `787f` at that same bit. The walk excluded the
+preceding leaf even though its second key `76c4` agrees with `787f` there and is in range.
+A sparse partial key also need not constrain every bit in its mask. Ordering and disjointness
+do not imply uniformity at an arbitrary bit.
+
+The mirror fails on main too. Give a BiNode on bit 4 the leaves `{60,61}` and `{68,78}`.
+Probe `70` routes left and exceeds that leaf. The old walk grouped the right minimum `68`
+with `60` above bit 3, skipped the whole right leaf and reported exhaustion. The answer
+is `78`. This is a constructed ordered tree with correct point routes for all four stored
+keys. We have no incremental stream demonstrating this direction.
+
+## Why the repair works
+
+The proof uses the ascending child minima and disjoint child ranges in §2.8 of the
+[specification](../HOT_INDEX_SPECIFICATION.md) (I8 and I12 there). The invariant catalog
+numbers its bit constraints separately. The proof needs no claim about which bits repeat.
+Every subtree is a contiguous run in the global unsigned lexicographic order.
+
+1. An empty root has no answer. A root leaf alone decides the insertion position. In any
+   leaf an exact match is the lower bound and its successor is the upper bound. An interior
+   gap is bracketed by consecutive global keys, so both answers are its right neighbour.
+   With one entry there is no interior gap. Missing pages or children on the search path and
+   an empty routed or probed non-root leaf signal structural corruption.
+2. Below a leaf, its entire run starts above the probe. Climb while there is no earlier
+   child starting at or below the probe. By induction the discarded node also starts above
+   it. At the root this gives the global minimum. Otherwise the last qualifying child has
+   a successor whose minimum exceeds the probe.
+3. Above a leaf, every key through that leaf is too small. Pop exhausted ancestors. If the
+   next child starts above the probe, its first entry wins. Otherwise find the last sibling
+   whose minimum is at most the probe. No right sibling anywhere means exhaustion.
+4. In either direction, all children before the selected child end strictly below its
+   minimum. All later ones start above the probe. Repeat that selection within an inner
+   child, even a singleton. Search the final leaf, including its exact-match case. Past
+   its end, take the next leaf when its first key is known to exceed the probe. Otherwise
+   the descent followed only last children. Resume step 3 above the exhausted subtree.
+   Each such resumption discards a level of the original path. Replacing the child index
+   and pushing the new descent leaves the stack at the answer for subsequent advances.
+5. The comparison uses the logical length, including zero, proper prefixes and extensions
+   by zero bytes. For an inclusive start use lower bound, for an exclusive start use upper
+   bound. The first excluded position is upper bound for a closed end and lower bound for
+   an open end. Coincident or crossed positions give an empty interval. The range cursor
+   checks the end directly and walks forward. In reverse order the same cut identifies
+   the predecessor, possibly at the previous leaf's last slot. There is no reverse HOT
+   cursor here. Mapping floor takes the last match of a forward window.
+6. Each proof applies to the selected revision's reconstructed leaves. The existing loader
+   combines fragments and resolves transaction log references. A physical posting slot may
+   remain after deletion, with logical iteration suppressing the empty value. Compare live
+   minima in place on a writer, since an earlier seek may precede a change in the same
+   transaction. Immutable readers may memoize validated minima. A failed lifetime stamp
+   discards the read before publication and retries. The cursor consumes the validated
+   slot directly, while the public bound methods preserve independently retainable results.
+
+## What reached callers on main
+
+| Surface | Comparison with traversal or an independent ordered reference |
+| --- | --- |
+| JSON and XML CAS | The public JSON range and explicit JSONiq and XQuery CAS scans lost `v` from `[h,w]`. Plain traversal returned it. Building before insertion matters. The usual index differential suite passed. |
+| PATH | The physical PATH slot range missed `76c4`. The long-key API exposes lookup and iteration. Path filters resolve path class records, with no arbitrary numeric interval at the query surface. |
+| NAME | Both document models lost `v` through `HOTIndexReader.range`. Query name filters request specified names or scan all names. Namespace controls passed. |
+| Valid time | Physical endpoint scans lost posting 2 in both models. On JSON the direct interval index and `jn:valid-at` returned only 516. The unindexed answer was 2 and 516. There is no corresponding XML valid-at function. |
+| Projection | Public descriptor collection missed slot `76c4` in both layouts on JSON and XML stores populated with sparse, out-of-order descriptor keys. Normal sorted query windows agreed. The constructed slot sequence does not demonstrate a failing document query. |
+| Derived revisions | With out-of-order mapping writes in both stores, floor at `7700` with lag `0f00` returned null instead of the mapping at `76c4`. Ordinary ascending publication and the derived-lag query tests showed no discrepancy. |
+
+The reader predates the valid-time index (890d566c1, first in beta3), descriptor range
+collection (3bdd4a958, August 16) and derived mapping (2edd1776d, October 15). The latter
+two entry points appeared after beta7. These are introduction dates for exposed paths.
+The synthetic cases establish reachability through storage APIs only.
+
+## Why the tests missed it
+
+The earlier oracle covered probes outside a routed leaf, including the two-leaf example
+from #1427. Its incremental builds did not force a sibling spanning the deciding bit.
+Ascending streams and small bulk builds masked that gap. The initial investigation found
+failures in three of 36 random streams. Checking only stored keys would miss every one.
+
+## Regression and lesson
+
+Run `./gradlew :sirix-core:test --tests '*HOTTrieReaderStraddlingLeafBoundTest' --tests '*HOTTrieReaderBoundContractTest' --tests '*HOTVersionedBoundPropertyTest' :sirix-query:test --tests '*HOTAbsentBoundQueryTest'`.
+The 36-put case failed before commit on main. The nested sibling and mirrored cases failed
+with and without first-key memoization. With the repair, the 36-put case also passes after
+commit. The larger oracle checks 40 streams, every two-byte probe, prefixes, extensions and
+cursor suffixes. The jqwik TreeMap oracle checks all four versioning modes before commit
+and after reopen in reverse revision order, including splits and deletes.
+
+[Lesson](../LESSONS.md) · [lesson fragment](../lessons.d/hot-bound-straddling-leaf.md).
+Derive shortcuts from validated writer invariants. Test missing keys against sorted order
+and pin the leaf geometry that makes each shortcut unsafe.
+
+## Released versions and trigger
+
+The default HOT reader is affected in **1.0.0-alpha6 through alpha22 and 1.0.0-beta1 through beta7**. I checked the reader and range cursor source in each tag. The original bound implementation (41f8a6915) placed a probe by the first keys of whole subtrees. On May 6, 2026, ef977de78 introduced the early return for insertion point zero that shipped in all those releases. Their default lower-bound fallback accepts a result that is too large, because it only rechecks missing results and keys below the probe. This is a source audit of the releases. The following queries were run on main at 8c95bedb4.
+
+The November 17 repair for #1427 (6ea5e7ede, after beta7) did change the affected queries. For leaves `{18,19}` and `{1a,1b}` on bit 6, `[12,19]` now returns both keys. But when the previous leaf spans the mismatch bit, its minimum alone cannot locate the result. Both the released early return and the November walk put `6800` at `787f` in the tree in this issue. No released version contains the November repair.
+
+## Small JSONiq reproducer
+
+Run the following separately in order in a fresh store, allowing the update to commit. The first array seeds the index. The appended array forces incremental splits. The example uses the smallest filler count I reproduced with this pattern (512 passed).
+
+```xquery
+jn:store('b','r','[["a","v"]]')
+```
+
+```xquery
+let $d := jn:doc('b','r')
+let $i := jn:create-cas-index($d,'xs:string','/[]/[]')
+return sdb:commit($d)
+```
+
+```xquery
+append json [for $i in 1 to 513 return concat(if ($i mod 2) then 'X' else 'P',$i), 'x']
+into jn:doc('b','r')
+```
+
+```xquery
+jn:scan-cas-index-range(jn:doc('b','r'),0,'h','w',true(),true(),'/[]/[]')
+```
+
+The indexed result on main is empty. Plain traversal returns `"v"`.
+
+```xquery
+for $a in jn:doc('b','r')[] for $s in $a[] where $s ge 'h' and $s le 'w' return $s
+```
+
+The same omission is observable with XML `xn:scan-cas-index-range`. A separate valid-time example loses id 2 in both the direct interval index and `jn:valid-at` (only 516 returned, versus 2 and 516 from the unindexed resource).

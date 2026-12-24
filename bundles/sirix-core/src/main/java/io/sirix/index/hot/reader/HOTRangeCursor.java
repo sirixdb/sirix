@@ -181,13 +181,8 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
       currentLeaf = reader.navigateToLeftmostLeaf(rootRef);
       currentIndex = 0;
     } else {
-      final HOTTrieReader.LowerBoundResult lb = reader.lowerBound(rootRef, fromKey);
-      if (lb == null || lb.leaf == null) {
-        exhausted = true;
-        return;
-      }
-      currentLeaf = lb.leaf;
-      currentIndex = lb.indexInLeaf;
+      currentIndex = reader.seekLowerBound(rootRef, fromKey);
+      currentLeaf = currentIndex < 0 ? null : reader.currentLeafPage();
     }
 
     if (currentLeaf != null) {
@@ -489,14 +484,13 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
     Objects.requireNonNull(compositeKey);
     exhausted = false;
     positionedValid = false;
-    final HOTTrieReader.LowerBoundResult lb = reader.lowerBound(rootRef, compositeKey);
-    if (lb == null || lb.leaf == null) {
+    currentIndex = reader.seekLowerBound(rootRef, compositeKey);
+    if (currentIndex < 0) {
       exhausted = true;
       currentLeaf = null;
       return;
     }
-    currentLeaf = lb.leaf;
-    currentIndex = lb.indexInLeaf;
+    currentLeaf = reader.currentLeafPage();
     advanceToValid();
   }
 
