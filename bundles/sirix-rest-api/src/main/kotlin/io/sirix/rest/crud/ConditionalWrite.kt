@@ -293,7 +293,10 @@ internal class WriteTarget private constructor(
         TargetKind.SUBTREE ->
             if (nodeKey < 0) null else WritePrecondition.subtreeUnchanged(incarnationId, revision, nodeKey)
 
-        TargetKind.INSERTION_POINT -> if (parentKey < 0 || nodeKey < 0) {
+        // The anchor is the only key a request supplies: an insertion point's parent is either the
+        // anchor itself or the parent a cursor read for it, so an anchor that names a node makes
+        // both keys name one.
+        TargetKind.INSERTION_POINT -> if (nodeKey < 0) {
             null
         } else {
             WritePrecondition.insertionPointUnchanged(incarnationId, revision, parentKey, nodeKey, side!!)
@@ -416,7 +419,8 @@ internal fun checkWritePrecondition(header: IfMatchHeader?, wtx: NodeTrx, cursor
                         wtx.checkPrecondition(precondition)
                         return
                     } catch (failure: SirixPreconditionFailedException) {
-                        refusal = failure.message ?: "Precondition failed."
+                        // The engine's constructor builds the message, so it is never absent.
+                        refusal = failure.message!!
                     }
                 }
             }

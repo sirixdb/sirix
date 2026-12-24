@@ -213,7 +213,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             } catch (refused: SirixPreconditionFailedException) {
                 throw PreconditionFailureException(
                     HttpResponseStatus.PRECONDITION_FAILED.code(),
-                    refused.message ?: "Precondition failed.",
+                    // The engine's constructor builds the message, so it is never absent.
+                    refused.message!!,
                     ConditionalToken.entityTag(refused.currentIncarnationId, refused.headRevision)
                 )
             }
@@ -391,7 +392,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
     }
 
-    abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)
+    abstract suspend fun insertResource(dbFile: Path, resPathName: String, ctx: RoutingContext)
     abstract fun serializeResource(manager: T, revision: Int, routingContext: RoutingContext): Buffer
     abstract fun createDatabase(dbConfig: DatabaseConfiguration?)
 

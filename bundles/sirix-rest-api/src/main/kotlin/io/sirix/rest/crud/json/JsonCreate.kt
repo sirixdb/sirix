@@ -70,7 +70,7 @@ class JsonCreate(
     }
     
     override suspend fun insertResource(
-        dbFile: Path?, resPathName: String,
+        dbFile: Path, resPathName: String,
         ctx: RoutingContext
     ) {
         // #region debug trace
@@ -129,7 +129,7 @@ class JsonCreate(
                     val manager = database.beginResourceSession(target)
 
                     manager.use {
-                        val imported = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
+                        val imported = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile.fileName.toString())
 
                         if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
                             body = serializeResource(manager, imported.revision, ctx)
@@ -212,7 +212,7 @@ class JsonCreate(
     private suspend fun insertJsonSubtreeAsFirstChild(
         manager: JsonResourceSession,
         ctx: RoutingContext,
-        databaseName: String?
+        databaseName: String
     ): ImportedResource {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
         // Validated by handle before anything was touched (REST-221).

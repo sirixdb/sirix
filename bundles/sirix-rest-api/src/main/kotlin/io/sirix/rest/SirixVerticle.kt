@@ -422,7 +422,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.DELETE).handle(it)
             it.next()
         }.coroutineHandler {
-            DeleteHandler(location, authz).handle(it)
+            DeleteHandler(location).handle(it)
         }
 
         // "/:database"
@@ -474,7 +474,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.DELETE).handle(it)
             it.next()
         }.coroutineHandler {
-            DeleteHandler(location, authz).handle(it)
+            DeleteHandler(location).handle(it)
         }
 
         // "/:database/:resource"
@@ -546,7 +546,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.DELETE).handle(it)
             it.next()
         }.coroutineHandler {
-            DeleteHandler(location, authz).handle(it)
+            DeleteHandler(location).handle(it)
         }
 
         // "/:database/:resource/subroutes"

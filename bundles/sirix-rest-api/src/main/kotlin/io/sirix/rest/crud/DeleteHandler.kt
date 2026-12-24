@@ -1,19 +1,17 @@
 package io.sirix.rest.crud
 
-import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
-import io.sirix.access.DatabasesInternals
 import io.sirix.rest.crud.json.JsonDelete
 import io.sirix.rest.crud.xml.XmlDelete
 import java.nio.file.Files
 import java.nio.file.Path
 
-class DeleteHandler(private val location: Path, private val authz: AuthorizationProvider) {
+class DeleteHandler(private val location: Path) {
     suspend fun handle(ctx: RoutingContext): Route {
         // Validate before any destructive work: a bad nodeId must delete nothing.
         requireSubtreeNodeId(ctx)
@@ -33,15 +31,10 @@ class DeleteHandler(private val location: Path, private val authz: Authorization
                     it.toFile().name
                 }.toList()
             }
-            // Every database is judged before the first one is removed, and before the open handles
-            // are force-closed: the refusal of one of them must leave all of them as they were.
+            // Every database is judged before the first one is removed: the refusal of one of them
+            // must leave all of them as they were. Handles still open on a database are force-closed
+            // by its own removal (Databases.removeDatabase), so none is closed before that refusal.
             databaseNames.forEach { requireNoStrictResource(location.resolve(it)) }
-
-            val openDatabases = DatabasesInternals.getOpenDatabases()
-
-            if (openDatabases.isNotEmpty()) {
-                openDatabases.values.flatten().forEach { it.close() }
-            }
 
             databaseNames.forEach { databaseName ->
                 ctx.put("databaseName", databaseName)
@@ -76,8 +69,8 @@ class DeleteHandler(private val location: Path, private val authz: Authorization
         val databaseType = Databases.getDatabaseType(databasePath.toAbsolutePath())
 
         @Suppress("WHEN_ENUM_CAN_BE_NULL_IN_JAVA") when (databaseType) {
-            DatabaseType.JSON -> JsonDelete(location, authz).handle(ctx)
-            DatabaseType.XML -> XmlDelete(location, authz).handle(ctx)
+            DatabaseType.JSON -> JsonDelete(location).handle(ctx)
+            DatabaseType.XML -> XmlDelete(location).handle(ctx)
         }
     }
 }

@@ -18,8 +18,8 @@ import java.nio.file.Path
  * The route itself authorizes the delete, so nothing else is judged: the path-named checks pass and
  * the engine's maintenance writers, whose resource is not the addressed one, are never judged.
  *
- * Cost: one reference comparison per admitted writer and one per removed resource; the request
- * removes a single resource, so both run once.
+ * Cost: one reference comparison per admitted writer; the request removes a single resource, so it
+ * runs once.
  */
 internal class ResourceDeletePolicy(
     private val request: HttpServerRequest,
@@ -47,7 +47,11 @@ internal class ResourceDeletePolicy(
         // The default names the resource by its paths; this policy judges the writer, not the path.
     }
 
-    override fun checksRemoval(database: Path, resource: String): Boolean = resource == addressed
+    /**
+     * The policy is bound around the removal of [addressed] alone, and a removal cascades to no
+     * other resource, so every removal asked here is that one.
+     */
+    override fun checksRemoval(database: Path, resource: String): Boolean = true
 
     override fun writerAdmitted(writer: NodeTrx) {
         if (evaluated || writer.resourceSession.resourceConfig.name != addressed) {
