@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
+  can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
+  opening a reader and the check of a truncate are coordinated without a lock on the read path, how
+  the engine's own truncations behave, and that another process is not covered. The decided rule is
+  unchanged.
+
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
