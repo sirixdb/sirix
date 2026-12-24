@@ -6752,16 +6752,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (isClosed) {
       throw new IllegalStateException("Storage engine writer was closed during hardening");
     }
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    // Refuse before waiting for anything, and before an unusable target or backend can hide behind
+    // a reader. Readers may still open until truncateStorageToUnderCommitLock decides.
+    requireTruncateSupport(revision);
+    session.assertAccess(revision);
+    session.requireNoUserReadersAbove(revision);
     awaitInFlightAsyncFlushOnly();
     if (Thread.currentThread().isInterrupted()) {
       throw new SirixThreadedException(new InterruptedException("Interrupted before storage truncation"));
     }
-    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
     try (var retirement = session.retireHistory(revision)) {
       session.assertAccess(revision);
       final DerivedIndexMaintainer.Resource derived =
           ((AbstractResourceSession<?, ?>) getResourceSession()).getDerivedResource();
-      indexController.notifyTransactionAbort();
       if (derived == null) {
         return truncateStorageTo(revision);
       }
@@ -6789,19 +6793,30 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
-    // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
-    // ordered so the resource is at either the original or the target revision at any instant;
-    // a storage that throws from its own truncateTo lands outside that set — the beacons and
-    // the session's last-committed uber page already downgraded, the pages never discarded, and
-    // the cache never cleared, because the throw jumps past clearCachesForDatabase.
+  // Refuse an unsupported backend while NOTHING has been mutated yet. The truncation is ordered so
+  // the resource is at either the original or the target revision at any instant; a storage that
+  // throws from its own truncateTo lands outside that set — the beacons and the session's
+  // last-committed uber page already downgraded, the pages never discarded, and the cache never
+  // cleared, because the throw jumps past clearCachesForResource.
+  private void requireTruncateSupport(final int revision) {
     if (!storagePageReaderWriter.supportsTruncateTo()) {
       throw new UnsupportedOperationException(
           "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
               + revision + " — rollback and crash recovery need a persistent StorageType.");
     }
+  }
+
+  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
     storagePageReaderWriter.requireCompatibleRevisionRoots(revision);
     storagePageReaderWriter.readRevisionRootPage(revision, getResourceSession().getResourceConfig());
+    // The last check that can refuse, and the first step that is visible to others: from here until
+    // the removal ends no reader opens a removed revision (TXN-404).
+    try (var removal = storageEngineReader.resourceSession.beginRevisionRemoval(revision)) {
+      return removeRevisionsAbove(revision);
+    }
+  }
+
+  private StorageEngineWriter removeRevisionsAbove(final int revision) {
     // FMT-209 / TXN-404: publish a fresh incarnation id BEFORE removing anything. A crash
     // between the two leaves the new id with the old data, which only rejects conditional-write
     // tokens that would otherwise have been accepted; the opposite order could accept a token from
@@ -6810,8 +6825,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
     getResourceSession().getResourceConfig().publishFreshIncarnationId();
 
-    // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
-    // truncated away — discard them before touching the files.
+    // Rollback semantics: any buffered (uncommitted) page writes and the index maintenance derived
+    // from them refer to the world being truncated away — discard them before touching the files.
+    indexController.notifyTransactionAbort();
     bufferBytes.clear();
 
     // An explicit rollback truncates AWAY the revision both uber beacons advertise — unlike

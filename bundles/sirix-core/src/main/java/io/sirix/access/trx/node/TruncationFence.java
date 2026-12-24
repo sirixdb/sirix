@@ -1,5 +1,6 @@
 package io.sirix.access.trx.node;
 
+import io.sirix.access.trx.node.InternalResourceSession.RevisionRemoval;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.exception.SirixRevisionInUseException;
@@ -24,16 +25,18 @@ import java.util.function.Consumer;
  * sessions, those of other database handles included.
  *
  * <p>
- * <b>Protocol.</b> A reader takes the {@linkplain #admit(int) admission}, opens, registers itself in
- * its session's reader map and then asks whether the admission {@linkplain #isCurrent(Admission)
- * still stands}; if not, it closes itself and starts over. A truncation replaces the admission first
- * and walks the reader maps second. Both sides write before they read, so of a racing pair at least
- * one sees the other: the truncation refuses because of the reader, or the reader starts over and
- * meets the truncation. Every truncation attempt installs a new admission object, and admissions are
- * compared by identity, so a reader that slept through a whole truncation notices as well.
+ * <b>Protocol.</b> A reader takes the {@linkplain #admit(int) admission}, opens, registers itself
+ * in its session's reader map and then asks whether the admission {@linkplain #isCurrent(Admission)
+ * still stands}; if not, it closes itself and starts over. A truncation replaces the admission
+ * first and walks the reader maps second. Both sides write before they read, so of a racing pair at
+ * least one sees the other: the truncation refuses because of the reader, or the reader starts over
+ * and meets the truncation. Every truncation attempt installs a new admission object, and
+ * admissions are compared by identity, so a reader that slept through a whole truncation notices as
+ * well.
  *
  * <p>
- * <b>Cost.</b> Without a truncation, opening a reader pays two volatile reads and allocates nothing.
+ * <b>Cost.</b> Without a truncation, opening a reader pays two volatile reads and allocates
+ * nothing.
  */
 final class TruncationFence {
 
@@ -145,7 +148,7 @@ final class TruncationFence {
    * @throws SirixRevisionInUseException if a reader above {@code target} is open; the fence is then
    *         open again
    */
-  Removal beginRemoval(final int target) {
+  RevisionRemoval beginRemoval(final int target) {
     checking.lock();
     boolean decided = false;
     try {
@@ -167,17 +170,11 @@ final class TruncationFence {
       }
       checking.unlock();
     }
-    return new Removal();
+    return this::endRemoval;
   }
 
-  /** The time in which revisions are removed; closing it admits readers of every revision again. */
-  final class Removal implements AutoCloseable {
-    private Removal() {}
-
-    @Override
-    public void close() {
-      admission = Admission.unrestricted();
-    }
+  private void endRemoval() {
+    admission = Admission.unrestricted();
   }
 
   private static void refuseIfHeld(final int target, final @Nullable List<OpenReader> blocking) {

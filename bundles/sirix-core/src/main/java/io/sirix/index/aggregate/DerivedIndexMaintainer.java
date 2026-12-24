@@ -7,6 +7,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -107,7 +108,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
     if (resources.putIfAbsent(source.getResourcePath(), resource) != null) {
       throw new IllegalStateException("Source is already registered with the derived maintainer");
     }
-    ((InternalResourceSession<?, ?>) source).addRevisionListener(resource);
+    ((InternalResourceSession<?, ?>) source).addRevisionSignal(resource);
     LockSupport.unpark(worker);
     return resource;
   }
@@ -519,6 +520,14 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
           return false;
         }
         return maintain(manual, maxRevisions);
+      } catch (final SirixRevisionInUseException refused) {
+        // Only the rewind truncates. It stays pending and maintenance healthy: the next pass retries,
+        // as someone still reads a derived revision that has to go.
+        if (manual) {
+          throw refused;
+        }
+        LOGGER.debug("Derived rewind postponed for {}", source.getResourcePath(), refused);
+        return false;
       } catch (final RuntimeException | Error exception) {
         poison(exception);
         return false;
@@ -837,7 +846,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       try {
         closed = true;
         progress.signalAll();
-        ((InternalResourceSession<?, ?>) source).removeRevisionListener(this);
+        ((InternalResourceSession<?, ?>) source).removeRevisionSignal(this);
         if (writer != null) {
           writer.rollback();
           writer.close();

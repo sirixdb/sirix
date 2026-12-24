@@ -89,6 +89,30 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   DatabaseNotifications.Retirement retireHistory(int revision);
 
+  /**
+   * Refuse a truncation to {@code revision} that readers of user sessions block already, before it
+   * waits for anything. {@link #beginRevisionRemoval(int)} decides. {@code spec: TXN-404}
+   *
+   * @throws SirixRevisionInUseException if such a reader holds a later revision
+   */
+  void requireNoUserReadersAbove(int revision);
+
+  /**
+   * Close all revisions after {@code revision} to readers, or refuse because an open reader holds one
+   * of them. The caller holds the commit lock and has changed nothing yet. {@code spec: TXN-404}
+   *
+   * @return the scope of the removal; closing it admits readers again
+   * @throws SirixRevisionInUseException if any reader of this resource holds a later revision
+   */
+  RevisionRemoval beginRevisionRemoval(int revision);
+
+  /** The scope in which revisions are removed. */
+  @FunctionalInterface
+  interface RevisionRemoval extends AutoCloseable {
+    @Override
+    void close();
+  }
+
   @Nullable
   InternalNodeTrx<?> enterHistoryRetirement(InternalNodeTrx<?> owner);
 
@@ -149,6 +173,13 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   void removeRevisionListener(IntConsumer listener);
 
+  /**
+   * Like {@link #addRevisionListener(IntConsumer)}, for a callback that only needs to know that a
+   * revision exists: it gets no read scope, so its delivery never holds a revision open.
+   */
+  void addRevisionSignal(IntConsumer signal);
+
+  void removeRevisionSignal(IntConsumer signal);
 
   void closeWriteTransaction(int transactionID);
 

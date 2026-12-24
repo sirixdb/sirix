@@ -4,6 +4,7 @@ import io.sirix.access.User;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.index.path.summary.PathSummaryReader;
 
@@ -156,18 +157,31 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   }
 
   /**
-   * Truncate to a revision after fencing pending hardening and asynchronous flush work and
-   * establishing bounded quiescence of revision-pinned notification views. A callback timeout retains
-   * history and reports failure. Deferred notifications that require a removed revision cause
-   * rejection without changing history; retry after delivery. Notification delivery pauses while
-   * history is invalidated. Calls from commit hooks/listeners of the same database are rejected
-   * before locking, including through another user session. Invoke outside an enclosing
-   * {@link #runLocked(Runnable)} scope. The cursor still refers to the truncated revision afterwards;
-   * close or roll back the transaction without committing through it.
+   * Truncate to a revision: remove every later one for good.
+   *
+   * <p>
+   * While any reader of this process holds a revision that would be removed, the call fails at once
+   * and names those readers. It does not wait for them, changes neither the resource nor this
+   * transaction, and succeeds once they are closed. This includes readers of other sessions and
+   * database handles, path summaries, a session's per-thread shared readers and the view of a running
+   * post-commit hook. Readers at or below {@code revision} stay open and valid. A reader that is
+   * opened concurrently either blocks the truncation or fails like one of an unknown revision.
+   *
+   * <p>
+   * Otherwise the call fences pending hardening and asynchronous flush work, establishing bounded
+   * quiescence of revision-pinned notification views. A callback timeout retains history and reports
+   * failure. Deferred notifications that require a removed revision cause rejection without changing
+   * history; retry after delivery. Notification delivery pauses while history is invalidated. Calls
+   * from commit hooks/listeners of the same database are rejected before locking, including through
+   * another user session. Invoke outside an enclosing {@link #runLocked(Runnable)} scope. The cursor
+   * still refers to the truncated revision afterwards; close or roll back the transaction without
+   * committing through it.
    *
    * @param revision the revision to truncate to
    * @return NodeTrx return current instance
+   * @throws SirixRevisionInUseException if open readers hold revisions after {@code revision}
    * @throws SirixRevisionPrunedException if retention has pruned the target revision
+   * @throws UnsupportedOperationException if the storage backend cannot truncate
    */
   NodeTrx truncateTo(int revision);
 
