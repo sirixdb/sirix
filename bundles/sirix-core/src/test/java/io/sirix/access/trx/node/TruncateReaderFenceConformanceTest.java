@@ -690,11 +690,13 @@ final class TruncateReaderFenceConformanceTest {
   private static String label(final NodeReadOnlyTrx reader) {
     reader.moveTo(0);
     if (reader instanceof JsonNodeReadOnlyTrx json) {
-      assertTrue(json.moveToFirstChild() && json.moveToFirstChild());
+      assertTrue(json.moveToFirstChild());
+      assertTrue(json.moveToFirstChild());
       return json.getValue();
     }
     final XmlNodeReadOnlyTrx xml = (XmlNodeReadOnlyTrx) reader;
-    assertTrue(xml.moveToFirstChild() && xml.moveToFirstChild());
+    assertTrue(xml.moveToFirstChild());
+    assertTrue(xml.moveToFirstChild());
     return xml.getName().getLocalName();
   }
 
