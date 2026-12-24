@@ -65,3 +65,57 @@ Computed per segment from the decoded values; a form that is larger counts as to
   the second 17, together no fewer than `log2(days * 86400)`. Where the split wins at all, on whole
   days, it is the divisor form with an empty second lane.
 - SH1's integer columns (ids, cost, quantity, grade) are uniform over their range: no form helps.
+
+## Statements of the study, checked against main (e3fb06d)
+
+- *Scans work on the encoded values with SIMD.* Only in part. `ProjectionColumnSegmentFoldScan` reads
+  the segment bytes, but unpacks a block of 1,024 values into a scratch array with a scalar loop
+  (`ProjectionIndexRowGroupCodec.unpackInto`); the Vector API only compares that array
+  (`ProjectionVectorKernels.compareWord`). Every other scan runs over columns decoded to 8-byte cells.
+- *New column kinds.* Not needed. The width byte in front of the packed values already had 66 to 255
+  reserved, so the forms are selectors of the same body.
+- *Timestamps.* `ProjectionTemporalCodec` stores epoch seconds. A column with real times of day has
+  divisor 1.
+
+## Instructions per value
+
+Counted by running the machine code the JIT compiler emitted in a CPU emulator, 1,024 values per
+call. The JVM assembles an 8-byte load from single bytes (`MANUAL_LE`); a native image loads it at
+once, which the second column shows on the JVM with that switch off.
+
+| Loop | JVM default | direct loads |
+|---|---:|---:|
+| unpack, plain, any width to 56 | 63.1 | 22.6 |
+| unpack, plain, 64 bits | 42.1 | not measured |
+| sum, plain, 10 / 19 / 23 bits | 23.9 / 30.1 / 32.9 | 14.3 / 16.2 / 17.1 |
+| sum, plain, 64 bits | not measured | 1.4 |
+| unpack, divisor, two codes per load | 29.6 | 15.6 |
+| unpack, dictionary, eight codes per load | 13.2 | 9.9 |
+| sum, dictionary | 11.7 | 8.1 |
+
+These are the prototype loops that fixed the limits of FMT-231. A dictionary adds the load of its
+table once per segment.
+
+## Choices a maintainer may decide differently
+
+1. **64-bit lanes keep the plain form.** Recommended: with direct loads they are read by vector code
+   at 1.4 instructions per value, and no other form reaches that. A dictionary for them would save
+   143,680 of 7,286,628 stored bytes in the JSON store (2.0 %), 71,848 of 1,127,084 in the XML store
+   (6.4 %) and nothing in SH1. The outer codec already halves these segments on disk.
+2. **Real times of day get no form of their own.** Recommended: day and second as two lanes save
+   nothing on them, and a filter would have to read both. The price is that such columns stay at
+   about 19 bits per value.
+3. **The outer codec stays as it is** (FMT-216, at least 20 % saving, whole segment). Recommended,
+   since no part of a segment depends on it. Taking it off integer bodies would make a cold read
+   cheaper and cost the runs it still finds, at most what the recount below shows.
+4. **Dictionary entries are eight bytes each.** Recommended: they are read without unpacking. Packing
+   them saves 3,528 payload bytes in the JSON store. In SH1 they matter only where the divisor is
+   the better form anyway.
+5. **At most 256 entries, codes of at most 28 bits.** Recommended: beyond them a load no longer yields
+   enough codes to pay for the extra step. Neither limit costs a byte in the three stores beyond
+   what the recount shows.
+6. **The saving is measured on the whole segment before the outer codec**, so equal cells give equal
+   bytes and no trial compression runs on a write. The other choice, measuring after it, would keep
+   the plain form for some repetitive columns.
+7. **Double columns are left alone.** They have the decimal form. A dictionary could serve doubles
+   with few distinct values later under selector 67.

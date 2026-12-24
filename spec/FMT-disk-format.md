@@ -1058,6 +1058,93 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
+### FMT-231 — Integer lane of a projection column body
+
+- **Level:** MUST
+- **Status:** proposed (required for 1.0; implementation pending)
+- **Since:** 1.0
+- **Code:** [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeForBitPacked`, `decodeForBitPackedColumnInto`; [ProjectionColumnSegmentFoldScan.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java)
+- **Verified by:** planned: ProjectionIntegerFormsTest, ProjectionIntegerFormsPropertyTest, ProjectionIntegerFormsScanTest, ProjectionIntegerFormsStoreTest
+- **Evidence class:** doc-only
+- **Gap/note:** The bytes each form saves are counted in [PROJECTION_INTEGER_FORMS.md](../docs/PROJECTION_INTEGER_FORMS.md), with the choices a maintainer may decide differently.
+
+The BODY segment of a projection column whose cells are integers (long, timestamp in epoch
+seconds, date in epoch days, global string identifier, per-segment string identifier) ends with
+one *integer lane*. The lane follows the flags, bounds and presence of the segment and holds one
+cell for each of the row group's `n` rows, 1 to 1,024, rows without a value included. It starts
+with a nine-byte head and has one of three forms, chosen by the selector.
+
+| Offset | Bytes | Field |
+|---:|---:|---|
+| 0 | 8 | base: i64 LE, the smallest cell |
+| 8 | 1 | selector: u8 |
+| 9 | | the rest of the selected form |
+
+| Selector | Form | Rest of the lane | Cell |
+|---|---|---|---|
+| 0 to 56, 64 | plain | `n` codes of *selector* bits | base + code |
+| 66 | common divisor | divisor: i64 LE; width: u8; `n` codes of *width* bits | base + divisor × code |
+| 67 | dictionary | count − 1: u8; entries 1 to count − 1: i64 LE each; `n` codes of `bits(count − 1)` bits | entry[code], entry[0] = base |
+
+`bits(x)` is the number of significant bits of `x`. Codes are packed without gaps, the first code
+in the lowest bits of the first byte, and the run is filled with zero bits to a whole byte. Plain
+codes are unsigned; the sum is taken modulo 2^64. Selector 65 is the decimal form of double
+columns and does not occur in an integer column. 57 to 63 and 68 to 255 are not assigned.
+
+**Limits.** The divisor is at least 2. Its codes have 1 to 28 bits. A dictionary has 2 to 256
+entries in strictly ascending signed order, so its codes have 1 to 8 bits and order as the cells
+do. A 1.0 writer MUST NOT emit a form outside these limits.
+
+**Selection.** The writer MUST choose from the cells alone, so equal cells give equal bytes:
+
+1. Take the plain form, with the smallest width that holds the range and 64 in place of 57 to 63.
+2. If the plain width is 64, or a new form would exceed a limit, that form is not a candidate.
+3. The divisor is the greatest common divisor of all differences to the base. The dictionary holds
+   exactly the distinct cells.
+4. Take the shorter candidate, the divisor on a tie, if the whole BODY segment then has at most
+   nine tenths of its plain length. Otherwise keep the plain form.
+
+What happens at a limit is therefore always the same: the plain form, with the bytes it had before
+this requirement. No cell value, count of distinct cells or divisor makes a write fail.
+
+The limits come from the reads. A code of at most 28 bits leaves room for two codes in one 8-byte
+load, and one of at most 8 bits for eight, which pays for the multiplication or the table load. A
+64-bit lane is read without unpacking, so no other form reads it as cheaply.
+
+**Reading.** The forms MUST give the same cells, bounds, presence and query answers as the plain
+form of the same cells. Every read route that serves a plain lane MUST serve the new forms; none
+may decline for them. A scan that filters straight from the segment MUST compare codes with the
+literal translated once per row group, not decode the cells first:
+
+| Comparison with `v` | Divisor: `q = (v − base) / divisor` | Dictionary |
+|---|---|---|
+| `> v`, `<= v` | code compared with `floor(q)` | code compared with the last entry `<= v` |
+| `>= v`, `< v` | code compared with `ceil(q)` | code compared with the first entry `>= v` |
+| `= v`, `!= v` | the exact quotient, or no code | the position of `v`, or no code |
+
+A read MUST NOT execute more instructions per value, touch more cache lines per value, read more
+pages or allocate more than the plain form does. A thread MAY keep one table of 256 entries.
+
+**Refusals.** A reader MUST refuse a lane with an unassigned selector, a divisor below 2, a code
+width of 0 or above 28 in the divisor form, a dictionary count byte of 0, entries not strictly
+ascending from the base, or a run of codes or entries that ends behind the segment. It MUST do so
+before it returns a cell. Damage inside a run of codes is not visible in the lane; the length and
+XXH3-64 of the segment in the row-group descriptor refuse it, as they do for the plain form. A
+dictionary code beyond the last entry MUST NOT read outside the table or deliver a value of another
+segment.
+
+An outer codec (FMT-216) stays possible for the segment as a whole and is not part of this
+requirement.
+
+**Acceptance criteria.** Round-trip generated cells against a plain array for all plain widths 0 to
+64 and code widths 1 to 28 and 1 to 8, with extreme values, one row, a full row group and missing
+rows. Pin the bytes of one lane of each form. Pin the selection on both sides of each limit: divisor
+1 and 2, code width 28 and 29, 256 and 257 distinct cells, plain width 56 and 64, a saving just at
+and just below a tenth. Compare every comparison, sum and extreme of the direct scan with the plain
+form. Refuse each damaged head, and each flipped bit through the descriptor. Repeat updates,
+deletes, revert, reopen and an interrupted commit under all four versioning strategies against a
+model. Count allocations, page reads and executed instructions against the plain form.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -1608,6 +1695,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
+| FMT-231 | See [FMT-231 evidence and remaining gaps](#fmt-231--integer-lane-of-a-projection-column-body). | proposed |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

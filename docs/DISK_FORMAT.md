@@ -1103,7 +1103,8 @@ Segment wire: { int "PIXS"; u8 ver=0; u8 segKind } +
   BODY:  u8 colFlags (bit0 unrepresentable; bit1 non-integral / not-value-exact for doubles;
                      bit2 kind-specific source provenance);
          [rows>0] i64 min; i64 max; presence marker (0 all-present / 1 all-missing / 2 words);
-         NUMERIC (long or double-transform): i64 base; u8 width (65..255 reserved escapes); packed
+         NUMERIC (long): integer lane, FMT-231: i64 base; u8 selector; plain, divisor or dictionary
+         NUMERIC (double-transform): i64 base; u8 width; packed, or width 65 and the ALP form
          BOOLEAN: words verbatim   STRING: u8 idWidth; packed dict-ids
   DICT:  u8 mode (0 raw / 1 FSST / 2 raw+set-row-counts / 3 FSST+set-row-counts);
          raw modes 0/2 = { int dictSize; int lens[dictSize]; concatenated UTF-8 };
