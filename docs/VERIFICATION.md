@@ -363,11 +363,13 @@ Unmapped sources fail analysis explicitly (for example a file with no emitted by
 these individually in the PR. New Gradle modules need an entry in `MODULES` in
 [pr_mutation.py](../.github/scripts/pr_mutation.py): a changed main source of a bundle that
 `settings.gradle` builds but `MODULES` does not name fails selection. A changed main source of a
-bundle that no `projectDir` line of `settings.gradle` names, such as `bundles/sirix-gui`, is never
+bundle that `settings.gradle` does not name outside its comments, such as `bundles/sirix-gui`, is never
 compiled. It fails nothing: `selection.json`, `results.json` and the job summary list its path as
 not built, not mutated ([CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)).
 The lane reads `settings.gradle` only for a source outside `MODULES`, and fails selection when it
-cannot read the file or the file assigns no project directory under `bundles/`.
+cannot read the file or the file names no directory under `bundles/`. Any mention of the directory's
+whole name counts as built, whatever the spelling, so `settings.gradle` must spell each directory it
+builds and not compute its name.
 
 Test selection is resolved **per changed source** and is never widened to the module suite.
 PIT's coverage phase has to execute every class in `targetTests`, and Sirix test classes open

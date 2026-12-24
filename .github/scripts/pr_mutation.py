@@ -24,13 +24,14 @@ MODULES = {name: name for name in ('sirix-core', 'sirix-query', 'sirix-rest-api'
                                   'sirix-benchmarks', 'sirix-mcp')}
 MODULES['sirix-examples'] = 'sirix-example'
 DIRECTORIES = {module: directory for directory, module in MODULES.items()}
-# CONV-205: the build's own list of bundles. A bundle directory no project of it names is not
-# built, so its sources are listed and never mutated; there is no second list of either kind.
+# CONV-205: the build's own list of bundles. A bundle directory it does not name is not built,
+# so its sources are listed and never mutated; there is no second list of either kind.
 SETTINGS_FILE = 'settings.gradle'
 # Groovy strings first, so a `//` inside one is not read as a comment; group 1 is a comment.
 GRADLE_COMMENT = re.compile(r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(//[^\n]*|/\*.*?\*/)''',
                             re.S)
-PROJECT_DIRECTORY = re.compile(r'''\.projectDir\s*=\s*file\(\s*(['"])bundles/([^'"/\\]+)/?\1\s*\)''')
+# `bundles/x` in a path or `bundles:x` in a project path, which needs no `projectDir`.
+BUNDLE_DIRECTORY = re.compile(r'\bbundles[/:]\w')
 
 # PIT collects baseline coverage for every targetTests class. Bound each source's test
 # candidates so coverage collection cannot fall back to the whole module suite (CONV-205).
@@ -166,13 +167,14 @@ def main_source(path):
     return parts[1], '/'.join(parts[2:])
 
 
-def built_bundles(root):
-    """The bundle directories `settings.gradle` builds (CONV-205).
+def built_bundles(root, directories):
+    """Those of the bundle `directories` that `settings.gradle` builds (CONV-205).
 
-    Each is a project directory the file assigns under `bundles/`: Gradle refuses a `projectDir`
-    for a project it does not include, and an included project without one lives outside
-    `bundles/`. A file that cannot be read or names no bundle fails, so that no source is called
-    not built on the strength of a file nobody could read.
+    A directory whose whole name occurs outside the comments counts as built. Gradle accepts too
+    many spellings of a project directory to match them all, and a spelling this missed would
+    call built code not built; a mention that builds nothing only fails selection. A file that
+    cannot be read or names no bundle fails, so that no source is called not built on the
+    strength of a file nobody could read.
     """
     try:
         text = (root / SETTINGS_FILE).read_text(encoding='utf-8')
@@ -180,19 +182,19 @@ def built_bundles(root):
         raise ValueError(f'Cannot read {SETTINGS_FILE}, so no changed source can be judged built '
                          f'or not built: {error}') from None
     code = GRADLE_COMMENT.sub(lambda match: ' ' if match[1] else match[0], text)
-    built = frozenset(match[2] for match in PROJECT_DIRECTORY.finditer(code))
-    if not built:
-        raise ValueError(f'{SETTINGS_FILE} assigns no project directory under bundles/, so no '
-                         'changed source can be judged built or not built')
-    return built
+    if not BUNDLE_DIRECTORY.search(code):
+        raise ValueError(f'{SETTINGS_FILE} names no directory under bundles/, so no changed '
+                         'source can be judged built or not built')
+    return {directory for directory in directories
+            if re.search(rf'(?<![\w-]){re.escape(directory)}(?![\w-])', code)}
 
 
 def select_sources(paths, built=None):
     """The main sources to analyse, per module.
 
-    `built` holds the bundle directories `settings.gradle` builds, or is None when no source lies
-    outside the module table. A source of a directory in neither is not built and is left out; a
-    source of a built directory the table does not name fails (CONV-205).
+    `built` holds the directories outside the module table that `settings.gradle` builds, or is
+    None when no source lies outside the table. A source of a directory in neither is not built
+    and is left out; a source of a built directory the table does not name fails (CONV-205).
     """
     selected = {}
     for path in paths:
@@ -331,7 +333,7 @@ def changed_sources(root, base, head, exclude_comment_only=False, not_built=None
     # settings.gradle is read only when it decides something: a source outside the module table.
     outside = sorted(path for path in paths
                      if (found := main_source(path)) is not None and found[0] not in MODULES)
-    built = built_bundles(root) if outside else None
+    built = built_bundles(root, {main_source(path)[0] for path in outside}) if outside else None
     selected = select_sources(paths, built)
     if not_built is not None:
         # select_sources refused every source of a built bundle outside the table.
@@ -1635,7 +1637,7 @@ def format_summary(results, dispositions=None, associations=None, partition=None
     lines.extend(format_comment_only(comment_only or {}))
     lines.extend(format_not_built(not_built))
     if not results:
-        return '\n'.join(lines + ['No changed main Java/Kotlin code; PIT skipped.', ''])
+        return '\n'.join(lines + ['No changed main Java/Kotlin code to mutate; PIT skipped.', ''])
     for result in results:
         lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
         if 'error' in result:
