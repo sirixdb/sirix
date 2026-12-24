@@ -4,17 +4,16 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.IncludeSelf;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * Retrieve a node by node key in all earlier revisions. In each revision a
- * {@link XmlNodeReadOnlyTrx} is opened which is moved to the node with the given node key if it
- * exists. Otherwise the iterator has no more elements (the {@link XmlNodeReadOnlyTrx} moved to the
- * node by it's node key).
+ * Retrieve a node by node key in all earlier revisions that hold it, newest first (VER-208). In
+ * each such revision a read-only transaction is opened and moved to the node. A run of revisions
+ * without the node between two revisions with it, which only a revert can cause, does not end the
+ * axis.
  *
  * @author Johannes Lichtenberger
  *
@@ -32,9 +31,16 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   private final long nodeKey;
 
   /**
+   * Whether the revision above the next one to open published a revert. Only then can a revision
+   * without the node be a gap with older revisions that hold it (VER-208).
+   */
+  private boolean aboveIsRevert;
+
+  /**
    * Constructor.
    *
-   * @param rtx Sirix {@link XmlNodeReadOnlyTrx}
+   * @param resourceSession the resource session
+   * @param rtx the transactional read only cursor
    */
   public PastAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
     // Using telescope pattern instead of builder (only one optional parameter).
@@ -50,28 +56,31 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    */
   public PastAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
-    revision = 0;
     nodeKey = rtx.getNodeKey();
     revision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() - 1;
+    aboveIsRevert = RevertRevisions.publishedBy(rtx);
   }
 
   @Override
   protected R computeNext() {
-    if (revision > 0) {
+    while (revision > 0) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       revision--;
-
-      if (rtx.moveTo(nodeKey))
+      if (rtx.moveTo(nodeKey)) {
+        aboveIsRevert = RevertRevisions.publishedBy(rtx);
         return rtx;
-      else {
-        rtx.close();
+      }
+      rtx.close();
+      if (!aboveIsRevert) {
+        // The node is in the revision above and not here, and that revision published no revert:
+        // it created the node, and no older revision can hold it.
         return endOfData();
       }
-    } else {
-      return endOfData();
+      // VER-208: a revert brought the node back above this gap, so older revisions may hold it.
     }
+    return endOfData();
   }
 
   @Override

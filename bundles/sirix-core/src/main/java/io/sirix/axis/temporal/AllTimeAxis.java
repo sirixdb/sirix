@@ -4,15 +4,14 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.AbstractTemporalAxis;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * Retrieve a node by node key in all revisions. In each revision a {@link XmlNodeReadOnlyTrx} is
- * opened which is moved to the node with the given node key if it exists. Otherwise the iterator
- * has no more elements (the {@link XmlNodeReadOnlyTrx} moved to the node by it's node key).
+ * Retrieve a node by node key in all revisions that hold it, oldest first (VER-208). In each such
+ * revision a read-only transaction is opened and moved to the node. A run of revisions without the
+ * node between two revisions with it, which only a revert can cause, does not end the axis.
  *
  * @author Johannes Lichtenberger
  *
@@ -29,15 +28,10 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
-  /** Determines if node has been found before and now has been deleted. */
+  /** Whether the node was found in a revision already; a later miss is then a gap or the end. */
   private boolean hasMoved;
 
-  /**
-   * Upper bound for the walk. Equals the most-recent revision when the node is
-   * still alive at the latest, or the last entry from the
-   * {@link io.sirix.index.IndexType#RECORD_TO_REVISIONS} index when the index is
-   * present and tells us the last revision the node was touched.
-   */
+  /** Upper bound for the walk: the most recent revision when the axis was created. */
   private final int maxRevision;
 
   /**
@@ -55,27 +49,37 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
     // avoids opening one NodeReadOnlyTrx (UberPage navigation, RevisionRootPage load,
     // indirect-page traversal) per useless revision.
     final int[] revs = RecordRevisionsLookup.revisionsFor(rtx, nodeKey);
-    revision = revs == null ? 1 : revs[0];
+    revision = revs == null
+        ? 1
+        : revs[0];
   }
 
   @Override
   protected R computeNext() {
     while (revision <= maxRevision) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      revision++;
       if (rtx.moveTo(nodeKey)) {
+        revision++;
         hasMoved = true;
         return rtx;
       }
-      // moveTo failed: either we're still in the prefix before the node was created, or
-      // the node was deleted after a prior yield. Either way, this rtx is ours alone —
-      // close it so it does not leak. (Past/FutureAxis already do this; AllTimeAxis used
-      // to leak the prefix rtxs.)
-      rtx.close();
+      // moveTo failed: either we're still in the prefix before the node was created, or the node
+      // is gone after a prior yield. Either way, this rtx is ours alone — close it so it does not
+      // leak.
       if (hasMoved) {
-        return endOfData();
+        // VER-208: only a revert can bring the node back, so the walk continues at the next
+        // revision that published one. A resource without a revert ends here, as it always did.
+        final int next = RevertRevisions.nextAfter(rtx, revision, maxRevision);
+        rtx.close();
+        if (next < 0) {
+          return endOfData();
+        }
+        revision = next;
+      } else {
+        // Index might be missing (storeNodeHistory off) — keep scanning.
+        rtx.close();
+        revision++;
       }
-      // Index might be missing (storeNodeHistory off) — keep scanning.
     }
 
     return endOfData();

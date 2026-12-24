@@ -33,7 +33,9 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     extends AbstractTemporalAxis<R, W> {
 
   private final ResourceSession<R, W> resourceSession;
-  private final RevisionPrefetcher<R, W> prefetcher;
+  private final long nodeKey;
+  private final int maxRevision;
+  private RevisionPrefetcher<R, W> prefetcher;
   private boolean hasMoved;
   private boolean drained;
 
@@ -46,9 +48,15 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       throw new IllegalArgumentException("maxRevision must be nonnegative");
     }
     this.resourceSession = requireNonNull(resourceSession);
-    final long nodeKey = rtx.getNodeKey();
-    final int[] cursor = new int[] {1};
-    this.prefetcher = new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
+    this.nodeKey = rtx.getNodeKey();
+    this.maxRevision = maxRevision;
+    this.prefetcher = ascendingFrom(1);
+  }
+
+  /** A prefetcher over {@code startRevision}, {@code startRevision + 1}, ... up to the bound. */
+  private RevisionPrefetcher<R, W> ascendingFrom(final int startRevision) {
+    final int[] cursor = new int[] {startRevision};
+    return new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
       final int next = cursor[0];
       if (next > maxRevision) {
         return -1;
@@ -71,13 +79,21 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
         hasMoved = true;
         return result.rtx;
       }
+      if (!hasMoved) {
+        // Still in the prefix before the node was created.
+        result.rtx.close();
+        continue;
+      }
+      // VER-208: the node was there and is gone. Only a revert can bring it back, so the walk
+      // continues at the next revision that published one; without a revert it ends here.
+      final int next = RevertRevisions.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
       result.rtx.close();
-      if (hasMoved) {
-        // Node existed and is now gone — terminate, releasing any further prefetched rtx.
-        prefetcher.close();
+      prefetcher.close();
+      if (next < 0) {
         drained = true;
         return endOfData();
       }
+      prefetcher = ascendingFrom(next);
     }
     return endOfData();
   }

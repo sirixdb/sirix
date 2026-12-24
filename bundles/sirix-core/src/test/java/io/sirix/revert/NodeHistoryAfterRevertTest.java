@@ -27,8 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The smallest failing cases for the history of one node after a revert. Both are known defects,
- * disabled until fixed; the fix starts by enabling them.
+ * The smallest cases for the history of one node after a revert: the temporal axes (VER-208) and
+ * the stored history (VER-207). The axis case failed before its fix; the history case is still
+ * a known defect.
  */
 final class NodeHistoryAfterRevertTest {
 
@@ -38,7 +39,6 @@ final class NodeHistoryAfterRevertTest {
   Path temporary;
 
   @Test
-  @Disabled("Known defect: the temporal axes end at the first revision that lacks the node and miss a node a revert brought back")
   void temporalAxesFollowANodeThatARevertBroughtBack() {
     try (final Database<JsonResourceSession> database = createDatabase("axes");
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);
