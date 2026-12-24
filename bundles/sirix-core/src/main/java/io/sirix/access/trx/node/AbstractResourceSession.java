@@ -2146,9 +2146,21 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     assertAccess(revision);
 
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
-    final NodeStorageEngineReader storageEngineReader =
-        new NodeStorageEngineReader(currentStorageEngineID, this, lastCommittedUberPage.get(), revision,
-            storage.createReader(), bufferManager, new RevisionRootPageReader(), null);
+    final Reader pageReader = storage.createReader();
+    final NodeStorageEngineReader storageEngineReader;
+    try {
+      storageEngineReader = new NodeStorageEngineReader(currentStorageEngineID, this, lastCommittedUberPage.get(),
+          revision, pageReader, bufferManager, new RevisionRootPageReader(), null);
+    } catch (final RuntimeException | Error failure) {
+      // TXN-205: the constructor reads the revision root. Nobody else knows the page reader yet, and
+      // it holds a share of the storage's channels or mappings.
+      try {
+        pageReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
     // Remember storage engine reader for debugging and safe close.
     if (storageEngineReaderMap.put(currentStorageEngineID, storageEngineReader) != null) {
       throw new SirixThreadedException(ID_GENERATION_EXCEPTION);
