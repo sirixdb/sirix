@@ -2,6 +2,14 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-901](QRY-query-execution.md#qry-901--aggregates-the-number-column-answers) to
+  [QRY-905](QRY-query-execution.md#qry-905--cost-switch-and-kernel-boundary). `sum`, `count`, `min`,
+  `max` and `avg` over a number field that the same query filters are answered from the page's
+  number column. They state when a page falls back to its records, that both routes give the same
+  exact answer, and what a page that falls back may cost.
+  [QRY-904](QRY-query-execution.md#qry-904--a-filter-decided-by-columns-compares-as-the-language-does)
+  states for every filter decided by columns that a comparison with an `xs:double` literal compares
+  doubles.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
