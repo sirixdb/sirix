@@ -3,7 +3,7 @@ Producer: the sirix-core 1.0 format writer, through LegacyPageReadersFixtureTest
 (run with -Dsirix.format.writeReadersFixture=<directory>). It replaces the archive of the S1
 leaf-codec change (SHA-256 5ff9c1c3...4f07), whose node-history pages were slotted record pages of
 kind 1. FMT-241 retired that form; 1.0 keeps one format and reads no older development stores.
-SHA-256: a3ca2cee082317b0ddb1e590715585bf6e98b9ceec2d9592ed7a9f896c2aac59
+SHA-256: acee4912f5b3487e5470757109768b817190caf6d023f187d4f8787164646519
 
 It uses the default checksum-verifying configuration without node hashes, Dewey IDs, path
 statistics, and valid-time paths /[]/from and /[]/to. Five indexes cover name, path, CAS,

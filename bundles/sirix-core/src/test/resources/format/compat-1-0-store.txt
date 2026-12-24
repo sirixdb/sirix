@@ -1,7 +1,7 @@
 Immutable compatibility fixture: compat-1-0-store.zip
 Producer: the sirix-core 1.0 format writer, through FormatCompatibilityFixtureTest.writeFixture
 (run with -Dsirix.format.writeCompatFixture=<directory>).
-SHA-256: 005f7bdea07246aaf6d1e42f14b95479cc5c9ea47ae3dbdd97886ea6d67d6b1d
+SHA-256: 123473a29f94874341cde7580e424057e0729676cfd47693d2fa54490ecd46d5
 
 A whole database as a 1.0 writer leaves it: database settings, one JSON resource "fixture"
 with its resource settings, data file, revisions file, index definitions and update-operation

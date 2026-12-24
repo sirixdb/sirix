@@ -101,7 +101,8 @@ These are counts, not timings. A paired timing on a quiet machine has to follow 
 | Runs or direct codes | Runs | Direct: about 40 instructions fewer and two cache lines more per lookup, 2.9 times the bytes in `contracts`, 4.3 times in the meter log |
 | A page kind of its own (21) or a body form inside page kind 1 | Page kind 21 | A form inside kind 1 needs a discriminator there, and every reader of kind 1 has to test it. A new kind uses up one ID |
 | Starts of 1 byte with counts per 256 slots, or of 10 or 16 bits | 1 byte | 10 bits: 8 % more bytes and an unaligned read per search step. 16 bits: 41 % more |
-| A 144-byte bitmap of run starts for pages with more than 140 runs | No | It would shorten the few densest pages, and needs a second search path in every lookup |
+| A 144-byte bitmap of run starts on disk for pages with more than 140 runs | No | It would shorten the few densest pages, and the page reader would need a second form. In memory every page has that bitmap |
+| Starts in front of the codes, or behind the lanes that a lookup reads | Behind | In front they push codes and lists into a second cache line; same bytes |
 | Keep the 8-byte page salt | Keep | Without it 42,197 pages of SH1 save 338 KB, and equal pages have equal images again (FMT-206) |
 | Lists of more than 10 revisions in the current integer encoding, or packed with their own widths | Current encoding | Own widths could be smaller for lists between about 11 and 31 revisions; long lists would be decoded by new code whose speed is not known. SH1 has no such list |
 | Say "removed" with a code, or drop the entry | A code | A dropped entry would let an older fragment's list show through |

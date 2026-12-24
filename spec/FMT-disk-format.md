@@ -1098,11 +1098,11 @@ fields below in this order and ends after the last one.
 | short lists | varint | S, the lists of 1 to 10 revisions, 0 to R |
 | base, first width, delta count, delta width | varint, byte, varint, byte | only when S > 0. The smallest first revision of a short list; the width F of the lane *firsts*; the number T of deltas, 0 to 9·S; the width W of the lane *deltas*, a byte that is present only when T > 0. F and W are 0 to 31 |
 | long lists | varint | only with flag `0x02`: L, the lists of 11 or more revisions, 1 to R |
-| starts | R | the first slot of each run, modulo 256, in ascending slot order |
 | codes | lane, R values | what each run says: 0 no entry, 1 to S a short list, S+1 to S+L a long list, S+L+1 removed. The width is bits(S + L), or bits(S + L + 1) with flag `0x01` |
 | firsts | lane, S values, width F | first revision of each short list minus the base |
 | ends | lane, S+1 values, width bits(T) | only when T > 0: value 0 is 0, value i the number of deltas of the short lists 1 to i |
 | deltas | lane, T values, width W | for each short list in turn, each revision after the first minus its predecessor minus 1 |
+| starts | R | the first slot of each run, modulo 256, in ascending slot order |
 | long ends | 4·L | only with flag `0x02`: for each long list the number of words of the long lists up to and including it |
 | long words | 4 each | only with flag `0x02`: each long list as the words of the revision list of record kind 35, whose first word is the number of revisions |
 | overflow count, slots, keys | varint, 2 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the slots in ascending order; the keys of their overflow pages in the same order. Such a slot has no entry in the runs |
@@ -1183,10 +1183,12 @@ refuses; no other error and no allocation beyond the bounds above.
 - **Gap/note:** Written on 2026-12-24 with FMT-241. Instruction and cache-line counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#work-per-lookup); they are counts of named pages on one machine, and a paired timing has to follow.
 
 A page read from storage MUST keep the lanes of FMT-241 encoded in memory, as they are stored. A
-lookup finds its run by a binary search over the starts of one quarter of the slots, at most eight
-steps, and reads the run's code and its list; it MUST NOT expand the page or a lane. The memory
-frame MAY hold, in front of the lanes, the ordinary page header, a populated-slot bitmap and the
-offsets of the lanes, all derived on load. A page under modification keeps the slotted form of an
+lookup finds its run without a search, so that its work does not grow with the runs of the page,
+and reads the run's code and its list; it MUST NOT expand the page or a lane. The memory frame MAY
+hold, in front of the lanes, the ordinary page header, a populated-slot bitmap, the offsets of the
+lanes, and a map of the 1,024 slots with one bit for each start and the number of starts before
+each word, all derived on load. A lookup does not read the lane *starts*, which therefore stands
+behind the lanes that it reads. A page under modification keeps the slotted form of an
 uncommitted page and is encoded when it is written.
 
 A lookup of one node's history MUST allocate nothing beyond the record it returns and its revision

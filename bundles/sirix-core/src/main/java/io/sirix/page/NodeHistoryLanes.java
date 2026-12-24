@@ -5,7 +5,8 @@ package io.sirix.page;
 
 /**
  * The counts and widths in the header of a node-history page (FMT-241) and where each lane starts,
- * relative to the first lane. Filled by {@link NodeHistoryEncoder} and by the reader of a page.
+ * relative to the first lane, the codes. Filled by {@link NodeHistoryEncoder} and by the reader of
+ * a page.
  */
 final class NodeHistoryLanes {
 
@@ -31,10 +32,10 @@ final class NodeHistoryLanes {
   int runs;
   int codeWidth;
   int endWidth;
-  int codesAt;
   int firstsAt;
   int endsAt;
   int deltasAt;
+  int startsAt;
   int longEndsAt;
   int longWordsAt;
   int length;
@@ -47,11 +48,11 @@ final class NodeHistoryLanes {
     }
     codeWidth = bits(largestCode());
     endWidth = bits(deltas);
-    codesAt = runs;
-    firstsAt = codesAt + laneBytes(runs, codeWidth);
+    firstsAt = laneBytes(runs, codeWidth);
     endsAt = firstsAt + laneBytes(shortLists, firstWidth);
     deltasAt = endsAt + laneBytes(shortLists + 1, endWidth);
-    longEndsAt = deltasAt + laneBytes(deltas, deltaWidth);
+    startsAt = deltasAt + laneBytes(deltas, deltaWidth);
+    longEndsAt = startsAt + runs;
     longWordsAt = longEndsAt + longLists * Integer.BYTES;
     length = longWordsAt + longWords * Integer.BYTES;
   }

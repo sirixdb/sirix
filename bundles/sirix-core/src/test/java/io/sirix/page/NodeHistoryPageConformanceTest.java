@@ -90,8 +90,8 @@ final class NodeHistoryPageConformanceTest {
   private static final String ONE_RUN = "15 00 00" + "05 ac02" // page key 5, revision 300
       + "0000000000000000" + "01 00 00 00" // one run, starting in the first quarter
       + "01 07 00 00" // one list; base 7, width 0, no deltas
-      + "00" // the run starts at slot 0
-      + "01"; // code 1 in one bit
+      + "01" // code 1 in one bit
+      + "00"; // the run starts at slot 0
 
   /**
    * Slots 0 and 1 [3], 2 [3, 5, 6], 3 nothing, 255 and 256 removed, 257 [1 to 11], 1000 to 1023 [3].
@@ -102,13 +102,13 @@ final class NodeHistoryPageConformanceTest {
       + "04 02 00 01" // runs per quarter: 0 2 3 255 | 257 258 | none | 1000
       + "02 03 00 02 01" // two short lists; base 3, width 0; two deltas of width 1
       + "01" // one long list
-      + "00 02 03 ff 01 02 e8" // starts
       // codes 1 2 0 4 3 0 1 in 3 bits: 001 010 000 100 011 000 001 from the lowest bit
       + "113804"
       // firsts: width 0, no byte; ends 0 0 2 in 2 bits: 00 00 10
       + "20"
       // deltas 5-3-1=1, 6-5-1=0 in 1 bit
-      + "01" + "%s" // long ends and long words
+      + "01" + "00 02 03 ff 01 02 e8" // starts
+      + "%s" // long ends and long words
       + "02 0500 e703 0040000000000000 0100000000000000"; // overflow pages of slots 5 and 999
 
   private static String hex(final String spaced) {

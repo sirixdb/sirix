@@ -104,13 +104,14 @@ final class NodeHistoryEncoder {
   private void addRuns(final MemorySegment frame) {
     final int allLists = NodeHistoryFrame.shortLists(frame) + NodeHistoryFrame.longLists(frame);
     Arrays.fill(numberOf, 0, allLists + 1, NOTHING);
+    final int startsAt = NodeHistoryFrame.startsAt(frame);
     int run = 0;
     int from = 0;
     int code = 0;
     for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
       final int end = NodeHistoryFrame.quarterEnd(frame, quarter);
       for (; run < end; run++) {
-        final int slot = quarter * NodeHistoryLanes.QUARTER_SLOTS + NodeHistoryFrame.start(frame, run);
+        final int slot = quarter * NodeHistoryLanes.QUARTER_SLOTS + NodeHistoryFrame.start(frame, startsAt, run);
         addRun(frame, from, slot, code, allLists);
         from = slot;
         code = NodeHistoryFrame.code(frame, run);
@@ -383,8 +384,8 @@ final class NodeHistoryEncoder {
     if (encoded.length < lanes.length) {
       encoded = new byte[lanes.length];
     }
-    System.arraycopy(starts, 0, encoded, 0, lanes.runs);
-    BitUnpackSimd.pack(encoded, lanes.codesAt, codes, 0, lanes.runs, 0, lanes.codeWidth);
+    System.arraycopy(starts, 0, encoded, lanes.startsAt, lanes.runs);
+    BitUnpackSimd.pack(encoded, 0, codes, 0, lanes.runs, 0, lanes.codeWidth);
     BitUnpackSimd.pack(encoded, lanes.firstsAt, firsts, 0, lanes.shortLists, lanes.base, lanes.firstWidth);
     BitUnpackSimd.pack(encoded, lanes.endsAt, ends, 0, lanes.shortLists + 1, 0, lanes.endWidth);
     BitUnpackSimd.pack(encoded, lanes.deltasAt, deltas, 0, lanes.deltas, 0, lanes.deltaWidth);

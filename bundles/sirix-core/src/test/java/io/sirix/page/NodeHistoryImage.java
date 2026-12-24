@@ -210,14 +210,14 @@ final class NodeHistoryImage {
     if ((flags & FLAG_LONG_LISTS) != 0) {
       varint(out, longCount);
     }
-    for (final int start : starts) {
-      out.write(start);
-    }
     lane(out, codes, codeWidth);
     lane(out, firsts, firstWidth);
     if (deltaCount > 0) {
       lane(out, ends, endWidth);
       lane(out, deltas, deltaWidth);
+    }
+    for (final int start : starts) {
+      out.write(start);
     }
     if ((flags & FLAG_LONG_LISTS) != 0) {
       for (final int end : longEnds) {

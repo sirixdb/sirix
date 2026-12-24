@@ -213,12 +213,13 @@ final class NodeHistoryPageRefusalConformanceTest {
     entries[1] = new int[] {4, 6};
     final NodeHistoryImage image = NodeHistoryImage.of(PAGE_KEY, 1, 0, entries, new TreeMap<>());
     final byte[] sound = image.bytes();
-    // The image ends with one byte each of codes (6 bits), firsts (4), ends (3) and deltas (1).
+    // One byte each of codes (6 bits), firsts (4), ends (3) and deltas (1), then three starts end the
+    // image.
     final int[] used = {6, 4, 3, 1};
     for (int lane = 0; lane < used.length; lane++) {
       for (int bit = used[lane]; bit < 8; bit++) {
         final byte[] damaged = sound.clone();
-        damaged[sound.length - used.length + lane] |= (byte) (1 << bit);
+        damaged[sound.length - image.starts.length - used.length + lane] |= (byte) (1 << bit);
         assertRefused(damaged, "5: lane " + lane + ", unused bit " + bit);
       }
     }
