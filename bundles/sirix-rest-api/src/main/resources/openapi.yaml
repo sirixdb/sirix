@@ -468,6 +468,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceList'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -493,6 +494,7 @@ paths:
       responses:
         '201':
           description: Database exists (created or already present).
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -1514,8 +1516,8 @@ components:
   responses:
     BadRequest:
       description: |
-        Malformed parameter, invalid query expression, unparsable body, or a
-        malformed `If-Match` token.
+        Malformed parameter or percent-encoding, invalid query expression,
+        unparsable body, or a malformed `If-Match` token.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

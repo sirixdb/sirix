@@ -585,6 +585,7 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         route().failureHandler(routerFailureHandler())
+        errorHandler(HttpResponseStatus.BAD_REQUEST.code(), undecodableRequestHandler())
     }
 
     /**

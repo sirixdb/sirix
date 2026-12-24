@@ -6,6 +6,9 @@
   with clause 5: opening a path summary reads every class of the revision or fails with a
   `SirixIOException`. A record that a stored link names and that cannot be read never yields a
   shorter summary, and none is cached. No new default.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a request whose path or
+  query string is not valid percent-encoding is refused with 400 in the JSON error envelope on every
+  route.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

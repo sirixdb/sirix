@@ -136,6 +136,19 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     endWithErrorResponse(response, resolvedStatus, safeMessage)
 }
 
+/**
+ * Answers a request whose path or query string is not valid percent-encoding (REST-209). Vert.x decodes
+ * both while it selects a route, before any route's failure handler applies, and would end the response
+ * with a plain-text "Bad Request".
+ */
+internal fun undecodableRequestHandler(): Handler<RoutingContext> = Handler { ctx ->
+    endWithErrorResponse(
+        ctx.response(),
+        HttpResponseStatus.BAD_REQUEST.code(),
+        "The request path or query string is not valid percent-encoding"
+    )
+}
+
 internal fun endWithErrorResponse(response: HttpServerResponse, statusCode: Int, message: String?) {
     if (response.ended() || response.headWritten()) {
         return
