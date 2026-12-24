@@ -58,15 +58,29 @@ The schema covers:
   `Sirix-Diff-Source` response header and the aggregated-tree records — see the
   [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
   the response contract.
-* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes.
-  [REST-218](../spec/REST-api.md#rest-218--missing-node-hash-precondition)
-  owns the interim node-hash requirement, its error contract and the accepted form:
-  the decimal value of the `ETag` response header, not the hexadecimal `metadata.hash`.
+* `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes, on the delete of a
+  whole resource, on the revert route and on the create-or-replace `PUT`, with the conditional-write
+  token: 412 for a stale token, 428 for a missing required one. On `PUT` the token is checked
+  against the resource the replacement would destroy and is required of it again when the replacement
+  is published, so a commit that lands while the body is read is answered 412 and survives;
+  `If-Match: *` is the deliberate overwrite, and
+  a replacement keeps the `requirePreconditions` setting of the resource it replaced; the legacy
+  request `ETag` header is no precondition on that route. A delete of a whole database, the
+  server-wide delete, the creation of a database and a multipart upload address
+  no resource the token could be about: a supplied precondition — `If-Match`, `If-None-Match` or the
+  legacy request `ETag` header — answers 400 on each of them, and a
+  database holding a resource that requires preconditions, or an upload naming one, answers 428
+  before anything is removed or imported.
+  [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions),
+  [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response),
+  [REST-212](../spec/REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) and
+  [REST-217](../spec/REST-api.md#rest-217--resource-create-or-replace-preconditions) own it.
 * Node hashes are off by default: a resource created without `hashType` gets
   `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is
-  part of the persisted resource settings and is not changed by a later request.
-  A resource without node hashes has no hash `ETag` and no hash-based `If-Match`
+  part of the persisted resource settings and is not changed by a later request
   ([REST-216](../spec/REST-api.md#rest-216--supported-hash-kind-creation-parameter)).
+  `ETag` and `If-Match` do not depend on it: they carry the conditional-write
+  token on every resource, and a node hash is never a precondition.
 * Content negotiation: a GET of a resource answers in the format it stores
   unless `Accept` names only the other one; a query without a resource answers
   in `application/json` by default and in `application/xml` via `Accept`.
@@ -101,9 +115,10 @@ additional compatibility exemptions.
   database listing — don't rely on it.
 * Empty and updating query response shapes: see the `executeQuery` responses
   in the [OpenAPI contract](../bundles/sirix-rest-api/src/main/resources/openapi.yaml).
-* The current node-hash preconditions and their planned replacement are recorded in
-  [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions);
-  the conditional-write token is not implemented yet.
+* Preconditions on the resource-scoped query routes are evaluated, with 409 and 428 for what a
+  query may not change, but what a refused query leaves behind after one of its functions already
+  committed is not settled; see
+  [REST-212](../spec/REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations).
 * A diff of an XML resource is refused with 400; see
   [REST-208](../spec/REST-api.md#rest-208--json-only-diff).
 * The `sirix_*` and `jvm_*` gauge set on `/metrics` — names follow Prometheus

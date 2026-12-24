@@ -3,7 +3,7 @@ package io.sirix.rest
 import io.brackit.query.QueryException
 import io.brackit.query.atomic.QNm
 import io.sirix.exception.CommitOutcomeUnknownException
-import io.sirix.rest.crud.MissingPreconditionException
+import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
@@ -218,21 +218,29 @@ class RequestFailureHandlingTest {
     }
 
     /**
-     * REST-218 maps exactly one dedicated type to 400. A plain IllegalStateException — the type
-     * the missing-header failure used to be — is an internal failure and stays a 500 with the
-     * generic message, so the mapping does not turn genuine server errors into client errors.
+     * REST-211: a refused conditional write is 412 or 428 with the REST-209 error object and, when
+     * one resource head is identified, its token in `ETag`; it is never reported as 400. A plain
+     * IllegalStateException is an internal failure and stays a 500 with the generic message, so the
+     * mapping does not turn genuine server errors into client errors.
      */
     @Test
     @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
-    @DisplayName("Only the dedicated precondition type is a 400: IllegalStateException stays a 500")
-    fun missingPreconditionIs400WhileIllegalStateStays500(vertx: Vertx, testContext: VertxTestContext) {
+    @DisplayName("A precondition failure keeps its status and token: IllegalStateException stays a 500")
+    fun preconditionFailureKeepsStatusAndTokenWhileIllegalStateStays500(vertx: Vertx, testContext: VertxTestContext) {
         val router = Router.router(vertx)
         val scope = CoroutineScope(vertx.dispatcher())
-        router.get("/missing").coroutineHandler(scope) {
-            throw MissingPreconditionException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
+        router.get("/failed").coroutineHandler(scope) {
+            throw PreconditionFailureException(412, "The target changed.", "\"00000000000000ff.7\"")
+        }
+        router.get("/required").coroutineHandler(scope) {
+            throw PreconditionFailureException(428, "A precondition is required.", "\"00000000000000ff.7\"")
+        }
+        router.get("/unidentified").coroutineHandler(scope) {
+            // Wrapped, as a failure raised on a worker reaches the router; no single head is named.
+            throw IllegalStateException(PreconditionFailureException(412, "No such resource.", null))
         }
         router.get("/internal").coroutineHandler(scope) {
-            throw IllegalStateException("Hash code is missing in If-Match (or legacy ETag) HTTP-Header.")
+            throw IllegalStateException("The target changed.")
         }
         router.route().failureHandler(routerFailureHandler())
 
@@ -241,18 +249,26 @@ class RequestFailureHandlingTest {
                 val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
                 val client = WebClient.create(vertx)
 
-                val missing = client.get(server.actualPort(), "localhost", "/missing").send().coAwait()
+                val failed = client.get(server.actualPort(), "localhost", "/failed").send().coAwait()
+                val required = client.get(server.actualPort(), "localhost", "/required").send().coAwait()
+                val unidentified = client.get(server.actualPort(), "localhost", "/unidentified").send().coAwait()
                 val internal = client.get(server.actualPort(), "localhost", "/internal").send().coAwait()
                 testContext.verify {
-                    assertEquals(400, missing.statusCode())
-                    assertEquals(400, missing.bodyAsJsonObject()!!.getInteger("statusCode"))
-                    assertEquals(
-                        "Hash code is missing in If-Match (or legacy ETag) HTTP-Header.",
-                        missing.bodyAsJsonObject()!!.getString("message")
-                    )
+                    assertEquals(412, failed.statusCode())
+                    assertEquals(412, failed.bodyAsJsonObject()!!.getInteger("statusCode"))
+                    assertEquals("The target changed.", failed.bodyAsJsonObject()!!.getString("message"))
+                    assertEquals("\"00000000000000ff.7\"", failed.getHeader("ETag"))
+                    assertEquals(428, required.statusCode())
+                    assertEquals(428, required.bodyAsJsonObject()!!.getInteger("statusCode"))
+                    assertEquals("A precondition is required.", required.bodyAsJsonObject()!!.getString("message"))
+                    assertEquals("\"00000000000000ff.7\"", required.getHeader("ETag"))
+                    assertEquals(412, unidentified.statusCode())
+                    assertEquals("No such resource.", unidentified.bodyAsJsonObject()!!.getString("message"))
+                    assertEquals(null, unidentified.getHeader("ETag"))
                     assertEquals(500, internal.statusCode())
                     assertEquals(500, internal.bodyAsJsonObject()!!.getInteger("statusCode"))
                     assertEquals("Internal server error", internal.bodyAsJsonObject()!!.getString("message"))
+                    assertEquals(null, internal.getHeader("ETag"))
                     testContext.completeNow()
                 }
             } catch (t: Throwable) {

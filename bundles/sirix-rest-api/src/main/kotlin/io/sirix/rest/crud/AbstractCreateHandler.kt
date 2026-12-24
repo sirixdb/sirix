@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
@@ -10,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
 import io.sirix.access.MutationGate
 import io.sirix.access.DatabaseConfiguration
@@ -20,14 +22,35 @@ import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.ResourceReplacement
 import io.sirix.api.ResourceSession
+import io.sirix.exception.SirixPreconditionFailedException
 import io.sirix.rest.Auth
 import io.sirix.rest.AuthRole
 import java.nio.file.Files
 import java.nio.file.Path
 
+/**
+ * What one import of a create or a staged replacement published: the revision its commit created,
+ * and the largest node key it wrote, which decides whether the resource is echoed back.
+ */
+internal class ImportedResource(val revision: Int, val maxNodeKey: Long)
+
 abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
     private val location: Path
 ) : Handler {
+    /**
+     * REST-205: a successful create or replace published exactly one surviving resource head, so the
+     * response carries that head's token, whether or not the resource is echoed back.
+     *
+     * @param publishedRevision the revision the import committed
+     */
+    protected fun putPublishedToken(
+        ctx: RoutingContext,
+        resourceConfig: ResourceConfiguration,
+        publishedRevision: Int
+    ) {
+        ctx.response().putHeader(HttpHeaders.ETAG, ConditionalToken.entityTag(resourceConfig, publishedRevision))
+    }
+
     companion object {
         protected const val MAX_NODES_TO_SERIALIZE = 5000
 
@@ -103,6 +126,15 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
          * called there too, with `true` for a creation, so the caller can answer 201 or 200. A
          * replacement's MODIFY and DELETE are checked before the precondition is evaluated, so an
          * unauthorized caller is answered 403 rather than 412.
+         *
+         * The hold spans the check and the replacement it guards, as it already spans the
+         * authorization check, so no concurrent store, replacement or removal of the same name can
+         * come between them. The hold does not order writers inside the resource, so a request that
+         * stated a token also requires the state it was decided against at the publish itself: a
+         * commit that lands while [block] imports the body is answered 412 and survives, instead of
+         * being discarded by the publish. A replacement keeps the `requirePreconditions` policy of
+         * the resource it replaces (CONF-109): the setting protects a history, and the request that
+         * discards that history does not drop the protection of the next one.
          */
         fun <R> createAndWriteResource(
             database: Database<*>,
@@ -124,6 +156,14 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     Auth.checkIfAuthorized(user, databaseName, AuthRole.DELETE)
                 }
                 preconditions.check(resPathName, exists)
+                // CONF-109: the persisted policy of the resource about to be replaced, read inside
+                // the hold, decides both the refusal below and what the replacement carries over.
+                val strict = exists && strictResourceConfig(database.databaseConfig.databaseFile, resPathName) != null
+                val replaced = if (exists) {
+                    preconditions.checkAgainstTheReplacedResource(database, resPathName, strict)
+                } else {
+                    null
+                }
                 onOutcome(!exists)
                 if (!exists) {
                     check(database.createResource(resConfig(resPathName))) {
@@ -147,8 +187,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                     check(database.createResource(resConfig(staged))) {
                         "Could not stage the replacement of resource '$resPathName'"
                     }
+                    if (strict) {
+                        ResourceConfiguration.publishRequirePreconditions(
+                            resourceDirectory(database.databaseConfig.databaseFile, staged), true
+                        )
+                    }
                     val result = runBlocking { block(staged) }
-                    replacement.publish()
+                    publish(replacement, replaced)
                     replacement.close()
                     return result
                 } catch (failure: Throwable) {
@@ -180,6 +225,30 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             known.addSuppressed(failure)
             return known
         }
+
+        /**
+         * Publish the staged content over the resource the request addressed. A request whose token
+         * was decided against [replaced] requires that resource to be at that state still, so a
+         * commit that landed on it while the body was imported is answered 412 with the head's
+         * current token, and that commit survives (REST-217). A request that stated no token, or
+         * stated `If-Match: *`, publishes as TXN-405 always did.
+         */
+        private fun publish(replacement: ResourceReplacement, replaced: ReplacedResourceState?) {
+            if (replaced == null) {
+                replacement.publish()
+                return
+            }
+            try {
+                replacement.publish(replaced.incarnationId, replaced.headRevision)
+            } catch (refused: SirixPreconditionFailedException) {
+                throw PreconditionFailureException(
+                    HttpResponseStatus.PRECONDITION_FAILED.code(),
+                    // The engine's constructor builds the message, so it is never absent.
+                    refused.message!!,
+                    ConditionalToken.entityTag(refused.currentIncarnationId, refused.headRevision)
+                )
+            }
+        }
     }
 
     override suspend fun handle(ctx: RoutingContext): Route {
@@ -204,6 +273,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
 
         if (resource == null) {
             // A database-only route creates the database without consuming a resource body.
+            // REST-212: it names no resource a token could be about, so a supplied one is refused.
+            requireNoPreconditionHeader(ctx.request(), "a creation of a whole database")
             val dbFile = location.resolve(databaseName)
             val vertxContext = ctx.vertx().orCreateContext
             createDatabaseIfNotExists(dbFile, vertxContext)
@@ -236,7 +307,9 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * create-or-replace policy of [createAndWriteResource], which removes a file's own half-built
      * resource when its import fails. The route is therefore ordered rather than atomic across
      * files: a file that replaced an existing resource has already discarded that resource's
-     * history, which no compensation can restore.
+     * history, which no compensation can restore. An upload states no precondition, so a request
+     * naming a resource that requires one is refused with 428 before the first file is imported
+     * (CONF-109), rather than discarding the history the setting protects partway through.
      */
     suspend fun handleUploads(ctx: RoutingContext): Route {
         // The route binds `:database`, so the parameter is always present.
@@ -259,6 +332,11 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
 
         val dbFile = location.resolve(databaseName)
+        // CONF-109: an upload that would replace a resource requiring a precondition states none,
+        // so the whole request is refused before the database or the first resource is touched.
+        for (index in resourceNames.indices) {
+            requireNoStrictReplacement(dbFile, resourceNames[index])
+        }
         createDatabaseIfNotExists(dbFile, ctx.vertx().orCreateContext)
 
         val user = ctx.get<VertxUser>("user")!!
@@ -346,8 +424,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
     }
 
-    abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)
-    abstract fun serializeResource(manager: T, routingContext: RoutingContext): Buffer
+    abstract suspend fun insertResource(dbFile: Path, resPathName: String, ctx: RoutingContext)
+    abstract fun serializeResource(manager: T, revision: Int, routingContext: RoutingContext): Buffer
     abstract fun createDatabase(dbConfig: DatabaseConfiguration?)
 
     /** Opens the database of this handler's type for [user]; the caller closes it. */

@@ -16,12 +16,15 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.PostCommitHook;
 import io.sirix.api.PreCommitHook;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.WritePrecondition;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.PostOrderAxis;
 import io.sirix.diff.DiffTuple;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.exception.SirixPreconditionFailedException.Failure;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.ChangeListener;
@@ -37,6 +40,7 @@ import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.page.UberPage;
+import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -554,6 +558,193 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         lock.unlock();
       }
     }
+  }
+
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * Hot path of a conditional write: the gates read two fields and the pending revision root this
+   * writer already holds, and the predicates move this transaction's own cursor. No axis, no stack,
+   * no boxing and no lock beyond the transaction's own; the only allocation is the exception of a
+   * refused check.
+   * </p>
+   */
+  @Override
+  public final void checkPrecondition(final WritePrecondition precondition) {
+    requireNonNull(precondition, "precondition");
+    if (lock != null) {
+      lock.lock();
+    }
+    try {
+      // Also refuses a closed writer: closing ends the running state.
+      assertRunning();
+      requireEvaluable(precondition);
+
+      final long currentIncarnationId = resourceSession.getResourceConfig().getIncarnationId();
+      // The writer appends at the head: the revision it writes is the head's successor.
+      final int headRevision = getRevisionNumber() - 1;
+      final Failure failure = evaluate(precondition, currentIncarnationId, headRevision);
+      if (failure != null) {
+        throw new SirixPreconditionFailedException(precondition, failure, currentIncarnationId, headRevision);
+      }
+    } finally {
+      if (lock != null) {
+        lock.unlock();
+      }
+    }
+  }
+
+  /**
+   * Refuse a precondition this resource kind cannot evaluate within the TXN-311 bound, before any
+   * gate, so the refusal does not depend on the resource's state.
+   *
+   * @param precondition the precondition about to be evaluated
+   * @throws UnsupportedOperationException if the target cannot be evaluated
+   */
+  protected void requireEvaluable(final WritePrecondition precondition) {}
+
+  /**
+   * Whether a record the current node owns outside the child axis was modified after
+   * {@code revision}. The cursor is on the node when called and must be on it again on return.
+   *
+   * @param revision the token revision
+   * @return {@code true} if such a record carries a later modification stamp
+   */
+  protected boolean ownedRecordsChangedSince(final int revision) {
+    return false;
+  }
+
+  private @Nullable Failure evaluate(final WritePrecondition precondition, final long currentIncarnationId,
+      final int headRevision) {
+    final int revision = precondition.revision();
+    if (precondition.incarnationId() != currentIncarnationId) {
+      return Failure.INCARNATION_MISMATCH;
+    }
+    if (revision > headRevision) {
+      return Failure.REVISION_AFTER_HEAD;
+    }
+    // FMT-209: every revision root carries the last-revert revision forward, and a revert this
+    // writer has not committed yet already marked its pending root.
+    if (revision < storageEngineWriter.getActualRevisionRootPage().getLastRevertRevision()) {
+      return Failure.REVISION_BEFORE_LAST_REVERT;
+    }
+    return switch (precondition.targetKind()) {
+      case RESOURCE -> resourceFailure(revision, headRevision);
+      case SUBTREE -> subtreeFailure(precondition.nodeKey(), revision, headRevision);
+      case INSERTION_POINT -> insertionPointFailure(precondition, revision, headRevision);
+    };
+  }
+
+  private static @Nullable Failure resourceFailure(final int revision, final int headRevision) {
+    return headRevision > revision
+        ? Failure.TARGET_CHANGED
+        : null;
+  }
+
+  private @Nullable Failure subtreeFailure(final long rootKey, final int revision, final int headRevision) {
+    if (rootKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+      // The document root keeps no modification stamp (VER-206), so removing its last child would be
+      // invisible to the walk below: the whole document root is the resource-level case.
+      return resourceFailure(revision, headRevision);
+    }
+    final long savedKey = getNodeKey();
+    try {
+      if (!moveTo(rootKey)) {
+        return Failure.TARGET_ABSENT;
+      }
+      // Cheaper equivalent evidence (TXN-311): no record is stamped later than the head, and a
+      // writer that has not mutated holds no pending stamp, so a token at the head has nothing
+      // to find below a target that exists.
+      if (revision == headRevision && mutationSequence == 0L) {
+        return null;
+      }
+      return subtreeChangedSince(rootKey, revision)
+          ? Failure.TARGET_CHANGED
+          : null;
+    } finally {
+      moveTo(savedKey);
+    }
+  }
+
+  /**
+   * Preorder over the subtree the cursor is on, by cursor moves alone, stopping at the first record
+   * stamped after {@code revision}.
+   */
+  private boolean subtreeChangedSince(final long rootKey, final int revision) {
+    while (true) {
+      if (getLastModifiedRevisionNumber() > revision || ownedRecordsChangedSince(revision)) {
+        return true;
+      }
+      if (hasFirstChild()) {
+        moveToFirstChild();
+        continue;
+      }
+      // Climb to the nearest record with an unvisited right sibling, never past the subtree root.
+      while (true) {
+        if (getNodeKey() == rootKey) {
+          return false;
+        }
+        if (hasRightSibling()) {
+          moveToRightSibling();
+          break;
+        }
+        moveToParent();
+      }
+    }
+  }
+
+  private @Nullable Failure insertionPointFailure(final WritePrecondition precondition, final int revision,
+      final int headRevision) {
+    final long parentKey = precondition.parentKey();
+    final WritePrecondition.InsertionSide side = requireNonNull(precondition.side());
+    final long savedKey = getNodeKey();
+    try {
+      if (!moveTo(parentKey)) {
+        return Failure.TARGET_ABSENT;
+      }
+      final long neighbourKey;
+      if (side.isChildSide()) {
+        if (!hasFirstChild()) {
+          // Only an empty container is decided by its own stamp: becoming empty or non-empty
+          // relinks its first child. The document root keeps no stamp, so it is decided as the
+          // whole resource.
+          return parentKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()
+              ? resourceFailure(revision, headRevision)
+              : changedSince(revision);
+        }
+        neighbourKey = side == WritePrecondition.InsertionSide.FIRST_CHILD
+            ? getFirstChildKey()
+            : getLastChildKey();
+      } else {
+        if (!moveTo(precondition.nodeKey())) {
+          return Failure.TARGET_ABSENT;
+        }
+        if (getParentKey() != parentKey || getLastModifiedRevisionNumber() > revision) {
+          return Failure.TARGET_CHANGED;
+        }
+        // A missing sibling reads as the null key.
+        neighbourKey = side == WritePrecondition.InsertionSide.LEFT_SIBLING
+            ? getLeftSiblingKey()
+            : getRightSiblingKey();
+      }
+      // An absent neighbour needs no evidence from a non-empty parent: the unchanged anchor's own
+      // link on the insertion side proves the position is still the end of the child list.
+      if (neighbourKey == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+        return null;
+      }
+      // The neighbour was read from the head's own links, so it exists and is a child of the parent.
+      moveTo(neighbourKey);
+      return changedSince(revision);
+    } finally {
+      moveTo(savedKey);
+    }
+  }
+
+  private @Nullable Failure changedSince(final int revision) {
+    return getLastModifiedRevisionNumber() > revision
+        ? Failure.TARGET_CHANGED
+        : null;
   }
 
   @Override

@@ -20,17 +20,20 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
 import io.sirix.cache.BufferManager;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
 import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
+import io.sirix.io.InterruptedFirstCommitRecovery;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.page.StoreFeatures;
@@ -689,6 +692,31 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
   }
 
+  /**
+   * Admit the writer of {@code canonicalName} so that the bound policy decides on its removal. A
+   * refused admission closes the session this opened, so a refusal leaves the resource exactly as
+   * open as it was; an accepted one leaves the session, and the writer on it, for the removal below
+   * to close.
+   *
+   * @param canonicalName the canonical name of the resource being removed
+   * @throws RuntimeException if the policy refuses the removal; the removal is abandoned
+   */
+  private void admitRemovalWriter(final String canonicalName) {
+    final OpenedSession<T> opened = beginResourceSession(canonicalName, null);
+    try {
+      // Beginning the writer is the admission the policy decides on, and nothing is written on it.
+      // Closing this session rolls the writer back and frees the write permit, so the writer needs
+      // no close of its own: the removal below closes the session it accepted, and the refusal
+      // path closes the session it opened.
+      opened.session().beginNodeTrx();
+    } catch (final RuntimeException | Error refusal) {
+      if (opened.newlyAcquired()) {
+        opened.session().close();
+      }
+      throw refusal;
+    }
+  }
+
   private void assertNoOpenResourceSessions(final Path resourceFile) {
     if (resourceSessions.containsAnyEntry(resourceFile)) {
       throw new IllegalStateException("Open resource sessions found, must be closed first: " + resourceSessions);
@@ -704,6 +732,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
     // Check that no running resource sessions are opened.
     assertNoOpenResourceSessions(resourceFile);
+
+    // TXN-311: a policy that decides on this removal decides here, on the resource's own writer.
+    // This monitor keeps a session from being opened and the gate keeps a second removal out, so
+    // the head the writer is based on is the head the lines below destroy. A refusal leaves the
+    // resource as it is: the writer rolls back and nothing below has run.
+    if (ResourceAccessScope.checksRemoval(dbConfig.getDatabaseFile(), canonicalName)
+        && !hiddenInMemoryLeftovers.contains(canonicalName) && Files.exists(resourceFile)) {
+      admitRemovalWriter(canonicalName);
+    }
 
     if (derivedMaintainer != null) {
       derivedMaintainer.remove(resourceFile);
@@ -793,6 +830,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         || InMemoryResources.isRetiredResourceName(target)) {
       throw new SirixUsageException("Internal resources cannot be replaced", target);
     }
+    // A replacement writes the target: a request-scoped policy answers for it before anything is
+    // staged.
+    ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), target, true);
     // The hold spans staging, writing and the publish, so a concurrent store, replacement or
     // removal of the same name waits rather than racing the swap.
     final MutationGate.Handle gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), target);
@@ -845,10 +885,20 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
     @Override
     public void publish() {
+      publishStaged(false, 0L, 0);
+    }
+
+    @Override
+    public void publish(final long expectedIncarnationId, final int expectedHeadRevision) {
+      publishStaged(true, expectedIncarnationId, expectedHeadRevision);
+    }
+
+    private void publishStaged(final boolean conditional, final long expectedIncarnationId,
+        final int expectedHeadRevision) {
       if (closed || published) {
         throw new SirixUsageException("The replacement of this resource is already finished", target);
       }
-      publishResourceReplacement(target, staged);
+      publishResourceReplacement(target, staged, conditional, expectedIncarnationId, expectedHeadRevision);
       published = true;
     }
 
@@ -875,8 +925,15 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    * before the record leaves the replaced resource in place. A live relocation failure attempts
    * restoration before releasing the monitor; a crash leaves a recorded decision for the next open to
    * resolve (TXN-405).
+   *
+   * <p>
+   * A {@code conditional} publish compares the target's own durable state against the expectation
+   * first, inside this monitor and before the first step of the publish, so the comparison and the
+   * publish it guards cannot be separated by a commit (REST-217).
+   * </p>
    */
-  private void publishResourceReplacement(final String target, final String staged) {
+  private void publishResourceReplacement(final String target, final String staged, final boolean conditional,
+      final long expectedIncarnationId, final int expectedHeadRevision) {
     try (var retirement = notifications.retire()) {
       synchronized (this) {
         assertAcceptingResources();
@@ -885,6 +942,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           throw new SirixUsageException("No content was staged for the replacement of", target);
         }
         requireNoOpenResourceSessions(resourceDirectory(target), target);
+        if (conditional) {
+          requireUnchangedTarget(target, expectedIncarnationId, expectedHeadRevision);
+        }
         closeResourceFamily(stagedPath);
         requirePersistentStaging(stagedPath);
         closeResourceFamily(resourceDirectory(target));
@@ -893,6 +953,29 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         completeResourceReplacement(staged, target);
       }
     }
+  }
+
+  /**
+   * Refuse a conditional publish whose target moved on since the precondition was decided (REST-217).
+   * Both values are read from the target's own durable state — the incarnation id from its settings,
+   * the most recent revision from its uber-page beacon — which is what a session would report and
+   * what survives this process. The caller holds the monitor, so nothing can commit between the
+   * comparison and the publish; once per conditional publish, never per node.
+   */
+  private void requireUnchangedTarget(final String target, final long expectedIncarnationId,
+      final int expectedHeadRevision) {
+    final ResourceConfiguration config = ResourceConfiguration.deserialize(resourceDirectory(target));
+    final long incarnationId = config.getIncarnationId();
+    final int headRevision = InterruptedFirstCommitRecovery.probeUberPage(config).getRevisionNumber();
+    if (incarnationId == expectedIncarnationId && headRevision == expectedHeadRevision) {
+      return;
+    }
+    throw new SirixPreconditionFailedException(
+        WritePrecondition.resourceUnchanged(expectedIncarnationId, expectedHeadRevision),
+        incarnationId == expectedIncarnationId
+            ? SirixPreconditionFailedException.Failure.TARGET_CHANGED
+            : SirixPreconditionFailedException.Failure.INCARNATION_MISMATCH,
+        incarnationId, headRevision);
   }
 
   /**

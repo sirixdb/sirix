@@ -3,7 +3,7 @@ package io.sirix.rest
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
-import io.sirix.rest.crud.MissingPreconditionException
+import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerResponse
@@ -112,8 +112,12 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         )
         return@Handler
     }
+    // REST-211: a refused conditional write, 412 or 428, never reported as 400.
+    val preconditionFailure =
+        generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
     val resolvedStatus = when {
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
+        preconditionFailure != null -> preconditionFailure.statusCode
         httpFailure != null -> httpFailure.statusCode
         // A query evaluation/type error (err:XPTY..., err:XQDY..., FO...) is a CLIENT
         // error: the query came from the request. Masking it as a generic 500 hid the
@@ -123,19 +127,16 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         // IllegalArgumentException — a client error. Only the message branch below
         // existed, so these still surfaced with a 500 status.
         failure is IllegalArgumentException -> HttpResponseStatus.BAD_REQUEST.code()
-        // REST-218: a missing If-Match/ETag on a hashed resource is a client error too, signalled
-        // by its own type so no other IllegalStateException is reclassified.
-        failure is MissingPreconditionException -> HttpResponseStatus.BAD_REQUEST.code()
         statusCode > 0 -> statusCode
         else -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
     }
 
     // Return a safe error message without internal details
     val safeMessage = when {
+        preconditionFailure != null -> preconditionFailure.message ?: "Precondition failed"
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
         failure is QueryException -> failure.message ?: "Query error"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
-        failure is MissingPreconditionException -> failure.message ?: "Bad request"
         resolvedStatus == 404 -> "Not found"
         resolvedStatus == 401 -> "Unauthorized"
         resolvedStatus == 403 -> "Forbidden"
@@ -143,7 +144,14 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         else -> "Internal server error"
     }
 
-    endWithErrorResponse(failureRoutingContext.response(), resolvedStatus, safeMessage)
+    // REST-211: a refused conditional write names the head to re-read, when one resource has one.
+    val currentEntityTag = preconditionFailure?.currentEntityTag
+    val response = failureRoutingContext.response()
+    if (currentEntityTag != null && !response.ended() && !response.headWritten()) {
+        response.putHeader(HttpHeaders.ETAG, currentEntityTag)
+    }
+
+    endWithErrorResponse(response, resolvedStatus, safeMessage)
 }
 
 /**

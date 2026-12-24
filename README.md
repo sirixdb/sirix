@@ -587,10 +587,11 @@ var resourceConfig = ResourceConfiguration.newBuilder("employees")
 
 or with the `hashType` store option, `?hashType=ROLLING` on REST resource creation, or
 `--hash-type ROLLING` on the CLI `create` and `create-resource` commands. They buy
-`sdb:hash` change detection and the hash-optimized diff route. The current REST `ETag`/`If-Match`
-mechanism also requires hashes; its planned replacement is the hash-independent
-[conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions),
-which is not implemented yet. Hashes cost maintenance on every commit and storage on every
+`sdb:hash` change detection and the hash-optimized diff route. REST optimistic concurrency does
+not need them: `ETag`/`If-Match` carry the hash-independent
+[conditional-write token](spec/REST-api.md#rest-204--conditional-write-token-preconditions)
+`"<incarnation-hex>.<revision>"` on every resource, whatever its `hashType`, and a node hash is
+never a precondition. Hashes cost maintenance on every commit and storage on every
 container record. [Descendant counts](docs/ERASURE_PREPARATION.md#descendant-counts) do not depend
 on them: a resource stores the number of records below every container by default, and
 `descendantCounts(false)`, the `descendantCounts` store option, `?descendantCounts=false` or

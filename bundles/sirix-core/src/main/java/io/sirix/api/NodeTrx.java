@@ -5,6 +5,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.index.path.summary.PathSummaryReader;
 
@@ -79,6 +80,47 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * @throws CommitOutcomeUnknownException if the durability of the commit could not be determined
    */
   NodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp);
+
+  /**
+   * Check a conditional write's precondition against the head revision this transaction is based on,
+   * before the mutation it guards (JAPI-111, TXN-311). One call guards an update, a delete, a replace
+   * or an insert: the {@link WritePrecondition} names which target must be unchanged since the
+   * token's revision.
+   *
+   * <p>
+   * This transaction is the resource's single writer, so no other commit can intervene between an
+   * accepted check and the mutations that follow it on this transaction. The check reads the head
+   * revision only: it never opens the token's revision, so a token revision that retention has pruned
+   * is still evaluated. Its work is bounded by the target, one record for a scalar and for an
+   * insertion point and the records of the subtree otherwise, and never by the size of the resource
+   * or the distance between the token's revision and the head. It decides the same on a resource with
+   * and without node hashing; a node hash is never consulted.
+   * </p>
+   *
+   * <p>
+   * Every target kind is refused when the token names another incarnation of the resource, a revision
+   * after the head, or a revision before the resource's last revert. The check is sound and in these
+   * documented cases conservative: a record this transaction itself modified and has not committed
+   * counts as changed, as does an uncommitted {@link #revertTo(int)}; a subtree target at the
+   * document root and an insertion point under an empty document root are decided as the whole
+   * resource, because the document root keeps no modification stamp; and a value, name, link or
+   * attribute/namespace membership change of the anchor or of the neighbour on the insertion side
+   * refuses an insert even when the position between them is still the same.
+   * </p>
+   *
+   * <p>
+   * A refused check leaves this transaction, its cursor, the resource and its history unchanged and
+   * consumes no revision number: re-read and retry on the same transaction.
+   * </p>
+   *
+   * @param precondition the token and the target that must be unchanged
+   * @throws SirixPreconditionFailedException if the precondition does not hold; it reports the
+   *         resource's current incarnation id and head revision
+   * @throws IllegalStateException if this transaction is closed or cannot accept writes
+   * @throws UnsupportedOperationException if the target cannot be evaluated within the bound above: a
+   *         last-child insertion point of an XML resource, which has no last-child insert
+   */
+  void checkPrecondition(WritePrecondition precondition);
 
   /**
    * Rollback all modifications of the exclusive write transaction. A failed rollback keeps mutations
