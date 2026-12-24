@@ -377,6 +377,20 @@ incarnation is served to the new one. A reader MUST NOT observe a resource paire
 incarnation's derived state. Replacement MUST NOT be represented as a transaction spanning the two
 resources: it publishes one new resource and retires one old one, in that order.
 
+### TXN-406 — A history copy carries the last-revert revision
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`importRevisionLocked`; [JsonResourceCopy.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonResourceCopy.java):`copyRevisionHistory`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java):`markRevertPublished`
+- **Verified by:** [HistoryCopyLastRevertConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/HistoryCopyLastRevertConformanceTest.java) (every versioning strategy: the last-revert revision of every copied revision, the store feature bit, node histories and temporal axes of the copy equal to the source, a copy that starts after a revert, a source without a revert, cold reopen); [NodeHistoryAcrossRevertsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/revert/NodeHistoryAcrossRevertsPropertyTest.java) (random histories, copied and compared)
+- **Evidence class:** code+test (local execution; not yet passed in a default CI lane)
+- **Gap/note:** The history copy exists for JSON only; XML has none. A copy through export and import (FMT-402) replays content, not commits, and does not see which source commit was a revert; that path is not covered. The requirement awaits the maintainer's decision.
+
+A copy that replays the committed revisions of a resource one by one into a new resource (the identity history copy) MUST publish, for every source revision that published a revert (TXN-403), the copied revision as one that published a revert: the revision root of the copy records its own revision number as last-revert revision (FMT-209), later roots of the copy carry it forward, and the copy sets the store feature bit of FMT-205 with the first such commit. A source revision that published no revert MUST NOT set it. So the last-revert revision of copied revision d is that of its source revision, in the revision numbers of the copy, and 0 when that revert lies before the first copied revision.
+
+The copy needs this for three readers that otherwise answer differently in the copy than in the source: the conditional-write gate of TXN-311, the node history of [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts) and the temporal axes of [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts). A copy of a resource that never published a revert MUST write no last-revert entry and MUST NOT set the feature bit.
+
 ### TXN-501 — Dirty transaction close
 
 - **Level:** MUST
@@ -1684,6 +1698,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-403 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [JsonIdentityHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`optionalHeadAndMessageAndRevertToHeadAppendARevision`; [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`prunedTargetFailsWithoutAppendingOrReplacingTheTarget` **Planned:** RevertParityConformance: Java/REST/MCP, JSON/XML, current head/old head/pruned target, unchanged history after cold reopen. | partial |
 | TXN-404 | [ExplicitRollbackCrashSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ExplicitRollbackCrashSimulationTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java); [RAMStorageTruncateToTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageTruncateToTest.java); [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [JsonDiffSidecarIdentityTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSidecarIdentityTest.java) **Planned:** TruncateReaderFenceConformance: open readers below/at/above target across handles, dispatcher views and independent page-read paths; blocked set named in immediate error, unchanged bytes/history/state, no wait; reader-admission race; close conflicting readers then successful truncate, JSON/XML and supported backends. | designed |
 | TXN-405 | See [requirement mapping](#txn-405--atomic-resource-replacement). | partial |
+| TXN-406 | See [requirement mapping](#txn-406--a-history-copy-carries-the-last-revert-revision). | proposed |
 | TXN-501 | [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`failedCommitKeepsTransactionUsableAndGuardsClose` | partial |
 | TXN-502 | See [requirement mapping](#txn-502--close-preserves-the-classified-async-outcome). | designed |
 | TXN-503 | See [requirement mapping](#txn-503--independent-cleanup). | partial |

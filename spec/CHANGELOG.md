@@ -2,6 +2,17 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
+  [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).
+  The history of a node lists every revision in which the node changed, also the revisions between
+  a revert's target and the revert, and the revert itself; a reader completes the stored
+  record-to-revisions entry from the last-revert revisions and does the work of one lookup when
+  there was no revert. A temporal axis yields every revision of its range that holds the node; a
+  gap that a revert opened or closed does not end it. A history copy publishes the last-revert
+  revision of every copied revert. No stored byte changes.
+- Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
 - Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
   Within one resource incarnation a node key is allocated at most once among committed revisions.
   The node-key frontier never decreases from one revision to the next, and a revert allocates from
