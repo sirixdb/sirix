@@ -1263,7 +1263,7 @@ decision (the crash harnesses run weekly and before a release). It stays in the 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [spec_trace.py](tools/spec_trace.py) `requirement_tests`; [pr_mutation.py](../.github/scripts/pr_mutation.py) `add_requirement_tests`; the mutation jobs of [gradle.yml](../.github/workflows/gradle.yml)
-- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py)
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py) `RequirementTestsTest`, `ExcludedSourceTest` (a real Git history whose pull request changes a built source, a comment-only source and a source of a bundle outside the build, with one requirement test derived for each: the lane's Gradle command line runs the built source's derived test and neither other)
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change)
 - **Gap/note:** Added on 2026-12-22 (issue 1359). It changes which tests the lane runs and nothing about which mutants the lane makes (CONV-205). A requirement's test in another module is not selected, because the lane analyses one module at a time (CONV-204).
 
@@ -1374,4 +1374,4 @@ remain required follow-up work.
 | CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`. | partial |
 | CONV-404 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `WaiverTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `WaiverPropertyTest`. | partial |
 | CONV-405 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `BlockingTest`, `WorkflowTest`. | partial |
-| CONV-406 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py). | partial |
+| CONV-406 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py) `RequirementTestsTest`, `ExcludedSourceTest`. | partial |
