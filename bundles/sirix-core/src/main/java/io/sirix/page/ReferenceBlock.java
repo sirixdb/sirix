@@ -79,14 +79,13 @@ final class ReferenceBlock {
    */
   static long summarize(final long summary, final PageReference reference) {
     final long key = reference.getKey();
-    long next = summary;
-    // A key above the base so far is not negative, so one mask tests the alignment.
-    if (key > (summary & ~FLAG_MASK) && (key & FLAG_MASK) == 0) {
-      next = key | (summary & SUMMARY_HASH);
-    }
-    return reference.hasHash()
-        ? next | SUMMARY_HASH
-        : next;
+    final long base = summary & ~FLAG_MASK;
+    final long hash = reference.hasHash()
+        ? SUMMARY_HASH
+        : summary & SUMMARY_HASH;
+    return (isRegular(key)
+        ? Math.max(base, key)
+        : base) | hash;
   }
 
   /**
@@ -215,15 +214,14 @@ final class ReferenceBlock {
    */
   static int readHashForm(final BytesIn<?> in, final boolean hashes) {
     final int form = in.readByte() & 0xFF;
-    if (form == SerializationType.HASH_FORM_NONE) {
-      return form;
-    }
-    if (form != SerializationType.HASH_FORM_XXH3_64) {
-      throw new IllegalStateException(FormatReservations.refusedHashFormMessage(form,
-          "Unknown page reference hash form " + form + " — supported forms are 0 (none) and 1 (XXH3-64)"));
-    }
-    if (!hashes) {
-      throw refusal("hash form 1 in a page that stores no child hash");
+    if (form != SerializationType.HASH_FORM_NONE) {
+      if (form != SerializationType.HASH_FORM_XXH3_64) {
+        throw new IllegalStateException(FormatReservations.refusedHashFormMessage(form,
+            "Unknown page reference hash form " + form + " — supported forms are 0 (none) and 1 (XXH3-64)"));
+      }
+      if (!hashes) {
+        throw refusal("hash form 1 in a page that stores no child hash");
+      }
     }
     return form;
   }

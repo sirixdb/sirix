@@ -260,6 +260,25 @@ final class CompactReferenceBlockTest {
     }
   }
 
+  @Test
+  void aHotIndirectPageWritesAMissingChildAsAReferenceWithoutAKey() throws IOException {
+    final PageReference left = reference(800);
+    final HOTIndirectPage page = HOTIndirectPage.createBiNode(11L, 5, 3, left, reference(160));
+    page.setChildReference(1, null);
+    final byte[] image = pageImage(page);
+
+    final byte[] expected = hex("64 00" + "00" + "04");
+    assertArrayEquals(expected, block(Arrays.asList(left, null), false));
+    assertArrayEquals(expected, Arrays.copyOfRange(image, image.length - expected.length, image.length),
+        HEX.formatHex(image));
+
+    final HOTIndirectPage read = (HOTIndirectPage) new PagePersister().deserializePage(CONFIGURATION,
+        Bytes.wrapForRead(image), SerializationType.DATA);
+    assertEquals(800, read.getChildReference(0).getKey());
+    assertEquals(Constants.NULL_ID_LONG, read.getChildReference(1).getKey());
+    assertTrue(read.getChildReference(1).getPageFragments().isEmpty());
+  }
+
   /** I1 for a HOT indirect page, whose block carries no hash. */
   @Test
   void everyHotIndirectPageWritesWhatTheTableSaysAndReadsItBack() throws IOException {

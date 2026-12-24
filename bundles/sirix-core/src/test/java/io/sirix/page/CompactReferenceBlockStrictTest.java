@@ -59,6 +59,8 @@ final class CompactReferenceBlockStrictTest {
     // The largest base, 2^63 - 8, and one step more.
     accepted(ONE + "FFFFFFFFFFFFFFFF0F 00" + "00", Long.MAX_VALUE - 7);
     refused(ONE + "808080808080808010 00" + "00", "base");
+    // A base of 2^63 frames fills ten bytes and is still beyond the key range.
+    refused(ONE + "80808080808080808001 00" + "00", "base");
   }
 
   @Test
@@ -178,6 +180,20 @@ final class CompactReferenceBlockStrictTest {
     assertTrue(reserved.getMessage().contains("reserved for a 32-byte digest"), reserved.getMessage());
   }
 
+  @Test
+  void aHotIndirectPageRefusesABaseNoChildStandsAt() throws IOException {
+    final PageReference left = reference(800);
+    final PageReference right = reference(160);
+    final byte[] image = pageImage(HOTIndirectPage.createBiNode(11L, 5, 3, left, right));
+    final byte[] prefix = Arrays.copyOf(image, image.length - 5);
+
+    readPage(concat(prefix, hex("64 00" + "00" + "8005")));
+    // The same two keys under a base of 101.
+    final IllegalStateException refused =
+        assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("65 00" + "08" + "8805"))));
+    assertTrue(refused.getMessage().contains("not the largest regular head key"), refused.getMessage());
+  }
+
   /**
    * I2: every one-byte change of a block is refused, or decodes to references whose image is exactly
    * the changed bytes. So no accepted image has a second form, and a damaged block is never read as
@@ -282,6 +298,14 @@ final class CompactReferenceBlockStrictTest {
       assertEquals(HEX.formatHex(image), HEX.formatHex(bitmapBody(read.getReferences(), read.getBitmap())),
           "an accepted image is the image the writer emits");
     }
+    // A full body stores the same bytes for the same slots.
+    final PageReference[] full = SerializationType.DATA.deserializeFullReferencesPage(new ByteArrayBytesIn(image));
+    for (int index = 0; index < keys.length; index++) {
+      assertEquals(keys[index], full[index].getKey(), imageHex);
+    }
+    final BytesOut<?> sink = Bytes.elasticHeapByteBuffer();
+    SerializationType.DATA.serializeFullReferencesPage(sink, full);
+    assertEquals(HEX.formatHex(image), HEX.formatHex(sink.toByteArray()), "the full body writes the same image");
   }
 
   private static IllegalStateException refused(final String imageHex, final String reason) {
@@ -292,6 +316,9 @@ final class CompactReferenceBlockStrictTest {
         assertThrows(IllegalStateException.class, () -> readBitmapBody(offHeap(image)), imageHex);
     assertTrue(onHeap.getMessage().contains(reason), imageHex + ": " + onHeap.getMessage());
     assertEquals(onHeap.getMessage(), offHeap.getMessage());
+    final IllegalStateException fullBody = assertThrows(IllegalStateException.class,
+        () -> SerializationType.DATA.deserializeFullReferencesPage(new ByteArrayBytesIn(image)), imageHex);
+    assertEquals(onHeap.getMessage(), fullBody.getMessage(), "a full body refuses the same image");
     return onHeap;
   }
 
