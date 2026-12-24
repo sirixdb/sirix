@@ -3,6 +3,7 @@ package io.sirix.rest.crud
 import io.sirix.access.Databases
 import io.sirix.axis.DescendantAxis
 import io.sirix.node.NodeKind
+import io.sirix.spec.Verifies
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
+@Verifies("REST-502")
 internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
     @Test
     fun jsonNamesAndArrayStepsKeepTheirIdentityAfterColdReopen() {

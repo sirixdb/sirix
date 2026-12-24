@@ -1,6 +1,7 @@
 package io.sirix.rest
 
 import io.sirix.rest.crud.OfflineRestServer
+import io.sirix.spec.Verifies
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 
 /** REST-209 for a request the router cannot decode and therefore refuses before it selects a route. */
+@Verifies("REST-209")
 @Tag("offline")
 class UndecodableRequestTest {
     @TempDir

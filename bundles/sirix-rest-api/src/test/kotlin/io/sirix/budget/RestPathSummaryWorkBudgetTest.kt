@@ -7,6 +7,7 @@ import io.sirix.index.IndexType
 import io.sirix.rest.crud.PathSummarySerializer
 import io.sirix.rest.crud.PathSummaryStorageProbe
 import io.sirix.rest.crud.RestPathSummaryFixture
+import io.sirix.spec.Verifies
 import io.sirix.utils.ReplayWorkDiagnostics
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -16,6 +17,7 @@ import java.lang.management.ManagementFactory
 import java.util.concurrent.atomic.AtomicLong
 
 /** REST-504. Count record visits around real HTTP requests, with fixture writes outside the sample. */
+@Verifies("REST-504")
 internal class RestPathSummaryWorkBudgetTest : RestPathSummaryFixture() {
     private data class Visits(val summary: Long, val document: Long)
     private data class Sample(val rows: List<Row>, val visits: Visits)

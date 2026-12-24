@@ -16,6 +16,7 @@ import io.sirix.rest.crud.RestPathSummaryFixture.Companion.read
 import io.sirix.rest.crud.RestPathSummaryFixture.Companion.xmlStep
 import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.service.xml.shredder.XmlShredder
+import io.sirix.spec.Verifies
 import io.vertx.core.json.Json
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -58,6 +59,8 @@ private typealias Classes = MutableMap<List<JsonObject>, Int>
  * The expected classes come from the document text alone, through Jackson and the JDK's XML parser,
  * so they share no code with the path summary.
  */
+@Verifies("REST-501")
+@Verifies("REST-502")
 @Tag("offline")
 class RestPathSummaryProperty {
     @Property(tries = 150)

@@ -5,6 +5,7 @@ import io.sirix.exception.SirixIOException
 import io.sirix.index.IndexType
 import io.sirix.io.IOStorage
 import io.sirix.node.NodeKind
+import io.sirix.spec.Verifies
 import io.sirix.utils.CommitTimestamps
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -15,6 +16,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 
+@Verifies("REST-503")
 internal class RestPathSummaryErrorConformance : RestPathSummaryFixture() {
     @Test
     fun emptyIndexAndDisabledIndexReturnTheReadableRevision() {

@@ -9,6 +9,7 @@ import io.sirix.axis.DescendantAxis;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code /a/b}, in stored order, so the damaged record is in turn a right sibling, the first child
  * of a class and the first child of the root.
  */
+@Verifies("TXN-911")
 @Isolated("clears the process-wide caches")
 final class PathSummaryLoadFailureTest {
   private static final String DOCUMENT = "{\"a\":{\"b\":0},\"c\":1}";

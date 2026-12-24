@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.brackit.query.atomic.QNm
 import io.sirix.access.Databases
+import io.sirix.spec.Verifies
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -18,6 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** REST-501 and the path-summary operation in REST-101. */
+@Verifies("REST-501")
 internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
     @Test
     fun bundledAndServedOpenApiDescribeOneTypedOperation() = http {
