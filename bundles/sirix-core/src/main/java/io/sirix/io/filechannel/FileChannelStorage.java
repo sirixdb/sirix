@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -438,7 +439,7 @@ public final class FileChannelStorage implements IOStorage {
     // Override with {@code -Dsirix.fadvise=random} — suppress readahead
     // entirely (for seek-heavy workloads where the kernel's autotune
     // still over-reads).
-    final String mode = System.getProperty("sirix.fadvise", "none").toLowerCase();
+    final String mode = System.getProperty("sirix.fadvise", "none").toLowerCase(Locale.ROOT);
     switch (mode) {
       case "sequential" -> PosixFadvise.adviseSequential(channel);
       case "random" -> PosixFadvise.adviseRandom(channel);
