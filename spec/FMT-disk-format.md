@@ -269,7 +269,7 @@ The incarnation id MUST be an independent uniform unsigned 64-bit value drawn fr
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`, `serializeHOTLeaf`
 - **Verified by:** [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTLeafStoreLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafStoreLifecycleTest.java); [LegacyEnvelopeImagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LegacyEnvelopeImagesTest.java) **Planned:** the store of mixed history over compressing pipelines and the other storage backends.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Replaces the page-local body modes of the first draft (superseded wording in [RETIRED.md](RETIRED.md#superseded-wording-ids-retained)). A leaf has one layout; the forms of its two sections are owned by FMT-227 to FMT-229.
+- **Gap/note:** Replaces the page-local body modes of the first draft (superseded wording in [RETIRED.md](RETIRED.md#superseded-wording-ids-retained)). A leaf has one layout; the forms of its two sections are owned by FMT-233 to FMT-235.
 
 A HOT leaf image MUST start with `[kind=0x0c][V0=0x00][flags:u8]`.
 Only the following flag bits are assigned.
@@ -314,9 +314,9 @@ After the envelope a leaf holds, in this order:
 | prefix length | u16 LE | |
 | prefix | prefix length | the bytes every key of the leaf starts with |
 | entry-count word | u32 LE | low 31 bits: `n`, 0 to 512; high bit: complete dump |
-| forms | u8 | FMT-227; absent when `n = 0` |
-| key section | self-delimiting | FMT-228; absent when `n = 0` |
-| value section | self-delimiting | FMT-229; absent when `n = 0` |
+| forms | u8 | FMT-233; absent when `n = 0` |
+| key section | self-delimiting | FMT-234; absent when `n = 0` |
+| value section | self-delimiting | FMT-235; absent when `n = 0` |
 | side-reference map | see below | present exactly when flag `0x01` is set |
 
 A stop-bit integer uses seven payload bits per byte, least significant group first. Bit 7 is set
@@ -474,9 +474,9 @@ that decode, and a frame beyond the scratch is scanned.
 - **Code:** [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java):`prepare`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`serializeHOTLeaf`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`keepsProjectionOverflowCodec`
 - **Verified by:** [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ProjectionSortedFullImagePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSortedFullImagePackingTest.java); [HOTLeafWriterConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafWriterConformanceTest.java); [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java) **Planned:** paired latency and equivalent-workload size gates.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The 2026-11-30 native+PGO gate rejected an earlier packed leaf writer, whose leaves were expanded when they entered the leaf cache. FMT-230 forbids that expansion. No timing exists for the present layout; a paired native measurement on a quiet machine is required before merge. Projection outer compression inherits the existing default-on overflow setting. Its reads-first evidence is pending, including the scored leaf run, native-image allocation checks and comparison store measurements.
+- **Gap/note:** The 2026-11-30 native+PGO gate rejected an earlier packed leaf writer, whose leaves were expanded when they entered the leaf cache. FMT-236 forbids that expansion. No timing exists for the present layout; a paired native measurement on a quiet machine is required before merge. Projection outer compression inherits the existing default-on overflow setting. Its reads-first evidence is pending, including the scored leaf run, native-image allocation checks and comparison store measurements.
 
-A writer MUST emit only frames valid under FMT-210, FMT-211 and FMT-216, FMT-227 to FMT-229.
+A writer MUST emit only frames valid under FMT-210, FMT-211 and FMT-216, FMT-233 to FMT-235.
 
 **Leaf writer.** The writer encodes a leaf once, from its ordinary slots, when the page is written.
 A complete image holds all entries, a sparse one the entries changed since the leaf was copied. The
@@ -911,7 +911,7 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
-### FMT-227 — HOT leaf sections
+### FMT-233 — HOT leaf sections
 
 - **Level:** MUST
 - **Status:** partial
@@ -980,7 +980,7 @@ and arbitrary values, read them back through every reader and compare with the l
 pair of index kind and value form that is not assigned, both unassigned nibbles, a section that ends
 behind the frame, and a span column whose total or last end is wrong.
 
-### FMT-228 — HOT leaf key section
+### FMT-234 — HOT leaf key section
 
 - **Level:** MUST
 - **Status:** partial
@@ -999,7 +999,7 @@ unsigned byte order; a suffix that is a prefix of another comes first.
 |---|---|
 | least suffix length | u16 LE |
 | suffix bytes in total | u16 LE |
-| ends | span column of `n` entries (FMT-227) |
+| ends | span column of `n` entries (FMT-233) |
 | suffixes | total, in key order, without gaps |
 
 **Form 1, bit columns.** Let `L` be the longest suffix length, at most 64. Extend each suffix with
@@ -1041,18 +1041,19 @@ keys, for present and absent keys, in the exact lookup and in the search for a l
 
 A reader MUST refuse a longest length above 64 or below the least one, a word whose stored bits form
 more than two runs, a bit set both in the stored and in the constant bits, and, on access, a length
-above `L`. It MUST refuse suffix bytes whose totals break FMT-227. Key order is not checked when a leaf is read; the checksum of the page
-protects it (FMT-202), and a disordered image can only give a wrong place, never a read outside the
-section.
+above `L`. It MUST refuse suffix bytes whose totals break FMT-233. Key order is not checked when a
+leaf is read; the checksum of the page protects it (FMT-202), and a disordered image can only give a
+wrong place, never a read outside the section.
 
 **Acceptance criteria.** Pin both forms by hand. Compare every lookup with a sorted list of keys for
 leaves of 1, 2, 32, 33 and 512 entries: every stored key, the empty key, each key with a byte added
 and removed, each neighbour in the last bit, and probes that differ from the constant bits at the
 first, a middle and the last position in both directions. Cover code widths 0 to 64, words of no,
 one, two and more varying runs with equal and unequal gaps, one to eight words, a group that ends
-exactly at 64 bits, and lengths 0 to 65. Require at most `⌈log2(n + 1)⌉` probed entries for one lookup, as before.
+exactly at 64 bits, and lengths 0 to 65. Require at most `⌈log2(n + 1)⌉` probed entries for one
+lookup, as before.
 
-### FMT-229 — HOT leaf value sections
+### FMT-235 — HOT leaf value sections
 
 - **Level:** MUST
 - **Status:** partial
@@ -1099,7 +1100,7 @@ A reader MUST refuse, when it loads the leaf, `w` above 16, `m` above `n`, a las
 below `n` and a last carried end outside the section. On access it MUST refuse a carried value whose
 begin is behind its end or whose end is behind the carried bytes, an entry with more than 64
 ordinals and an ordinal above 65,535. It does not check that the whole carried list ascends: that
-would be work per entry while loading (FMT-230). The page checksum protects the list (FMT-202), and
+would be work per entry while loading (FMT-236). The page checksum protects the list (FMT-202), and
 a disordered list can only give a wrong value, never a read outside the section. The
 index code still checks what a carried value means (posting tags, Roaring bounds, marker lengths).
 
@@ -1109,7 +1110,7 @@ a repeated or descending ordinal, ordinal 65,536, a missing or an extra byte). P
 to 16, base 0 and 65,535, 512 entries of 64 ordinals, a leaf of tombstones only and one of carried
 values only. Refuse each damaged field listed above through every reader.
 
-### FMT-230 — HOT leaves are read as stored
+### FMT-236 — HOT leaves are read as stored
 
 - **Level:** MUST
 - **Status:** partial
@@ -1122,7 +1123,7 @@ values only. Refuse each damaged field listed above through every reader.
 A leaf that one stored image describes completely MUST stay in the stored form in memory, in the
 leaf cache and in every reader. Loading it MUST NOT expand it into ordinary slots and MUST NOT do
 work or allocate memory that grows with the number of its entries, except to copy the image as one
-block. Two bounded exceptions exist. A leaf in suffix bytes (FMT-228 form 0) with at most 32 entries
+block. Two bounded exceptions exist. A leaf in suffix bytes (FMT-234 form 0) with at most 32 entries
 MAY build the same routing index a leaf in ordinary slots has; bit columns need none. The immutable
 image of a projection leaf that the metadata cache retains MAY hold one word for each key of at most
 eight bytes and one for the place of its value, charged to that cache; an image that is not retained
@@ -1186,7 +1187,7 @@ The 1.0 format/API capability set MUST NOT advertise a DeweyID HOT forward/rever
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`enterMutation`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`resolveHOTPageForTraversal`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`compareSubtreeExtreme`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`consolidateNodeLeaves`
-- **Verified by:** [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java):`whenAMutationEndsTheLeavesItHeldBecomeReclaimable` (clause 5), `aRequiredReadThatKeepsLosingItsLeafFailsByName` (the interim bound); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HOTStructuralValidatorLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralValidatorLeafRetentionTest.java) (clause 3's "a mutation MUST NOT report the index malformed because a leaf was evicted": the structural validation that follows a published splice, with every unheld leaf retired at the publication boundary and evicted again at every engine call); [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same eviction sweeps with leaves in both key forms (FMT-228), as described in [release acceptance](../docs/VERIFICATION.md#hot-leaf-encoding-release-acceptance).
+- **Verified by:** [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java):`whenAMutationEndsTheLeavesItHeldBecomeReclaimable` (clause 5), `aRequiredReadThatKeepsLosingItsLeafFailsByName` (the interim bound); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HOTStructuralValidatorLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralValidatorLeafRetentionTest.java) (clause 3's "a mutation MUST NOT report the index malformed because a leaf was evicted": the structural validation that follows a published splice, with every unheld leaf retired at the publication boundary and evicted again at every engine call); [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same eviction sweeps with leaves in both key forms (FMT-234), as described in [release acceptance](../docs/VERIFICATION.md#hot-leaf-encoding-release-acceptance).
 - **Evidence class:** code+test (the eviction sweeps evict at every engine call of a mutation, with released frames poisoned, and compare the whole index with a model; the clause 6 allocation budget passes before the fix as well, by design -- the violation it distinguishes is the fix itself adding per-put allocation or a sibling hold, which is what it caught twice during this change)
 - **Gap/note:** Deferred reclamation is not implemented yet; it is a separate task, and until it lands this requirement is met only in part. In the interim a required re-resolution is bounded, and at the bound the mutation raises `SirixLeafRetiredException`, which names leaf retirement and is distinct by type from corruption, I/O, exhausted frame memory and an absent key. No published revision changes, a reader opened after the failure sees the same contents as before, and explicit rollback stays available. Commit is refused if the transaction's private index state may have changed. The shared `assertTransactionWritable` seam surfaces that refusal as `SirixIOException` with the leaf-retirement failure as its cause; changing that shared exception type is outside this change. The refusal is implemented in the writer but has no single-threaded witness, because the only reachable instance of the bound is the required read a put performs before it enters its mutation, where nothing private has been built. A 24-point starvation sweep over the consolidation shape shows why: points 1 to 3 fail on that pre-mutation read and every later point completes, since inside a mutation leaves arrive through the guarding resolver, which takes the guard as part of resolution and leaves no window for a handed-out leaf to be retired. The refusal arm, and the lost-guard retry it belongs to, are covered only by the planned concurrent-evictor conformance case, where deferred reclamation removes the window altogether. The eviction tests otherwise evict on the writing thread. The requirement covers one index mutation (put, posting removal, posting-chunk replacement). A writer read outside a mutation takes its own guard or validates an optimistic stamp and is outside these tests. The caller duty behind clause 4 is checked by an assertion that runs only where assertions are enabled, so a standalone caller that violates it in production is not detected. See the [postmortem](../docs/postmortems/2026-11-hot-writer-unheld-leaf-reads.md).
 
@@ -1694,10 +1695,10 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
-| FMT-227 | See [FMT-227 evidence and remaining gaps](#fmt-227--hot-leaf-sections). | partial |
-| FMT-228 | See [FMT-228 evidence and remaining gaps](#fmt-228--hot-leaf-key-section). | partial |
-| FMT-229 | See [FMT-229 evidence and remaining gaps](#fmt-229--hot-leaf-value-sections). | partial |
-| FMT-230 | See [FMT-230 evidence and remaining gaps](#fmt-230--hot-leaves-are-read-as-stored). | partial |
+| FMT-233 | See [FMT-233 evidence and remaining gaps](#fmt-233--hot-leaf-sections). | partial |
+| FMT-234 | See [FMT-234 evidence and remaining gaps](#fmt-234--hot-leaf-key-section). | partial |
+| FMT-235 | See [FMT-235 evidence and remaining gaps](#fmt-235--hot-leaf-value-sections). | partial |
+| FMT-236 | See [FMT-236 evidence and remaining gaps](#fmt-236--hot-leaves-are-read-as-stored). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

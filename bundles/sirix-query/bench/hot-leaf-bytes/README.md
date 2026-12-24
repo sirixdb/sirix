@@ -48,7 +48,7 @@ opaque values.
 ## With sections (24 December 2026)
 
 The same stores built with the sections of
-[FMT-227 to FMT-229](../../../../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections). A length lane
+[FMT-233 to FMT-235](../../../../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections). A length lane
 holds the span column and, for postings, the entry numbers and ends of the values carried as bytes.
 
 | Lane | SH1 CAS | SH1 VALIDTIME | SH1 PROJECTION | SH1 CHANGE_LOG | JSON CAS | JSON VALIDTIME | XML CAS |

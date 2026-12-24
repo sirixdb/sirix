@@ -16,7 +16,7 @@ import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The key section and the value section of a stored HOT leaf, read in place (FMT-227 to FMT-230).
+ * The key section and the value section of a stored HOT leaf, read in place (FMT-233 to FMT-236).
  *
  * <p>
  * Loading reads the fixed-size start of both sections and nothing per entry. Each entry read is a
@@ -31,18 +31,18 @@ public final class HOTLeafBody {
   public static final int MAX_SIDE_REFERENCES =
       HOTLeafPage.MAX_ENTRIES * (HOTLeafPage.MAX_OVERFLOW_PAGE_REF_SUB_ID + 1);
 
-  /** FMT-227: the key form is the low nibble of the forms byte, the value form the high one. */
+  /** FMT-233: the key form is the low nibble of the forms byte, the value form the high one. */
   static final int KEY_BYTES = 0;
   static final int KEY_BITS = 1;
   static final int VALUE_OPAQUE = 0;
   static final int VALUE_POSTINGS = 1;
   static final int VALUE_FORM_SHIFT = 4;
 
-  /** FMT-228: longest suffix in bit columns, and the words it is cut into. */
+  /** FMT-234: longest suffix in bit columns, and the words it is cut into. */
   static final int MAX_BIT_KEY_LENGTH = 64;
   private static final int MAX_WORDS = MAX_BIT_KEY_LENGTH / Long.BYTES;
 
-  /** FMT-229: ordinals of one plain posting, its bytes in front of them, and the largest ordinal. */
+  /** FMT-235: ordinals of one plain posting, its bytes in front of them, and the largest ordinal. */
   static final int MAX_POSTING_COUNT = 64;
   static final int POSTING_HEADER_BYTES = 2;
   static final int MAX_ORDINAL = 0xffff;
@@ -165,7 +165,7 @@ public final class HOTLeafBody {
     return result | (long) next << lastShift;
   }
 
-  /** The value form FMT-227 assigns to an index kind, or -1 for a kind that has no HOT leaves. */
+  /** The value form FMT-233 assigns to an index kind, or -1 for a kind that has no HOT leaves. */
   static int valueForm(final IndexType type) {
     return switch (type) {
       case PATH, CAS, NAME, VALIDTIME -> VALUE_POSTINGS;
@@ -322,7 +322,7 @@ public final class HOTLeafBody {
     return column;
   }
 
-  /** Split the stored bits of a word into its runs, so that they are moved by shifts (FMT-228). */
+  /** Split the stored bits of a word into its runs, so that they are moved by shifts (FMT-234). */
   private void readRuns(final int word, final long stored, final long constant, final int bits) {
     final long firstBits = stored & ~(stored << 1);
     if (Long.bitCount(firstBits) > 2) {
@@ -767,7 +767,7 @@ public final class HOTLeafBody {
   }
 
   /**
-   * FMT-228 search. The probe is reduced to its codes once; each step compares one code of the leaf.
+   * FMT-234 search. The probe is reduced to its codes once; each step compares one code of the leaf.
    * A probe that differs from the constant bits is in no entry: its bits behind the first such
    * position are set to all ones or all zeros, which places it behind or in front of every key that
    * agrees with it so far, and {@code tie} decides an equal code.

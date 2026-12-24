@@ -1423,7 +1423,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * Resolve entry {@code index}'s stored value ONCE into a packed {@code (startOffset, length)}
    * handle, or {@link #NO_VALUE_REF} when the slot table does not address a readable value. Unlike
    * {@link #getValueSlice}, this allocates no slice, and it leaves a posting of a stored leaf in its
-   * ordinal column: the accessors below answer for the bytes of its ordinary form (FMT-229).
+   * ordinal column: the accessors below answer for the bytes of its ordinary form (FMT-235).
    *
    * <p>
    * <b>Why a packed long and not a slice.</b> A scan that reads a value's size plus a header byte or
@@ -1553,7 +1553,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /**
    * Ordinals of the value {@code ref} resolves when it is a plain posting read from the ordinal
-   * column (FMT-229), whose bytes nobody has to look at; -1 for any other value and for a tombstone.
+   * column (FMT-235), whose bytes nobody has to look at; -1 for any other value and for a tombstone.
    */
   public static int postingOrdinalCount(final long ref) {
     return ref >= 0 && HOTLeafBody.isPostingRef(ref) && refLength(ref) > 1

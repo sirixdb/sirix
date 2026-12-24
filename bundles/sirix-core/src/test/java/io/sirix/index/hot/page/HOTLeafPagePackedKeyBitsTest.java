@@ -117,7 +117,7 @@ final class HOTLeafPagePackedKeyBitsTest {
   }
 
   /**
-   * FMT-229 gives a posting its ordinary length back, and an empty value stays empty, in the same
+   * FMT-235 gives a posting its ordinary length back, and an empty value stays empty, in the same
    * stored CAS leaf. The ordinary posting is tag 00, a count byte and that many big-endian 64-bit
    * chunk ordinals: 2 + 8 x 3 = 26 bytes for three ordinals.
    */

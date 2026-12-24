@@ -16,8 +16,8 @@ The uber page carries no feature word and no extension block.
 Do not regenerate with a later writer: FMT-403 makes this the store an earlier writer left.
 FormatCompatibilityFixtureTest compares the archive with the SHA-256 above, so a regenerated
 archive fails until this file and the test are changed together, deliberately.
-The archive was replaced once before the 1.0 freeze, when HOT leaves became sections (FMT-227
-to FMT-229): stores with the former leaf form are not read any more.
+The archive was replaced once before the 1.0 freeze, when HOT leaves became sections (FMT-233
+to FMT-235): stores with the former leaf form are not read any more.
 
 The test extracts a private copy for each rule and never changes the archive:
 - older store on a newer reader: the copy as it is;

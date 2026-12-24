@@ -7,8 +7,8 @@ import io.sirix.page.pax.BitUnpackSimd;
 import java.lang.foreign.MemorySegment;
 
 /**
- * Encodes the ordinary slots of a HOT leaf into the key section and the value section (FMT-227 to
- * FMT-229). {@link #prepare} reads and checks every slot and decides the forms (FMT-217);
+ * Encodes the ordinary slots of a HOT leaf into the key section and the value section (FMT-233 to
+ * FMT-235). {@link #prepare} reads and checks every slot and decides the forms (FMT-217);
  * {@link #write} emits the bytes. The source leaf is not changed.
  */
 public final class HOTLeafBodyWriter {
@@ -168,7 +168,7 @@ public final class HOTLeafBodyWriter {
   }
 
   /**
-   * FMT-228: everything between the highest and the lowest varying bit, without the longest run
+   * FMT-234: everything between the highest and the lowest varying bit, without the longest run
    * between them that does not vary, the most significant one of equal runs.
    */
   private static long storedBits(final long varying) {
@@ -219,7 +219,7 @@ public final class HOTLeafBodyWriter {
 
   // ------------------------------------------------------------------ postings
 
-  /** Sort the values into plain postings, tombstones and values carried as bytes (FMT-229). */
+  /** Sort the values into plain postings, tombstones and values carried as bytes (FMT-235). */
   private void readPostings(final MemorySegment slots) {
     leastValue = Integer.MAX_VALUE;
     valueTotal = 0;
@@ -347,7 +347,7 @@ public final class HOTLeafBodyWriter {
     }
   }
 
-  /** The ends of the spans of {@code lengths} without their least part (FMT-227). */
+  /** The ends of the spans of {@code lengths} without their least part (FMT-233). */
   private void writeSpans(final BytesOut<?> sink, final int[] lengths, final int least, final int total) {
     long end = 0;
     for (int i = 0; i < count; i++) {

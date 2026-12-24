@@ -88,7 +88,7 @@ public class HOTLeafCodecBenchmark {
       PageKind.HOT_LEAF_PAGE.serializePage(config, sink, original, SerializationType.DATA);
       final byte[] bytes = sink.toByteArray();
       // The label names the arm, and each arm is written by its own build: RAW by main, whose slots
-      // have a u16 directory (flag 0x04), ENCODED by the sections of FMT-227, which have no flag.
+      // have a u16 directory (flag 0x04), ENCODED by the sections of FMT-233, which have no flag.
       if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (encoding.equals("ENCODED")
           ? 0
           : 4)) {

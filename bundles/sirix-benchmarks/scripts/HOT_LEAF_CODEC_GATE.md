@@ -8,7 +8,7 @@ run both arms.
 Build `:sirix-benchmarks:jmhJar` separately against each arm's production classes. Run
 `encoding=RAW` only against main, whose leaves are slots behind a u16 directory, and
 `encoding=ENCODED` only against the candidate, whose leaves are the sections of
-[FMT-227](../../../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections). Every fixture checks its
+[FMT-233](../../../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections). Every fixture checks its
 envelope during setup, so a build with the wrong label stops before it measures.
 Run `HOTLeafCodecBenchmark` with `keyBytes=1,8,9` (any width from 1 to 9 is accepted): one and
 eight bytes are projection keys of at most one word, nine bytes have an eight-byte shared page

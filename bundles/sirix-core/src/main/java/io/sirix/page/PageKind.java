@@ -6884,7 +6884,7 @@ public enum PageKind {
   }
 
   /**
-   * Publish a leaf over its sections as stored (FMT-230). The ownership variable covers the whole
+   * Publish a leaf over its sections as stored (FMT-236). The ownership variable covers the whole
    * interval from acquisition to return: the side-reference trailer is parsed only after the leaf
    * exists, and damaged trailer bytes must close that unpublished leaf instead of stranding its
    * frame. An empty leaf has no sections; it gets ordinary slots of no bytes.

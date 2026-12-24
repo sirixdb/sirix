@@ -2,14 +2,14 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [FMT-227](FMT-disk-format.md#fmt-227--hot-leaf-sections): a HOT leaf holds a key section and a
+- Add [FMT-233](FMT-disk-format.md#fmt-233--hot-leaf-sections): a HOT leaf holds a key section and a
   value section, each with a named form. It states what every section keeps (its length in constant
   time, every value byte for byte, one entry without its predecessors, reads in place) and defines
   the packed column and the span column. Value form 2 is set aside for the change log.
-- Add [FMT-228](FMT-disk-format.md#fmt-228--hot-leaf-key-section) (keys as bit columns, or as suffix
-  bytes where that is smaller), [FMT-229](FMT-disk-format.md#fmt-229--hot-leaf-value-sections)
+- Add [FMT-234](FMT-disk-format.md#fmt-234--hot-leaf-key-section) (keys as bit columns, or as suffix
+  bytes where that is smaller), [FMT-235](FMT-disk-format.md#fmt-235--hot-leaf-value-sections)
   (opaque values, postings as one ordinal column per leaf) and
-  [FMT-230](FMT-disk-format.md#fmt-230--hot-leaves-are-read-as-stored) (no expansion on load).
+  [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored) (no expansion on load).
 - Change FMT-210, FMT-211 and FMT-217: a HOT leaf has one layout, without a slot directory, length
   prefixes or body modes. Flags `0x04` and `0x08` are unassigned. Retire FMT-212 and FMT-214. Stores
   written before are refused. The choices a maintainer can decide differently are in

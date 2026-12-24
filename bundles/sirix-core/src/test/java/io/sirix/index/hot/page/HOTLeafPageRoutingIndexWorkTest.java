@@ -22,9 +22,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Work budget of a lookup in a stored leaf, counted by {@link HOTLeafPage#suffixProbeReads()}. Bit
- * columns cost one code comparison per step of a binary search (FMT-228). Suffix bytes of at most
+ * columns cost one code comparison per step of a binary search (FMT-234). Suffix bytes of at most
  * 32 entries are found by the routing index: partial-key equality plus one candidate check, without
- * that search (FMT-230).
+ * that search (FMT-236).
  */
 @Isolated
 final class HOTLeafPageRoutingIndexWorkTest {
@@ -41,7 +41,7 @@ final class HOTLeafPageRoutingIndexWorkTest {
   }
 
   @Test
-  @Verifies("FMT-228")
+  @Verifies("FMT-234")
   void bitColumnsCostOneCodeComparisonPerStepOfTheSearch() throws Exception {
     assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
     // 2^k - 1 keys make the search a full tree: every key costs its depth, every absent key k steps.
@@ -73,7 +73,7 @@ final class HOTLeafPageRoutingIndexWorkTest {
   }
 
   @Test
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void aPresentKeyAmongFewSuffixBytesIsFoundByTheRoutingIndexWithoutABinarySearch() throws Exception {
     assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
     try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME)) {

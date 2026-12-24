@@ -899,7 +899,7 @@ python3 .github/scripts/dco_signoff.py check --base-sha "$(git rev-parse origin/
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)
-for a change to FMT-210, FMT-211, FMT-217 or FMT-227 through FMT-230. Score the leaf read endpoints
+for a change to FMT-210, FMT-211, FMT-217 or FMT-233 through FMT-236. Score the leaf read endpoints
 individually against the recorded main baseline. Apply the zero-allocation criterion on
 the JVM and native image. Record which paths the allocation counters cover.
 Run the existing [work budgets](#running-the-layers) with their existing bounds.
@@ -915,7 +915,7 @@ bytes and percentage changes for the whole store and by page kind. Count the lan
 the [leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md).
 
 Run the HOT eviction reconstruction sweeps with keys that give both key forms
-([FMT-228](../spec/FMT-disk-format.md#fmt-228--hot-leaf-key-section)). Compare stable
+([FMT-234](../spec/FMT-disk-format.md#fmt-234--hot-leaf-key-section)). Compare stable
 historical reads and reconstructed keys, values and postings with
 an independent non-evicting oracle.
 

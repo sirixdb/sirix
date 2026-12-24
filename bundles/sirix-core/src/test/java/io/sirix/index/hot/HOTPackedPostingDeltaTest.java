@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Posting deltas survive commits and reconstruction from stored leaves (FMT-229). The stored form
+ * Posting deltas survive commits and reconstruction from stored leaves (FMT-235). The stored form
  * preserves the ordinary chunk length and chronological delta results.
  */
 final class HOTPackedPostingDeltaTest {
@@ -140,7 +140,7 @@ final class HOTPackedPostingDeltaTest {
     }
   }
 
-  /** FMT-229: singleton postings are legal deltas; a multi-ordinal value is not a delta. */
+  /** FMT-235: singleton postings are legal deltas; a multi-ordinal value is not a delta. */
   @Test
   void packedSingletonDeltasPreserveTheOrdinalAndRejectMultipleOrdinals() throws Exception {
     final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE).build();

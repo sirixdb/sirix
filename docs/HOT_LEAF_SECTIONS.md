@@ -2,7 +2,7 @@
 
 The layout of a HOT leaf (page kind 12) is owned by
 [FMT-210, FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope) and
-[FMT-227 to FMT-230](../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections). This page explains the
+[FMT-233 to FMT-236](../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections). This page explains the
 layout with one example and lists the choices behind it.
 
 ## One leaf
@@ -12,8 +12,9 @@ which the page stores once. What is left of each key differs in few bits: for an
 low bits of the value and, rarely, the chunk number. The key section stores two bit masks, which
 bits are kept and what the others are, and then only the kept bits of each key, side by side in one
 packed column. In every eight bytes of a key the kept bits are at most two runs that cover all
-differing bits, so that two shifts and two masks take a key apart or put it together. Because the kept bits stay in their order, comparing two such codes as numbers
-gives the order of the keys. A lookup reduces the probe to its code once and searches the column.
+differing bits, so that two shifts and two masks take a key apart or put it together. Because the
+kept bits stay in their order, comparing two such codes as numbers gives the order of the keys. A
+lookup reduces the probe to its code once and searches the column.
 
 The value section stores how many node keys each entry has and then all node keys of the leaf in one
 packed column. Bitmaps and side-page markers stay byte for byte as they were.
@@ -29,6 +30,29 @@ packed column. Bitmaps and side-page markers stay byte for byte as they were.
 | node keys of one plain posting | 64 | the index code writes a bitmap, which is carried as bytes |
 | ordinal | 65,535 | the chunk number in the key counts on |
 | suffix bytes, value bytes, ordinals of one leaf | 65,535 | follows from the ordinary size |
+
+## Change-log leaves
+
+Index type 13 already uses this layout, with opaque values and no code of its own. A change log that
+packs its slabs and flags inside its slot values needs nothing more from the leaf:
+
+| Need | Met | By |
+|---|---|---|
+| directory, lengths and keys are packed columns | yes | There is no slot directory. A span column gives the place and the length of a value, a length column and code columns give the key (FMT-233, FMT-234) |
+| a column of equal values takes nothing per slot | yes | Its width is 0; equal key bits are stored once per leaf |
+| a lookup searches the stored keys | yes | It compares codes. A leaf that is smaller with suffix bytes, or has a suffix above 64 bytes, is searched in those bytes; nothing is decoded first in either form |
+| slot values are contiguous and unencoded | yes | Opaque values lie in entry order without gaps (FMT-235) and are read in place |
+| a cached leaf keeps its stored size | for a leaf that one stored image describes | A leaf merged from several fragments, or changed by a transaction, is in ordinary slots (FMT-236, choice 8 below) |
+| the census counts index type 13 | yes | [Leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md), column CHANGE_LOG |
+
+A bound on the key column in the width of the largest *difference* to the smallest key does not hold.
+The columns keep bit positions, not differences: the suffixes 255 and 256 differ by one but in nine
+bits, so each takes nine bits. Differences would need an addition for each key that is read and would
+not let a probe be compared word by word. A bound for this layout is the number of stored bits of
+FMT-234 per slot.
+
+Value form 2 stays set aside and refused. If the change log keeps its columns inside its slot values,
+the form is not needed and can be struck before the freeze.
 
 ## Open choices
 
@@ -49,4 +73,5 @@ resource of tier t100k, "JSON" the order log with times of day. They hold for th
 | 9 | Bit columns end at 64 suffix bytes | A higher limit | More words per probe; the suffixes in the three stores are shorter |
 
 Recommendation: take all nine as they are. Number 1 is the one to reconsider first if the JDK
-compiles both methods to one instruction everywhere, number 6 if a paired timing shows that byte widths scan faster.
+compiles both methods to one instruction everywhere, number 6 if a paired timing shows that byte
+widths scan faster.

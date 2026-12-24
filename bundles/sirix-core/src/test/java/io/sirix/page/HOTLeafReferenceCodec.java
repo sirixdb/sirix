@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Writes a HOT leaf image from the text of FMT-210, FMT-211 and FMT-227 to FMT-229 alone, bit by
+ * Writes a HOT leaf image from the text of FMT-210, FMT-211 and FMT-233 to FMT-235 alone, bit by
  * bit and without any production code, so that the engine's writer has something to be compared
  * with. It favours the wording of the specification over speed.
  */
@@ -161,7 +161,7 @@ public final class HOTLeafReferenceCodec {
   }
 
   /**
-   * FMT-228: per word everything between its varying bits, without the first longest run between
+   * FMT-234: per word everything between its varying bits, without the first longest run between
    * them.
    */
   private static boolean[] twoRuns(final boolean[] varying) {
@@ -288,7 +288,7 @@ public final class HOTLeafReferenceCodec {
     column(out, residuals, width(total - lengths.length * least));
   }
 
-  /** A packed column of FMT-227: value i in bits [i * width, (i + 1) * width), little-endian. */
+  /** A packed column of FMT-233: value i in bits [i * width, (i + 1) * width), little-endian. */
   private static void column(final ByteArrayOutputStream out, final List<BigInteger> values, final int width) {
     BigInteger bits = BigInteger.ZERO;
     for (int i = 0; i < values.size(); i++) {

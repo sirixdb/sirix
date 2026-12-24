@@ -144,7 +144,7 @@ final class HOTLeafLayoutConformanceTest {
   }
 
   @Test
-  @Verifies("FMT-227")
+  @Verifies("FMT-233")
   void onlyTheAssignedPairOfIndexKindAndFormsIsRead() {
     final int forms = 15;
     for (int key = 0; key < 16; key++) {

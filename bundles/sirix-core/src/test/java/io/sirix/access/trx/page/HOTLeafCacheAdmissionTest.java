@@ -44,7 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/** FMT-230: a leaf that one stored image describes is cached and read as it is stored. */
+/** FMT-236: a leaf that one stored image describes is cached and read as it is stored. */
 final class HOTLeafCacheAdmissionTest {
   private static final String RESOURCE = "resource";
 
@@ -57,7 +57,7 @@ final class HOTLeafCacheAdmissionTest {
   }
 
   @Test
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void theCacheAdmitsTheStoredLeafItself() throws Exception {
     final List<Entry> entries = new ArrayList<>();
     for (int i = 0; i < 40; i++) {
@@ -90,7 +90,7 @@ final class HOTLeafCacheAdmissionTest {
   /** The reader path of a cold store: every cached leaf still has the stored form. */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void aColdReadLeavesTheStoredLeavesInTheCache(final VersioningType versioning) {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(directory)));
     final IndexDef definition = IndexDefs.createCASIdxDef(false, Type.INR, Set.of(parse("/[]/n", PathParser.Type.JSON)),

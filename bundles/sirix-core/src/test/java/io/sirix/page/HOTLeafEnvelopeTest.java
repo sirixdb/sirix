@@ -197,7 +197,7 @@ final class HOTLeafEnvelopeTest {
 
   /** Readers accept any {@link BytesIn}, not only the two built-in sources. */
   @Test
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void aLeafReadsFromAnyBytesInImplementation() throws Exception {
     try (HOTLeafPage leaf = (HOTLeafPage) new PagePersister().deserializePage(HOTLeafFrames.FULL,
         new ForeignBytesIn(PROJECTION), SerializationType.DATA)) {
@@ -214,7 +214,7 @@ final class HOTLeafEnvelopeTest {
    * A stored leaf holds one frame of its own size; a refused image and a closed leaf give it back.
    */
   @Test
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void aStoredLeafBindsItsFrameAndReturnsIt() throws Exception {
     final FrameSlotAllocator allocator = FrameSlotAllocator.getInstance();
     final int frameClass = FrameSlotAllocator.indexForSize(PROJECTION.length);
@@ -245,7 +245,7 @@ final class HOTLeafEnvelopeTest {
   /** The copy of a stored leaf is a writable leaf of 512 entries; the stored leaf itself is not. */
   @ParameterizedTest
   @EnumSource(Reader.class)
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void aCopyTakesEntriesUpToTheLimitAndTheStoredLeafNone(final Reader reader) throws Exception {
     try (HOTLeafPage stored = reader.read(PROJECTION)) {
       final Throwable refusal = assertThrows(Throwable.class, () -> stored.put(bytes(10), bytes(1)));
@@ -279,7 +279,7 @@ final class HOTLeafEnvelopeTest {
   /** An older complete leaf under a newer fragment, both as stored. */
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void storedPostingFragmentsCombine(final VersioningType versioning) throws Exception {
     for (final IndexType index : new IndexType[] {IndexType.CAS, IndexType.VALIDTIME}) {
       final List<Entry> older = List.of(new Entry(bytes(4, 1), posting(1, 2)),

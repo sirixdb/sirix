@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /**
  * Clean-fork allocation gate: writing, loading, caching and selecting from a HOT leaf allocate no
  * more than they did for the slot form the sections replaced, and the writer and the lookup in a
- * loaded leaf allocate nothing at all (CONV-306, FMT-230).
+ * loaded leaf allocate nothing at all (CONV-306, FMT-236).
  */
 final class HOTLeafCodecAllocationTest {
   private static final int ITERATIONS = 4096;

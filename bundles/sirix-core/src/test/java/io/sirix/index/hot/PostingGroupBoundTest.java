@@ -47,7 +47,7 @@ final class PostingGroupBoundTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void anExcludedKeyIsLeftOutWithAllItsChunksAndChanges(final VersioningType versioning) {
     final Path file = directory.resolve("bounds");
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(file)));

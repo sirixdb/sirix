@@ -228,7 +228,7 @@ public final class HOTLeafFrames {
         : 0;
   }
 
-  /** The empty key and, for some stored keys, every near miss FMT-228 names. */
+  /** The empty key and, for some stored keys, every near miss FMT-234 names. */
   public static List<byte[]> nearMisses(final List<Entry> entries) {
     final List<byte[]> probes = new ArrayList<>();
     probes.add(new byte[0]);

@@ -31,7 +31,7 @@ import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.lifecycle.BeforeContainer;
 
-/** FMT-227 to FMT-229 for every index kind: a written leaf against the list of its entries. */
+/** FMT-233 to FMT-235 for every index kind: a written leaf against the list of its entries. */
 final class HOTLeafSectionsPropertyTest {
   private static final IndexType[] KINDS = {IndexType.PATH, IndexType.CAS, IndexType.NAME, IndexType.VALIDTIME,
       IndexType.PROJECTION, IndexType.TEMPORAL_AGGREGATE, IndexType.CHANGE_LOG};
@@ -43,9 +43,9 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Property(tries = 240)
-  @Verifies("FMT-227")
-  @Verifies("FMT-228")
-  @Verifies("FMT-229")
+  @Verifies("FMT-233")
+  @Verifies("FMT-234")
+  @Verifies("FMT-235")
   void aWrittenLeafIsTheListOfItsEntries(@ForAll final long seed, @ForAll @IntRange(max = 6) final int kind,
       @ForAll @IntRange(max = SHAPES - 1) final int shape) throws Exception {
     final SplittableRandom random = new SplittableRandom(seed);
@@ -79,7 +79,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Property(tries = 60)
-  @Verifies("FMT-228")
+  @Verifies("FMT-234")
   void bothKeyFormsAnswerAlike(@ForAll final long seed, @ForAll @IntRange(max = SHAPES - 1) final int shape)
       throws Exception {
     final SplittableRandom random = new SplittableRandom(seed);
@@ -98,7 +98,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-228")
+  @Verifies("FMT-234")
   void everyCodeWidthFromZeroToSixtyFour() throws Exception {
     for (int width = 0; width <= 64; width++) {
       final SplittableRandom random = new SplittableRandom(width);
@@ -151,7 +151,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void everyOrdinalWidthFromZeroToSixteenAtBothEndsOfTheRange() throws Exception {
     for (int width = 0; width <= 16; width++) {
       final int spread = (1 << width) - 1;
@@ -170,7 +170,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void leavesOfOneSortOfValue() throws Exception {
     final int[] all = new int[64];
     Arrays.setAll(all, i -> i * 1040);
@@ -194,7 +194,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void nearlyPlainPostingsKeepTheirBytes() throws Exception {
     final byte[] tooMany = new byte[2 + 8 * 65];
     tooMany[1] = 65;
@@ -216,7 +216,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-228")
+  @Verifies("FMT-234")
   void aWordStoresAtMostTwoRunsOfBits() throws Exception {
     // The bits in which two one-byte keys differ, and the bits the leaf stores for them.
     final int[][] cases = {{0x01, 0x01}, {0x80, 0x80}, {0x81, 0x81}, {0xff, 0xff}, {0xf0, 0xf0}, {0x49, 0x4f},
@@ -233,7 +233,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-228")
+  @Verifies("FMT-234")
   void groupsOfWordsCloseAtSixtyFourBits() throws Exception {
     // 64 stored bits in one word, 32 + 32 in two (one group), 33 + 32 (two groups), eight full words.
     final List<int[]> bitsPerWord = List.of(new int[] {64}, new int[] {32, 32}, new int[] {33, 32},
@@ -272,7 +272,7 @@ final class HOTLeafSectionsPropertyTest {
 
   @Property(tries = 40)
   @Verifies("FMT-217")
-  @Verifies("FMT-227")
+  @Verifies("FMT-233")
   void aSparseFragmentHoldsExactlyTheChangedEntries(@ForAll final long seed, @ForAll @IntRange(max = 6) final int kind,
       @ForAll @IntRange(max = SHAPES - 1) final int shape) throws Exception {
     final SplittableRandom random = new SplittableRandom(seed);
@@ -301,7 +301,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void theTombstoneOfEachKindIsRecognised() throws Exception {
     final List<Entry> entries = List.of(new Entry(bytes(1), bytes(0xfe)), new Entry(bytes(2), posting(1)),
         new Entry(bytes(3), bytes(0xfe, 1)), new Entry(bytes(4), bytes()));
@@ -317,9 +317,9 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-227")
-  @Verifies("FMT-228")
-  @Verifies("FMT-229")
+  @Verifies("FMT-233")
+  @Verifies("FMT-234")
+  @Verifies("FMT-235")
   void damagedHeadersAreRefusedWhenTheLeafIsLoaded() {
     final byte[] bits = HOTLeafLayoutConformanceTest.PROJECTION;
     final int key = 16;
@@ -351,9 +351,9 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-227")
-  @Verifies("FMT-228")
-  @Verifies("FMT-229")
+  @Verifies("FMT-233")
+  @Verifies("FMT-234")
+  @Verifies("FMT-235")
   void damagedEntriesAreRefusedWhenTheyAreRead() throws Exception {
     // Three values of lengths 1, 2 and 3: the ends 1, 3 and 6 minus 1, 2 and 3 are 0, 1 and 3.
     final List<Entry> entries =
@@ -413,7 +413,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Property(tries = 120)
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void collectedPostingsAreTheUnionOfTheirOrdinals(@ForAll final long seed,
       @ForAll @IntRange(min = 1, max = 64) final int largest, @ForAll final boolean ordered) throws Exception {
     final SplittableRandom random = new SplittableRandom(seed);
@@ -451,7 +451,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Example
-  @Verifies("FMT-229")
+  @Verifies("FMT-235")
   void aPostingWhoseOrdinalsDoNotAscendIsNotCollected() throws Exception {
     final byte[] image = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
         List.of(new Entry(bytes(1), posting(0, 1, 2, 3)), new Entry(bytes(2), posting(1, 3))), true, new long[0],
@@ -474,7 +474,7 @@ final class HOTLeafSectionsPropertyTest {
   }
 
   @Property(tries = 60)
-  @Verifies("FMT-227")
+  @Verifies("FMT-233")
   void aDamagedByteGivesAnAnswerOrAnException(@ForAll final long seed, @ForAll @IntRange(max = 6) final int kind,
       @ForAll @IntRange(max = SHAPES - 1) final int shape) throws Exception {
     final SplittableRandom random = new SplittableRandom(seed);

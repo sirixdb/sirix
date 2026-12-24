@@ -53,7 +53,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 /**
- * FMT-210 and FMT-230 over whole stores: indexes whose leaves are written complete and sparse, read
+ * FMT-210 and FMT-236 over whole stores: indexes whose leaves are written complete and sparse, read
  * back stored and merged, against a scan of the document at every revision. The document pages do
  * not use HOT leaves, so the scan is independent of what is tested.
  */
@@ -74,7 +74,7 @@ final class HOTLeafStoreLifecycleTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   @Verifies("FMT-210")
-  @Verifies("FMT-230")
+  @Verifies("FMT-236")
   void indexesAgreeWithTheDocumentThroughChangesRevertReopenAndCrash(final VersioningType versioning) throws Exception {
     final Path store = directory.resolve("store");
     final SplittableRandom random = new SplittableRandom(versioning.ordinal());

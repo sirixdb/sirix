@@ -345,7 +345,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryE
 class = "io.sirix.access.trx.page.AbstractForwardingStorageEngineWriter"
 tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest"]
 
-# FMT-210, FMT-211, FMT-217 and FMT-227..230 span wire validation, access to stored leaves, cache ownership and mutable leaf operations.
+# FMT-210, FMT-211, FMT-217 and FMT-233 to FMT-236 span wire validation, access to stored leaves, cache ownership and mutable leaf operations.
 # HOTLeafBodyWriter*Test names also match this class, which ends its package fallback; keep the package
 # tests that exercise packed reads (exact suffix-probe counts, long-suffix search, side trailers).
 [[association]]
@@ -375,7 +375,7 @@ tests = ["io.sirix.page.SirixLZ77NativeContractTest", "io.sirix.page.ProjectionO
 class = "io.sirix.page.ByteRunCodec"
 tests = ["io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.ByteRunCodecFrameBoundsTest"]
 
-# FMT-229 posting sections reach the delta reader through stored-leaf posting tests.
+# FMT-235 posting sections reach the delta reader through stored-leaf posting tests.
 [[association]]
 class = "io.sirix.index.hot.NodeReferencesSerializer"
 tests = ["io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest"]

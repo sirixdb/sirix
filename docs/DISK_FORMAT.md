@@ -387,8 +387,8 @@ require whole-image consumption under [FMT-211](../spec/FMT-disk-format.md#fmt-2
 
 The normative kind-12 envelope, framing, trailer bounds and golden images are owned by
 [FMT-210 and FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope), the key and value
-sections by [FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections), and how a
-loaded leaf is kept by [FMT-230](../spec/FMT-disk-format.md#fmt-230--hot-leaves-are-read-as-stored).
+sections by [FMT-233 to FMT-235](../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections), and how a
+loaded leaf is kept by [FMT-236](../spec/FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored).
 [HOT leaf sections](HOT_LEAF_SECTIONS.md) explains them. Earlier drafts are in
 [RETIRED.md](../spec/RETIRED.md).
 Writer selection is owned by
@@ -627,7 +627,7 @@ A logical posting list is split into chunks of 65,536 node keys. A base slot use
 `logicalPrefix || chunkIndex_BE4`; its ordinary `NodeReferences` payload holds the low 16 bits.
 The chunk index is unsigned, preserving node keys throughout `[0, 2^48)`.
 The leaf stores the
-postings as [FMT-229](../spec/FMT-disk-format.md#fmt-229--hot-leaf-value-sections) says.
+postings as [FMT-235](../spec/FMT-disk-format.md#fmt-235--hot-leaf-value-sections) says.
 
 CAS prefixes have a fixed 10-byte header (sign-flipped path class, type id), followed by the
 atomic value's existing order-preserving encoding with `00` escaped as `00 FF`, then `00 00`.

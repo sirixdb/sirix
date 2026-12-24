@@ -768,7 +768,7 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 - **In-leaf search of a stored leaf**: after the same common-prefix check, a leaf in bit columns packs
   the probe once and compares it with the packed codes; a leaf in suffix bytes is searched like
   ordinary slots, the PEXT index included. No key is decoded for either
-  ([FMT-228](../spec/FMT-disk-format.md#fmt-228--hot-leaf-key-section)).
+  ([FMT-234](../spec/FMT-disk-format.md#fmt-234--hot-leaf-key-section)).
 - **Side-reference map**: `PageReference`s to overflow pages owned by entries (used by projection
   segments and referenced CAS/VALIDTIME posting chunks), with a lifecycle ACTIVE → RETIRED → RELEASING → RELEASED
   (`#SIDE_REFERENCES_ACTIVE`, `#SideReferenceMap`, `#retireAndReleaseSideReferences`).
@@ -785,7 +785,7 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 
 The authoritative wire layout and validation rules are
 [FMT-210 and FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope) for the frame and
-[FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections) for the key and value
+[FMT-233 to FMT-235](../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections) for the key and value
 sections; writer selection is
 [FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
 `PageKind.serializeHOTLeaf` and `PageKind.deserializeHOTLeaf` implement that contract.
@@ -797,7 +797,7 @@ sections; writer selection is
   copied from its previous image. Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).
 - A loaded leaf keeps the stored image: a `HOTLeafBody` describes the sections and reads single
-  entries from them ([FMT-230](../spec/FMT-disk-format.md#fmt-230--hot-leaves-are-read-as-stored)).
+  entries from them ([FMT-236](../spec/FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored)).
   Compact decoding follows the
   [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 - Decoding may take over the ownership of a `DecompressionResult` without copying. Parsing uses
@@ -948,7 +948,7 @@ The serialized result is sparse unless FULL, no `completePageRef`, or no dirty e
 Additional HOT details owned by this specification, beyond the scope of `docs/DISK_FORMAT.md`:
 
 1. The indirect-page body layout (§3.3.2); the leaf wire contract is owned by
-   [FMT-210, FMT-211 and FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
+   [FMT-210, FMT-211 and FMT-233 to FMT-235](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
 2. The side-map's in-memory representation and ownership (§3.2.2); its wire framing is owned by
    [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-framing).
 3. Sparse leaf images, the `completeDump` bit and HOT fragment chains (§3.5).

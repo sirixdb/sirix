@@ -18,8 +18,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import java.util.stream.IntStream;
 
-/** The packed column of FMT-227: writer and scalar readers against a bit-by-bit model. */
-@Verifies("FMT-227")
+/** The packed column of FMT-233: writer and scalar readers against a bit-by-bit model. */
+@Verifies("FMT-233")
 final class BitPackingTest {
   private static final int[] COUNTS = {0, 1, 2, 7, 8, 9, 63, 64, 65, 512};
   private static final byte DIRT = (byte) 0xa5;
