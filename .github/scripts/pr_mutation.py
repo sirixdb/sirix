@@ -334,7 +334,8 @@ def changed_sources(root, base, head, exclude_comment_only=False, not_built=None
     built = built_bundles(root) if outside else None
     selected = select_sources(paths, built)
     if not_built is not None:
-        not_built.extend(path for path in outside if main_source(path)[0] not in built)
+        # select_sources refused every source of a built bundle outside the table.
+        not_built.extend(outside)
     sources = {f'bundles/{DIRECTORIES[module]}/{source}': (module, source)
                for module, files in selected.items() for source in files}
     lines = {module: {} for module in selected}
@@ -2106,8 +2107,6 @@ def read_selection(output):
     if base_text is not None and not isinstance(base_text, str):
         raise ValueError('selection.json carries a malformed dispositions_base')
     not_built = manifest.get('not_built', [])
-    if not isinstance(not_built, list) or not all(isinstance(path, str) for path in not_built):
-        raise ValueError('selection.json carries a malformed not_built list')
     missing = []
     for module, sources in selected.items():
         mapped = lines.get(module)

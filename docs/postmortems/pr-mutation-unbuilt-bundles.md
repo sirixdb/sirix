@@ -23,9 +23,9 @@
   which is right for a built module, and no requirement said what a bundle outside the build is.
   No fixture distinguished built from unbuilt bundles.
 - Regression test: `.github/scripts/tests/test_pr_mutation_not_built.py`, derived from the CONV-205
-  clause, over real Git histories. Before the fix 8 of its 9 tests fail; the one that passes asserts
+  clause, over real Git histories. Before the fix 10 of its 11 tests fail; the one that passes asserts
   that a built bundle outside `MODULES` still fails, which is unchanged behaviour. After the fix all
-  9 pass. Run: `python3 -B -m unittest discover -s .github/scripts/tests -p 'test_pr_mutation_not_built.py'`.
+  11 pass. Run: `python3 -B -m unittest discover -s .github/scripts/tests -p 'test_pr_mutation_not_built.py'`.
 - Lesson: when a script refuses an unknown value, check whether two different cases share that
   branch, and ask the file that owns the fact (here `settings.gradle`) instead of keeping a copy of
   it. See [Lessons](../LESSONS.md).

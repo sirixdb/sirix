@@ -14,6 +14,8 @@ from test_pr_mutation import class_bytes  # noqa: E402
 # The same module object the fixture's `run` patches, loaded under the name `pr_mutation`.
 from test_pr_mutation_comment_only import history, mutation  # noqa: E402
 
+# sirix-query sorts after sirix-distributed and sirix-gui in Git's path order.
+QUERY = 'bundles/sirix-query/'
 CORE = 'bundles/sirix-core/'
 FOO = 'src/main/java/a/Foo.java'
 GUI = 'bundles/sirix-gui/src/main/java/org/sirix/gui/View.java'
@@ -21,8 +23,10 @@ DISTRIBUTED = 'bundles/sirix-distributed/src/main/kotlin/io/sirix/node/Node.kt'
 NEW = 'bundles/new-module/src/main/java/a/Added.java'
 SETTINGS = ("rootProject.name = 'fixture'\n"
             "include(':sirix-core')\n"
+            "include(':sirix-query')\n"
             "include(':new-module')\n"
             "project(':sirix-core').projectDir = file('bundles/sirix-core')\n"
+            "project(':sirix-query').projectDir = file('bundles/sirix-query')\n"
             "project(':new-module').projectDir = file(\"bundles/new-module\")\n")
 
 
@@ -35,19 +39,22 @@ def plain(summary):
 class NotBuiltTest(unittest.TestCase):
     """A changed source of a bundle the build does not include is listed and fails nothing."""
 
-    def base(self, repository, settings=SETTINGS):
-        """A built core module with a test and compiled class, and the given settings.gradle."""
-        compiled = repository.root / CORE / 'build/classes/java/main/a/Foo.class'
-        compiled.parent.mkdir(parents=True)
-        compiled.write_bytes(class_bytes('a/Foo', 'Foo.java'))
+    def base(self, repository, settings=SETTINGS, modules=(QUERY,)):
+        """Built modules with a test and a compiled class each, and the given settings.gradle."""
+        files = {'settings.gradle': settings}
+        for module in modules:
+            compiled = repository.root / module / 'build/classes/java/main/a/Foo.class'
+            compiled.parent.mkdir(parents=True)
+            compiled.write_bytes(class_bytes('a/Foo', 'Foo.java'))
+            files[module + FOO] = 'package a;\nclass Foo { int x = 1; }\n'
+            files[module + 'src/test/java/a/FooTest.java'] = 'package a;\nclass FooTest {}\n'
         repository.write({'.gitignore': 'build/\n'})
-        return repository.commit({'settings.gradle': settings,
-                                  CORE + FOO: 'package a;\nclass Foo { int x = 1; }\n',
-                                  CORE + 'src/test/java/a/FooTest.java':
-                                  'package a;\nclass FooTest {}\n'})
+        return repository.commit(files)
 
-    CORE_EDIT = {CORE + FOO: 'package a;\nclass Foo { int x = 2; }\n'}
-    UNBUILT_EDIT = {GUI: 'package org.sirix.gui;\nclass View { int x = 1; }\n',
+    QUERY_EDIT = {QUERY + FOO: 'package a;\nclass Foo { int x = 2; }\n'}
+    # A bundle's build file is usually edited with its sources; Git lists it before them.
+    UNBUILT_EDIT = {'bundles/sirix-gui/build.gradle': 'plugins { id "java" }\n',
+                    GUI: 'package org.sirix.gui;\nclass View { int x = 1; }\n',
                     DISTRIBUTED: 'package io.sirix.node\nclass Node(val x: Int)\n'}
 
     def analysed(self, edits, settings=SETTINGS):
@@ -58,16 +65,16 @@ class NotBuiltTest(unittest.TestCase):
             return (manifest, *repository.run(base))
 
     def test_an_unbuilt_bundle_is_listed_and_the_built_module_is_analysed_unchanged(self):
-        _, code, alone, _, _ = self.analysed(self.CORE_EDIT)
-        self.assertEqual((code, alone), (0, {'sirix-core': {'targets': ['a.Foo'],
-                                                            'tests': ['a.FooTest*']}}))
+        _, code, alone, _, _ = self.analysed(self.QUERY_EDIT)
+        self.assertEqual((code, alone), (0, {'sirix-query': {'targets': ['a.Foo'],
+                                                             'tests': ['a.FooTest*']}}))
         manifest, code, together, results, summary = self.analysed(
-            {**self.CORE_EDIT, **self.UNBUILT_EDIT})
+            {**self.QUERY_EDIT, **self.UNBUILT_EDIT})
         self.assertEqual((code, together), (0, alone))
-        self.assertEqual(manifest['modules'], {'sirix-core': [FOO]})
+        self.assertEqual(manifest['modules'], {'sirix-query': [FOO]})
         self.assertEqual(manifest['not_built'], [DISTRIBUTED, GUI])
         self.assertEqual(results['not_built'], [DISTRIBUTED, GUI])
-        self.assertEqual([module['module'] for module in results['modules']], ['sirix-core'])
+        self.assertEqual([module['module'] for module in results['modules']], ['sirix-query'])
         self.assertIn('Not built, not mutated: 2.', summary)
         for path in (GUI, DISTRIBUTED):
             self.assertIn(f'- {path}\n', plain(summary))
@@ -81,7 +88,7 @@ class NotBuiltTest(unittest.TestCase):
         self.assertIn(f'- {GUI}\n', plain(summary))
 
     def test_a_pr_of_built_sources_records_no_unbuilt_listing(self):
-        manifest, _, _, results, summary = self.analysed(self.CORE_EDIT)
+        manifest, _, _, results, summary = self.analysed(self.QUERY_EDIT)
         self.assertNotIn('not_built', manifest)
         self.assertEqual(results['not_built'], [])
         self.assertNotIn('Not built', summary)
@@ -89,7 +96,8 @@ class NotBuiltTest(unittest.TestCase):
     def test_a_test_or_resource_of_an_unbuilt_bundle_is_not_listed(self):
         manifest, code, _, results, _ = self.analysed(
             {'bundles/sirix-gui/src/test/java/org/sirix/gui/ViewTest.java': 'class ViewTest {}\n',
-             'bundles/sirix-gui/src/main/resources/view.properties': 'a=b\n'})
+             'bundles/sirix-gui/src/main/resources/view.properties': 'a=b\n',
+             'bundles/sirix-saxon/src/main': 'a file where a source tree would start\n'})
         self.assertEqual((code, results['not_built']), (0, []))
         self.assertNotIn('not_built', manifest)
 
@@ -99,12 +107,13 @@ class NotBuiltTest(unittest.TestCase):
                     "/* project(':sirix-distributed').projectDir =\n"
                     "   file('bundles/sirix-distributed') */\n"
                     "project(':sirix-core').projectDir = file('bundles/sirix-core')\n"
+                    "project(':sirix-query').projectDir = file('bundles/sirix-query')\n"
                     "def site = 'https://example.invalid/'; project(':new-module')"
-                    ".projectDir = file('bundles/new-module') // built\n")
+                    ".projectDir = /* moved */ file('bundles/new-module') // built\n")
         manifest, code, _, results, _ = self.analysed(self.UNBUILT_EDIT, settings)
         self.assertEqual((code, manifest['not_built'], results['not_built']),
                          (0, [DISTRIBUTED, GUI], [DISTRIBUTED, GUI]))
-        # The assignment after a string holding `//` is code: that bundle is built.
+        # The assignment after a string holding `//`, around a comment, is code: it is built.
         with history() as repository:
             base = self.base(repository, settings)
             repository.commit({NEW: 'package a;\nclass Added {}\n'})
@@ -143,10 +152,31 @@ class NotBuiltTest(unittest.TestCase):
         self.assertNotIn(paths[-1], plain(summary))
         self.assertIn('- and 1 more; see `results.json`.', summary)
 
+    def test_a_list_at_the_limit_is_complete_and_claims_nothing_left_out(self):
+        paths = [f'bundles/sirix-gui/src/main/java/a/View{number:03}.java'
+                 for number in range(mutation.SUMMARY_MUTANT_LIMIT)]
+        _, _, _, results, summary = self.analysed({path: 'class A { }\n' for path in paths})
+        self.assertEqual(results['not_built'], paths)
+        self.assertIn(f'- {paths[-1]}\n', plain(summary))
+        self.assertNotIn('more; see', summary)
+
+    def test_the_results_of_a_run_killed_between_modules_already_list_them(self):
+        # CI uploads whatever a killed job wrote, so the listing cannot wait for the last module.
+        with history() as repository:
+            base = self.base(repository, modules=(CORE, QUERY))
+            repository.commit({CORE + FOO: 'package a;\nclass Foo { int x = 2; }\n',
+                               **self.QUERY_EDIT, **self.UNBUILT_EDIT})
+            code, commands, _, _ = repository.run(base)
+        self.assertEqual((code, sorted(commands), len(repository.interim)),
+                         (0, ['sirix-core', 'sirix-query'], 1))
+        results, summary = repository.interim[0]
+        self.assertEqual(results['not_built'], [DISTRIBUTED, GUI])
+        self.assertIn(f'- {GUI}\n', plain(summary))
+
     def test_the_scheduled_report_lists_the_same_paths(self):
         with history() as repository:
             base = self.base(repository)
-            repository.commit({**self.CORE_EDIT, **self.UNBUILT_EDIT})
+            repository.commit({**self.QUERY_EDIT, **self.UNBUILT_EDIT})
             output = repository.root.parent / 'scheduled'
             output.mkdir()
             with patch.object(mutation, 'window_base', return_value=base), \
@@ -155,7 +185,7 @@ class NotBuiltTest(unittest.TestCase):
             selection = json.loads((output / 'selection.json').read_text())
             results = json.loads((output / 'results.json').read_text())
             summary = (output / 'summary.md').read_text()
-        self.assertEqual(selection['modules'], {'sirix-core': [FOO]})
+        self.assertEqual(selection['modules'], {'sirix-query': [FOO]})
         self.assertEqual((selection['not_built'], results['not_built']),
                          ([DISTRIBUTED, GUI], [DISTRIBUTED, GUI]))
         self.assertIn(f'- {GUI}\n', plain(summary))
