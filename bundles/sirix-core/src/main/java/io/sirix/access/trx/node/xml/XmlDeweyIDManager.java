@@ -7,7 +7,6 @@ import io.sirix.exception.SirixException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
-import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.settings.Fixed;
 
@@ -166,10 +165,5 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
       final SirixDeweyID id) {
     final Node node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
     node.setDeweyID(id);
-    if (node instanceof FlyweightNode fn && fn.isWriteSingleton() && fn.getOwnerPage() != null) {
-      return; // Bound write singleton: the setter already wrote to the page.
-    }
-    // Ensure the mutated record is stored in the TIL's modified page.
-    storageEngineWriter.persistRecord(node, IndexType.DOCUMENT, -1);
   }
 }

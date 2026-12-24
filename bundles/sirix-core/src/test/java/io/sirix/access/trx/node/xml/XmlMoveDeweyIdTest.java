@@ -278,6 +278,24 @@ final class XmlMoveDeweyIdTest {
     }
   }
 
+  @ParameterizedTest(name = "commit before the move: {0}")
+  @ValueSource(booleans = {true, false})
+  @DisplayName("a move of nodes whose values do not fit into a page")
+  void valuesLargerThanAPage(final boolean commits) {
+    final String large = "v".repeat(200_000);
+    final String moved = "<m a=\"" + large + "\" b=\"2\"><x c=\"" + large + "\">" + large + "</x>" + large + "</m>";
+    try (final XmlNodeTrx wtx = write("<r>" + moved + "<n/></r>")) {
+      commitIf(commits, wtx);
+      final long subtree = element(wtx, "m");
+      wtx.moveTo(element(wtx, "n"));
+      wtx.moveSubtreeToFirstChild(subtree);
+      assertDocument(wtx, "<r><n>" + moved + "</n></r>");
+      wtx.moveTo(element(wtx, "n"));
+      wtx.moveSubtreeToRightSibling(subtree);
+      assertDocument(wtx, "<r><n/>" + moved + "</r>");
+    }
+  }
+
   @Test
   @DisplayName("a move renumbers the moved subtree and nothing else")
   void aMoveRenumbersOnlyTheMovedSubtree() {
