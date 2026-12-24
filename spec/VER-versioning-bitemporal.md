@@ -247,6 +247,45 @@ Retention tombstones MUST preserve revision numbers and timestamps without renum
 
 Revert MUST stage retained historical state for a new commit and preserve intervening history; current-head revert MUST still append when committed. Truncate MUST remove later history only under TXN-404: open readers of removed revisions cause immediate rejection identifying those readers, no waiting and no changes. APIs MUST distinguish these operations and MUST NOT implement revert as truncate.
 
+### VER-305 — Fragment chain rules
+
+- **Level:** MUST
+- **Status:** designed
+- **Since:** 1.0
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
+- **Verified by:** No existing test mapped. **Planned:** FragmentChainRulesTest: the stored fragment lists of record pages and HOT leaves after series of commits, for the four versioning types and restore windows 1, 2, 3, 8 and 32 (I3, I4), with every revision read back against a FULL-versioned store (I5).
+- **Evidence class:** doc-only (designed; test pending on this branch)
+- **Gap/note:** Written down for issue 1395: the stored size of a parent page (FMT-230) and the heap of a cached one depend on the length of these lists, and FMT-229 leaves their order to the writer. Not a new rule; it states what the four types do. Known and not changed here: under INCREMENTAL a full dump of a record page does not shorten the list, so entries behind it are stored although no read needs them.
+
+The older fragments a stored child reference lists (FMT-228) MUST be fragments of the same page,
+ordered from the newest to the oldest. No listed fragment MUST have a revision above the one
+before it. With restore window *w* a reference MUST list at most *w* − 1 older fragments; under
+FULL it MUST list none, under DIFFERENTIAL at most one. A read of a page at a revision MUST need
+no fragment that the reference of that revision does not list, and the head together with the
+listed fragments MUST rebuild the page as the same series of changes leaves it under FULL
+(VER-301).
+
+**Acceptance criteria.** For each versioning type and for restore windows 1, 2, 3, 8 and 32 run a
+series of commits that inserts, changes and removes records on document pages and on the leaves of
+a HOT index, with a revert and a reopen in it. Decode every stored parent of every revision and
+check the count and the order of each list. Read every revision and compare it with the content a
+FULL-versioned store of the same series holds.
+
+### VER-306 — Owner liveness
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** after 1.0
+- **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
+- **Verified by:** No existing test mapped. **Planned:** OwnerLinkLifecyclePropertyTest (I8), with a fault at every write boundary of a commit.
+- **Evidence class:** doc-only (open question; no behavior is chosen)
+- **Gap/note:** Not decided and not implemented; the lifetime rule the owner-link form of FMT-231 would need.
+
+If FMT-231 is adopted: an owner is a page reachable from the revision the writing transaction
+started from, never a page the same transaction wrote. Truncation, revert and recovery leave
+every link of every remaining revision resolvable. A tool that enumerates the references of a
+store enumerates owner links.
+
 ### VER-401 — Transaction time and valid time are distinct
 
 - **Level:** MUST
@@ -329,4 +368,6 @@ verification flags.
 | VER-302 | [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | VER-304 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevertTruncateDifferentialConformance: identical JSON/XML fixtures, intervening history preserved by revert; protected reader prevents truncate without changing state; closing it permits truncate while older readers remain usable. | partial |
+| VER-305 | **Planned:** FragmentChainRulesTest: count and order of every stored fragment list for the four versioning types and five restore windows; every revision against a FULL-versioned store. | designed |
+| VER-306 | **Planned:** OwnerLinkLifecyclePropertyTest. | open |
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |

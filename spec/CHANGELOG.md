@@ -2,6 +2,20 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-228](FMT-disk-format.md#fmt-228--compact-reference-block),
+  [FMT-229](FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block) and
+  [FMT-230](FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block): one compact block for
+  the child references of every page that stores them, the refusals of its reader, and a bound on
+  its bytes. Add [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules) and
+  [TXN-617](TXN-transactions-durability.md#txn-617--stored-references-point-backward), which state
+  what the four versioning types and the commit already do and what the block relies on. All five
+  are proposed for issue 1395 and not decided: a paired timing against the fixed-width form
+  decides which form is frozen. Add four open requirements that choose no behavior:
+  [FMT-231](FMT-disk-format.md#fmt-231--owner-link-form-of-an-indirect-page),
+  [FMT-232](FMT-disk-format.md#fmt-232--read-cost-of-owner-links) and
+  [VER-306](VER-versioning-bitemporal.md#ver-306--owner-liveness) for a later owner-link form, and
+  [MEM-303](MEM-memory-pool.md#mem-303--heap-bound-of-cached-parent-pages) for the Java heap of
+  cached parent pages.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

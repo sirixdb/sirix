@@ -363,6 +363,20 @@ memory outside the account. Lease and release on a warm pool MUST NOT allocate o
 
 Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budget from them.
 
+### MEM-303 — Heap bound of cached parent pages
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** 1.0
+- **Code:** [PageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageCache.java)
+- **Verified by:** No existing test mapped. **Planned:** IndirectPageCacheHeapBudgetTest: the retained fragment-list entries of the cache after a series of commits at restore window 32 stay inside the bound; no timing.
+- **Evidence class:** doc-only (open question; no behavior is chosen)
+- **Gap/note:** Found for issue 1395 and not decided. The page cache is bounded by the number of pages, each counted as one, whatever its references hold. One cached indirect page with 1,024 children at restore window 32 holds 31,744 fragment-list entries of 40 bytes each on the Java heap; an append series at that window ended with `OutOfMemoryError` under a 2 GB heap. The stored form of FMT-228 does not change this: the decoded page is the same object graph. Kept out of the change that introduces FMT-228 so that a timing of the two stored forms differs in the stored form only.
+
+If adopted: the Java heap retained by a cached page that holds child references is counted in
+bytes, the fragment lists of its references included, and the page cache stays inside a byte
+budget at every restore window, with the entry bound kept as a second limit.
+
 ## Configuration and observability
 
 ### MEM-401 — Configuration surface
