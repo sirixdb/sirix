@@ -41,6 +41,7 @@ import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.SharedArenas;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.Writer;
 import io.sirix.io.filechannel.FileChannelReader;
 
@@ -398,13 +399,14 @@ public final class MMStorage implements IOStorage {
       final Path revisionsOffsetFilePath = getRevisionFilePath();
 
       createRevisionsOffsetFileIfItDoesNotExist(revisionsOffsetFilePath);
-      final var dataFileChannel = createDataFileChannel(dataFilePath);
+      final var dataFileChannel =
+          StorageChannels.writerChannel(dataFilePath, createDataFileChannel(dataFilePath), false);
       // Write-through channels — see FileChannelStorage.createWriter for the rationale (the MM
       // backend shares FileChannelWriter for all writes).
-      final var revisionsOffsetFileChannel = FileChannel.open(revisionsOffsetFilePath, StandardOpenOption.READ,
-          StandardOpenOption.WRITE, StandardOpenOption.SYNC);
-      final var beaconDurableChannel =
-          FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC);
+      final var revisionsOffsetFileChannel = StorageChannels.writerChannel(revisionsOffsetFilePath, FileChannel.open(
+          revisionsOffsetFilePath, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.SYNC), true);
+      final var beaconDurableChannel = StorageChannels.writerChannel(dataFilePath,
+          FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC), true);
 
       final var byteHandlePipeline = new ByteHandlerPipeline(byteHandlerPipeline);
       final var serializationType = SerializationType.DATA;

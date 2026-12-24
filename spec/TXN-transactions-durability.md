@@ -934,14 +934,61 @@ Async durability uncertainty MUST latch the writer and resource against further 
 ### TXN-705 — Unknown durability outcome and no fsync retry
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`hardenCommit`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`hardenAndPublish`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`writeUberPageReference`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`
-- **Verified by:** No existing test mapped. **Planned:** UnknownCommitOutcomeConformance: force/DSYNC faults with both persisted and lost storage outcomes, assert exactly one attempt at the failed durability operation, resource-wide rejection across handles and async fallback/close/rollback, then cold recovery and explicit N-present/N-absent result.
-- **Evidence class:** code-only (implementation inspected); decided target has unverified implementation gaps
-- **Gap/note:** CommitOutcomeUnknownException and the resolved-outcome API do not exist at this baseline. Known post-durable cleanup errors are classified separately; beacon-write errors remain uncertain. NodeTrx commit documentation now names that uncertainty without introducing an exception API. Async fallback paths still require an explicit no-retry audit for uncertain durability failures. Existing beacon-centric recovery must be aligned with the durable-record commit point.
+- **Code:** [CommitOutcomeUnknownException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/CommitOutcomeUnknownException.java); [CommitOutcome.java](../bundles/sirix-core/src/main/java/io/sirix/api/CommitOutcome.java); [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java):`resolveCommitOutcome`; [UnknownCommitOutcomes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/UnknownCommitOutcomes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`hardenCommit`, `commitWritePages`, `close`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`, `hardenAndPublish`, `asyncCommitInternal`, `awaitPendingAsyncCommit`, `assertNotTerminal`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`commitOutcomeUnknown`, `requireKnownCommitOutcome`, `resolveCommitOutcome`, `truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`writeUberPageReference`, `DataAllocationDurability`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`close`
+- **Verified by:** [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java): every durability barrier of a commit failed in turn, each with the unforced bytes kept and lost, on FILE_CHANNEL and MEMORY_MAPPED, for JSON and XML, for the explicit commit, the intermediate auto-commit of a bulk insertion and the pipelined asynchronous commit; it counts the forces after the failure, checks the fence across writer, sessions and handles and compares the resolved outcome with what the reopened store shows. [UnknownCommitOutcomePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/UnknownCommitOutcomePropertyTest.java): random commit sequences with random failing barriers against a list model. [FileChannelWriterDeferredMetadataForceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/FileChannelWriterDeferredMetadataForceTest.java): a failed force is refused to the same writer, its close, the next pooled writer and the pool shutdown. **Planned:** a failing write-through beacon write on the unbuffered-beacon profile, and a fault inside recovery's own truncation.
+- **Evidence class:** code+test (local execution of the mapped classes)
+- **Gap/note:** Clauses 1 to 6 were written with the implementation (issue 1619) and fix what the opening paragraph left open; they await the maintainer's review. Recovery still takes the commit point from the validated beacons (TXN-302, TXN-604): a reopen that reads a candidate's bytes back from an operating-system cache which kept them after the failed force resolves it as committed, and recovery's own forces then cover bytes this engine did not write again. Rewriting the candidate's tail before recovery forces it is not implemented. The normal return of a commit still is the writer, not a revision-N receipt (JAPI-106).
 
 If durability cannot be determined, including an I/O error during harden/fsync, the API MUST throw CommitOutcomeUnknownException and MUST stop accepting writes on that resource. It MUST NOT retry the failed fsync/force, whether directly, through async fallback, rollback, close or another handle. The application MUST NOT retry the commit while its outcome is unknown. Reopen MUST run recovery; afterwards candidate revision N MUST exist completely or not at all, and the API MUST report which outcome occurred. A proven pre-point failure is an ordinary failure (TXN-305); a known durable commit is success despite cleanup failure (TXN-307).
+
+1. **When an outcome is unknown.** A *durability barrier* is a force of the data file, of the
+   revisions file, of an index catalogue or of its directory, or a write through a write-through
+   channel. On a persistent resource the outcome of the commit of candidate revision N is unknown
+   when a durability barrier of that commit fails, in any phase of the commit, or when anything
+   fails after hardening has started and before the commit point is known crossed. A barrier
+   refused under clause 3 counts as failed. Every other failure before hardening starts is known
+   to precede the commit point (TXN-305). An IN_MEMORY resource has no durability to lose: its
+   commit failures stay ordinary.
+2. **The exception.** `CommitOutcomeUnknownException` MUST be unchecked and MUST NOT be a
+   `SirixIOException`. It MUST carry the candidate revision N, the commit timestamp of N and, as
+   its cause, the first failure. It MUST be thrown by the explicit commit of a JSON or XML
+   transaction, by the mutation whose intermediate auto-commit failed, by the storage-level
+   writer's commit, and, for a pipelined asynchronous commit, by the first operation that waits
+   for the failed hardening. The internal sequential coordinator MUST report `UNKNOWN` with that
+   exception as the cause (JAPI-108). A fatal `Error` MUST propagate unwrapped and MUST fence the
+   resource all the same; the operations of clause 3 then throw the exception with the `Error` as
+   cause.
+3. **The fence.** From that failure until the open database instance ends (clause 5), the
+   resource MUST refuse every write with a `CommitOutcomeUnknownException` that names the same N,
+   the same timestamp and the same first cause: a mutation, commit, rollback, revert, truncation
+   or storage maintenance of the failed writer, and the admission of a node writer or a page
+   writer through any session and any database handle. No force and no write-through write may be
+   issued on that resource's data or revisions file in that instance, by the failed writer, its
+   close, the session close, the shared channel pool or anything else. A later failure, a cleanup
+   failure included, MUST NOT replace the first cause. Published revisions stay readable; N MUST
+   NOT be published in that instance, whatever its beacons hold. Other resources are unaffected.
+4. **Close.** Closing the failed writer, its session or the database MUST succeed without a
+   force, without a rollback and without removing the recovery marker (TXN-603). It discards the
+   writer's in-memory work, including edits made after a pipelined commit, which are known not to
+   be committed. A close that is the first operation to wait for a failed asynchronous hardening
+   MUST complete and then throw the exception (TXN-502); a close after the exception was thrown
+   MUST NOT throw it again.
+5. **Reopen.** The fence ends when the last handle of the open database instance is closed, or
+   with the process; removing the resource ends it too. Nothing else in the process may end it.
+   The next open MUST take the committed frontier from the files alone, with no metadata cached
+   from the failed commit, and the next writer admission runs recovery (TXN-604, TXN-609).
+6. **Resolution.** `ResourceSession.resolveCommitOutcome(revision, commitTimestamp)` MUST answer
+   `UNKNOWN` for the fenced candidate, and for any later revision number, while the fence stands.
+   Otherwise it MUST answer `COMMITTED` when the resource's history holds that revision with that
+   commit timestamp and `NOT_COMMITTED` when it does not. It MUST be a read: it runs no tail
+   recovery and changes nothing. After a reopen its answer for the candidate therefore equals
+   what a reader of the reopened resource sees: revision N with the content of the failed commit,
+   or a head below N with every earlier revision unchanged. The timestamp tells the candidate
+   from a different revision N committed later; a caller MUST ask before it writes to the
+   resource again, because under a regressed clock two attempts at N can carry the same
+   timestamp (TXN-310).
 
 ### TXN-801 — Pre-commit hooks
 
@@ -1709,7 +1756,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-702 | See [requirement mapping](#txn-702--abandoned-prewrites). | partial |
 | TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |
 | TXN-704 | [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** AsyncOutcomeFenceConformance: repeated await/mutate/commit/rollback after uncertain force, multiple handles to the same resource, sibling-resource independence, cleanup failure and reopen; assert no further durability attempt or new write admission. | designed |
-| TXN-705 | No existing test mapped. **Planned:** UnknownCommitOutcomeConformance: force/DSYNC faults with both persisted and lost storage outcomes, assert exactly one attempt at the failed durability operation, resource-wide rejection across handles and async fallback/close/rollback, then cold recovery and explicit N-present/N-absent result. | designed |
+| TXN-705 | See [requirement mapping](#txn-705--unknown-durability-outcome-and-no-fsync-retry). | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |

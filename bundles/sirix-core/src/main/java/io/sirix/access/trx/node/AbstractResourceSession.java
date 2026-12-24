@@ -25,6 +25,7 @@ import io.sirix.access.trx.page.StorageEngineWriterFactory;
 import io.sirix.access.trx.page.StorageEngineReaderFactory;
 import io.sirix.access.trx.page.RevisionRootPageReader;
 import io.sirix.access.trx.RevisionEpochTracker;
+import io.sirix.api.CommitOutcome;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -1156,6 +1157,30 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final int oldest = Math.min(fromRevision, toRevision);
 
     return historyTimestampsNewestFirst(newest, oldest);
+  }
+
+  @Override
+  public CommitOutcome resolveCommitOutcome(final int revision, final Instant commitTimestamp) {
+    checkArgument(revision >= 0, "Revision must not be negative.");
+    requireNonNull(commitTimestamp, "commitTimestamp");
+    assertNotClosed();
+    // spec: TXN-705 clause 6 -- a read of the published history; it recovers and repairs nothing.
+    if (revision > getMostRecentRevisionNumber()) {
+      return CommitOutcome.NOT_COMMITTED;
+    }
+    final RevisionIndexHolder holder = storage.getRevisionIndexHolder();
+    RevisionIndex index = holder.get();
+    if (index.size() <= revision) {
+      storage.loadRevisionIndex(holder);
+      index = holder.get();
+    }
+    if (index.size() <= revision) {
+      throw new IllegalStateException(
+          "Revision index holds " + index.size() + " entries but revision " + revision + " was requested.");
+    }
+    return index.getTimestampMicros(revision) == CommitTimestamps.toEpochMicros(commitTimestamp)
+        ? CommitOutcome.COMMITTED
+        : CommitOutcome.NOT_COMMITTED;
   }
 
   @Override

@@ -15,6 +15,7 @@ import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionFileData;
 import io.sirix.io.RevisionIndexHolder;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.Writer;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
@@ -503,15 +504,17 @@ public final class FileChannelStorage implements IOStorage {
           // profile must never be handed to a writer running the other. They are derived from
           // system properties that do not change within a JVM, so opening once is sound — but the
           // pool is dropped wholesale on close(), which is the only place the mode could differ.
-          sharedWriterRevisionsChannel = lazyRevisionRecords
+          sharedWriterRevisionsChannel = StorageChannels.writerChannel(revisionsOffsetFilePath, lazyRevisionRecords
               ? FileChannel.open(revisionsOffsetFilePath, StandardOpenOption.READ, StandardOpenOption.WRITE)
               : FileChannel.open(revisionsOffsetFilePath, StandardOpenOption.READ, StandardOpenOption.WRITE,
-                  StandardOpenOption.SYNC);
-          sharedWriterBeaconChannel =
-              FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC);
+                  StandardOpenOption.SYNC),
+              !lazyRevisionRecords);
+          sharedWriterBeaconChannel = StorageChannels.writerChannel(dataFilePath,
+              FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC), true);
           // Opened LAST: if either open above threw, nothing has been published and the next
           // borrow retries from scratch rather than inheriting a half-built triple.
-          sharedWriterDataChannel = createDataFileChannel(dataFilePath);
+          sharedWriterDataChannel =
+              StorageChannels.writerChannel(dataFilePath, createDataFileChannel(dataFilePath), false);
         }
         revisionsOffsetFileChannel = sharedWriterRevisionsChannel;
         dataFileChannel = sharedWriterDataChannel;

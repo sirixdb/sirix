@@ -26,6 +26,7 @@ import io.sirix.access.User;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.exception.SirixThreadedException;
@@ -138,6 +139,32 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * @return the commit timestamps as epoch microseconds, ordered most-recent revision first
    */
   long[] getHistoryTimestampsMicros(int fromRevision, int toRevision);
+
+  /**
+   * Reports what became of a commit whose outcome was unknown.
+   *
+   * <p>
+   * A commit that throws {@link CommitOutcomeUnknownException} names its candidate revision and its
+   * commit timestamp. While the resource is still fenced by that commit, the answer for the
+   * candidate and for every later revision number is {@link CommitOutcome#UNKNOWN}: close the
+   * database, open it again and ask once more. Otherwise the answer is
+   * {@link CommitOutcome#COMMITTED} when the history holds that revision with that commit timestamp,
+   * and {@link CommitOutcome#NOT_COMMITTED} when it does not. Ask before writing to the resource
+   * again: after a commit that was not committed, the next commit reuses the revision number.
+   *
+   * <p>
+   * This is a read. It does not write, force or repair anything, and it compares the timestamp in
+   * the microsecond precision in which commit timestamps are stored.
+   *
+   * @param revision the candidate revision, from {@link CommitOutcomeUnknownException#getRevision()}
+   * @param commitTimestamp its commit timestamp, from
+   *        {@link CommitOutcomeUnknownException#getCommitTimestamp()}
+   * @return the outcome of that commit
+   * @throws IllegalArgumentException if {@code revision} is negative
+   * @throws NullPointerException if {@code commitTimestamp} is {@code null}
+   * @throws IllegalStateException if this session is closed
+   */
+  CommitOutcome resolveCommitOutcome(int revision, Instant commitTimestamp);
 
   /**
    * Get the ascending list of revisions in which the record with the given {@code nodeKey} was
