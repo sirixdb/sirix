@@ -243,6 +243,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
 
         if (resource == null) {
             // A database-only route creates the database without consuming a resource body.
+            // REST-212: it names no resource a token could be about, so a supplied one is refused.
+            requireNoPreconditionHeader(ctx.request(), "a creation of a whole database")
             val dbFile = location.resolve(databaseName)
             val vertxContext = ctx.vertx().orCreateContext
             createDatabaseIfNotExists(dbFile, vertxContext)

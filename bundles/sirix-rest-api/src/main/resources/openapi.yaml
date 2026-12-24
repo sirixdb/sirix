@@ -482,6 +482,9 @@ paths:
         Creating an already-existing database is a no-op that still returns
         201. Requests with any other `Content-Type` match no route and yield
         404.
+        This request addresses no single resource, so it can carry no
+        conditional-write token: a supplied `If-Match` (or the legacy request
+        `ETag` header) is rejected with 400 and no database is created.
       operationId: createDatabase
       requestBody:
         required: false
@@ -493,6 +496,7 @@ paths:
       responses:
         '201':
           description: Database exists (created or already present).
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -514,7 +518,11 @@ paths:
         precondition, so a filename naming a resource that requires one
         (`requirePreconditions`) is answered 428 before the database or the
         first file is touched: replace that resource with
-        `PUT /{database}/{resource}` and its `If-Match` token.
+        `PUT /{database}/{resource}` and its `If-Match` token. This request
+        addresses no single resource either, so a *supplied* `If-Match` (or the
+        legacy request `ETag` header) belongs to none of the resources its
+        uploads may replace: it is rejected with 400 before any upload file is
+        staged, rather than read and then ignored.
         Files are imported in order:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the

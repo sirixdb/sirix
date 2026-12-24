@@ -42,6 +42,7 @@ import io.sirix.rest.crud.DiffHandler
 import io.sirix.rest.crud.GetHandler
 import io.sirix.rest.crud.HistoryHandler
 import io.sirix.rest.crud.PathSummaryHandler
+import io.sirix.rest.crud.requireNoPreconditionHeader
 import io.sirix.rest.crud.json.JsonCreate
 import org.slf4j.LoggerFactory
 import io.sirix.rest.crud.json.JsonHead
@@ -432,12 +433,14 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
-                // REST-216, REST-214, REST-221: an unsupported hash kind, an unsupported
-                // descendantCounts value and a nameIndex this route cannot serve are refused before
-                // the body handler stages a single upload file. requestedDescendantCounts validates
-                // the hash kind first.
+                // REST-216, REST-214, REST-221, REST-212: an unsupported hash kind, an unsupported
+                // descendantCounts value, a nameIndex this route cannot serve and a precondition it
+                // can bind to none of the resources its uploads may replace are refused before the
+                // body handler stages a single upload file. requestedDescendantCounts validates the
+                // hash kind first.
                 requestedDescendantCounts(it)
                 requireNoNameIndexes(it)
+                requireNoPreconditionHeader(it.request(), "a bulk creation of resources from an upload")
                 multipartBodyHandler.handle(it)
             }
             .coroutineHandler {

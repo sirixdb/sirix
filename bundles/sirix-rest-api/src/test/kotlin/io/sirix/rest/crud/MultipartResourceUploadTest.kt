@@ -206,6 +206,63 @@ class MultipartResourceUploadTest {
         assertUploadsReleased(before)
     }
 
+    /**
+     * REST-212 and REST-210: `POST /{database}` names no single resource, so a supplied `If-Match`
+     * — or the legacy request `ETag` header — belongs to none of the resources its uploads may
+     * replace. Such a request is refused with 400 and the resource an upload names keeps the content
+     * and the history it had; the same upload without the header is imported.
+     *
+     * The token the request states is the one the first creation published and the replacement below
+     * ended, so it is stale: what the route answers is its refusal of the header, not a precondition
+     * that happened to hold.
+     */
+    @ParameterizedTest
+    @CsvSource("true, If-Match", "false, If-Match", "true, ETag", "false, ETag")
+    @DisplayName("REST-212: a precondition on the bulk upload is refused and replaces nothing")
+    fun aPreconditionOnTheBulkUploadIsRefusedAndReplacesNothing(xml: Boolean, header: String) = runBlocking {
+        val uploaded = if (xml) "<uploaded/>" else """{"uploaded":true}"""
+        val before = stagedUploads()
+        var refused: HttpResponse<Buffer>? = null
+        DescendantCountRestSupport.withHttp(directory) { client, port ->
+            val created = DescendantCountRestSupport.create(client, port, directory,
+                DescendantCountRestSupport.Route.PUT_RESOURCE, xml, DB, "doc", "", existing(xml))
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            val stale = created.getHeader("ETag")
+            assertTrue(!stale.isNullOrEmpty(), "the creation must publish the token this request states")
+            val replaced = DescendantCountRestSupport.create(client, port, directory,
+                DescendantCountRestSupport.Route.PUT_RESOURCE, xml, DB, "doc", "", content(xml, "doc"))
+            assertEquals(200, replaced.statusCode(), replaced.bodyAsString())
+            refused = client.post(port, "127.0.0.1", "/$DB").putHeader(header, stale)
+                .sendMultipartForm(form(Part("doc", uploaded, DescendantCountRestSupport.contentType(xml))))
+                .coAwait()
+        }
+        Databases.clearGlobalCaches()
+        val result = requireNotNull(refused)
+        assertEquals(400, result.statusCode(), result.bodyAsString())
+        val body = requireNotNull(result.bodyAsJsonObject()) { "the refusal owes the documented body" }
+        assertEquals(400, body.getInteger("statusCode"), result.bodyAsString())
+        val message = body.getString("message")
+        for (named in listOf("If-Match", "ETag", "upload")) {
+            assertTrue(message.contains(named), "the refusal must name $named: $message")
+        }
+        assertEquals(setOf("doc"), resources(xml), "a refused upload must not add or drop a resource")
+        assertEquals(1 to content(xml, "doc"), DescendantCountRestSupport.snapshot(directory, xml, DB, "doc"),
+            "a refused upload must leave the resource it names exactly as it was")
+
+        // The same upload, without the header, is the positive control: the route still imports it.
+        var accepted: HttpResponse<Buffer>? = null
+        DescendantCountRestSupport.withHttp(directory) { client, port ->
+            accepted = client.post(port, "127.0.0.1", "/$DB")
+                .sendMultipartForm(form(Part("doc", uploaded, DescendantCountRestSupport.contentType(xml))))
+                .coAwait()
+        }
+        Databases.clearGlobalCaches()
+        assertEquals(201, requireNotNull(accepted).statusCode(), accepted!!.bodyAsString())
+        assertEquals(1 to uploaded, DescendantCountRestSupport.snapshot(directory, xml, DB, "doc"),
+            "the same upload without the header must replace the resource")
+        assertUploadsReleased(before)
+    }
+
     @ParameterizedTest
     @CsvSource("true", "false")
     @DisplayName("REST-210: a completed upload releases what it owned, and the same name may be uploaded again")

@@ -1,7 +1,9 @@
 package io.sirix.rest.crud
 
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseType
@@ -51,8 +53,10 @@ class DeleteHandler(private val location: Path) {
 
             val databasePath = location.resolve(databaseName)
             if (!Databases.existsDatabase(databasePath)) {
-                ctx.response().setStatusCode(404).end()
-                return ctx.currentRoute()!!
+                throw HttpException(
+                    HttpResponseStatus.NOT_FOUND.code(),
+                    IllegalStateException("Database not found.")
+                )
             }
             removeDatabase(databaseName, ctx)
         }

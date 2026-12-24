@@ -48,10 +48,13 @@ internal class ResourceDeletePolicy(
     }
 
     /**
-     * The policy is bound around the removal of [addressed] alone, and a removal cascades to no
-     * other resource, so every removal asked here is that one.
+     * The policy is bound around the removal of [addressed] alone. A removal of it cascades to the
+     * hidden derived-index resource the engine maintains beside it, which carries no token of its
+     * own (CONF-109), so only the addressed removal is decided here; the cascade removes its
+     * companion without admitting a writer on it.
      */
-    override fun checksRemoval(database: Path, resource: String): Boolean = true
+    override fun checksRemoval(database: Path, resource: String): Boolean =
+        ResourceConfiguration.canonicalResourceName(resource) == addressed
 
     override fun writerAdmitted(writer: NodeTrx) {
         if (evaluated || writer.resourceSession.resourceConfig.name != addressed) {
