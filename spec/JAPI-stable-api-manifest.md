@@ -53,7 +53,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | `390d33db6a09cb19c94c83563dcfc9eeef5eeafffe25e598cc847dd6375db92c` |
 | `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | `e1936bfb304cbf6aa933959a11abfda8b508e00a2ac0b115626bb563dc7a1805` |
 | `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `128a285534549135b2f5cb32702b24a81dad377a3880aa993b1317eae31968ad` |
-| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `6fad63bfb3a345b0cac7175f80215423591c507d6e9ca16afcde3a54eaae3d40` |
+| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `a11bad91c49bda351a0077fb95ee64a5bf2feb4f7ea66ef71526d7eb4650f972` |
 | `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | `56a830e10ceeaaff9466af87be1d404632b16653dcbd00bf2ce55cdc7f072e30` |
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
 | `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | `cb1bb9de1c97472f3871a99a2d24f9b6cfcfeec213aa4b83a88925a05f468d26` |
