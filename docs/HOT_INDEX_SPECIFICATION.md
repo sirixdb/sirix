@@ -1127,7 +1127,9 @@ contract.
 Error case: a route or a sibling first-key resolution that reaches no page or no child is structural
 corruption and throws; it is never reported as exhaustion or answered from the routed leaf. An empty
 root leaf is the empty tree, on which every seek reports exhaustion. An empty leaf on a routed or
-probed child path is structural corruption.
+probed child path is structural corruption, and the message names that leaf's page key and revision
+so the refused page can be found; a leaf whose emptiness fails stamp validation is a torn read and
+the seek retries instead.
 
 `HOTTrieReaderBoundContractTest`, `HOTTrieReaderBoundPropertyTest`,
 `HOTTrieReaderCasRangeRegressionTest`, `HOTVersionedBoundPropertyTest` and

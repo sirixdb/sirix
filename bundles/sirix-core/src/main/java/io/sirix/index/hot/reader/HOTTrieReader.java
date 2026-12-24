@@ -549,6 +549,15 @@ public final class HOTTrieReader implements AutoCloseable {
   }
 
   /**
+   * Names the page a refused leaf was loaded from, for a structural-corruption diagnostic. Both
+   * values are the leaf object's own immutable identity, so they cannot be torn; the emptiness they
+   * report on is the stamp-validated read.
+   */
+  private static String leafIdentity(final HOTLeafPage leaf) {
+    return ": page key " + leaf.getPageKey() + ", revision " + leaf.getRevision();
+  }
+
+  /**
    * A non-null HOT root denotes a materialized trie, including the valid empty-root-leaf state.
    * Consequently, a missing page, child, or routing decision below that root is corruption rather
    * than key absence. Keep that distinction explicit so point lookups and ranges never turn a broken
@@ -600,7 +609,7 @@ public final class HOTTrieReader implements AutoCloseable {
     // Binna's reference (single-TID leaves) has no such case.
     if (candidateEntryCount == 0) {
       if (pathDepth != 0) {
-        throw structuralCorruption("route reaches an empty non-root leaf");
+        throw structuralCorruption("route reaches an empty non-root leaf" + leafIdentity(candidateLeaf));
       }
       return LowerBoundResult.EXHAUSTED;
     }
@@ -839,7 +848,8 @@ public final class HOTTrieReader implements AutoCloseable {
           final int comparison;
           try {
             if (leaf.getEntryCount() == 0) {
-              throw structuralCorruption("indirect child " + childIdx + " resolves to an empty leaf");
+              throw structuralCorruption("indirect child " + childIdx + " resolves to an empty leaf"
+                  + leafIdentity(leaf));
             }
             if (firstKeyCacheEnabled) {
               firstKey = leaf.getFirstKey();

@@ -426,7 +426,7 @@ public abstract class AbstractHOTIndexReader<K> {
     final NodeReferencesSerializer.ChunkAccumulator accumulator = state.accumulator();
     try {
       // HOTTrieReader's valid-length lowerBound makes spare capacity safe: routing, leaf lookup and
-      // mismatch-bit logic all ignore bytes after compositeLen. The common generic and long readers
+      // sibling-minimum comparisons all ignore bytes after compositeLen. The common generic and long readers
       // therefore append the zero chunk trailer straight into their thread-local buffers. Only an
       // exactly-sized caller buffer uses the pooled fallback scratch, allocating at most when it grows.
       final byte[] fromBytes = state.compositeSeekBuffer(prefixBuf, prefixLen, compositeLen);

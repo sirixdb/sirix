@@ -98,8 +98,8 @@ import static io.brackit.query.util.path.Path.parse;
  * which is an exact hit whenever that chunk exists.</li>
  * <li>{@link #lowerBoundSeekInsideLeaf}, {@link #lowerBoundSeekAboveLeaf},
  * {@link #lowerBoundSeekBelowLeaf} — lower-bound seeks for absent keys, split by where the key
- * falls in the leaf PEXT routes it to. Only the last two take the Binna search-stack walk to the
- * affected subtree, and they resolve sibling first keys on opposite sides of the routed child.</li>
+ * falls in the leaf PEXT routes it to. Only the last two walk by key order to a sibling subtree,
+ * and they resolve sibling first keys on opposite sides of the routed child.</li>
  * <li>{@link #pointGet} — the whole public lookup, including chunk reassembly into
  * {@code NodeReferences}, which a single-value trie lookup does not have to do.</li>
  * <li>{@link #findEntryInLeaf} — the in-leaf binary search alone, on one fixed leaf, with no
