@@ -25,21 +25,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.condition.EnabledIf
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.Isolated
 import java.nio.file.Files
 import java.nio.file.Path
-
-internal object RestPathSummaryFeature {
-    @JvmStatic
-    fun implemented(): Boolean = false
-}
-
-@Target(AnnotationTarget.CLASS, AnnotationTarget.FUNCTION)
-@Retention(AnnotationRetention.RUNTIME)
-@EnabledIf("io.sirix.rest.crud.RestPathSummaryFeature#implemented", disabledReason = "Typed REST path summaries")
-internal annotation class PlannedRestPathSummary
 
 @Tag("offline")
 @Isolated("Cold reopen and engine diagnostics use shared process state")
@@ -71,12 +60,17 @@ internal abstract class RestPathSummaryFixture {
         }
     }
 
-    fun xml(resource: String, document: String, edits: XmlNodeTrx.() -> Unit = {}) {
+    fun xml(
+        resource: String,
+        document: String? = null,
+        indexed: Boolean = true,
+        edits: XmlNodeTrx.() -> Unit = {}
+    ) {
         val path = database("xml")
         if (!Files.exists(path)) check(Databases.createXmlDatabase(DatabaseConfiguration(path)))
         Databases.openXmlDatabase(path).use { db ->
-            check(db.createResource(configuration(resource, true)))
-            db.beginResourceSession(resource).use { session ->
+            check(db.createResource(configuration(resource, indexed)))
+            if (document != null) db.beginResourceSession(resource).use { session ->
                 session.beginNodeTrx().use { writer ->
                     val input = XmlShredder.createStringReader(document)
                     try {
@@ -186,6 +180,24 @@ internal abstract class RestPathSummaryFixture {
                 "element", "attribute", "namespace" -> xmlStep(kind, name, value.getString("namespaceUri"))
                 "processingInstruction" -> JsonObject().put("kind", kind).put("name", name)
                 else -> throw AssertionError("Unexpected path-summary segment: $value")
+            }
+        }
+
+        fun assertClasses(rows: List<Row>, expected: Map<List<JsonObject>, Int>) {
+            assertOrderedPrefixes(rows)
+            assertEquals(expected, rows.associate { it.segments to it.references })
+        }
+
+        /** Preorder, prefix closure and unique classes and keys (REST-502). */
+        fun assertOrderedPrefixes(rows: List<Row>) {
+            val visited = mutableSetOf<List<JsonObject>>()
+            val keys = mutableSetOf<Long>()
+            for (row in rows) {
+                for (length in 1 until row.level) {
+                    assertTrue(row.segments.take(length) in visited, "missing earlier prefix for $row")
+                }
+                assertTrue(visited.add(row.segments), "duplicate path class $row")
+                assertTrue(keys.add(row.nodeKey), "duplicate path-node key $row")
             }
         }
 

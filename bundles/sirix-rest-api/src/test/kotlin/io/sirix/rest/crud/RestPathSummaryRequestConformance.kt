@@ -87,7 +87,6 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         }
     }
 
-    @PlannedRestPathSummary
     @Test
     fun headAndHistoricalSelectionsAreReadOnlyInBothFormats() {
         json("history", """{"old":1}""") {
@@ -121,7 +120,22 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         }
     }
 
-    @PlannedRestPathSummary
+    @Test
+    fun everyAcceptIsAnsweredWithTheOneJsonForm() {
+        json("format", """{"a":1}""")
+        xml("format", "<a/>")
+        http {
+            for (db in listOf("json", "xml")) {
+                val expected = summary(db, "format", 1)
+                assertEquals(1, expected.size)
+                for (accept in listOf(null, "*/*", "application/xml", "text/html,application/xml;q=0.9", "text/plain")) {
+                    assertEquals(expected, read(get("/$db/format/pathSummary", accept), 1), "$db, Accept: $accept")
+                }
+                assertError(get("/$db/absent/pathSummary", "application/xml"), 404)
+            }
+        }
+    }
+
     @Test
     fun aCommitAfterSelectionLeavesRowsAndEnvelopeAtTheSelectedHead() {
         json("pinned", """{"before":1,"retained":{"child":true}}""")

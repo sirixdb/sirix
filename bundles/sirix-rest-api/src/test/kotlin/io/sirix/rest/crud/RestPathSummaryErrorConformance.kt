@@ -1,8 +1,10 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
+import io.sirix.exception.SirixIOException
 import io.sirix.index.IndexType
 import io.sirix.io.IOStorage
+import io.sirix.node.NodeKind
 import io.sirix.utils.CommitTimestamps
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,14 +15,18 @@ import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 
-@PlannedRestPathSummary
 internal class RestPathSummaryErrorConformance : RestPathSummaryFixture() {
     @Test
     fun emptyIndexAndDisabledIndexReturnTheReadableRevision() {
         json("bootstrap")
         json("emptyIndex", "{}")
         json("disabled", """{"wouldBeIndexed":[1]}""", indexed = false)
+        xml("bootstrap")
+        xml("disabled", "<wouldBeIndexed/>", indexed = false)
         http {
+            assertTrue(summary("xml", "bootstrap", 0).isEmpty())
+            assertTrue(summary("xml", "disabled", 1).isEmpty())
+            assertTrue(summary("xml", "disabled", 0, "?revision=0").isEmpty())
             assertTrue(summary("json", "bootstrap", 0).isEmpty())
             assertTrue(summary("json", "emptyIndex", 1).isEmpty())
             assertTrue(summary("json", "disabled", 1).isEmpty())
@@ -48,6 +54,11 @@ internal class RestPathSummaryErrorConformance : RestPathSummaryFixture() {
                 }
                 assertError(get("/bad%00name/$resource/pathSummary"), 400, "database")
                 assertError(get("/json/bad%00name/pathSummary"), 400, "resource")
+            }
+            // The router cannot decode these, so no parameter can be named.
+            for (undecodable in listOf("indexed/pathSummary?revision=%zz", "indexed/pathSummary?revision=%",
+                "indexed/pathSummary?other=%zz", "%zz/pathSummary")) {
+                assertError(get("/json/$undecodable"), 400, "percent-encoding")
             }
             assertError(get("/absent/indexed/pathSummary"), 404)
             assertError(get("/json/absent/pathSummary"), 404)
@@ -89,23 +100,28 @@ internal class RestPathSummaryErrorConformance : RestPathSummaryFixture() {
     fun unexpectedStorageFailureReturnsSafeJsonWithoutPartialRows() {
         json("failure", """{"first":0,"second":1,"third":2}""")
         val sentinel = "sensitive storage diagnostic \"\\\n"
-        val reached = AtomicBoolean()
-        Databases.clearGlobalCaches()
-        PathSummaryStorageProbe({ _, key, index ->
-            if (index == IndexType.PATH_SUMMARY && key == 2L) {
-                reached.set(true)
-                throw IllegalStateException(sentinel)
+        val failures = listOf<() -> RuntimeException>(
+            { IllegalStateException(sentinel) }, { IllegalArgumentException(sentinel) }, { SirixIOException(sentinel) }
+        )
+        for (failure in failures) for (damaged in 1L..3L) {
+            val reached = AtomicBoolean()
+            Databases.clearGlobalCaches()
+            PathSummaryStorageProbe({ _, key, index ->
+                if (index == IndexType.PATH_SUMMARY && key == damaged) {
+                    reached.set(true)
+                    throw failure()
+                }
+            }).use {
+                http {
+                    val message = assertError(get("/json/failure/pathSummary"), 500)
+                    assertFalse(message.contains("sensitive storage diagnostic"), message)
+                    assertFalse(message.contains(directory.toString()), message)
+                    assertFalse(message.contains("Exception"), message)
+                    assertFalse(message.contains("\tat "), message)
+                }
             }
-        }).use {
-            http {
-                val message = assertError(get("/json/failure/pathSummary"), 500)
-                assertFalse(message.contains("sensitive storage diagnostic"), message)
-                assertFalse(message.contains(directory.toString()), message)
-                assertFalse(message.contains("IllegalStateException"), message)
-                assertFalse(message.contains("\tat "), message)
-            }
+            assertTrue(reached.get(), "the test must exercise the injected storage failure")
         }
-        assertTrue(reached.get(), "the test must exercise the injected storage failure")
         assertEquals(1, withResource("json", "failure") { it.mostRecentRevisionNumber })
         http { assertEquals(3, summary("json", "failure", 1).size) }
     }
@@ -113,11 +129,15 @@ internal class RestPathSummaryErrorConformance : RestPathSummaryFixture() {
     @Test
     fun aStoredKindWithNoWireRepresentationFailsTheWholeSummary() {
         json("unknownKind", """{"first":0,"second":1,"third":2}""")
-        Databases.clearGlobalCaches()
-        PathSummaryStorageProbe { _, _, _ -> }.use { probe ->
-            probe.injectUnsupportedKind(2)
-            http { assertError(get("/json/unknownKind/pathSummary"), 500) }
-            assertTrue(probe.unsupportedKindObserved(), "the test must present an unsupported index kind")
+        xml("unknownKind", "<r><first/><second/></r>")
+        // The kinds of the other format are as foreign to a resource as one no summary stores.
+        for ((db, kind) in listOf("json" to NodeKind.TEXT, "json" to NodeKind.ELEMENT, "xml" to NodeKind.ARRAY)) {
+            Databases.clearGlobalCaches()
+            PathSummaryStorageProbe { _, _, _ -> }.use { probe ->
+                probe.injectUnsupportedKind(2, kind)
+                http { assertError(get("/$db/unknownKind/pathSummary"), 500) }
+                assertTrue(probe.unsupportedKindObserved(), "the test must present an unsupported index kind")
+            }
         }
         assertEquals(1, withResource("json", "unknownKind") { it.mostRecentRevisionNumber })
         http { assertEquals(3, summary("json", "unknownKind", 1).size) }

@@ -1167,3 +1167,11 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+tests = ["io.sirix.rest.crud.RestPathSummaryRequestConformance", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PathSummarySerializer"
+tests = ["io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
