@@ -24,16 +24,20 @@ final class ChangeLogSlabEncoder {
   private static final int AFTER = 4;
   private static final int CHANGED = 1;
   private static final int DIFFERS = 2;
+  /** Shapes that are searched one by one; more than these get a map. */
+  private static final int SEARCHED_SHAPES = 8;
 
   private final ChangeLogSlab slab;
   private final byte[] kinds;
   private final List<Entry> entries;
-  private final Output out = new Output(256);
+  private final Output out;
 
-  private final List<byte[]> shapes = new ArrayList<>();
+  private final List<byte[]> shapes = new ArrayList<>(2);
+  private @Nullable Object2IntOpenCustomHashMap<byte[]> shapeNumbers;
   private final int[] shapeOf;
-  private final Object2IntOpenHashMap<String> strings = new Object2IntOpenHashMap<>();
-  private final List<byte[]> stringBytes = new ArrayList<>();
+  /** The numbers of the strings, or null if no column holds text. */
+  private final @Nullable Object2IntOpenHashMap<String> strings;
+  private final List<byte[]> stringBytes;
   private long[] lane;
   private int laneSize;
 
@@ -43,7 +47,19 @@ final class ChangeLogSlabEncoder {
     entries = slab.entries();
     shapeOf = new int[entries.size()];
     lane = new long[Math.max(kinds.length, 2 * entries.size())];
-    strings.defaultReturnValue(-1);
+    out = new Output(48 + kinds.length * 3 + entries.size() * Integer.BYTES);
+    boolean text = false;
+    for (final byte kind : kinds) {
+      text |= kind == ChangeLogSlab.STRING || kind == ChangeLogSlab.STRING_SET;
+    }
+    if (text && !entries.isEmpty()) {
+      strings = new Object2IntOpenHashMap<>();
+      strings.defaultReturnValue(-1);
+      stringBytes = new ArrayList<>();
+    } else {
+      strings = null;
+      stringBytes = List.of();
+    }
   }
 
   byte[] encode() {
@@ -61,15 +77,26 @@ final class ChangeLogSlabEncoder {
     if (!entries.isEmpty()) {
       writeRecords();
       writeShapes();
-      // The strings come first in the slab but are numbered by the columns behind them.
-      final Output columns = new Output(entries.size() * 4 + 16);
-      for (int column = 0; column < kinds.length; column++) {
-        writeColumn(columns, column);
+      if (strings == null) {
+        writeStrings();
+        writeColumns(out);
+      } else {
+        // The strings come first in the slab but are numbered by the columns behind them.
+        final Output columns = new Output(entries.size() * Integer.BYTES + 16);
+        writeColumns(columns);
+        writeStrings();
+        out.bytes(columns.bytes, columns.size);
       }
-      writeStrings();
-      out.bytes(columns.bytes, columns.size);
     }
-    return Arrays.copyOf(out.bytes, out.size);
+    return out.size == out.bytes.length
+        ? out.bytes
+        : Arrays.copyOf(out.bytes, out.size);
+  }
+
+  private void writeColumns(final Output columns) {
+    for (int column = 0; column < kinds.length; column++) {
+      writeColumn(columns, column);
+    }
   }
 
   private void writeRecords() {
@@ -81,24 +108,13 @@ final class ChangeLogSlabEncoder {
     }
   }
 
-  // The map compares its array keys by content through its hash strategy.
-  @SuppressWarnings("UndefinedEquals")
   private void writeShapes() {
     final int columns = kinds.length;
-    final Object2IntOpenCustomHashMap<byte[]> numbers = new Object2IntOpenCustomHashMap<>(ByteArrays.HASH_STRATEGY);
-    numbers.defaultReturnValue(-1);
     // Row kinds, then a byte of flags per column, then a byte of masks per column.
     final byte[] shape = new byte[1 + 2 * columns];
     for (int i = 0; i < shapeOf.length; i++) {
       describe(entries.get(i), shape);
-      int number = numbers.getInt(shape);
-      if (number < 0) {
-        number = shapes.size();
-        final byte[] kept = shape.clone();
-        shapes.add(kept);
-        numbers.put(kept, number);
-      }
-      shapeOf[i] = number;
+      shapeOf[i] = shapeNumber(shape);
     }
     final int count = shapes.size();
     out.unsigned(count);
@@ -126,6 +142,38 @@ final class ChangeLogSlabEncoder {
       lane[i] = shapeOf[i];
     }
     out.packed(lane, shapeOf.length, bits(count - 1L));
+  }
+
+  // The map compares its array keys by content through its hash strategy.
+  @SuppressWarnings("UndefinedEquals")
+  private int shapeNumber(final byte[] shape) {
+    final Object2IntOpenCustomHashMap<byte[]> numbers = shapeNumbers;
+    if (numbers == null) {
+      for (int number = shapes.size() - 1; number >= 0; number--) {
+        if (Arrays.equals(shapes.get(number), shape)) {
+          return number;
+        }
+      }
+    } else {
+      final int number = numbers.getInt(shape);
+      if (number >= 0) {
+        return number;
+      }
+    }
+    final int number = shapes.size();
+    final byte[] kept = shape.clone();
+    shapes.add(kept);
+    if (numbers != null) {
+      numbers.put(kept, number);
+    } else if (shapes.size() > SEARCHED_SHAPES) {
+      final Object2IntOpenCustomHashMap<byte[]> created = new Object2IntOpenCustomHashMap<>(ByteArrays.HASH_STRATEGY);
+      created.defaultReturnValue(-1);
+      for (int i = 0; i < shapes.size(); i++) {
+        created.put(shapes.get(i), i);
+      }
+      shapeNumbers = created;
+    }
+    return number;
   }
 
   private void describe(final Entry entry, final byte[] shape) {
@@ -235,10 +283,11 @@ final class ChangeLogSlabEncoder {
   }
 
   private int number(final String text) {
-    int number = strings.getInt(Objects.requireNonNull(text));
+    final Object2IntOpenHashMap<String> numbers = Objects.requireNonNull(strings);
+    int number = numbers.getInt(Objects.requireNonNull(text));
     if (number < 0) {
       number = stringBytes.size();
-      strings.put(text, number);
+      numbers.put(text, number);
       stringBytes.add(text.getBytes(StandardCharsets.UTF_8));
     }
     return number;

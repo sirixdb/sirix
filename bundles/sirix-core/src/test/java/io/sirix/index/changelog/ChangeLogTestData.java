@@ -65,7 +65,7 @@ final class ChangeLogTestData {
           after.text[column] = source.text[column];
         }
       }
-      final long[] changed = new long[kinds.length + 63 >>> 6];
+      final long[] changed = new long[(kinds.length + 63) >>> 6];
       for (int word = 0; word < changed.length; word++) {
         changed[word] = random.nextInt(3) == 0
             ? -1L

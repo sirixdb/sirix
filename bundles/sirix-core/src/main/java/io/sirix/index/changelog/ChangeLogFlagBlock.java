@@ -3,8 +3,6 @@ package io.sirix.index.changelog;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.VarInt;
-import it.unimi.dsi.fastutil.bytes.ByteArrays;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -36,7 +34,6 @@ final class ChangeLogFlagBlock {
   private static final int SLOT = ChangeLogStorage.CHUNK_BYTES;
   private static final int FLAG_BITS = 3;
   private static final int MAX_WIDTH = SHIFT;
-  private static final int MAX_HEADER = 4 * VarInt.MAX_BYTES + 1;
   private static final int FLAGS =
       ChangeLogSlab.UNREPRESENTABLE | ChangeLogSlab.NON_INTEGRAL | ChangeLogSlab.NON_DOUBLE;
 
@@ -73,7 +70,7 @@ final class ChangeLogFlagBlock {
       int low = 0;
       int high = records - 1;
       while (low <= high) {
-        final int middle = low + high >>> 1;
+        final int middle = (low + high) >>> 1;
         final int found = offset(part0, middle);
         if (found < offset) {
           low = middle + 1;
@@ -155,19 +152,16 @@ final class ChangeLogFlagBlock {
   private final int rowBytes;
   private final int rowParts;
   private final Index stored;
-  private final int[] offsets = new int[RECORDS];
-  private final int[] rowOf = new int[RECORDS];
-  // One more than records: a changed record takes its new row before it gives up the old one.
-  private final int[] uses = new int[RECORDS + 1];
-  private final List<byte[]> rows = new ArrayList<>();
-  private final Object2IntOpenCustomHashMap<byte[]> numbers =
-      new Object2IntOpenCustomHashMap<>(ByteArrays.HASH_STRATEGY);
-  private final long[] lane = new long[RECORDS];
+  private int[] offsets = {};
+  private int[] rowOf = {};
+  private int[] uses = {};
+  private final List<byte[]> rows = new ArrayList<>(2);
+  private long[] lane = {};
   private int records;
   private byte @Nullable [] index;
   private boolean rowsInside;
 
-  private final List<byte[]> storedRows = new ArrayList<>();
+  private final List<byte[]> storedRows = new ArrayList<>(2);
   private byte @Nullable [] storedIndex;
   private int storedParts;
 
@@ -179,7 +173,6 @@ final class ChangeLogFlagBlock {
     rowBytes = rowBytes(columns);
     rowParts = rowParts(columns);
     stored = new Index(columns);
-    numbers.defaultReturnValue(-1);
   }
 
   /** Bytes of one stored flag row: three bits per column and three for the kind. */
@@ -219,7 +212,6 @@ final class ChangeLogFlagBlock {
   void clear() {
     records = 0;
     rows.clear();
-    numbers.clear();
     index = null;
     storedRows.clear();
     storedIndex = null;
@@ -233,6 +225,7 @@ final class ChangeLogFlagBlock {
   void loadIndex(final MemorySegment part0) {
     clear();
     stored.parse(part0);
+    reserveRecords(stored.records);
     int previous = -1;
     for (int record = 0; record < stored.records; record++) {
       offsets[record] = stored.offset(part0, record);
@@ -253,6 +246,9 @@ final class ChangeLogFlagBlock {
     }
     requireZeroTail(part0, (int) stored.residualsAt, (long) stored.records * stored.width);
     requireZeroTail(part0, (int) stored.numbersAt, (long) stored.records * stored.numberWidth);
+    if (uses.length < stored.rows) {
+      uses = new int[stored.rows + 1];
+    }
     Arrays.fill(uses, 0, stored.rows, 0);
     for (int record = 0; record < stored.records; record++) {
       uses[rowOf[record]]++;
@@ -261,7 +257,7 @@ final class ChangeLogFlagBlock {
     final byte[] packed = inside
         ? part0
         : new byte[rowBytes];
-    final long[] scratch = new long[columns + 1];
+    final long[] scratch = reserveLane(columns + 1);
     for (int number = 0; number < stored.rows; number++) {
       int from = 0;
       if (inside) {
@@ -271,7 +267,7 @@ final class ChangeLogFlagBlock {
       }
       requireZeroTail(packed, from, (columns + 1L) * FLAG_BITS);
       final byte[] row = decodeRow(packed, from, columns, scratch);
-      if (uses[number] == 0 || !exceptional(row) || numbers.putIfAbsent(row, number) != -1) {
+      if (uses[number] == 0 || !exceptional(row) || number(row) >= 0) {
         throw damaged();
       }
       rows.add(row);
@@ -326,7 +322,7 @@ final class ChangeLogFlagBlock {
       }
       return;
     }
-    if (row.length != columns + 1 || row[0] != OBJECT && row[0] != NOT_AN_OBJECT || !exceptional(row)) {
+    if (row.length != columns + 1 || (row[0] != OBJECT && row[0] != NOT_AN_OBJECT) || !exceptional(row)) {
       throw new IllegalArgumentException("Not the flags of an exceptional change-log record");
     }
     for (int column = 1; column <= columns; column++) {
@@ -342,6 +338,7 @@ final class ChangeLogFlagBlock {
       release(old);
     } else {
       final int insert = -found - 1;
+      reserveRecords(records + 1);
       System.arraycopy(offsets, insert, offsets, insert + 1, records - insert);
       System.arraycopy(rowOf, insert, rowOf, insert + 1, records - insert);
       offsets[insert] = offset;
@@ -350,16 +347,44 @@ final class ChangeLogFlagBlock {
     }
   }
 
+  /** Rows of a block are few and mostly shared arrays, so a search beats a map. */
+  private int number(final byte[] row) {
+    for (int number = 0, count = rows.size(); number < count; number++) {
+      final byte[] candidate = rows.get(number);
+      if (Arrays.equals(candidate, row)) {
+        return number;
+      }
+    }
+    return -1;
+  }
+
   private int acquire(final byte[] row) {
-    int number = numbers.getInt(row);
+    int number = number(row);
     if (number < 0) {
       number = rows.size();
-      numbers.put(row, number);
       rows.add(row);
+      if (number == uses.length) {
+        uses = Arrays.copyOf(uses, 2 * number + 2);
+      }
       uses[number] = 0;
     }
     uses[number]++;
     return number;
+  }
+
+  private void reserveRecords(final int count) {
+    if (count > offsets.length) {
+      final int capacity = Math.min(RECORDS, Math.max(count + 8, 2 * offsets.length));
+      offsets = Arrays.copyOf(offsets, capacity);
+      rowOf = Arrays.copyOf(rowOf, capacity);
+    }
+  }
+
+  private long[] reserveLane(final int values) {
+    if (values > lane.length) {
+      lane = new long[values];
+    }
+    return lane;
   }
 
   /** Give up one use of a row. The last row takes the number of a row that nothing uses any more. */
@@ -367,12 +392,10 @@ final class ChangeLogFlagBlock {
     if (--uses[number] != 0) {
       return;
     }
-    numbers.removeInt(rows.get(number));
     final int last = rows.size() - 1;
     final byte[] moved = rows.remove(last);
     if (number != last) {
       rows.set(number, moved);
-      numbers.put(moved, number);
       uses[number] = uses[last];
       for (int record = 0; record < records; record++) {
         if (rowOf[record] == last) {
@@ -420,12 +443,13 @@ final class ChangeLogFlagBlock {
 
   private byte[] rowPart(final byte[] row, final int part) {
     final byte[] packed = new byte[rowBytes];
-    packRow(row, packed, 0, new long[columns + 1]);
+    packRow(row, packed, 0);
     final int from = (part - 1) % rowParts * SLOT;
     return Arrays.copyOfRange(packed, from, Math.min(rowBytes, from + SLOT));
   }
 
-  private void packRow(final byte[] row, final byte[] packed, final int at, final long[] scratch) {
+  private void packRow(final byte[] row, final byte[] packed, final int at) {
+    final long[] scratch = reserveLane(columns + 1);
     for (int column = 0; column < columns; column++) {
       scratch[column] = row[column + 1] >> 1;
     }
@@ -448,35 +472,36 @@ final class ChangeLogFlagBlock {
     for (int record = 0; record < records; record++) {
       base = Math.min(base, offsets[record] - record * stride);
     }
+    reserveLane(Math.max(records, columns + 1));
     int residuals = 0;
     for (int record = 0; record < records; record++) {
-      lane[record] = offsets[record] - record * stride - base;
+      lane[record] = (long) offsets[record] - (long) record * stride - base;
       residuals |= (int) lane[record];
     }
     final int width = Integer.SIZE - Integer.numberOfLeadingZeros(residuals);
     final int numberWidth = numberWidth(rows.size());
-    final byte[] header = new byte[MAX_HEADER];
-    int at = VarInt.writeUnsigned(header, 0, records);
-    at = VarInt.writeUnsigned(header, at, rows.size());
-    at = VarInt.writeSigned(header, at, base);
-    at = VarInt.writeUnsigned(header, at, stride);
-    header[at++] = (byte) width;
-    final int numbersAt = at + NumberRegion.packedBytes(records, width);
+    final int residualsAt = VarInt.sizeOfUnsigned(records) + VarInt.sizeOfUnsigned(rows.size())
+        + VarInt.sizeOfSigned(base) + VarInt.sizeOfUnsigned(stride) + 1;
+    final int numbersAt = residualsAt + NumberRegion.packedBytes(records, width);
     final int rowsAt = numbersAt + NumberRegion.packedBytes(records, numberWidth);
     final long whole = rowsAt + (long) rows.size() * rowBytes;
     rowsInside = whole <= SLOT;
-    final byte[] bytes = Arrays.copyOf(header, rowsInside
+    final byte[] bytes = new byte[rowsInside
         ? (int) whole
-        : rowsAt);
-    BitUnpackSimd.pack(lane, 0, records, width, bytes, at);
+        : rowsAt];
+    int at = VarInt.writeUnsigned(bytes, 0, records);
+    at = VarInt.writeUnsigned(bytes, at, rows.size());
+    at = VarInt.writeSigned(bytes, at, base);
+    at = VarInt.writeUnsigned(bytes, at, stride);
+    bytes[at] = (byte) width;
+    BitUnpackSimd.pack(lane, 0, records, width, bytes, residualsAt);
     for (int record = 0; record < records; record++) {
       lane[record] = rowOf[record];
     }
     BitUnpackSimd.pack(lane, 0, records, numberWidth, bytes, numbersAt);
     if (rowsInside) {
-      final long[] scratch = new long[columns + 1];
       for (int number = 0; number < rows.size(); number++) {
-        packRow(rows.get(number), bytes, rowsAt + number * rowBytes, scratch);
+        packRow(rows.get(number), bytes, rowsAt + number * rowBytes);
       }
     }
     index = bytes;

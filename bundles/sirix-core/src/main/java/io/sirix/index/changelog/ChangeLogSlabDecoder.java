@@ -4,10 +4,11 @@ import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.VarInt;
+import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.List;
+import java.util.Objects;
 
 /**
  * Reads a slab back into its entries and refuses every damage FMT-227 names. Used once per slab. No
@@ -21,16 +22,19 @@ final class ChangeLogSlabDecoder {
   private byte[] kinds = {};
   private int count;
 
+  private int shapes;
   private int[] shapeOf = {};
+  /** Entries by shape. */
   private int[] uses = {};
-  private byte[] rowKinds = {};
-  /** By shape: the flags before in the first half, those after in the second. */
-  private byte[][] flags = {};
-  private long[][] changed = {};
-  private long[][] differs = {};
+  // The shapes are read where they are stored.
+  private int rowKindsAt;
+  private int flagsAt;
+  private int changedAt;
+  private int differsAt;
 
-  private Row[] before = {};
-  private Row[] after = {};
+  private Entry[] entries = {};
+  /** What the rows of a slab without text columns share as their texts. */
+  private Object @Nullable [] noText;
   private String[] strings = {};
   private int stringsUsed;
   private long[] lane = {};
@@ -53,12 +57,11 @@ final class ChangeLogSlabDecoder {
     readKinds();
     // An entry takes at least the byte of its record gap.
     count = (int) unsigned(remaining());
-    List<Entry> entries = List.of();
     if (count != 0) {
-      final long[] records = readRecords();
-      readShapes();
+      final int recordsAt = checkRecords();
+      checkShapes();
       readShapeNumbers();
-      allocateRows();
+      createEntries(recordsAt);
       readStrings();
       for (int column = 0; column < columns; column++) {
         readColumn(column);
@@ -66,16 +69,11 @@ final class ChangeLogSlabDecoder {
       if (stringsUsed != strings.length) {
         throw damaged();
       }
-      final Entry[] read = new Entry[count];
-      for (int i = 0; i < count; i++) {
-        read[i] = new Entry(records[i], changed[shapeOf[i]].clone(), before[i], after[i]);
-      }
-      entries = Arrays.asList(read);
     }
     if (remaining() != 0) {
       throw new IllegalStateException("Trailing change-log bytes");
     }
-    return new ChangeLogSlab(projection, revision, base, kinds, entries);
+    return new ChangeLogSlab(projection, revision, base, kinds, Arrays.asList(entries));
   }
 
   private void readKinds() {
@@ -83,114 +81,135 @@ final class ChangeLogSlabDecoder {
     if (columns == 0) {
       throw damaged();
     }
-    final long[] stored = new long[columns];
-    packed(stored, columns, 3);
+    reserveLane(columns);
+    packed(lane, columns, 3);
     kinds = new byte[columns];
+    boolean text = false;
     for (int column = 0; column < columns; column++) {
-      if (stored[column] == 0) {
+      if (lane[column] == 0) {
         throw damaged();
       }
-      kinds[column] = (byte) stored[column];
+      kinds[column] = (byte) lane[column];
+      text |= kinds[column] == ChangeLogSlab.STRING || kinds[column] == ChangeLogSlab.STRING_SET;
+    }
+    if (!text) {
+      noText = new Object[columns];
     }
   }
 
-  private long[] readRecords() {
-    final long[] records = new long[count];
-    records[0] = unsigned(Long.MAX_VALUE);
+  /** Step over the record keys; returns where they begin. */
+  private int checkRecords() {
+    final int from = at;
+    long record = unsigned(Long.MAX_VALUE);
     for (int i = 1; i < count; i++) {
-      final long gap = unsigned(Long.MAX_VALUE - records[i - 1]);
+      final long gap = unsigned(Long.MAX_VALUE - record);
       if (gap == 0) {
         throw damaged();
       }
-      records[i] = records[i - 1] + gap;
+      record += gap;
     }
-    return records;
+    return from;
   }
 
-  private void readShapes() {
-    final int shapes = (int) unsigned(count);
+  private void checkShapes() {
+    shapes = (int) unsigned(count);
     if (shapes == 0) {
       throw damaged();
     }
     final long cells = (long) shapes * columns;
-    final int kindsAt = lane(2L * shapes, 2);
-    final int flagsAt = lane(2 * cells, 4);
-    final int changedAt = lane(cells, 1);
-    final int differsAt = lane(cells, 1);
-    uses = new int[shapes];
-    rowKinds = new byte[2 * shapes];
-    flags = new byte[shapes][];
-    changed = new long[shapes][];
-    differs = new long[shapes][];
-    for (int row = 0; row < rowKinds.length; row++) {
-      rowKinds[row] = (byte) (bytes[kindsAt + (row >> 2)] >>> ((row & 3) << 1) & 3);
-      if (rowKinds[row] == 3) {
+    rowKindsAt = lane(2L * shapes, 2);
+    flagsAt = lane(2 * cells, 4);
+    changedAt = lane(cells, 1);
+    differsAt = lane(cells, 1);
+    for (int shape = 0; shape < shapes; shape++) {
+      final int before = rowKind(shape, 0);
+      final int after = rowKind(shape, 1);
+      if (before == 3 || after == 3) {
         throw damaged();
       }
-    }
-    for (int shape = 0; shape < shapes; shape++) {
-      final byte[] cellFlags = new byte[2 * columns];
-      for (int cell = 0; cell < cellFlags.length; cell++) {
-        final int packed = bytes[flagsAt + shape * columns + (cell >> 1)];
-        cellFlags[cell] = (byte) (packed >>> ((cell & 1) << 2) & 15);
-        if (cellFlags[cell] != 0 && rowKinds[2 * shape + cell / columns] == 0) {
-          throw damaged();
-        }
-      }
-      flags[shape] = cellFlags;
-      changed[shape] = mask(changedAt, (long) shape * columns);
-      differs[shape] = mask(differsAt, (long) shape * columns);
       for (int column = 0; column < columns; column++) {
-        if (differs(shape, column) && !(carriesBefore(shape, column) && carriesAfter(shape, column))) {
+        final int old = flags(shape, column);
+        final int now = flags(shape, columns + column);
+        if ((before == 0 && old != 0) || (after == 0 && now != 0) || (differs(shape, column)
+            && !(ChangeLogSlab.carries(old, kinds[column]) && ChangeLogSlab.carries(now, kinds[column])))) {
           throw damaged();
         }
       }
     }
   }
 
-  private long[] mask(final int from, final long firstBit) {
-    final long[] mask = new long[columns + 63 >>> 6];
-    long bit = firstBit;
-    for (int column = 0; column < columns; column++, bit++) {
-      mask[column >>> 6] |= (bytes[from + (int) (bit >>> 3)] >>> (bit & 7) & 1L) << column;
-    }
-    return mask;
+  private int rowKind(final int shape, final int side) {
+    return bytes[rowKindsAt + (shape >> 1)] >>> (((shape & 1) << 2) + (side << 1)) & 3;
+  }
+
+  /** The flags of a cell; those after the change follow the columns before it. */
+  private int flags(final int shape, final int cell) {
+    return bytes[flagsAt + shape * columns + (cell >> 1)] >>> ((cell & 1) << 2) & 15;
+  }
+
+  private boolean differs(final int shape, final int column) {
+    return bit(differsAt, shape, column) != 0;
+  }
+
+  private long bit(final int from, final int shape, final int column) {
+    final long bit = (long) shape * columns + column;
+    return bytes[from + (int) (bit >>> 3)] >>> (bit & 7) & 1L;
   }
 
   private void readShapeNumbers() {
     reserveLane(count);
-    packed(lane, count, bits(uses.length - 1L));
+    packed(lane, count, bits(shapes - 1L));
     shapeOf = new int[count];
+    uses = new int[shapes];
     int used = 0;
     for (int i = 0; i < count; i++) {
-      if (lane[i] > used || lane[i] >= uses.length) {
+      if (lane[i] > used || lane[i] >= shapes) {
         throw damaged();
       }
       shapeOf[i] = (int) lane[i];
       uses[shapeOf[i]]++;
       used = Math.max(used, shapeOf[i] + 1);
     }
-    if (used != uses.length) {
+    if (used != shapes) {
       throw damaged();
     }
   }
 
-  private void allocateRows() {
-    before = new Row[count];
-    after = new Row[count];
+  /** Entries with their flags. The columns fill in the values of their rows. */
+  private void createEntries(final int recordsAt) {
+    final int behind = at;
+    at = recordsAt;
+    // Entries of one shape share its mask, which nobody changes in a stored slab.
+    final long[][] masks = new long[shapes][];
+    entries = new Entry[count];
+    long record = 0;
     for (int i = 0; i < count; i++) {
-      before[i] = row(shapeOf[i], 0);
-      after[i] = row(shapeOf[i], 1);
+      final int shape = shapeOf[i];
+      long[] mask = masks[shape];
+      if (mask == null) {
+        mask = new long[(columns + 63) >>> 6];
+        for (int column = 0; column < columns; column++) {
+          mask[column >>> 6] |= bit(changedAt, shape, column) << column;
+        }
+        masks[shape] = mask;
+      }
+      record += unsigned();
+      entries[i] = new Entry(record, mask, row(shape, 0), row(shape, 1));
     }
+    at = behind;
   }
 
-  private Row row(final int shape, final int side) {
-    final byte kind = rowKinds[2 * shape + side];
+  private @Nullable Row row(final int shape, final int side) {
+    final int kind = rowKind(shape, side);
     if (kind == 0) {
       return null;
     }
-    final Row row = new Row(kind == 1, columns);
-    System.arraycopy(flags[shape], side * columns, row.flags, 0, columns);
+    final Row row = noText == null
+        ? new Row(kind == 1, columns)
+        : new Row(kind == 1, columns, noText);
+    for (int column = 0; column < columns; column++) {
+      row.flags[column] = (byte) flags(shape, side * columns + column);
+    }
     return row;
   }
 
@@ -213,7 +232,7 @@ final class ChangeLogSlabDecoder {
 
   private void readColumn(final int column) {
     long values = 0;
-    for (int shape = 0; shape < uses.length; shape++) {
+    for (int shape = 0; shape < shapes; shape++) {
       if (carriesBefore(shape, column)) {
         values += uses[shape];
       }
@@ -234,13 +253,13 @@ final class ChangeLogSlabDecoder {
     for (int i = 0; i < count; i++) {
       final int shape = shapeOf[i];
       if (carriesBefore(shape, column)) {
-        store(before[i], column, text, lane[next++]);
+        store(before(i), column, text, lane[next++]);
       }
       if (storesAfter(shape, column)) {
-        store(after[i], column, text, lane[next++]);
+        store(after(i), column, text, lane[next++]);
       } else if (carriesAfter(shape, column)) {
-        after[i].numbers[column] = before[i].numbers[column];
-        after[i].text[column] = before[i].text[column];
+        after(i).numbers[column] = before(i).numbers[column];
+        after(i).text[column] = before(i).text[column];
       }
     }
   }
@@ -274,14 +293,14 @@ final class ChangeLogSlabDecoder {
     for (int i = 0; i < count; i++) {
       final int shape = shapeOf[i];
       if (carriesBefore(shape, column)) {
-        before[i].text[column] = members(next, sizes[set]);
+        before(i).text[column] = members(next, sizes[set]);
         next += sizes[set++];
       }
       if (storesAfter(shape, column)) {
-        after[i].text[column] = members(next, sizes[set]);
+        after(i).text[column] = members(next, sizes[set]);
         next += sizes[set++];
       } else if (carriesAfter(shape, column)) {
-        after[i].text[column] = before[i].text[column];
+        after(i).text[column] = before(i).text[column];
       }
     }
   }
@@ -305,20 +324,24 @@ final class ChangeLogSlabDecoder {
     return strings[(int) number];
   }
 
+  private Row before(final int entry) {
+    return Objects.requireNonNull(entries[entry].before());
+  }
+
+  private Row after(final int entry) {
+    return Objects.requireNonNull(entries[entry].after());
+  }
+
   private boolean carriesBefore(final int shape, final int column) {
-    return ChangeLogSlab.carries(flags[shape][column], kinds[column]);
+    return ChangeLogSlab.carries(flags(shape, column), kinds[column]);
   }
 
   private boolean carriesAfter(final int shape, final int column) {
-    return ChangeLogSlab.carries(flags[shape][columns + column], kinds[column]);
+    return ChangeLogSlab.carries(flags(shape, columns + column), kinds[column]);
   }
 
   private boolean storesAfter(final int shape, final int column) {
     return carriesAfter(shape, column) && (!carriesBefore(shape, column) || differs(shape, column));
-  }
-
-  private boolean differs(final int shape, final int column) {
-    return (differs[shape][column >>> 6] >>> column & 1) != 0;
   }
 
   private int remaining() {
@@ -328,7 +351,7 @@ final class ChangeLogSlabDecoder {
   private int fixed32() {
     int value = 0;
     for (int i = 0; i < Integer.BYTES; i++) {
-      value = value << 8 | bytes[at++] & 0xff;
+      value = value << 8 | (bytes[at++] & 0xff);
     }
     return value;
   }
@@ -368,7 +391,7 @@ final class ChangeLogSlabDecoder {
    */
   private int lane(final long values, final int width) {
     final long bits = values * width;
-    final long length = bits + 7 >>> 3;
+    final long length = (bits + 7) >>> 3;
     if (length > remaining()) {
       throw damaged();
     }

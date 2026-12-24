@@ -1182,8 +1182,8 @@ at most the parts of two rows.
 record's row. It MUST decode in place, without expanding the block, and MUST NOT need more slot
 lookups than one directory slot and one slot per 2,048 columns.
 
-*Writes.* One maintenance MUST write each part at most once per 4,096 changed records, and only
-if its bytes change. Changes MUST be visible to reads of the same maintenance at once.
+*Writes.* One maintenance MUST write each part at most once per 4,096 changed records or 1 MiB of
+changed flags, and only if its bytes change. Changes MUST be visible to reads of the same maintenance at once.
 
 *Damage.* A lookup MUST refuse a part 0 whose fields 1 to 5 leave their limits, whose length is not
 the one these fields determine, or whose offset or row number met on the way leaves its limit, and

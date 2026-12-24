@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
@@ -83,7 +84,7 @@ final class ChangeLogFlagBlockPropertyTest {
   }
 
   /** Reads {@code stored} back through the lookup and through the writer's reader. */
-  private static void check(final TreeMap<Integer, byte[]> model, final byte[][] stored, final int columns) {
+  private static void check(final Map<Integer, byte[]> model, final byte[][] stored, final int columns) {
     final Set<List<Byte>> distinct = new HashSet<>();
     model.values().forEach(row -> distinct.add(boxed(row)));
     final ChangeLogFlagBlock block = load(stored, columns);

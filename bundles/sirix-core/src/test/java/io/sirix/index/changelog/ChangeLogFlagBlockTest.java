@@ -89,7 +89,7 @@ final class ChangeLogFlagBlockTest {
     for (int records = 1; records <= ChangeLogFlagBlock.RECORDS; records++) {
       final ChangeLogFlagBlock block = new ChangeLogFlagBlock(100);
       for (int i = 0; i < records; i++) {
-        final boolean lone = i == 0 && gapFirst || i == records - 1 && !gapFirst;
+        final boolean lone = (i == 0 && gapFirst) || (i == records - 1 && !gapFirst);
         final int offset = gapFirst
             ? lone
                 ? 0

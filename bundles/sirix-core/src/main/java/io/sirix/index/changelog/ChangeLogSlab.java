@@ -38,6 +38,14 @@ public final class ChangeLogSlab {
       text = new Object[columns];
     }
 
+    /** A row without text values, which shares its empty texts with others. */
+    Row(final boolean object, final int columns, final Object[] noText) {
+      this.object = object;
+      flags = new byte[columns];
+      numbers = new long[columns];
+      text = noText;
+    }
+
     public Row copy() {
       final Row copy = new Row(object, flags.length);
       System.arraycopy(flags, 0, copy.flags, 0, flags.length);
@@ -67,7 +75,8 @@ public final class ChangeLogSlab {
     }
   }
 
-  // Internal serialization carrier; masks are primitive lanes rather than value-equality keys.
+  // Internal serialization carrier; masks are primitive lanes rather than value-equality keys. The
+  // entries of a decoded slab share their masks, which must not be changed.
   @SuppressWarnings("ArrayRecordComponent")
   public record Entry(long record, long[] changed, @Nullable Row before, @Nullable Row after) {
     public Entry {
