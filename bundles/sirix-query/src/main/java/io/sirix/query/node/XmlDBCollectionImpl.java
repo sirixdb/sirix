@@ -9,6 +9,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
@@ -180,11 +181,11 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
             }
 
             return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-          } catch (final Exception e) {
+          } catch (final RuntimeException | Error failure) {
             if (trx != null) {
-              trx.close();
+              FailedLookupCleanup.closeAfter(failure, trx::close);
             }
-            throw e;
+            throw failure;
           }
         });
   }
@@ -280,15 +281,11 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   /** The document {@code cursor} is at, or {@code reader} is closed: nobody else knows it yet. */
   private XmlDBNode documentOver(final XmlNodeReadOnlyTrx reader, final XmlNodeReadOnlyTrx cursor) {
-    boolean handedOut = false;
     try {
-      final XmlDBNode document = new XmlDBNode(cursor, this);
-      handedOut = true;
-      return document;
-    } finally {
-      if (!handedOut) {
-        reader.close();
-      }
+      return new XmlDBNode(cursor, this);
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, reader::close);
+      throw failure;
     }
   }
 
@@ -468,7 +465,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   public Stream<XmlDBNode> getDocuments() {
     final List<Path> resources = database.listResources();
     final List<XmlDBNode> documents = new ArrayList<>(resources.size());
-    boolean transferred = false;
     try {
       for (final Path resourcePath : resources) {
         final XmlResourceSession resource = database.beginResourceSession(resourcePath.getFileName().toString());
@@ -479,13 +475,11 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
           documents.add(documentOver(reader, reader));
         }
       }
-      transferred = true;
-    } finally {
-      if (!transferred) {
-        for (final XmlDBNode document : documents) {
-          document.getTrx().close();
-        }
+    } catch (final RuntimeException | Error failure) {
+      for (final XmlDBNode document : documents) {
+        FailedLookupCleanup.closeAfter(failure, document.getTrx()::close);
       }
+      throw failure;
     }
 
     return new ArrayStream<>(documents.toArray(new XmlDBNode[0]));

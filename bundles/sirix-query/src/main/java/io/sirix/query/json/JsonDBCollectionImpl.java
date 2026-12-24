@@ -13,6 +13,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -270,18 +271,20 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
-    boolean transferred = false;
+    final JsonDBItem item;
     try {
       final JsonNodeReadOnlyTrx proxy = new ThreadSafeJsonReadOnlyTrx(rtx);
-      if (!proxy.moveToFirstChild())
-        return null;
-      final JsonDBItem item = (JsonDBItem) JsonItemFactory.INSTANCE.getSequence(proxy, this);
-      transferred = true;
-      return item;
-    } finally {
-      if (!transferred)
-        rtx.close();
+      item = proxy.moveToFirstChild()
+          ? (JsonDBItem) JsonItemFactory.INSTANCE.getSequence(proxy, this)
+          : null;
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, rtx::close);
+      throw failure;
     }
+    if (item == null) {
+      rtx.close();
+    }
+    return item;
   }
 
   public JsonDBItem add(final String resourceName, final JsonReader reader, final Object options) {
@@ -463,7 +466,6 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   public Stream<JsonDBItem> getDocuments() {
     final List<Path> resources = database.listResources();
     final List<JsonDBItem> documents = new ArrayList<>(resources.size());
-    boolean transferred = false;
     try {
       for (final Path resourcePath : resources) {
         final JsonResourceSession resource = database.beginResourceSession(resourcePath.getFileName().toString());
@@ -479,13 +481,11 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
           documents.add(item);
         }
       }
-      transferred = true;
-    } finally {
-      if (!transferred) {
-        for (final JsonDBItem document : documents) {
-          ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
-        }
+    } catch (final RuntimeException | Error failure) {
+      for (final JsonDBItem document : documents) {
+        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
       }
+      throw failure;
     }
 
     return new ArrayStream<>(documents.toArray(new JsonDBItem[0]));

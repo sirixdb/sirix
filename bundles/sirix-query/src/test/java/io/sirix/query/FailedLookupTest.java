@@ -1,6 +1,7 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.node.parser.DocumentParser;
@@ -25,6 +26,7 @@ import io.sirix.query.compiler.vectorized.VectorizedPredicate;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBCollectionImpl;
+import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBCollectionImpl;
@@ -38,6 +40,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,6 +49,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.stubbing.Answer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -97,8 +101,11 @@ final class FailedLookupTest {
     /** {@code lookup} on a collection over a session on which every reader open fails. */
     Supplier<Object> failing(Lookup lookup, Throwable failure);
 
-    /** {@code lookup} on a collection whose readers open and then cannot be read. */
-    Supplier<Object> unreadable(Lookup lookup, RuntimeException failure);
+    /**
+     * {@code lookup} on a collection whose readers open and then cannot be read. Closing one reports
+     * {@code closeFailure}, if there is one, after the reader is closed.
+     */
+    Supplier<Object> unreadable(Lookup lookup, RuntimeException failure, @Nullable RuntimeException closeFailure);
 
     /** The call that looks up {@code r}, without a revision when it is negative. */
     String documentCall(int revision);
@@ -109,7 +116,7 @@ final class FailedLookupTest {
     Supplier<Object> enumeration();
 
     /** The documents of {@code r}, then of {@code second}, whose reader opens fail. */
-    Supplier<Object> enumerationFailingAt(String second, Throwable failure);
+    Supplier<Object> enumerationFailingAt(String second, Throwable failure, @Nullable RuntimeException closeFailure);
 
     @Override
     void close();
@@ -179,17 +186,30 @@ final class FailedLookupTest {
     }
 
     @Override
-    public Supplier<Object> unreadable(final Lookup lookup, final RuntimeException failure) {
+    public Supplier<Object> unreadable(final Lookup lookup, final RuntimeException failure,
+        final @Nullable RuntimeException closeFailure) {
       final JsonResourceSession real = session("r");
       final JsonResourceSession session = mock(JsonResourceSession.class, delegatesTo(real));
       final Answer<Object> open = begin -> {
-        final JsonNodeReadOnlyTrx reader = mock(JsonNodeReadOnlyTrx.class, delegatesTo(real.beginNodeReadOnlyTrx(1)));
+        final JsonNodeReadOnlyTrx reader = reportingOnClose(real.beginNodeReadOnlyTrx(1), closeFailure);
         doThrow(failure).when(reader).moveToFirstChild();
         return reader;
       };
       doAnswer(open).when(session).beginNodeReadOnlyTrx(anyInt());
       doAnswer(open).when(session).beginNodeReadOnlyTrx(any(Instant.class));
       return lookup(lookup, session);
+    }
+
+    private static JsonNodeReadOnlyTrx reportingOnClose(final JsonNodeReadOnlyTrx opened,
+        final @Nullable RuntimeException closeFailure) {
+      final JsonNodeReadOnlyTrx reader = mock(JsonNodeReadOnlyTrx.class, delegatesTo(opened));
+      if (closeFailure != null) {
+        doAnswer(close -> {
+          opened.close();
+          throw closeFailure;
+        }).when(reader).close();
+      }
+      return reader;
     }
 
     @SuppressWarnings("unchecked")
@@ -211,6 +231,24 @@ final class FailedLookupTest {
       };
     }
 
+    /** The store, with a collection {@code db} whose readers open and cannot read their pages. */
+    @SuppressWarnings("unchecked")
+    JsonDBStore storeOfUnreadablePages(final RuntimeException failure, final RuntimeException closeFailure) {
+      final JsonResourceSession real = session("r");
+      final JsonResourceSession session = mock(JsonResourceSession.class, delegatesTo(real));
+      doAnswer(begin -> {
+        final JsonNodeReadOnlyTrx reader = reportingOnClose(real.beginNodeReadOnlyTrx(1), closeFailure);
+        doThrow(failure).when(reader).getStorageEngineReader();
+        return reader;
+      }).when(session).beginNodeReadOnlyTrx(anyInt());
+      final Database<JsonResourceSession> observed =
+          mock(Database.class, delegatesTo(store.lookup("db").getDatabase()));
+      doReturn(session).when(observed).beginResourceSession("r");
+      final JsonDBStore unreadable = mock(JsonDBStore.class, delegatesTo(store));
+      doReturn(new JsonDBCollectionImpl("db", observed, store)).when(unreadable).lookup("db");
+      return unreadable;
+    }
+
     @Override
     public String documentCall(final int revision) {
       return "jn:doc('db','r'" + (revision < 0
@@ -230,13 +268,19 @@ final class FailedLookupTest {
 
     @Override
     @SuppressWarnings("unchecked")
-    public Supplier<Object> enumerationFailingAt(final String second, final Throwable failure) {
+    public Supplier<Object> enumerationFailingAt(final String second, final Throwable failure,
+        final @Nullable RuntimeException closeFailure) {
       final Database<JsonResourceSession> database = store.lookup("db").getDatabase();
       final JsonResourceSession session =
           mock(JsonResourceSession.class, delegatesTo(database.beginResourceSession(second)));
       doThrow(failure).when(session).beginNodeReadOnlyTrx(anyInt());
+      final JsonResourceSession real = session("r");
+      final JsonResourceSession first = mock(JsonResourceSession.class, delegatesTo(real));
+      doAnswer(begin -> reportingOnClose(real.beginNodeReadOnlyTrx(1), closeFailure)).when(first)
+                                                                                     .beginNodeReadOnlyTrx(anyInt());
       final Database<JsonResourceSession> observed = mock(Database.class, delegatesTo(database));
-      doReturn(List.of(Path.of("r"), Path.of(second))).when(observed).listResources();
+      doReturn(List.of(Path.of("r"), Path.of("r"), Path.of(second))).when(observed).listResources();
+      doReturn(first).when(observed).beginResourceSession("r");
       doReturn(session).when(observed).beginResourceSession(second);
       return new JsonDBCollectionImpl("db", observed, store)::getDocuments;
     }
@@ -298,17 +342,30 @@ final class FailedLookupTest {
     }
 
     @Override
-    public Supplier<Object> unreadable(final Lookup lookup, final RuntimeException failure) {
+    public Supplier<Object> unreadable(final Lookup lookup, final RuntimeException failure,
+        final @Nullable RuntimeException closeFailure) {
       final XmlResourceSession real = session("r");
       final XmlResourceSession session = mock(XmlResourceSession.class, delegatesTo(real));
       final Answer<Object> open = begin -> {
-        final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class, delegatesTo(real.beginNodeReadOnlyTrx(1)));
+        final XmlNodeReadOnlyTrx reader = reportingOnClose(real.beginNodeReadOnlyTrx(1), closeFailure);
         doThrow(failure).when(reader).getNodeKey();
         return reader;
       };
       doAnswer(open).when(session).beginNodeReadOnlyTrx(anyInt());
       doAnswer(open).when(session).beginNodeReadOnlyTrx(any(Instant.class));
       return lookup(lookup, session);
+    }
+
+    private static XmlNodeReadOnlyTrx reportingOnClose(final XmlNodeReadOnlyTrx opened,
+        final @Nullable RuntimeException closeFailure) {
+      final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class, delegatesTo(opened));
+      if (closeFailure != null) {
+        doAnswer(close -> {
+          opened.close();
+          throw closeFailure;
+        }).when(reader).close();
+      }
+      return reader;
     }
 
     private Supplier<Object> lookup(final Lookup lookup, final XmlResourceSession session) {
@@ -343,11 +400,17 @@ final class FailedLookupTest {
 
     @Override
     @SuppressWarnings("unchecked")
-    public Supplier<Object> enumerationFailingAt(final String second, final Throwable failure) {
+    public Supplier<Object> enumerationFailingAt(final String second, final Throwable failure,
+        final @Nullable RuntimeException closeFailure) {
       final Database<XmlResourceSession> database = store.lookup("db").getDatabase();
       final XmlResourceSession session = failingSession(database.beginResourceSession(second), failure);
+      final XmlResourceSession real = session("r");
+      final XmlResourceSession first = mock(XmlResourceSession.class, delegatesTo(real));
+      doAnswer(begin -> reportingOnClose(real.beginNodeReadOnlyTrx(1), closeFailure)).when(first)
+                                                                                     .beginNodeReadOnlyTrx(anyInt());
       final Database<XmlResourceSession> observed = mock(Database.class, delegatesTo(database));
-      doReturn(List.of(Path.of("r"), Path.of(second))).when(observed).listResources();
+      doReturn(List.of(Path.of("r"), Path.of("r"), Path.of(second))).when(observed).listResources();
+      doReturn(first).when(observed).beginResourceSession("r");
       doReturn(session).when(observed).beginResourceSession(second);
       return new XmlDBCollectionImpl("db", observed)::getDocuments;
     }
@@ -445,11 +508,35 @@ final class FailedLookupTest {
     final IllegalStateException failure = new IllegalStateException("unreadable document");
     for (final boolean json : new boolean[] {true, false}) {
       try (final Model model = open(json)) {
-        final Supplier<Object> lookupCall = model.unreadable(lookup, failure);
+        final Supplier<Object> lookupCall = model.unreadable(lookup, failure, null);
         try (final var readers = new OpenReaders(model.session(), 1)) {
           for (int call = 0; call < CALLS; call++) {
             assertSame(failure, assertThrows(IllegalStateException.class, lookupCall::get));
           }
+          readers.assertUnchanged((json
+              ? "JSON "
+              : "XML ") + lookup);
+        }
+      }
+    }
+  }
+
+  /**
+   * The caller must learn why the lookup failed, also when the reader then reports an error on
+   * closing.
+   */
+  @ParameterizedTest
+  @EnumSource(Lookup.class)
+  @Verifies("QRY-801")
+  void aFailedCloseIsAttachedToTheErrorOfTheLookup(final Lookup lookup) throws Exception {
+    for (final boolean json : new boolean[] {true, false}) {
+      final IllegalStateException failure = new IllegalStateException("unreadable document");
+      final IllegalStateException closeFailure = new IllegalStateException("failed close");
+      try (final Model model = open(json)) {
+        final Supplier<Object> lookupCall = model.unreadable(lookup, failure, closeFailure);
+        try (final var readers = new OpenReaders(model.session(), 1)) {
+          assertSame(failure, assertThrows(IllegalStateException.class, lookupCall::get));
+          assertArrayEquals(new Throwable[] {closeFailure}, failure.getSuppressed());
           readers.assertUnchanged((json
               ? "JSON "
               : "XML ") + lookup);
@@ -558,7 +645,7 @@ final class FailedLookupTest {
       model.addResource("s");
       final Supplier<Object> enumeration = refused
           ? model.enumeration()
-          : model.enumerationFailingAt("s", failure);
+          : model.enumerationFailingAt("s", failure, null);
       refuseSecond.set(refused);
       try (final var first = new OpenReaders(model.session("r"), 1);
           final var second = new OpenReaders(model.session("s"), 1)) {
@@ -571,15 +658,55 @@ final class FailedLookupTest {
     }
   }
 
+  /**
+   * Both documents opened before are closed, although closing the first one already reports an error.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @Verifies("QRY-801")
+  void aFailedCloseKeepsNeitherTheErrorNorTheOtherDocumentsOfAnEnumeration(final boolean json) throws Exception {
+    final IllegalStateException failure = new IllegalStateException("the last resource cannot be read");
+    final IllegalStateException closeFailure = new IllegalStateException("failed close");
+    try (final Model model = open(json)) {
+      model.addResource("s");
+      final Supplier<Object> enumeration = model.enumerationFailingAt("s", failure, closeFailure);
+      try (final var readers = new OpenReaders(model.session("r"), 1)) {
+        assertSame(failure, assertThrows(IllegalStateException.class, enumeration::get));
+        assertArrayEquals(new Throwable[] {closeFailure, closeFailure}, failure.getSuppressed());
+        readers.assertUnchanged("an enumeration whose documents report an error on closing");
+      }
+    }
+  }
+
+  @Test
+  @Verifies("QRY-801")
+  void aVectorizedPipelineReportsWhyItFailedWhenItsReaderAlsoFailsToClose() throws Exception {
+    final IllegalStateException failure = new IllegalStateException("unreadable pages");
+    final IllegalStateException closeFailure = new IllegalStateException("failed close");
+    try (final var model = new Json(directory, ImplicitRevisionResolver.MOST_RECENT);
+        final var context = SirixQueryContext.createWithJsonStore(model.storeOfUnreadablePages(failure, closeFailure));
+        final var readers = new OpenReaders(model.session(), 1)) {
+      final QueryException thrown =
+          assertThrows(QueryException.class, () -> vectorizedPipelineAt(1).evaluate(context, null));
+      assertTrue(thrown.getMessage().contains(failure.getMessage()), thrown::getMessage);
+      assertArrayEquals(new Throwable[] {closeFailure}, thrown.getSuppressed());
+      readers.assertUnchanged("a vectorized pipeline that cannot read its pages");
+    }
+  }
+
+  private static VectorizedPipelineExpr vectorizedPipelineAt(final int revision) {
+    return new VectorizedPipelineExpr(Map.of("databaseName", "db", "resourceName", "r", "revision", revision,
+        VectorizedRoutingStage.VECTORIZED_PREDICATES,
+        List.of(new VectorizedPredicate("v", ComparisonOperator.EQ, 1L, ColumnType.INT64)),
+        VectorizedRoutingStage.VECTORIZED_ROUTE, "columnar"));
+  }
+
   @Test
   @Verifies("QRY-801")
   void aVectorizedPipelineThatCannotOpenItsRevisionLeavesTheSessionOpen() throws Exception {
     try (final var model = new Json(directory, ImplicitRevisionResolver.MOST_RECENT);
         final var readers = new OpenReaders(model.session(), 1)) {
-      final var pipeline = new VectorizedPipelineExpr(Map.of("databaseName", "db", "resourceName", "r", "revision",
-          MISSING, VectorizedRoutingStage.VECTORIZED_PREDICATES,
-          List.of(new VectorizedPredicate("v", ComparisonOperator.EQ, 1L, ColumnType.INT64)),
-          VectorizedRoutingStage.VECTORIZED_ROUTE, "columnar"));
+      final var pipeline = vectorizedPipelineAt(MISSING);
       for (int call = 0; call < CALLS; call++) {
         assertThrows(IllegalArgumentException.class, () -> pipeline.evaluate(model.context, null));
       }

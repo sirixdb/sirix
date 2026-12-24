@@ -13,6 +13,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.ExprUtil;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.compiler.optimizer.VectorizedRoutingStage;
 import io.sirix.query.compiler.vectorized.ColumnBatch;
@@ -127,16 +128,17 @@ public final class VectorizedPipelineExpr implements Expr {
     // QRY-804: the returned items read lazily through the rtx, so an answer hands it out and the
     // session closes it. No answer (no row, or a failure) hands out nothing and closes the rtx here;
     // the session is borrowed and stays open either way.
-    boolean handedOut = false;
+    final Sequence answer;
     try {
-      final Sequence answer = evaluateColumnar(rtx, resourceSession, jsonCollection);
-      handedOut = answer != null;
-      return answer;
-    } finally {
-      if (!handedOut) {
-        rtx.close();
-      }
+      answer = evaluateColumnar(rtx, resourceSession, jsonCollection);
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, rtx::close);
+      throw failure;
     }
+    if (answer == null) {
+      rtx.close();
+    }
+    return answer;
   }
 
   /**
