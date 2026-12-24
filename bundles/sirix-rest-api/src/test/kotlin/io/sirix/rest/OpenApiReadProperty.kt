@@ -4,6 +4,7 @@ import io.sirix.rest.crud.OfflineRestServer
 import io.sirix.service.json.serialize.JsonReadArbitraries
 import io.sirix.service.json.serialize.JsonReadArbitraries.Case
 import io.sirix.service.json.serialize.JsonReadModel
+import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
@@ -30,6 +31,8 @@ import java.nio.file.Path
  * body, and holds the stored document as far as the limits of the read let it.
  */
 @Tag("offline")
+@Verifies("REST-101")
+@Verifies("REST-224")
 class OpenApiReadProperty {
 
     @Property(tries = 60)

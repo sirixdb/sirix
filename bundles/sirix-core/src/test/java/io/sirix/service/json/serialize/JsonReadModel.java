@@ -280,8 +280,11 @@ public final class JsonReadModel {
       for (int i = 0; level < maxLevel && i < Math.min(node.children.size(), maxChildren); i++) {
         final Node child = node.children.get(i);
         if (child.count() > nodesLeft) {
-          // Document order: nothing behind the first node that does not fit is written.
-          nodesLeft = 0;
+          // Nothing behind a node that does not fit is written. With metadata a container whose
+          // first child does not fit is the exception: only its own children are left out.
+          if (!metadata || i > 0) {
+            nodesLeft = 0;
+          }
           break;
         }
         nodesLeft -= child.count();

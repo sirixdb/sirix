@@ -4,6 +4,7 @@ import io.sirix.rest.crud.OfflineRestServer
 import io.sirix.service.json.serialize.JsonReadModel
 import io.sirix.service.json.serialize.JsonReadModel.Metadata
 import io.sirix.service.json.serialize.JsonReadModel.Read
+import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
@@ -15,6 +16,7 @@ import java.nio.file.Path
 
 /** REST-224 through `GET /{database}/{resource}`: small documents, every kind of parameter combined. */
 @Tag("offline")
+@Verifies("REST-224")
 class JsonReadHttpTest {
 
     @TempDir

@@ -1,0 +1,70 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentSelector
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+// A release must resolve from Maven Central alone. While a project has a release version, nothing
+// reaches a Maven repository if any published project declares or resolves a SNAPSHOT dependency, or
+// has one that does not resolve. Snapshot versions and publishToMavenLocal are not affected.
+// Regression check: tests/release/test_release_dependencies.py
+
+// Returns the offending coordinates of one resolved classpath.
+def offendingDependencies = { root ->
+    final Set<String> offending = new TreeSet<>()
+    final Set<Object> visited = new HashSet<>([root.id])
+    final Deque<Object> pending = new ArrayDeque<>([root])
+    while (!pending.isEmpty()) {
+        final def component = pending.pop()
+        component.dependencies.each { dependency ->
+            if (!(dependency instanceof ResolvedDependencyResult)) {
+                offending.add("${dependency.attempted.displayName} (unresolved)".toString())
+                return
+            }
+            final def selected = dependency.selected
+            if (selected.id instanceof ModuleComponentIdentifier && selected.id.version.endsWith('-SNAPSHOT')) {
+                offending.add(selected.id.displayName)
+            }
+            // The published metadata keeps a declared snapshot even when another version wins.
+            final def requested = dependency.requested
+            if (component.is(root) && requested instanceof ModuleComponentSelector
+                    && requested.version.endsWith('-SNAPSHOT')) {
+                offending.add(requested.displayName)
+            }
+            if (visited.add(selected.id)) {
+                pending.push(selected)
+            }
+        }
+    }
+    offending
+}
+
+allprojects {
+    plugins.withId('maven-publish') {
+        tasks.register('verifyReleaseDependencies') {
+            group = 'verification'
+            description = 'Fails when a release would be published with a SNAPSHOT or unresolved dependency.'
+            final String release = project.version.toString()
+            final String path = project.path
+            onlyIf { !release.endsWith('-SNAPSHOT') }
+            final List roots = project.sourceSets.collectMany {
+                [it.compileClasspathConfigurationName, it.runtimeClasspathConfigurationName,
+                 it.annotationProcessorConfigurationName]
+            }.collect { name ->
+                project.configurations.named(name).flatMap { it.incoming.resolutionResult.rootComponent }
+            }
+            doLast {
+                final Set<String> offending = new TreeSet<>()
+                roots.each { offending.addAll(offendingDependencies(it.get())) }
+                if (!offending.isEmpty()) {
+                    throw new GradleException("Refusing to publish release ${release} of ${path}; "
+                            + "not released dependencies: ${offending.join(', ')}")
+                }
+            }
+        }
+        // Every publication waits for every project's check, so a refused release uploads nothing.
+        tasks.withType(PublishToMavenRepository).configureEach {
+            dependsOn rootProject.allprojects.collect { published ->
+                published.tasks.named { it == 'verifyReleaseDependencies' }
+            }
+        }
+    }
+}

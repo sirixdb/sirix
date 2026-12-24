@@ -9,6 +9,7 @@ import io.sirix.service.json.serialize.JsonReadFixture
 import io.sirix.service.json.serialize.JsonReadModel
 import io.sirix.service.json.serialize.JsonReadModel.Metadata
 import io.sirix.service.json.serialize.JsonReadModel.Read
+import io.sirix.spec.Verifies
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -17,6 +18,7 @@ import java.io.PrintStream
 import java.nio.file.Path
 
 /** REST-224 for the resource read of `sirix-cli query`: the parameters it offers, over small documents. */
+@Verifies("REST-224")
 internal class JsonReadCommandTest {
 
     @TempDir

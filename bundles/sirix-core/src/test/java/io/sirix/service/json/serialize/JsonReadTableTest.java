@@ -2,6 +2,7 @@ package io.sirix.service.json.serialize;
 
 import io.sirix.service.json.serialize.JsonReadModel.Metadata;
 import io.sirix.service.json.serialize.JsonReadModel.Read;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
@@ -13,6 +14,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** REST-224: every combination of the read parameters over every node of a small document. */
+@Verifies("REST-224")
 final class JsonReadTableTest {
   private static final List<String> DOCUMENTS = JsonReadModel.DOCUMENTS;
   private static final Long[] LEVELS = {null, 0L, 1L, 2L, 3L};

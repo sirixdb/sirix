@@ -1,0 +1,2 @@
+include(':demo')
+project(':demo').projectDir = file('bundles/demo')

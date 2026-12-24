@@ -42,6 +42,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
       - name: Compile and package
         run: ./gradlew classes testClasses :sirix-benchmarks:jmhClasses :sirix-rest-api:shadowJar spotlessCheck --parallel --refresh-dependencies
+      # Needs the JDK and Gradle wrapper this job already has; the Python lane stays JVM-free.
+      - name: Test the release dependency guard
+        run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
       - name: Cache build output
         uses: actions/cache/save@v4
         with:
@@ -189,9 +192,12 @@ jobs:
         env:
           COVERAGE_FILE: ${{ runner.temp }}/python.coverage
         run: |
-          python3 -m pip install --disable-pip-version-check --only-binary :all: coverage==7.17.3 PyYAML==6.0.3
-          python3 -B -m coverage run --branch --source=.github/scripts --omit='*/tests/*' \
+          python3 -m pip install --disable-pip-version-check --only-binary :all: \
+            coverage==7.17.3 PyYAML==6.0.3 hypothesis==6.177.3
+          python3 -B -m coverage run --branch --source=.github/scripts,spec/tools --omit='*/tests/*' \
             -m unittest discover -s .github/scripts/tests -p 'test_*.py'
+          python3 -B -m coverage run --append --branch --source=.github/scripts,spec/tools --omit='*/tests/*' \
+            -m unittest discover -s spec/tools/tests -p 'test_*.py'
           python3 -m coverage xml -o "$RUNNER_TEMP/python-coverage.xml"
           python3 -m coverage report --fail-under=85
       - name: Upload Python coverage
@@ -280,6 +286,52 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 .github/scripts/evidence_manifest.py check --base-sha "$BASE_SHA" --head "$HEAD_SHA"
 
+  SpecTrace:
+    name: Specification traceability
+    # Which requirements have a test, which of those tests a default lane runs, and which
+    # references lead nowhere (CONV-401 to CONV-404). Report-only: the repository variable
+    # SPEC_TRACE_BLOCKING is the one switch, and CONV-405 lists the conditions for setting it.
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so the merge base of the pull request is resolvable.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned YAML reader
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+      - name: Trace requirements to tests, code and lanes
+        continue-on-error: ${{ vars.SPEC_TRACE_BLOCKING != 'true' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BLOCKING: ${{ vars.SPEC_TRACE_BLOCKING }}
+        run: |
+          options=(--annotate --output "$RUNNER_TEMP/spec-trace")
+          if [[ -n "$BASE_SHA" ]]; then options+=(--base-sha "$BASE_SHA"); fi
+          if [[ "$BLOCKING" == 'true' ]]; then options+=(--blocking); fi
+          python3 spec/tools/spec_trace.py check "${options[@]}"
+      - name: Publish the traceability summary
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/spec-trace/summary.md" ]]; then
+            cat "$RUNNER_TEMP/spec-trace/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Specification traceability could not be judged; see the job log.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload the traceability report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: spec-trace
+          path: ${{ runner.temp }}/spec-trace
+          if-no-files-found: warn
+          retention-days: 14
+
   BenchTooling:
     name: Benchmark protocol tooling
     # The timed acceptance verdict, the results ledger and the kits' run record (CONV-302 to
@@ -341,6 +393,16 @@ jobs:
         run: >-
           python3 .github/scripts/pr_mutation.py select
           --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/pr-mutation"
+      - name: Select the tests of the changed sources' requirements
+        # CONV-406: tests that carry @Verifies for a requirement of a changed source join the
+        # lane, and a lane without the file derives nothing instead of stopping.
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+          python3 spec/tools/spec_trace.py select --base-sha "$BASE_SHA" \
+            --output "$RUNNER_TEMP/pr-mutation/requirement-tests.json"
       - name: Install JDK
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -419,6 +481,16 @@ jobs:
         run: >-
           python3 .github/scripts/pr_mutation.py select
           --base "$BASE_SHA" --head "$HEAD_SHA" --output "$RUNNER_TEMP/pr-mutation-rest"
+      - name: Select the tests of the changed sources' requirements
+        # CONV-406: tests that carry @Verifies for a requirement of a changed source join the
+        # lane, and a lane without the file derives nothing instead of stopping.
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m pip install --disable-pip-version-check --only-binary :all: PyYAML==6.0.3
+          python3 spec/tools/spec_trace.py select --base-sha "$BASE_SHA" \
+            --output "$RUNNER_TEMP/pr-mutation-rest/requirement-tests.json"
       - name: Install JDK
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:

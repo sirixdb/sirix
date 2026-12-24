@@ -607,8 +607,8 @@ public final class ProjectionBulkLoad {
    * {@link #observeRecord}/{@link #drain} pair: the row's values come from the batch instead of a
    * record re-read, and its order label from the in-order append lane instead of an ancestry walk, so
    * nothing here reads the document. Storage and a dictionary generation are bound lazily per storage
-   * epoch; the rotation drain flushes the generation and unbinds, which is what keeps the
-   * resource-wide dictionary rotating exactly as it does for the notification-fed load.
+   * epoch and unbound by the rotation drain. The dictionaries keep their open generation across
+   * epochs and write it when it is full, exactly as they do for the notification-fed load.
    */
   public void appendCoordinatorRow(final StorageEngineWriter storageEngineWriter, final ProjectionChunkRowBatch batch,
       final int row, final long recordKey, final long containerKey, final long documentRootKey) {
@@ -734,11 +734,10 @@ public final class ProjectionBulkLoad {
       countArrayRootRecords(rtx);
       if (coordinatorFeed) {
         // Rows were appended at adoption, straight from the worker batches; the drain's only jobs
-        // here are the record-count refresh above and closing the epoch: flush the dictionary
-        // generation begun by the epoch's first append — the rotation that lifts the per-append
-        // ceiling — and let the finally below unbind the epoch's storage and label lane.
+        // here are the record-count refresh above and closing the epoch: the dictionaries leave it with
+        // what they hold (FMT-308), and the finally below unbinds the epoch's storage and label lane.
         if (storage != null) {
-          builder.flushStreamingDictionaryGeneration(storageEngineWriter);
+          builder.endStreamingDictionaryEpoch(storageEngineWriter);
         }
         return;
       }
@@ -778,16 +777,12 @@ public final class ProjectionBulkLoad {
           diagExtractFailures++;
         }
       }
-      // The per-epoch generation flush is deliberate and must stay: each generation is bounded by
-      // the radix append's MAX_DISTINCT_ENTRIES_PER_APPEND ceiling, and rotating bounded writers is
-      // the ONLY way a column's dictionary exceeds that ceiling. (Skipping this call and keeping
-      // one whole-load writer was tried: the writer's own per-append ceiling aborted every
-      // high-cardinality load mid-way.) What must NOT return is the old probe regime — a released
-      // generation's values re-resolved through the persistent radix per occurrence, ~85% of load
-      // CPU — which the StreamingGlobalDictionary's resident probe front now prevents: it keeps
-      // every (value, id) of the whole load resident, so this flush releases only the WRITER, never
-      // the ability to probe. dictProbes=0 in the load banner is the witness.
-      builder.flushStreamingDictionaryGeneration(storageEngineWriter);
+      // The dictionaries write nothing here (FMT-308). An epoch adds a few hundred values whose hashes
+      // reach most nodes of the lookup index, so writing per epoch copied that index per epoch. Values
+      // go out in full generations, which intern() closes when the next value does not fit, and the
+      // lookup index is written once by finish(). The resident probe front answers for every value of
+      // the load in between; dictProbes=0 in the load banner is the witness.
+      builder.endStreamingDictionaryEpoch(storageEngineWriter);
     } catch (final Throwable failure) {
       primaryFailure = failure;
       poisonAfterFailure(failure);
@@ -885,7 +880,7 @@ public final class ProjectionBulkLoad {
       final byte[] columnKinds = builder.columnKinds();
       builder.persistSortedView(storage);
       bloomChunks.finishChunks(storage, fenceWriter.rowGroupCount(), columnKinds);
-      final long[] valueDictionaryHeaderKeys = builder.flushStreamingDictionaryGeneration(storageEngineWriter);
+      final long[] valueDictionaryHeaderKeys = builder.finishStreamingDictionaries(storageEngineWriter);
       fenceWriter.finish(storage);
       numericProofWriter.finish(storage);
       flagSummaryWriter.finish(storage, fenceWriter.rowGroupCount(), columnKinds.length, buildRevision);

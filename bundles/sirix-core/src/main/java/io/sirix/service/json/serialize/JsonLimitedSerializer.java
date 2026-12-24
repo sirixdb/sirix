@@ -183,7 +183,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     }
 
     // Emit the start node
-    final boolean willVisitChildren = shouldVisitChildren(rtx) && firstChildFits(rtx);
+    boolean willVisitChildren = shouldVisitChildren(rtx) && !hasExceededNodeLimit() && firstChildFitsNodeLimit(rtx);
     emitNode(rtx, willVisitChildren);
 
     if (willVisitChildren) {
@@ -277,20 +277,13 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       }
 
       // Check if we should visit this node's children
-      boolean willVisitChildren = shouldVisitChildren(rtx);
-
-      // A container whose first child does not fit is written like an empty one, and the answer
-      // ends there: it is a prefix of the document order (REST-224).
-      if (willVisitChildren && !firstChildFits(rtx)) {
-        willVisitChildren = false;
-        shouldTerminate = true;
-      }
+      boolean willVisitChildren = shouldVisitChildren(rtx) && firstChildFitsNodeLimit(rtx);
 
       // Emit the node (without commas - we handle them above)
       emitNodeWithoutTrailingComma(rtx, willVisitChildren);
 
-      // Recursively visit children if allowed
-      if (willVisitChildren) {
+      // Recursively visit children if allowed (and not terminated)
+      if (willVisitChildren && !shouldTerminate) {
         final long currentKey = rtx.getNodeKey();
         boolean childTerminated = visitChildren(rtx);
         rtx.moveTo(currentKey);
@@ -304,6 +297,9 @@ public final class JsonLimitedSerializer implements Callable<Void> {
         boolean isLastEmittedChild =
             !rtx.hasRightSibling() || (maxChildren > 0 && childIndex >= maxChildren) || shouldTerminate;
         emitEndNode(rtx, isLastEmittedChild);
+      } else if (willVisitChildren) {
+        // We were going to visit children but terminated - still need to emit end node
+        emitEndNode(rtx, true);
       }
 
       // Stop if we should terminate
@@ -324,15 +320,15 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   }
 
   /**
-   * Determine if the first child of the current container still fits into {@code maxNodes}. The
-   * brackets a container opens depend on whether a child follows, so this has to be known before the
-   * container is written. Asked of the container itself: its kind tells what a child counts (a member
-   * of an object 2, an element of an array 1), so the cursor does not move and no record is read.
+   * Check if we've exceeded the maxNodes limit. With maxNodes=N, we should emit exactly N nodes (not
+   * counting ObjectKeys). The check happens AFTER incrementing nodeCount and emitting the node.
    */
-  private boolean firstChildFits(final JsonNodeReadOnlyTrx rtx) {
-    return maxNodes <= 0 || nodeCount + (rtx.isObject()
-        ? 2
-        : 1) <= maxNodes;
+  private boolean hasExceededNodeLimit() {
+    if (maxNodes <= 0) {
+      return false; // No limit
+    }
+    // nodeCount > maxNodes means we've exceeded the limit
+    return nodeCount > maxNodes;
   }
 
   /**
@@ -354,6 +350,30 @@ public final class JsonLimitedSerializer implements Callable<Void> {
    */
   private boolean isObjectKeyValue(JsonNodeReadOnlyTrx rtx) {
     return false;
+  }
+
+  /**
+   * Whether the first child of {@code rtx} passes the same node-limit pre-check
+   * {@link #visitChildren} applies. With metadata, a container opens its value array and the first
+   * child's object, but only the child closes that object. If the child is cut, the container must be
+   * emitted as a leaf instead to avoid leaving an unmatched opening brace.
+   */
+  private boolean firstChildFitsNodeLimit(JsonNodeReadOnlyTrx rtx) {
+    if (maxNodes <= 0 || !withMetaDataField()) {
+      return true;
+    }
+    if (nodeCount + 1 > maxNodes) {
+      return false;
+    }
+    if (nodeCount + 2 <= maxNodes) {
+      return true;
+    }
+    // Exactly one slot left: a field-name child (ObjectKey + value) needs two, any other child one.
+    final long parentKey = rtx.getNodeKey();
+    rtx.moveToFirstChild();
+    final boolean fits = !rtx.isObjectKey();
+    rtx.moveTo(parentKey);
+    return fits;
   }
 
   /**

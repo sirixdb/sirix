@@ -10,9 +10,9 @@ import java.lang.annotation.Target;
 
 /**
  * Marks a spec-derived case of the diff-annotated read whose behaviour is not implemented yet, and
- * names the requirements it verifies. The repository has no {@code @Verifies} annotation yet
- * (CONV-104 lists it as planned work), so these requirement IDs are the traceability link, as the
- * planned marks of the other specifications are.
+ * names the requirements it verifies. A planned case is no evidence, so it carries no
+ * {@code @Verifies} (CONV-401). Until it is enabled, these requirement IDs are the traceability
+ * link, as the planned marks of the other specifications are.
  *
  * <p>
  * The gate is {@link CoreDiffReadFeature}, the core counterpart of the switch the REST conformance

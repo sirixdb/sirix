@@ -490,7 +490,7 @@ forbidden in supported packages.
 Every claimed OS/architecture package MUST pass native execution and all four language flows without
 Java, reproduce engine disk-format compatibility and contain the versioned shared binary, public
 header, pkg-config/CMake metadata, checksums, licenses/SBOM, provenance and examples. Pin
-compiler/toolchain/dependency hashes, including the resolved Brackit snapshot; do not build a
+compiler/toolchain/dependency hashes, including the resolved Brackit artifact; do not build a
 release against an unrecorded moving SNAPSHOT.
 
 #### NATIVE-508 — shipped executables contain no build-host path
@@ -552,15 +552,15 @@ metadata.
 - **Code:** [`bundles/sirix-native/build.gradle`](../bundles/sirix-native/build.gradle) `nativeSharedLibrary`, `nativeLibraryDependencies`; [`native-image.properties`](../bundles/sirix-native/src/main/resources/META-INF/native-image/io.sirix/sirix-native/native-image.properties); the toolchain pin of [NATIVE_IMAGE](../docs/NATIVE_IMAGE.md#toolchain)
 - **Verified by:** `NativeLibraryArtifact`: [`check_library.py`](../tests/native/check_library.py) `toolchain_pin`, `check_toolchain`, `check_dependencies`; [`test_check_library.py`](../tests/native/test_check_library.py) `ToolchainTest`, `DependenciesTest`
 - **Evidence class:** code+test (local execution; the CI job arrives with the same change and has not reported for this baseline)
-- **Gap/note:** Dependency versions are pinned by `libraries.gradle`; Brackit is still consumed as a moving SNAPSHOT, which the manifest records and marks. Dependency hash locking against a reviewed lock file, and what a release does with a recorded SNAPSHOT, is NATIVE-501 release work (I9/I11).
+- **Gap/note:** Dependency versions are pinned by `libraries.gradle` and none is a SNAPSHOT: Brackit is the released `1.0-alpha10`. The manifest still records and marks one a development build resolves. Dependency hash locking against a reviewed lock file is NATIVE-501 release work (I9/I11).
 
 The image MUST be built by the single GraalVM release the repository pins for native builds: every
 `graalvm/setup-graalvm` step of the workflows names one version, and a build by another version
 MUST be rejected. The CPU target MUST be the explicit portable level `x86-64-v3`, never `native`
 and never the builder's default left implicit. The manifest (NATIVE-506) MUST record the SHA-256
 of every classpath artifact, with its coordinates when it has them, and MUST mark each artifact
-whose version ends in `-SNAPSHOT`. The build records and marks it; what a release does with a
-recorded SNAPSHOT is NATIVE-501 release work (I9/I11).
+whose version ends in `-SNAPSHOT`. The build records and marks it; a release refuses to publish
+while any module resolves one ([`release-dependencies.gradle`](../gradle/release-dependencies.gradle)).
 
 #### NATIVE-504 — exported symbols and preview identity
 

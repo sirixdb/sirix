@@ -178,6 +178,44 @@ class PutPreconditionHttpTest {
         }
     }
 
+    /**
+     * REST-212: `PUT /{database}` creates a database and names no resource a token could be about,
+     * so a supplied `If-Match` — or the legacy request `ETag` header — is refused with 400 and no
+     * database is created. The same request without the header still answers 201.
+     */
+    @ParameterizedTest
+    @CsvSource("true, If-Match", "false, If-Match", "true, ETag", "false, ETag")
+    fun aPreconditionOnADatabaseCreationIsRefusedAndCreatesNothing(xml: Boolean, header: String) = runBlocking {
+        val database = directory.resolve("sirix-data/auth")
+        withHttp { client, port ->
+            val refused = createDatabase(client, port, xml, header to "\"00000000000000ff.1\"")
+            assertEquals(400, refused.statusCode(), refused.bodyAsString())
+            val body = requireNotNull(refused.bodyAsJsonObject()) { "the refusal owes the documented body" }
+            assertEquals(400, body.getInteger("statusCode"), refused.bodyAsString())
+            val message = body.getString("message")
+            for (named in listOf("If-Match", "ETag", "database")) {
+                assertTrue(message.contains(named), "the refusal must name $named: $message")
+            }
+            assertFalse(Files.exists(database), "a refused database creation must create no database")
+
+            val created = createDatabase(client, port, xml)
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            assertTrue(Files.exists(database), "the same request without the header must create the database")
+        }
+    }
+
+    private suspend fun createDatabase(
+        client: WebClient,
+        port: Int,
+        xml: Boolean,
+        vararg headers: Pair<String, String>
+    ): HttpResponse<Buffer> {
+        val request = client.put(port, "127.0.0.1", "/auth")
+            .putHeader("content-type", if (xml) "application/xml" else "application/json")
+        headers.forEach { (name, value) -> request.putHeader(name, value) }
+        return request.sendBuffer(Buffer.buffer(body(xml))).coAwait()
+    }
+
     private suspend fun put(
         client: WebClient,
         port: Int,

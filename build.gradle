@@ -36,18 +36,22 @@ sonarqube {
         property "sonar.host.url", "https://sonarcloud.io"
         property "sonar.python.coverage.reportPaths", "${rootDir}/build/reports/python/python-coverage.xml"
         // Root-level Python tests need an explicit test scope; keep module Java/Kotlin tests too.
-        property "sonar.tests", "${rootDir}/.github/scripts/tests"
-        property "sonar.test.inclusions", ".github/scripts/tests/**,**/src/test/**"
+        property "sonar.tests", "${rootDir}/.github/scripts/tests,${rootDir}/tests/release,${rootDir}/spec/tools/tests"
+        property "sonar.test.inclusions", ".github/scripts/tests/**,tests/release/**,spec/tools/tests/**,**/src/test/**"
+        // The fixture repository is parser input, not code of this repository.
+        property "sonar.exclusions", "spec/tools/tests/fixtures/**"
+        property "sonar.test.exclusions", "spec/tools/tests/fixtures/**"
     }
 }
 
 apply from: "${rootDir}/libraries.gradle"
 apply from: "${rootDir}/gradle/nullness-policy.gradle"
+apply from: "${rootDir}/gradle/release-dependencies.gradle"
 
 apply plugin: 'net.researchgate.release'
 
 release {
-    failOnSnapshotDependencies = false
+    failOnSnapshotDependencies = true
     failOnUnversionedFiles = false
     tagTemplate = 'sirix-$version'
     buildTasks = ['releaseBuild']
@@ -93,11 +97,12 @@ allprojects {
         }
     }
 
-    // brackit is developed alongside sirix and is consumed as a moving SNAPSHOT, so Gradle's
-    // default of trusting a cached changing module for 24 hours resolves a version of it that no
-    // longer exists anywhere. That failure is silent and asymmetric: one lane passing
-    // --refresh-dependencies compiles against today's brackit while every other lane compiles
-    // against yesterday's, and the error surfaces as a missing symbol rather than a stale cache.
+    // brackit is developed alongside sirix and is consumed as a moving SNAPSHOT between its
+    // releases, so Gradle's default of trusting a cached changing module for 24 hours resolves a
+    // version of it that no longer exists anywhere. That failure is silent and asymmetric: one
+    // lane passing --refresh-dependencies compiles against today's brackit while every other
+    // lane compiles against yesterday's, and the error surfaces as a missing symbol rather than
+    // a stale cache.
     configurations.configureEach {
         resolutionStrategy {
             cacheChangingModulesFor 0, 'seconds'

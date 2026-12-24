@@ -2,6 +2,7 @@ package io.sirix.service.json.serialize;
 
 import io.sirix.service.json.serialize.JsonReadArbitraries.Case;
 import io.sirix.service.json.serialize.JsonReadModel.Read;
+import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /** REST-224 over random documents and random reads of them, in character and in byte output. */
+@Verifies("REST-224")
 final class JsonReadPropertyTest {
 
   @Property(tries = 150)

@@ -358,10 +358,11 @@ final class GlobalValueDictionaryTailCowTest {
    *
    * <p>
    * This is the property that makes a per-segment dictionary affordable under copy-on-write. The
-   * forward index is the expensive half — every bounded append writes a fresh set of radix nodes at
-   * new keys and CoW retains all of them, measured at 64.7 B/entry at D = 275K — and for a dictionary
-   * that is only ever read {@code id -> value} it is written and never probed
-   * ({@code SegmentScopedReadDictionaries.idOf} answers {@code ID_ABSENT}).
+   * forward index is the expensive half — an append writes a fresh set of radix nodes at new keys and
+   * CoW retains all of them — and for a dictionary that is only ever read {@code id -> value} it is
+   * written and never probed ({@code SegmentScopedReadDictionaries.idOf} answers {@code ID_ABSENT}).
+   * What that half costs is bounded by FMT-308; the 64.7 B/entry this comment used to quote measured
+   * a load that rewrote the index at every flush and no longer applies.
    * </p>
    *
    * <p>
