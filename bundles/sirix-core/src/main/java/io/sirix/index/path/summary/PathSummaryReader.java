@@ -699,13 +699,14 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
   /**
    * While the summary is loaded, every move follows a stored link, so an unanswered one means a
-   * damaged summary. Answering it with {@code false} would leave the cursor on the linking node, which
-   * the loader would then wire as its own neighbour, and would publish the classes read so far to the
-   * cache as the whole summary (TXN-911 clause 5).
+   * damaged summary. Answering it with {@code false} would leave the cursor on the linking node,
+   * which the loader would then wire as its own neighbour, and would publish the classes read so far
+   * to the cache as the whole summary (TXN-911 clause 5).
    */
   private SirixIOException unreadablePathNode(final long nodeKey, final @Nullable SirixIOException cause) {
-    return new SirixIOException("Path summary node " + nodeKey + " of revision "
-        + storageEngineReader.getRevisionNumber() + " cannot be read", cause);
+    return new SirixIOException(
+        "Path summary node " + nodeKey + " of revision " + storageEngineReader.getRevisionNumber() + " cannot be read",
+        cause);
   }
 
   /**

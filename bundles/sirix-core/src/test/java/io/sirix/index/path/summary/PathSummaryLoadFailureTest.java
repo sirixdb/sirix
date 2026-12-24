@@ -33,8 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * The document {@code {"a":{"b":0},"c":1}} has the path classes {@code /c}, {@code /a} and
- * {@code /a/b}, in stored order, so the damaged record is in turn a right sibling, the first child of
- * a class and the first child of the root.
+ * {@code /a/b}, in stored order, so the damaged record is in turn a right sibling, the first child
+ * of a class and the first child of the root.
  */
 @Isolated("clears the process-wide caches")
 final class PathSummaryLoadFailureTest {
@@ -71,8 +71,7 @@ final class PathSummaryLoadFailureTest {
       final JsonResourceSession damagedSession = Mockito.spy(session);
       Mockito.doReturn(reader).when(damagedSession).beginStorageEngineReader(1);
 
-      final SirixIOException refused =
-          assertThrows(SirixIOException.class, () -> damagedSession.openPathSummary(1));
+      final SirixIOException refused = assertThrows(SirixIOException.class, () -> damagedSession.openPathSummary(1));
       assertTrue(refused.getMessage().contains(Long.toString(damaged)), refused.getMessage());
       assertTrue(reader.isClosed(), "the refused open leaves its reader, and the revision it pins, open");
 
@@ -98,13 +97,14 @@ final class PathSummaryLoadFailureTest {
       final JsonResourceSession damagedSession = Mockito.spy(session);
       Mockito.doReturn(reader).when(damagedSession).beginStorageEngineReader(1);
 
-      final SirixIOException refused =
-          assertThrows(SirixIOException.class, () -> damagedSession.openPathSummary(1));
+      final SirixIOException refused = assertThrows(SirixIOException.class, () -> damagedSession.openPathSummary(1));
       assertArrayEquals(new Throwable[] {releaseFailure}, refused.getSuppressed());
     }
   }
 
-  /** A reader of revision 1 whose {@code damaged} path-summary record fails to load, or is not there. */
+  /**
+   * A reader of revision 1 whose {@code damaged} path-summary record fails to load, or is not there.
+   */
   private static StorageEngineReader damagedReader(final JsonResourceSession session, final long damaged,
       final boolean ioFailure) {
     final StorageEngineReader reader = Mockito.spy(session.beginStorageEngineReader(1));
