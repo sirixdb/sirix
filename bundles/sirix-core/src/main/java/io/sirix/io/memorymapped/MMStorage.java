@@ -43,6 +43,7 @@ import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.SharedArenas;
 import io.sirix.io.Writer;
 import io.sirix.io.filechannel.FileChannelReader;
+import io.sirix.utils.OS;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -71,6 +72,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @author Johannes Lichtenberger
  */
 public final class MMStorage implements IOStorage {
+
+  /**
+   * Whether the platform refuses to shorten a file as long as a part of it is mapped, as Windows does.
+   * The mapping is shared by all readers and stays when the last one closes, and readers of retained
+   * revisions keep using it during a truncation, so it cannot be released first. The only place that
+   * decides this; not final, so that a test can take the decision of the other platform.
+   */
+  static volatile boolean mappedFilesCannotShrink = OS.isWindows();
 
   private final UberPage openingUberPage;
 
