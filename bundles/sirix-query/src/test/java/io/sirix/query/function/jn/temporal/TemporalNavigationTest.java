@@ -237,7 +237,10 @@ final class TemporalNavigationTest {
     assertEquals("", query("jn:next(" + doc(2) + "[0].name)"));
     assertEquals("", query("jn:previous(" + doc(4) + "[0].name)"));
     assertEquals("\"b\"", query("jn:last(" + doc(2) + "[0].name)"));
-    assertEquals("\"b\"", query("jn:future(" + doc(2) + "[7], true())"));
+    // The ranged functions go on behind the revision without the node: revisions 2, 4 and 5.
+    assertEquals("\"b\" \"b\" \"b\"", query("jn:future(" + doc(2) + "[7], true())"));
+    assertEquals("2 4 5", query("for $v in jn:future(" + doc(2) + "[7], true()) return sdb:revision($v)"));
+    assertEquals("2 1", query("for $v in jn:past(" + doc(4) + "[7]) return sdb:revision($v)"));
     // The first revision has no predecessor; the most recent no successor.
     assertEquals("", query("jn:previous(" + doc(1) + "[2])"));
     assertEquals("", query("jn:next(" + doc(5) + "[2])"));
@@ -298,8 +301,9 @@ final class TemporalNavigationTest {
     final String replacement = doc(3) + "[0].none";
 
     assertEquals("false", query("sdb:nodekey(" + original + ") eq sdb:nodekey(" + replacement + ")"));
-    assertEquals("null null", query("jn:all-times(" + original + ")"));
-    assertEquals("1 2", query("for $v in jn:all-times(" + original + ") return sdb:revision($v)"));
+    // The null node is in revisions 1 and 2, and again in 4 and 5: the revert brought it back.
+    assertEquals("null null null null", query("jn:all-times(" + original + ")"));
+    assertEquals("1 2 4 5", query("for $v in jn:all-times(" + original + ") return sdb:revision($v)"));
     assertEquals("7", query("jn:all-times(" + replacement + ")"));
     assertEquals("3", query("for $v in jn:all-times(" + replacement + ") return sdb:revision($v)"));
     assertEquals("", query("jn:first(" + replacement + ")"));
@@ -308,8 +312,8 @@ final class TemporalNavigationTest {
     assertEquals("", query("jn:past(" + replacement + ")"));
     assertEquals("7", query("jn:past(" + replacement + ", true())"));
     assertEquals("", query("jn:next(" + original + ")"));
-    assertEquals("", query("jn:future(" + original + ")"));
-    assertEquals("null", query("jn:future(" + original + ", true())"));
+    assertEquals("4 5", query("for $v in jn:future(" + original + ") return sdb:revision($v)"));
+    assertEquals("null null null", query("jn:future(" + original + ", true())"));
     assertEquals("", query("jn:next(" + replacement + ")"));
     assertEquals("", query("jn:last(" + replacement + ")"));
     assertEquals("", query("jn:future(" + replacement + ")"));
@@ -434,27 +438,25 @@ final class TemporalNavigationTest {
         case LAST -> addIf(result, m, exists);
         case PREVIOUS -> addIf(result, r - 1, exists);
         case NEXT -> addIf(result, r + 1, exists);
+        // The ranged functions name every revision of their range that holds the node; a revision
+        // without it between two with it, which only a revert can cause, does not end them.
         case PAST, PAST_SELF -> {
           for (int s = this == PAST_SELF
               ? r
-              : r - 1; s >= 1 && exists[s]; s--) {
-            result.add(s);
+              : r - 1; s >= 1; s--) {
+            addIf(result, s, exists);
           }
         }
         case FUTURE, FUTURE_SELF -> {
           for (int s = this == FUTURE_SELF
               ? r
-              : r + 1; s <= m && exists[s]; s++) {
-            result.add(s);
+              : r + 1; s <= m; s++) {
+            addIf(result, s, exists);
           }
         }
         case ALL_TIMES -> {
-          int s = 1;
-          while (s <= m && !exists[s]) {
-            s++;
-          }
-          for (; s <= m && exists[s]; s++) {
-            result.add(s);
+          for (int s = 1; s <= m; s++) {
+            addIf(result, s, exists);
           }
         }
       }

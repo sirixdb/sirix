@@ -54,9 +54,18 @@ owns that rule; without such a resolver `m` is the most recent revision, as abov
 | `jn:last($i)` | the node in revision `m` |
 | `jn:previous($i)` | the node in revision `r - 1`; empty when `r = 1` |
 | `jn:next($i)` | the node in revision `r + 1`; empty when `r = m` |
-| `jn:past($i, $includeSelf := false())` | the nodes in revisions `r - 1` (or `r`) down to 1, newest first, stopping at the first revision without the node |
-| `jn:future($i, $includeSelf := false())` | the nodes in revisions `r + 1` (or `r`) up to `m`, oldest first, stopping at the first revision without the node |
-| `jn:all-times($i)` | the nodes in revisions 1 to `m`, oldest first, from the first revision with the node up to the first later revision without it |
+| `jn:past($i, $includeSelf := false())` | the nodes in the revisions from `r - 1` (or `r`) down to 1 that hold the node, newest first |
+| `jn:future($i, $includeSelf := false())` | the nodes in the revisions from `r + 1` (or `r`) up to `m` that hold the node, oldest first |
+| `jn:all-times($i)` | the nodes in the revisions from 1 to `m` that hold the node, oldest first |
+
+A revision without the node does not end `jn:past`, `jn:future` or `jn:all-times`. A node key is
+allocated once, so a node that was removed comes back only when a revert republishes an older
+revision; the functions then yield the revisions before the removal and the revisions from the
+revert on, and skip the revisions between.
+[VER-208](../spec/VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) owns the
+rule and its cost. Until December 2026 this document said that the three functions stop at the
+first revision without the node; `jn:all-times` of an item read after a revert then left out the
+item's own revision.
 
 Invariants:
 
