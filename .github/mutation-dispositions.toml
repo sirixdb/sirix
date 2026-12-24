@@ -1570,3 +1570,112 @@ an exceptional exit the pending change is discarded either way and the same exce
 failure handler. No status, body, header, revision or persisted byte differs; only the moment the
 write permit is released moves to the end of the enclosing block, within the same request. The
 completed report measured SURVIVED over 33 tests."""
+
+# REST-501 to REST-504: the path-summary route.
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "read"
+descriptor = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Lio/vertx/core/buffer/Buffer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [195, 211]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The removed call closes the resource session at the end of `session.use`. The block is the
+last expression of `database.use`, and closing the database closes every resource session still open
+on it (LocalDatabase.closeQuiescent) before the handler answers, on the normal exit and on every
+refusal. The body is complete or the exception raised when either close runs, so no status, body,
+revision or stored byte differs, and nothing stays open: the suites check after every request that no
+database does. The report measured SURVIVED over the path-summary suites."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "requestedRevision"
+descriptor = "(Ljava/util/List;)Ljava/lang/Integer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [70]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The mutant widens the digit test to `'0' <= it && it <= ':'`, so a colon passes `all`. The
+next call, `toIntOrNull`, refuses a colon in any position and yields null, which is the same null the
+digit test yields, and the same 400 with the same message follows. For every other character the two
+tests agree. No value is accepted that was refused, or the reverse."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "summary"
+descriptor = "(Lio/sirix/api/ResourceSession;Lio/sirix/access/DatabaseType;I)Lio/vertx/core/buffer/Buffer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [72, 57]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The removed call closes the path-summary reader at the end of `use`, which closes its storage
+reader. That reader was started through the resource session, which registers it, and closing the
+session closes every registered reader (AbstractResourceSession.closeQuiescent). `summary` is the last
+step inside `session.use`, so the reader is closed before the handler answers either way, and the
+revision it pins is released with it. The rows are already written or the exception raised."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+method = "summary"
+descriptor = "(Lio/sirix/api/ResourceSession;Lio/sirix/access/DatabaseType;I)Lio/vertx/core/buffer/Buffer;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [81]
+description = "removed call to io/sirix/api/StorageEngineReader::close"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """The removed call closes a storage reader that was opened only to prove the revision readable;
+opening it is what raises the refusal. The reader is registered with the resource session, `summary` is
+the last step inside `session.use`, and closing the session closes every registered reader
+(AbstractResourceSession.closeQuiescent) before the handler answers. Status, body and the readers left
+open, none, are the same."""
+
+[[mutant]]
+class = "io.sirix.rest.SirixVerticle$createRouter$2$49"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """Compiler-generated: the check that resumes the route's authorization step with the exception of
+the call it waited for. The only exception Auth.handle lets out is a failure to load the token's
+authorizations, and the step then ends in the generic 500. Without the check the step goes on to
+`next()`, and PathSummaryHandler finds no user on the context, which Auth stores only after a passed
+check, and fails before it reads anything: the same generic 500. For a name that is also invalid it
+answers the 400 of that name first; REST-503 defines both refusals and no order between them. No
+request is let through and nothing about the resource is disclosed."""
+
+[[mutant]]
+class = "io.sirix.rest.SirixVerticle$createRouter$2$49"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [42]
+description = "replaced return value with null for io/sirix/rest/SirixVerticle$createRouter$2$49::invokeSuspend"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """Compiler-generated: the source returns nothing here. The value tells the coroutine runtime that
+the authorization step waits. With null instead, the launching coroutine ends early, but the step
+itself is still resumed by the token check and then calls `next()` or fails the context exactly as
+before, so status, body and the order of authorization and read are the same; AuthNegativeTest passes
+through this return with accepted and refused tokens. The runtime only reports the second completion of
+the ended coroutine, after the response was decided."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.PathSummaryHandler$handle$body$1"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [7]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+justification = """Compiler-generated: the check at the first entry of the block given to `withContext`. The
+block has no suspension point, so it is entered once, and its entry carries a failure only when the
+request's coroutine was cancelled before the block was dispatched, which happens when the verticle
+stops. The block then reads and closes what it opened, and `withContext` still ends with the
+cancellation, so the result is discarded and no response differs."""
