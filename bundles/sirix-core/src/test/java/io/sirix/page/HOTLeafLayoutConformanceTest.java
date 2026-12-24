@@ -234,10 +234,16 @@ final class HOTLeafLayoutConformanceTest {
         HOTLeafFrames.assertReads(copy, List.of(entries), "exactly full");
       }
     }
-    final byte[] tooLarge =
+    // One prefix byte less makes every suffix one byte longer; one byte in one value is enough too.
+    final byte[] longerSuffixes =
         HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 5, List.of(entries), true, new long[0], KeyForm.CHOSEN);
-    try (HOTLeafPage leaf = reader.read(tooLarge)) {
-      assertThrows(IllegalStateException.class, leaf::copyForRead);
+    entries[511] = new Entry(entries[511].key(), Arrays.copyOf(new byte[] {1}, 67));
+    final byte[] longerValue =
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 6, List.of(entries), true, new long[0], KeyForm.CHOSEN);
+    for (final byte[] tooLarge : List.of(longerSuffixes, longerValue)) {
+      try (HOTLeafPage leaf = reader.read(tooLarge)) {
+        assertThrows(IllegalStateException.class, leaf::copyForRead);
+      }
     }
   }
 

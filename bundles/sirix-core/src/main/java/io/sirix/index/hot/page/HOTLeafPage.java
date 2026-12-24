@@ -536,6 +536,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** Empty for a stored leaf: it is never changed, so none of its entries can be marked. */
   private final long[] dirtyBitmap;
   private static final long[] NO_DIRTY_WORDS = new long[0];
+  private static final int NO_ROOM = -1;
 
   // Reference to the complete page from which non-dirty entries can be lazily materialized at
   // serialize-time when SLIDING_SNAPSHOT (or other strategies) require a full-fragment emit.
@@ -1000,9 +1001,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
 
-    // --- PEXT fast path (for ≤PEXT_MAX_ENTRIES entries) ---
     // A stored leaf is immutable: it built its index when it was loaded, or has none.
-    if (useRoutingIndex && !pextValid && packedBody == null && entryCount >= 2 && entryCount <= PEXT_MAX_ENTRIES) {
+    if (packedBody != null && !pextValid) {
+      return packedBody.find(key, commonPrefixLen, keyLen);
+    }
+
+    // --- PEXT fast path (for ≤PEXT_MAX_ENTRIES entries) ---
+    if (useRoutingIndex && !pextValid && entryCount >= 2 && entryCount <= PEXT_MAX_ENTRIES) {
       buildPextIndex();
     }
 
@@ -2246,7 +2251,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private boolean insertAtSuffixSegmentRange(final int pos, final byte[] keyBuf, final int suffixOffset,
       final int suffixLen, final MemorySegment valueSrc, final long valueOff, final int valueLen) {
     final int valueStart = insertSlot(pos, keyBuf, suffixOffset, suffixLen, valueLen);
-    if (valueStart < 0) {
+    if (valueStart == NO_ROOM) {
       return false;
     }
     if (valueLen > 0) {
@@ -2259,7 +2264,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private boolean insertAtSuffixSegmentRange(final int pos, final byte[] keyBuf, final int suffixOffset,
       final int suffixLen, final HOTLeafPage source, final long ref) {
     final int valueStart = insertSlot(pos, keyBuf, suffixOffset, suffixLen, refLength(ref));
-    if (valueStart < 0) {
+    if (valueStart == NO_ROOM) {
       return false;
     }
     source.copyRefInto(ref, slotMemory, valueStart);
@@ -2267,13 +2272,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Make room for an entry, write its key and value length, and return where its value goes, or -1.
+   * Make room for an entry, write its key and value length, and return where its value goes, or
+   * {@link #NO_ROOM}.
    */
   private int insertSlot(final int pos, final byte[] keyBuf, final int suffixOffset, final int suffixLen,
       final int valueLen) {
     requireStorableLengths(suffixLen, valueLen);
     if (entryCount >= MAX_ENTRIES) {
-      return -1;
+      return NO_ROOM;
     }
 
     ensureMutableSlotMemory();
@@ -2283,7 +2289,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (usedSlotMemorySize + entrySize > slotMemory.byteSize()) {
       compact();
       if (usedSlotMemorySize + entrySize > slotMemory.byteSize()) {
-        return -1;
+        return NO_ROOM;
       }
     }
 
@@ -4275,29 +4281,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * @return total raw byte size of the entries marked dirty in {@link #dirtyBitmap}, computed as the
-   *         sum of {@code 2 + suffixLen + 2 + valueLen} per dirty entry.
-   */
-  public int getDirtyEntriesUsedSize() {
-    int total = 0;
-    for (int w = 0; w < dirtyBitmap.length; w++) {
-      long word = dirtyBitmap[w];
-      while (word != 0L) {
-        final int bit = Long.numberOfTrailingZeros(word);
-        final int idx = (w << 6) | bit;
-        if (idx < entryCount) {
-          final int off = slotOffsets[idx];
-          final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, off));
-          final int valueLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, off + 2 + suffixLen));
-          total += 2 + suffixLen + 2 + valueLen;
-        }
-        word &= word - 1L;
-      }
-    }
-    return total;
-  }
-
-  /**
    * Count the dirty entries (within {@code entryCount}) — exposed for the sparse-emit serializer.
    */
   public int getDirtyEntryCount() {
@@ -4319,42 +4302,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       count += Long.bitCount(word);
     }
     return count;
-  }
-
-  /**
-   * Pack the dirty entries' raw bytes into {@code dst}, starting at offset 0, and write each entry's
-   * new packed offset into {@code newOffsets} in walk order. Returns the total bytes written.
-   *
-   * <p>
-   * Caller must size {@code dst} &gt;= {@link #getDirtyEntriesUsedSize()} and {@code newOffsets}
-   * &gt;= {@link #getDirtyEntryCount()}.
-   * </p>
-   *
-   * @param dst destination byte array (typically a sink-bound scratch)
-   * @param newOffsets per-entry packed offset (for the wire format's slotOffsets table)
-   * @return total bytes packed into {@code dst}
-   */
-  public int packDirtyEntries(final byte[] dst, final int[] newOffsets) {
-    int writeOff = 0;
-    int outIdx = 0;
-    for (int w = 0; w < dirtyBitmap.length; w++) {
-      long word = dirtyBitmap[w];
-      while (word != 0L) {
-        final int bit = Long.numberOfTrailingZeros(word);
-        final int idx = (w << 6) | bit;
-        if (idx < entryCount) {
-          final int srcOff = slotOffsets[idx];
-          final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, srcOff));
-          final int valueLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, srcOff + 2 + suffixLen));
-          final int entrySize = 2 + suffixLen + 2 + valueLen;
-          MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, srcOff, dst, writeOff, entrySize);
-          newOffsets[outIdx++] = writeOff;
-          writeOff += entrySize;
-        }
-        word &= word - 1L;
-      }
-    }
-    return writeOff;
   }
 
   /**

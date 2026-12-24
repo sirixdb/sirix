@@ -12,7 +12,10 @@ import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer;
 import io.sirix.index.hot.NodeReferencesSerializer.ChunkAccumulator;
+import io.sirix.index.hot.page.HOTLeafBody;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.node.ByteArrayBytesIn;
+import io.sirix.node.BytesIn;
 import io.sirix.page.HOTLeafFrames.Reader;
 import io.sirix.page.HOTLeafReferenceCodec.Entry;
 import io.sirix.page.HOTLeafReferenceCodec.KeyForm;
@@ -25,6 +28,7 @@ import java.util.List;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
@@ -267,6 +271,7 @@ final class HOTLeafSectionsPropertyTest {
         }
       }
       HOTLeafFrames.assertSelects(image, entries, List.of());
+      assertRoundTrip(IndexType.PROJECTION, entries);
     }
   }
 
@@ -348,6 +353,47 @@ final class HOTLeafSectionsPropertyTest {
     refuseOnLoad(postings, section + 13, 4, "a carried entry that does not exist");
     refuseOnLoad(postings, section + 15, 1, "carried bytes end early");
     refuseOnLoad(postings, section + 15, 3, "carried bytes end late");
+
+    // Three lengths 1, 2 and 3 end at 1, 3 and 6, which is 0, 1 and 3 above 1, 2 and 3.
+    final byte[] values = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0,
+        List.of(new Entry(bytes(1), bytes(1)), new Entry(bytes(2), bytes(2, 2)), new Entry(bytes(3), bytes(3, 3, 3))),
+        true, new long[0], KeyForm.CHOSEN);
+    assertEquals(0b11_01_00, values[values.length - 7]);
+    refuseOnLoad(values, values.length - 7, 0b10_01_00, "last value end below the total");
+    final byte[] counts = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0, List.of(new Entry(bytes(1), posting(1)),
+        new Entry(bytes(2), posting(1, 2)), new Entry(bytes(3), posting(1, 2, 4))), true, new long[0], KeyForm.CHOSEN);
+    // Six ordinals of two bits follow the ends.
+    assertEquals(0b11_01_00, counts[counts.length - 3]);
+    refuseOnLoad(counts, counts.length - 3, 0b10_01_00, "last count end below the total");
+  }
+
+  /** FMT-233 rule 1, asked of the sections alone: no later check of the frame is needed to notice. */
+  @Example
+  @Verifies("FMT-233")
+  void sectionsBehindTheEndOfTheFrameAreRefused() {
+    final List<Entry> plain =
+        List.of(new Entry(bytes(1), bytes(1)), new Entry(bytes(2, 3), bytes(4, 5)), new Entry(bytes(3), bytes(6)));
+    final List<Entry> postings = List.of(new Entry(bytes(1), posting(1, 2, 400)), new Entry(bytes(2, 3), bytes(1, 2)),
+        new Entry(bytes(3), bytes(0xfe)));
+    for (final KeyForm form : List.of(KeyForm.BIT_COLUMNS, KeyForm.SUFFIX_BYTES)) {
+      for (final IndexType type : List.of(IndexType.PROJECTION, IndexType.CAS)) {
+        final byte[] image = HOTLeafReferenceCodec.encode(type, 7, 3, 0, type == IndexType.CAS
+            ? postings
+            : plain, true, new long[0], form);
+        final int forms = 15;
+        for (int end = forms; end <= image.length; end++) {
+          final BytesIn<?> source = new ByteArrayBytesIn(Arrays.copyOf(image, end));
+          source.position(forms);
+          if (end == image.length) {
+            HOTLeafBody.read(source, type, 3);
+            assertEquals(0, source.remaining());
+          } else {
+            assertThrows(RuntimeException.class, () -> HOTLeafBody.read(source, type, 3),
+                form + " of " + type + " cut to " + end);
+          }
+        }
+      }
+    }
   }
 
   @Example
@@ -395,6 +441,20 @@ final class HOTLeafSectionsPropertyTest {
       }
       try (HOTLeafPage leaf = reader.read(many)) {
         assertThrows(IllegalStateException.class, () -> leaf.valueRef(0));
+      }
+    }
+
+    // Two values carried as bytes: the first may not end behind the last.
+    final byte[] carried = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
+        List.of(new Entry(bytes(1), bytes(1, 2)), new Entry(bytes(2), bytes(3, 4, 5))), true, new long[0],
+        KeyForm.CHOSEN);
+    final int firstEnd = carried.length - 5 - 4;
+    assertEquals(2, carried[firstEnd]);
+    carried[firstEnd] = 6;
+    for (final Reader reader : Reader.values()) {
+      try (HOTLeafPage leaf = reader.read(carried)) {
+        assertThrows(IllegalStateException.class, () -> leaf.valueRef(0));
+        assertThrows(IllegalStateException.class, () -> leaf.valueRef(1));
       }
     }
 
@@ -452,18 +512,145 @@ final class HOTLeafSectionsPropertyTest {
 
   @Example
   @Verifies("FMT-235")
+  void theLargestOrdinalIsCollected() throws Exception {
+    final List<Entry> entries = List.of(new Entry(bytes(1), posting(0, 0xffff)), new Entry(bytes(2), posting(0xffff)));
+    try (HOTLeafPage ordinary = HOTLeafFrames.leaf(IndexType.CAS, entries);
+        HOTLeafPage stored = Reader.HEAP.read(HOTLeafFrames.write(HOTLeafFrames.FULL, ordinary))) {
+      final ChunkAccumulator accumulator = new ChunkAccumulator();
+      accumulator.addChunk(stored, stored.valueRef(0), 0);
+      accumulator.addChunk(stored, stored.valueRef(1), 1L << 16);
+      assertArrayEquals(new long[] {0, 0xffff, 0x1ffff},
+          accumulator.toNodeReferencesAndReset().getNodeKeys().toArray());
+    }
+  }
+
+  /** A probe that ends where a word of the key begins, down to the common prefix alone. */
+  @Example
+  @Verifies("FMT-234")
+  void probesOfEveryLengthFindTheirPlace() throws Exception {
+    for (final int prefix : new int[] {0, 3}) {
+      final TreeMap<byte[], byte[]> sorted = new TreeMap<>(Arrays::compareUnsigned);
+      for (int length = 1; length <= 24; length++) {
+        for (final int last : new int[] {0, 0x5a}) {
+          final byte[] key = new byte[prefix + length];
+          Arrays.fill(key, (byte) 0x5a);
+          key[key.length - 1] = (byte) last;
+          sorted.put(key, bytes(length));
+        }
+      }
+      final List<Entry> entries = toEntries(sorted);
+      final List<byte[]> probes = new ArrayList<>();
+      for (final int fill : new int[] {0, 0x5a, 0xff}) {
+        for (int length = prefix; length <= prefix + 25; length++) {
+          final byte[] probe = new byte[length];
+          Arrays.fill(probe, (byte) 0x5a);
+          if (length > prefix) {
+            probe[length - 1] = (byte) fill;
+          }
+          probes.add(probe);
+        }
+      }
+      for (final KeyForm form : List.of(KeyForm.BIT_COLUMNS, KeyForm.SUFFIX_BYTES)) {
+        final byte[] image =
+            HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, prefix, entries, true, new long[0], form);
+        try (HOTLeafPage leaf = Reader.HEAP.read(image)) {
+          HOTLeafFrames.assertProbes(leaf, entries, probes, form + " behind " + prefix);
+          for (final byte[] probe : probes) {
+            final byte[] buffer = Arrays.copyOf(probe, probe.length + 11);
+            Arrays.fill(buffer, probe.length, buffer.length, (byte) 0x77);
+            assertEquals(leaf.findEntry(probe), leaf.findEntry(buffer, probe.length), "the key ends inside its buffer");
+          }
+        }
+      }
+    }
+  }
+
+  /** Eight words of key bits are kept on the heap for a leaf, and the cache has to know. */
+  @Example
+  @Verifies("FMT-236")
+  void aLongerKeySectionIsChargedToTheCache() throws Exception {
+    long shortKeys = 0;
+    for (final int length : new int[] {8, 64}) {
+      final byte[] first = new byte[length];
+      final byte[] second = new byte[length];
+      Arrays.fill(second, (byte) 0xff);
+      try (HOTLeafPage leaf = Reader.HEAP.read(HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0,
+          List.of(new Entry(first, bytes(1)), new Entry(second, bytes(2))), true, new long[0], KeyForm.BIT_COLUMNS))) {
+        final long charged = leaf.estimatedRetainedHeapBytes();
+        if (length == 8) {
+          shortKeys = charged;
+        } else {
+          assertTrue(charged >= shortKeys + 7 * 4 * Long.BYTES, charged + " after " + shortKeys);
+        }
+      }
+    }
+  }
+
+  /** Only a plain posting has ordinals in the column; every other value is read as bytes. */
+  @Example
+  @Verifies("FMT-235")
+  void onlyPlainPostingsAreReadFromTheOrdinalColumn() throws Exception {
+    final List<Entry> entries = List.of(new Entry(bytes(1), posting(7)), new Entry(bytes(2), bytes(0xfe)),
+        new Entry(bytes(3), posting(IntStream.range(0, 64).toArray())), new Entry(bytes(4), bytes(1, 2, 3)),
+        new Entry(bytes(5), bytes()));
+    final int[] counts = {1, -1, 64, -1, -1};
+    try (HOTLeafPage ordinary = HOTLeafFrames.leaf(IndexType.CAS, entries);
+        HOTLeafPage stored = Reader.HEAP.read(HOTLeafFrames.write(HOTLeafFrames.FULL, ordinary))) {
+      for (int i = 0; i < counts.length; i++) {
+        assertEquals(counts[i], HOTLeafPage.postingOrdinalCount(stored.valueRef(i)), "entry " + i);
+        assertEquals(-1, HOTLeafPage.postingOrdinalCount(ordinary.valueRef(i)), "ordinary entry " + i);
+      }
+    }
+    assertEquals(-1, HOTLeafPage.postingOrdinalCount(-1L), "an unreadable value");
+  }
+
+  /** Four key bytes are read only where the key has them, also when another key is longer. */
+  @Example
+  @Verifies("FMT-234")
+  void anIntBehindTheEndOfAKeyIsRefused() throws Exception {
+    for (final int prefix : new int[] {0, 2, 6}) {
+      final List<Entry> entries = new ArrayList<>();
+      for (int length = 5; length < 24; length++) {
+        final byte[] key = new byte[prefix + length];
+        key[prefix] = (byte) length;
+        entries.add(new Entry(key, bytes(length)));
+      }
+      for (final KeyForm form : List.of(KeyForm.BIT_COLUMNS, KeyForm.SUFFIX_BYTES)) {
+        try (HOTLeafPage leaf = Reader.HEAP.read(
+            HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, prefix, entries, true, new long[0], form))) {
+          for (int i = 0; i < entries.size(); i++) {
+            final int index = i;
+            final byte[] key = entries.get(i).key();
+            assertEquals(ByteBuffer.wrap(key).getInt(0), leaf.readKeyIntBE(i, 0));
+            assertEquals(ByteBuffer.wrap(key).getInt(key.length - 4), leaf.readKeyIntBE(i, key.length - 4));
+            for (int pos = key.length - 3; pos < prefix + 26; pos++) {
+              final int at = pos;
+              assertThrows(IndexOutOfBoundsException.class, () -> leaf.readKeyIntBE(index, at), form + " at " + pos);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Example
+  @Verifies("FMT-235")
   void aPostingWhoseOrdinalsDoNotAscendIsNotCollected() throws Exception {
     final byte[] image = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
         List.of(new Entry(bytes(1), posting(0, 1, 2, 3)), new Entry(bytes(2), posting(1, 3))), true, new long[0],
         KeyForm.CHOSEN);
     final int ordinals = image.length - 2;
     assertEquals(0b11_10_01_00, image[ordinals] & 0xff, "the first posting in two bits each");
-    for (final int damaged : new int[] {0b11_01_01_00, 0b10_11_01_00, 0b11_10_00_00, 0b11_10_00_01}) {
-      image[ordinals] = (byte) damaged;
+    // What the first posting becomes, and which of its ordinals is the first that does not ascend.
+    final int[][] damages = {{0b11_01_01_00, 2}, {0b10_11_01_00, 3}, {0b11_10_00_00, 1}, {0b11_10_00_01, 1}};
+    for (final int[] damage : damages) {
+      image[ordinals] = (byte) damage[0];
       for (final Reader reader : Reader.values()) {
         try (HOTLeafPage leaf = reader.read(image)) {
           final ChunkAccumulator accumulator = new ChunkAccumulator();
-          assertThrows(IllegalArgumentException.class, () -> accumulator.addChunk(leaf, leaf.valueRef(0), 0));
+          final IllegalArgumentException refusal =
+              assertThrows(IllegalArgumentException.class, () -> accumulator.addChunk(leaf, leaf.valueRef(0), 0));
+          assertTrue(refusal.getMessage().endsWith(" at " + damage[1]), refusal.getMessage());
           accumulator.reset();
           accumulator.addChunk(leaf, leaf.valueRef(1), 1L << 16);
           assertArrayEquals(new long[] {0x10001, 0x10003},
@@ -494,7 +681,8 @@ final class HOTLeafSectionsPropertyTest {
         }
         leaf.copyForRead().close();
       } catch (final IllegalStateException | IndexOutOfBoundsException | IllegalArgumentException refused) {
-        assertTrue(refused.getMessage() != null);
+        // Refused. Its message is not checked: the JIT leaves it out of an exception thrown often.
+        continue;
       }
     }
   }
@@ -510,7 +698,9 @@ final class HOTLeafSectionsPropertyTest {
 
   private static void assertRoundTrip(final IndexType type, final List<Entry> entries) throws Exception {
     final byte[] image;
+    final int ordinaryBytes;
     try (HOTLeafPage leaf = HOTLeafFrames.leaf(type, entries)) {
+      ordinaryBytes = leaf.getUsedSlotsSize();
       image = HOTLeafFrames.write(HOTLeafFrames.FULL, leaf);
       assertArrayEquals(HOTLeafReferenceCodec.encode(type, 7, 3, leaf.getCommonPrefixLen(), entries, true, new long[0],
           KeyForm.CHOSEN), image);
@@ -519,6 +709,17 @@ final class HOTLeafSectionsPropertyTest {
       try (HOTLeafPage leaf = reader.read(image); HOTLeafPage copy = leaf.copyForRead()) {
         HOTLeafFrames.assertReads(leaf, entries, reader.name());
         HOTLeafFrames.assertReads(copy, entries, "copy of " + reader);
+        // Splits and merges decide by this size, so a stored leaf may not claim to be smaller.
+        assertEquals(ordinaryBytes, copy.getUsedSlotsSize());
+        final int claimed = leaf.getUsedSlotsSize();
+        final boolean equalLengths = entries.stream().mapToInt(entry -> entry.key().length).distinct().count() == 1;
+        // One byte more for each posting tombstone, which the leaf does not count when it is loaded.
+        final int tombstones = type.hasOpaqueValues()
+            ? 0
+            : (int) entries.stream().filter(entry -> Arrays.equals(entry.value(), bytes(0xfe))).count();
+        assertTrue(equalLengths
+            ? claimed == Math.min(HOTLeafPage.DEFAULT_SIZE, ordinaryBytes + tombstones)
+            : claimed >= ordinaryBytes && claimed <= HOTLeafPage.DEFAULT_SIZE, claimed + " for " + ordinaryBytes);
       }
     }
   }

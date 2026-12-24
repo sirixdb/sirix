@@ -183,8 +183,8 @@ public final class HOTLeafBody {
   }
 
   /**
-   * Consume the forms byte and both sections of a leaf with {@code count > 0} entries. Input owners
-   * must keep these bytes intact while the view is live.
+   * Consume the forms byte and both sections of a leaf with {@code count > 0} entries, which
+   * {@link #requireCount} accepted. Input owners must keep these bytes intact while the view is live.
    */
   public static HOTLeafBody read(final BytesIn<?> source, final IndexType type, final int count) {
     final HOTLeafBody body = new HOTLeafBody();
@@ -212,9 +212,6 @@ public final class HOTLeafBody {
   }
 
   private void readSections(final BytesIn<?> source, final IndexType type, final int entries) {
-    if (entries <= 0 || entries > HOTLeafPage.MAX_ENTRIES) {
-      throw malformed("entry count " + entries);
-    }
     if (source.remaining() == 0) {
       throw malformed("truncated forms");
     }
@@ -243,44 +240,38 @@ public final class HOTLeafBody {
     bitKeys = keyForm == KEY_BITS;
     postings = valueForm == VALUE_POSTINGS;
     final int values = bitKeys
-        ? readBitColumns(available)
-        : readSuffixBytes(available);
+        ? readBitColumns()
+        : readSuffixBytes();
     size = postings
-        ? readPostings(values, available)
-        : readOpaque(values, available);
+        ? readPostings(values)
+        : readOpaque(values);
+    // Every length is a sum of terms below 2^20, so it cannot overflow. Header reads are checked
+    // against the image one by one; everything behind them is read only after this.
+    if (size > available) {
+      throw malformed("truncated section");
+    }
     source.position(start + size);
   }
 
-  private static void require(final int end, final int available) {
-    // Every end is a sum of terms below 2^20, so it cannot overflow.
-    if (end > available) {
-      throw malformed("truncated section");
-    }
-  }
-
-  private int readSuffixBytes(final int available) {
-    require(2 * Short.BYTES, available);
+  private int readSuffixBytes() {
     leastKey = u16(0);
     keyTotal = u16(Short.BYTES);
     keyColumn = 2 * Short.BYTES;
     keyWidth = (byte) spanWidth(leastKey, keyTotal);
     keyPool = keyColumn + BitUnpackSimd.packedBytes(count, keyWidth);
-    require(keyPool + keyTotal, available);
     requireLastEnd(leastKey, keyTotal, keyColumn, keyWidth);
     return keyPool + keyTotal;
   }
 
-  private int readBitColumns(final int available) {
-    require(2, available);
+  private int readBitColumns() {
     leastKey = unsignedByte(0);
     longestKey = unsignedByte(1);
     if (longestKey > MAX_BIT_KEY_LENGTH || leastKey > longestKey) {
       throw malformed("suffix lengths " + leastKey + " to " + longestKey);
     }
     keyColumn = 2 + 2 * longestKey;
-    require(keyColumn, available);
     keyWidth = (byte) (Integer.SIZE - Integer.numberOfLeadingZeros(longestKey - leastKey));
-    words = (byte) (longestKey + Long.BYTES - 1 >>> 3);
+    words = (byte) Math.ceilDiv(longestKey, Long.BYTES);
     if (wordCodes.length < (WORD_LONGS + 1) * words) {
       wordCodes = new long[(WORD_LONGS + 1) * words];
     }
@@ -318,7 +309,6 @@ public final class HOTLeafBody {
       }
       from = to;
     }
-    require(column, available);
     return column;
   }
 
@@ -360,20 +350,17 @@ public final class HOTLeafBody {
     return (int) wordCodes[WORD_LONGS * word + 3] >>> WORD_BITS;
   }
 
-  private int readOpaque(final int from, final int available) {
-    require(from + 2 * Short.BYTES, available);
+  private int readOpaque(final int from) {
     leastValue = u16(from);
     valueTotal = u16(from + Short.BYTES);
     valueColumn = from + 2 * Short.BYTES;
     valueWidth = (byte) spanWidth(leastValue, valueTotal);
     valuePool = valueColumn + BitUnpackSimd.packedBytes(count, valueWidth);
-    require(valuePool + valueTotal, available);
     requireLastEnd(leastValue, valueTotal, valueColumn, valueWidth);
     return valuePool + valueTotal;
   }
 
-  private int readPostings(final int from, final int available) {
-    require(from + POSTING_SECTION_HEADER, available);
+  private int readPostings(final int from) {
     leastValue = unsignedByte(from);
     valueTotal = u16(from + 1);
     ordinalBase = u16(from + 3);
@@ -392,7 +379,6 @@ public final class HOTLeafBody {
     final int carriedIndexes = valuePool + BitUnpackSimd.packedBytes(valueTotal, ordinalBits);
     final int carriedEnds = carriedIndexes + carried * Short.BYTES;
     carriedPool = carriedEnds + carried * Short.BYTES;
-    require(carriedPool, available);
     requireLastEnd(leastValue, valueTotal, valueColumn, valueWidth);
     if (carried == 0) {
       return carriedPool;
@@ -400,9 +386,7 @@ public final class HOTLeafBody {
     if (u16(carriedEnds - Short.BYTES) >= count) {
       throw malformed("carried entry");
     }
-    final int end = carriedPool + u16(carriedPool - Short.BYTES);
-    require(end, available);
-    return end;
+    return carriedPool + u16(carriedPool - Short.BYTES);
   }
 
   /** Bytes of both sections. */
@@ -412,14 +396,15 @@ public final class HOTLeafBody {
 
   /**
    * Bytes the entries take in ordinary slots, at most: exact unless bit columns hold suffixes of
-   * different lengths. Decisions by size use this, so that they do not depend on the stored form.
+   * different lengths, and one byte more for each posting tombstone. Decisions by size use this, so
+   * that they do not depend on the stored form.
    */
   public int ordinaryBytes() {
     final int keys = bitKeys
         ? count * longestKey
         : keyTotal;
     final int values = postings
-        ? count * POSTING_HEADER_BYTES + valueTotal * Long.BYTES + size - carriedPool
+        ? (count - carried) * POSTING_HEADER_BYTES + valueTotal * Long.BYTES + size - carriedPool
         : valueTotal;
     return Math.min(HOTLeafPage.DEFAULT_SIZE, count * 2 * Short.BYTES + keys + values);
   }
@@ -621,15 +606,14 @@ public final class HOTLeafBody {
         : end * Byte.SIZE;
   }
 
-  /** Copy a key tail behind {@code at} of a heap key. */
+  /**
+   * Copy a key tail behind {@code at} of a heap key. Whole keys are read from leaves, never from heap
+   * images.
+   */
   void copyKeyTail(final int index, final int length, final byte[] destination, final int at) {
     if (!bitKeys) {
       final int from = keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE);
-      if (array == null) {
-        MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base + from, destination, at, length);
-      } else {
-        System.arraycopy(array, (int) base + from, destination, at, length);
-      }
+      MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base + from, destination, at, length);
       return;
     }
     int pos = 0;
@@ -719,14 +703,12 @@ public final class HOTLeafBody {
       return 0;
     }
     if (from <= key.length - Long.BYTES) {
-      final long word = (long) ARRAY_LONG_BE.get(key, from);
-      return left >= Long.BYTES
-          ? word
-          : word & -1L << (Long.BYTES - left) * Byte.SIZE;
+      return (long) ARRAY_LONG_BE.get(key, from) & -1L << Math.max(0, Long.BYTES - left) * Byte.SIZE;
     }
     if (key.length >= Long.BYTES) {
-      // The last eight bytes of the array, moved up; what follows the key is cut off.
-      final long word = (long) ARRAY_LONG_BE.get(key, key.length - Long.BYTES) << (from + Long.BYTES - key.length << 3);
+      // The last eight bytes of the array, moved up; what follows the key is cut off. A shift uses
+      // six bits only, so eight bytes more or less make no difference to it.
+      final long word = (long) ARRAY_LONG_BE.get(key, key.length - Long.BYTES) << (from - key.length << 3);
       return word & -1L << (Long.BYTES - left) * Byte.SIZE;
     }
     long word = 0;
@@ -1096,12 +1078,9 @@ public final class HOTLeafBody {
 
   /** Up to eight big-endian bytes, high-aligned; {@code length} of them exist. */
   private long wordBE(final int at, final int length) {
-    if (length >= Long.BYTES) {
-      return longBE(at);
-    }
     return length <= 0
         ? 0
-        : Long.reverseBytes(wordLE(at)) & -1L << (Long.BYTES - length) * Byte.SIZE;
+        : Long.reverseBytes(wordLE(at)) & -1L << Math.max(0, Long.BYTES - length) * Byte.SIZE;
   }
 
   private static IllegalStateException malformed(final String description) {

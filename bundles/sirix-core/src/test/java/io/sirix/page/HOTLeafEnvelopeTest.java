@@ -255,11 +255,64 @@ final class HOTLeafEnvelopeTest {
         for (int i = copy.getEntryCount(); i < HOTLeafPage.MAX_ENTRIES; i++) {
           assertTrue(copy.put(bytes(10, i >>> 8, i), bytes(1)), "insert " + i);
         }
+        assertEquals(-1L << PROJECTION_ENTRIES.size(), copy.getDirtyBitmapWord(0), "each inserted entry is changed");
         assertFalse(copy.put(bytes(11), bytes(1)));
         assertArrayEquals(bytes(0x2a), copy.getValue(copy.findEntry(bytes(7))));
       }
       HOTLeafFrames.assertReads(stored, PROJECTION_ENTRIES, "after the copy changed");
       assertUnchanged(stored);
+    }
+  }
+
+  /** An empty leaf has no sections; what is read of it can be filled. */
+  @ParameterizedTest
+  @EnumSource(Reader.class)
+  @Verifies("FMT-210")
+  @Verifies("FMT-236")
+  void aCopyOfAnEmptyLeafTakesEntries(final Reader reader) throws Exception {
+    final byte[] image;
+    try (HOTLeafPage empty = new HOTLeafPage(7, 3, IndexType.PROJECTION)) {
+      image = HOTLeafFrames.write(HOTLeafFrames.FULL, empty);
+    }
+    try (HOTLeafPage stored = reader.read(image); HOTLeafPage copy = stored.copy()) {
+      assertEquals(0, stored.getEntryCount());
+      for (int i = 0; i < HOTLeafPage.MAX_ENTRIES; i++) {
+        assertTrue(copy.put(bytes(i >>> 8, i), bytes(i)), "insert " + i);
+      }
+      assertArrayEquals(bytes(0x12), copy.getValue(copy.findEntry(bytes(0, 0x12))));
+    }
+  }
+
+  /** A merge that needs more entries, or more bytes, than a leaf holds says so. */
+  @ParameterizedTest
+  @EnumSource(Reader.class)
+  @Verifies("FMT-211")
+  void aFragmentThatDoesNotFitIsNotMerged(final Reader reader) throws Exception {
+    final List<Entry> older = new ArrayList<>();
+    for (int i = 0; i < 40; i++) {
+      older.add(new Entry(bytes(2, i), new byte[1000]));
+    }
+    try (HOTLeafPage fragment = reader.read(
+        HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, older, true, new long[0], KeyForm.CHOSEN))) {
+      try (HOTLeafPage newest = new HOTLeafPage(7, 4, IndexType.PROJECTION)) {
+        for (int i = 0; i < 510; i++) {
+          assertTrue(newest.put(bytes(1, i >>> 8, i), bytes(1)));
+        }
+        assertTrue(newest.fillProjectionEntry(fragment, 0));
+        assertTrue(newest.fillProjectionEntry(fragment, 1));
+        assertFalse(newest.fillProjectionEntry(fragment, 2), "entry 513");
+        assertTrue(newest.fillProjectionEntry(fragment, 1), "an entry that is there needs no room");
+        assertEquals(512, newest.getEntryCount());
+      }
+      try (HOTLeafPage newest = new HOTLeafPage(7, 4, IndexType.PROJECTION)) {
+        assertTrue(newest.put(bytes(1), new byte[60_000]));
+        int filled = 0;
+        while (newest.fillProjectionEntry(fragment, filled)) {
+          filled++;
+        }
+        assertEquals(5, filled, "of 1006 bytes each in the 5530 that are left");
+        assertEquals(6, newest.getEntryCount());
+      }
     }
   }
 

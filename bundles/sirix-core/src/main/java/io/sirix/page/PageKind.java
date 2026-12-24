@@ -6862,8 +6862,8 @@ public enum PageKind {
 
     // Read the common page prefix.
     final int commonPrefixLen = Short.toUnsignedInt(source.readShort());
-    if (commonPrefixLen + (long) Integer.BYTES > source.remaining()) {
-      throw new IllegalStateException("Truncated HOT leaf prefix or entry count");
+    if (commonPrefixLen > source.remaining()) {
+      throw new IllegalStateException("Truncated HOT leaf prefix");
     }
     final byte[] commonPrefix;
     if (commonPrefixLen > 0) {

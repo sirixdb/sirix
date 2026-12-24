@@ -29,6 +29,8 @@ public final class HOTLeafBodyWriter {
   private final long[] keyWords = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES * MAX_ENTRIES];
   private final long[] stored = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
   private final long[] constant = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
+  /** Whether the codes of a word start a group because those in front of them leave no room. */
+  private final boolean[] opensGroup = new boolean[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
   private final char[] ordinals = new char[MAX_ORDINALS];
   /** One column, or a run of a longer one: 512 values of any width are whole bytes. */
   private final long[] column = new long[MAX_ENTRIES];
@@ -71,7 +73,7 @@ public final class HOTLeafBodyWriter {
 
   private void readSlots(final HOTLeafPage leaf, final MemorySegment slots, final int emitted, final boolean sparse) {
     final int used = leaf.getUsedSlotsSize();
-    if (used < 0 || used > slots.byteSize()) {
+    if (used > slots.byteSize()) {
       throw new IllegalStateException("Invalid used HOT slot region " + used);
     }
     int ordinaryBytes = 0;
@@ -157,7 +159,8 @@ public final class HOTLeafBodyWriter {
       stored[word] = storedBits(any & ~all);
       constant[word] = all & ~stored[word];
       final int more = Long.bitCount(stored[word]);
-      if (bits + more > Long.SIZE) {
+      opensGroup[word] = bits + more > Long.SIZE;
+      if (opensGroup[word]) {
         size += BitUnpackSimd.packedBytes(count, bits);
         bits = 0;
       }
@@ -190,7 +193,7 @@ public final class HOTLeafBodyWriter {
   }
 
   private int words() {
-    return longestKey + Long.BYTES - 1 >>> 3;
+    return Math.ceilDiv(longestKey, Long.BYTES);
   }
 
   private static int width(final int range) {
@@ -203,18 +206,8 @@ public final class HOTLeafBodyWriter {
     if (left <= 0) {
       return 0;
     }
-    final long at = (long) keys[entry] + word * Long.BYTES;
-    if (at <= slots.byteSize() - Long.BYTES) {
-      final long value = SegmentAccess.getLongBE(slots, at);
-      return left >= Long.BYTES
-          ? value
-          : value & -1L << (Long.BYTES - left) * Byte.SIZE;
-    }
-    long value = 0;
-    for (int i = 0; i < left; i++) {
-      value |= (SegmentAccess.getByte(slots, at + i) & 0xffL) << (Long.SIZE - Byte.SIZE - i * Byte.SIZE);
-    }
-    return value;
+    final long value = Long.reverseBytes(BitUnpackSimd.readWordSafe(slots, (long) keys[entry] + word * Long.BYTES));
+    return value & -1L << Math.max(0, Long.BYTES - left) * Byte.SIZE;
   }
 
   // ------------------------------------------------------------------ postings
@@ -313,7 +306,7 @@ public final class HOTLeafBodyWriter {
     int bits = 0;
     for (int word = 0; word < words(); word++) {
       final int more = Long.bitCount(stored[word]);
-      if (bits + more > Long.SIZE) {
+      if (opensGroup[word]) {
         writeColumn(sink, count, 0, bits);
         bits = 0;
       }
