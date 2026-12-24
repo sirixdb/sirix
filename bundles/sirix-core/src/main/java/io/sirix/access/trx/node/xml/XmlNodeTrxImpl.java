@@ -33,6 +33,7 @@ import io.sirix.access.trx.node.RecordToRevisionsIndex;
 import io.sirix.api.Axis;
 import io.sirix.api.Movement;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.axis.DescendantAxis;
@@ -2598,6 +2599,48 @@ final class XmlNodeTrxImpl extends
     moveTo(node.getNodeKey());
     remove();
     moveTo(key);
+  }
+
+  /**
+   * XML has no last-child insert, and finding an element's last child walks its child list, which
+   * would break the constant bound of an insertion point (TXN-311).
+   */
+  @Override
+  protected void requireEvaluable(final WritePrecondition precondition) {
+    if (precondition.side() == WritePrecondition.InsertionSide.LAST_CHILD) {
+      throw new UnsupportedOperationException(
+          "An XML resource has no last-child insert, so a last-child insertion point cannot be a precondition");
+    }
+  }
+
+  /**
+   * A subtree includes the attribute and namespace records of every element in it (TXN-311). A
+   * removed one leaves no record; its owner's stamp reports that (VER-206).
+   */
+  @Override
+  protected boolean ownedRecordsChangedSince(final int revision) {
+    if (getKind() != NodeKind.ELEMENT) {
+      return false;
+    }
+    final int attributeCount = getAttributeCount();
+    for (int index = 0; index < attributeCount; index++) {
+      moveToAttribute(index);
+      final boolean changed = getLastModifiedRevisionNumber() > revision;
+      moveToParent();
+      if (changed) {
+        return true;
+      }
+    }
+    final int namespaceCount = getNamespaceCount();
+    for (int index = 0; index < namespaceCount; index++) {
+      moveToNamespace(index);
+      final boolean changed = getLastModifiedRevisionNumber() > revision;
+      moveToParent();
+      if (changed) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override

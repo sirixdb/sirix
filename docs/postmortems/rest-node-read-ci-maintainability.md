@@ -69,6 +69,11 @@ require no ETag for `HashType.NONE`; restoring a synthetic header would reverse 
 decision. The external client must handle that absence or explicitly enable hashes for
 hash-dependent scenarios. This worktree does not own that repository's source.
 
+Later: the revision token retired that rule. Every resource now answers with the token of the
+revision served, whatever its `hashType`, so the client finds the header it indexes
+([REST-205](../../spec/REST-api.md#rest-205--conditional-write-token-output)). The two mentions
+below of the hash-disabled incompatibility are historical for the same reason.
+
 ## Vision check
 
 Preserves exact historical results, node identities, hash defaults and resource ownership.
