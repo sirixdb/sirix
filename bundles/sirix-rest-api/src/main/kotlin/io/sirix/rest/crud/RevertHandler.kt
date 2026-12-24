@@ -58,6 +58,11 @@ class RevertHandler(private val location: Path, private val authz: Authorization
                     // Acquiring the writer precedes the head check. A concurrent writer cannot
                     // publish between this check and commit, including through another session.
                     session.beginNodeTrx().use { wtx ->
+                        // REST-204, REST-212: a revert addresses no single node, so a supplied
+                        // precondition is the resource-level check of TXN-311, evaluated on the
+                        // admitted writer before any restoration. An expectedHead is a separate
+                        // expectation about the head and never stands in for the token.
+                        checkWritePrecondition(ctx.request(), wtx, WriteTarget.RESOURCE)
                         val newRevision = wtx.revisionNumber
                         val previousHead = newRevision - 1
                         if (expectedHead != null && expectedHead != previousHead) {
@@ -70,6 +75,11 @@ class RevertHandler(private val location: Path, private val authz: Authorization
                             throw HttpException(410, "Target revision $targetRevision was pruned")
                         }
                         wtx.commit(message as String?)
+                        // REST-205: the restoration publishes exactly one surviving resource head.
+                        ctx.response().putHeader(
+                            HttpHeaders.ETAG,
+                            ConditionalToken.entityTag(session.resourceConfig, newRevision)
+                        )
                         JsonObject().put("revision", newRevision).put("previousHead", previousHead)
                     }
                 }
