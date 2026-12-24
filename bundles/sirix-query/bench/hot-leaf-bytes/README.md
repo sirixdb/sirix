@@ -18,7 +18,7 @@ java <flags> -cp <classpath> --source 25 HotLeafStores.java xml /var/tmp/hotleaf
 java --source 25 HotLeafCensus.java /var/tmp/hotleaf/json /var/tmp/hotleaf/xml
 ```
 
-## Before the lanes (24 December 2026, main at `e3fb06d9a`)
+## Before the lanes (24 December 2026, main at `e3fb06d68`)
 
 Bytes over all revisions, u16 directory with length-prefixed slots. SH1 is tier `t100k`, 25 commits;
 the other two stores have 100,000 records and 21 commits.

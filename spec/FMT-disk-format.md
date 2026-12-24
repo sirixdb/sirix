@@ -1092,9 +1092,12 @@ The count of a tombstone and of a carried value is 0. An entry with count 0 is a
 its index is in the list and a tombstone otherwise. A writer MUST store every plain posting in the
 ordinal column and MUST NOT list it as carried.
 
-A reader MUST refuse `w` above 16, `m` above `n`, carried indexes that are not strictly ascending or
-not below `n`, and carried ends that descend. On access it MUST refuse an entry with more than 64
-ordinals, an ordinal above 65,535 and an entry that is listed as carried and has ordinals. The
+A reader MUST refuse, when it loads the leaf, `w` above 16, `m` above `n`, a last carried index not
+below `n` and a last carried end outside the section. On access it MUST refuse a carried value whose
+begin is behind its end or whose end is behind the carried bytes, an entry with more than 64
+ordinals and an ordinal above 65,535. It does not check that the whole carried list ascends: that
+would be work per entry while loading (FMT-230). The page checksum protects the list (FMT-202), and
+a disordered list can only give a wrong value, never a read outside the section. The
 index code still checks what a carried value means (posting tags, Roaring bounds, marker lengths).
 
 **Acceptance criteria.** Round-trip random mixes of plain postings, tombstones, Roaring payloads,
@@ -1116,7 +1119,8 @@ values only. Refuse each damaged field listed above through every reader.
 A leaf that one stored image describes completely MUST stay in the stored form in memory, in the
 leaf cache and in every reader. Loading it MUST NOT expand it into ordinary slots and MUST NOT do
 work or allocate memory that grows with the number of its entries, except to copy the image as one
-block. Entry spans, lengths and ordinals are therefore checked when they are read, not when the page
+block. A leaf in suffix bytes (FMT-228 form 0) with at most 32 entries MAY build the same bounded routing
+index a leaf in ordinary slots has; bit columns need none. Entry spans, lengths and ordinals are therefore checked when they are read, not when the page
 is loaded. A read that fails such a check on a leaf whose stamp is still valid is corruption; on an
 invalid stamp it is retried
 ([HOT_INDEX_SPECIFICATION §4.9.3](../docs/HOT_INDEX_SPECIFICATION.md#493-optimistic-leaf-reads-seqlock-over-frame-slot-versions)).
