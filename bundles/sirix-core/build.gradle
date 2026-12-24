@@ -424,10 +424,11 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
         includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
+        includeTestsMatching 'io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest'
     }
 }
 
-// The same two classes as the drained lane above, with narrow vectors; CONV-306's drained lane
+// The two HOT leaf classes as the drained lane above, with narrow vectors; CONV-306's drained lane
 // needs blocking compilation here too, which this fork already has.
 def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAllocationTest', Test) {
     group = 'verification'
@@ -708,6 +709,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/cache/CompactImageAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/PressureReliefAllocationBudgetTest*.class'
     exclude 'io/sirix/page/pax/RegionTableInstallAllocationTest*.class'
+    exclude 'io/sirix/page/pax/NumberRegionFilteredAggregateAllocationTest*.class'
     exclude 'io/sirix/budget/DescendantCountAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/ZeroAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/DiffReadWorkObservationAllocationTest*.class'

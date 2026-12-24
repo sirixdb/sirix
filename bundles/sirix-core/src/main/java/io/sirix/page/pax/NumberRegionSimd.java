@@ -777,6 +777,185 @@ public final class NumberRegionSimd {
     return true;
   }
 
+  // ─────────────────────────────────────────────────── filtered aggregate
+
+  /** Slot of {@link #aggregateMatching}'s output: how many values matched. */
+  public static final int AGG_COUNT = 0;
+
+  /** Slot of the matching values' exact signed 128-bit sum: its high 64 bits. */
+  public static final int AGG_SUM_HI = 1;
+
+  /** Slot of the matching values' exact signed 128-bit sum: its low 64 bits. */
+  public static final int AGG_SUM_LO = 2;
+
+  /** Slot of the smallest matching value; {@code Long.MAX_VALUE} without a match. */
+  public static final int AGG_MIN = 3;
+
+  /** Slot of the largest matching value; {@code Long.MIN_VALUE} without a match. */
+  public static final int AGG_MAX = 4;
+
+  /** Length of the output array {@link #aggregateMatching} needs. */
+  public static final int AGG_SLOTS = 5;
+
+  /**
+   * Count, exact sum, minimum and maximum of the values of one tag that lie in {@code [lo, hi]}.
+   *
+   * <p>
+   * The caller names a field and an interval of plain values and learns nothing about how the page
+   * stores them: this method is the only one that has to change with the layout (QRY-905). It answers
+   * from the tag's stored bounds where they decide, and otherwise reads the values once.
+   *
+   * <p>
+   * The interval is first clamped to the tag's bounds, so moving it into the packed domain cannot
+   * overflow. The sum never wraps: it is delivered in 128 bits.
+   *
+   * @param payload the region; not read when the bounds, or a constant column, answer
+   * @param tag index of the field in {@code h}
+   * @param lo smallest value to accept; {@code lo > hi} accepts nothing
+   * @param hi largest value to accept
+   * @param liveBits bit {@code k} set when the tag's {@code k}-th value is current, or {@code null}
+   *        when all are
+   * @param out receives the result in the {@code AGG_*} slots; at least {@link #AGG_SLOTS} long
+   * @return {@code false}, with {@code out} undefined, when this layout is not read here and the
+   *         caller must take the records
+   */
+  public static boolean aggregateMatching(final MemorySegment payload, final NumberRegion.Header h, final int tag,
+      final long lo, final long hi, final long[] liveBits, final long[] out) {
+    final int n = h.tagCount[tag];
+    final long from = Math.max(lo, h.tagMin[tag]);
+    final long to = Math.min(hi, h.tagMax[tag]);
+    if (from > to) {
+      storeAggregate(out, 0L, 0L, 0L, Long.MAX_VALUE, Long.MIN_VALUE);
+      return true;
+    }
+    if (h.isPerTag()) {
+      final int width = h.tagWidth[tag] & 0xFF;
+      if (width == 0) {
+        final long matching = liveBits == null
+            ? n
+            : liveCount(liveBits, n);
+        storeOffsets(out, from, matching, 0L, 0L, 0L, 0L);
+      } else {
+        aggregateOffsets(payload, h.tagValueOffset[tag], width, h.tagDecodeBase[tag], 0, n, from, to, liveBits, out);
+      }
+      return true;
+    }
+    if (NumberRegion.isDelta(h.encodingKind)) {
+      return false; // no value can be read without replaying all before it
+    }
+    final int start = h.tagStart[tag];
+    if (NumberRegion.isBitPacked(h.encodingKind)) {
+      aggregateOffsets(payload, h.valueBytesOffset, h.valueBitWidth, h.valueBase, start, n, from, to, liveBits, out);
+    } else {
+      aggregateOffsets(payload, h.valueBytesOffset, Long.SIZE, 0L, start, n, from, to, liveBits, out);
+    }
+    return true;
+  }
+
+  /**
+   * The value loop of {@link #aggregateMatching}: residuals of {@code bitWidth} bits over
+   * {@code base}, 64 meaning verbatim longs over base 0.
+   *
+   * <p>
+   * It works on each value's offset from {@code lo}, which the range test computes anyway: a match is
+   * an offset of at most {@code hi - lo}, and {@code lo} is added back once per match count at the
+   * end. The vector loop adds offsets in 64 bits and is entered only when even {@code n} times the
+   * largest offset fits; otherwise the scalar loop, which carries into a second word, takes the whole
+   * range.
+   */
+  private static void aggregateOffsets(final MemorySegment payload, final int valueBytesOffset, final int bitWidth,
+      final long base, final int start, final int n, final long lo, final long hi, final long[] liveBits,
+      final long[] out) {
+    final int end = start + n;
+    final long packedLo = lo - base;
+    final long span = hi - lo;
+    long count = 0L;
+    long sumHi = 0L;
+    long sumLo = 0L;
+    long minOffset = -1L; // the largest unsigned offset
+    long maxOffset = 0L;
+    int i = start;
+    if (Math.unsignedMultiplyHigh(span, n) == 0L && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
+        && BitUnpackSimd.vectorProfitable(n)) {
+      final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
+          ? null
+          : BitUnpackSimd.planFor(bitWidth);
+      // Unpacking a group loads up to two words more than the group holds; verbatim longs load no more.
+      final int lastGroup = plan == null
+          ? end - LANES
+          : Math.min(end - LANES, BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), valueBytesOffset, bitWidth));
+      final LongVector packedLoV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, packedLo);
+      final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, span);
+      LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
+      LongVector minV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
+      LongVector maxV = LongVector.zero(ColumnLoad.LONG_SPECIES);
+      for (; i <= lastGroup; i += LANES) {
+        final LongVector stored = plan == null
+            ? ColumnLoad.loadWords(payload, (long) valueBytesOffset + (long) i * Long.BYTES)
+            : plan.unpack(payload, valueBytesOffset, i);
+        final LongVector offsets = stored.sub(packedLoV);
+        VectorMask<Long> m = offsets.compare(VectorOperators.ULE, spanV);
+        if (liveBits != null) {
+          m = m.and(laneMask(liveBits, i - start));
+        }
+        count += m.trueCount();
+        sumV = sumV.add(offsets, m);
+        minV = minV.lanewise(VectorOperators.MIN, offsets, m);
+        maxV = maxV.lanewise(VectorOperators.MAX, offsets, m);
+      }
+      // Several values times the span fit 64 bits, so a matching offset is not negative and the signed
+      // extremes are the right ones.
+      sumLo = sumV.reduceLanes(VectorOperators.ADD);
+      minOffset = minV.reduceLanes(VectorOperators.MIN);
+      maxOffset = maxV.reduceLanes(VectorOperators.MAX);
+    }
+    final long mask = BitUnpackSimd.maskFor(bitWidth);
+    for (; i < end; i++) {
+      if (liveBits != null && !isLive(liveBits, i - start)) {
+        continue;
+      }
+      final long offset = BitUnpackSimd.decodeAt(payload, valueBytesOffset, bitWidth, mask, i) - packedLo;
+      if (Long.compareUnsigned(offset, span) > 0) {
+        continue;
+      }
+      count++;
+      sumLo += offset;
+      if (Long.compareUnsigned(sumLo, offset) < 0) {
+        sumHi++;
+      }
+      if (Long.compareUnsigned(offset, minOffset) < 0) {
+        minOffset = offset;
+      }
+      if (Long.compareUnsigned(offset, maxOffset) > 0) {
+        maxOffset = offset;
+      }
+    }
+    storeOffsets(out, lo, count, sumHi, sumLo, minOffset, maxOffset);
+  }
+
+  /** Turns the sum and extremes of {@code count} offsets from {@code lo} into those of the values. */
+  private static void storeOffsets(final long[] out, final long lo, final long count, final long offsetsHi,
+      final long offsetsLo, final long minOffset, final long maxOffset) {
+    if (count == 0L) {
+      storeAggregate(out, 0L, 0L, 0L, Long.MAX_VALUE, Long.MIN_VALUE);
+      return;
+    }
+    final long sumLo = lo * count + offsetsLo;
+    final long carry = Long.compareUnsigned(sumLo, offsetsLo) < 0
+        ? 1L
+        : 0L;
+    storeAggregate(out, count, Math.multiplyHigh(lo, count) + offsetsHi + carry, sumLo, lo + minOffset, lo + maxOffset);
+  }
+
+  private static void storeAggregate(final long[] out, final long count, final long sumHi, final long sumLo,
+      final long min, final long max) {
+    out[AGG_COUNT] = count;
+    out[AGG_SUM_HI] = sumHi;
+    out[AGG_SUM_LO] = sumLo;
+    out[AGG_MIN] = min;
+    out[AGG_MAX] = max;
+  }
+
   // ──────────────────────────────────────────────────────── selection output
 
   /**
