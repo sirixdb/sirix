@@ -4,17 +4,21 @@ import io.sirix.access.Databases;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.temporal.AllTimeAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
+import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.exception.SirixPreconditionFailedException.Failure;
 import io.sirix.page.StoreFeatures;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,11 +31,12 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * TXN-406: a history copy publishes the last-revert revision of every copied revert, so the copy
- * answers history questions as its source does.
+ * answers history questions and conditional writes (TXN-311) as its source does.
  */
 @Verifies("TXN-406")
 final class HistoryCopyLastRevertConformanceTest {
@@ -83,6 +88,25 @@ final class HistoryCopyLastRevertConformanceTest {
       assertEquals(StoreFeatures.CONDITIONAL_WRITE_METADATA,
           features(copySession).readOnlyCompat() & StoreFeatures.CONDITIONAL_WRITE_METADATA,
           "a store that carries the entry announces it");
+      // TXN-311 reads the last-revert revision: a token from before a revert is refused, whatever
+      // the node's stamps say. The copy has an incarnation id of its own, so each side is asked with
+      // its own token, and both must give the same verdict for every token revision and node.
+      try (final JsonNodeTrx sourceWriter = sourceSession.beginNodeTrx();
+          final JsonNodeTrx copyWriter = copySession.beginNodeTrx()) {
+        for (int revision = 1; revision <= RevertScript.HEAD; revision++) {
+          for (final long key : KEYS) {
+            assertEquals(verdict(sourceSession, sourceWriter, revision, key),
+                verdict(copySession, copyWriter, revision, key),
+                "conditional write on key " + key + " with a token of revision " + revision);
+          }
+        }
+        final int lastRevert = RevertScript.LAST_REVERT[RevertScript.HEAD];
+        assertEquals(Failure.REVISION_BEFORE_LAST_REVERT,
+            verdict(copySession, copyWriter, lastRevert - 1, RevertScript.JSON_A),
+            "a token from before the last copied revert");
+        assertNotEquals(Failure.REVISION_BEFORE_LAST_REVERT,
+            verdict(copySession, copyWriter, lastRevert, RevertScript.JSON_A), "a token of the revert itself");
+      }
     }
   }
 
@@ -151,6 +175,18 @@ final class HistoryCopyLastRevertConformanceTest {
   private static int lastRevert(final JsonResourceSession session, final int revision) {
     try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
       return reader.getActualRevisionRootPage().getLastRevertRevision();
+    }
+  }
+
+  /** The refusal of a conditional write on {@code key} with a token of {@code revision}; null if none. */
+  private static @Nullable Failure verdict(final JsonResourceSession session, final JsonNodeTrx writer,
+      final int revision, final long key) {
+    try {
+      writer.checkPrecondition(
+          WritePrecondition.subtreeUnchanged(session.getResourceConfig().getIncarnationId(), revision, key));
+      return null;
+    } catch (final SirixPreconditionFailedException refused) {
+      return refused.getFailure();
     }
   }
 

@@ -31,8 +31,8 @@ public final class SirixPreconditionFailedException extends SirixRuntimeExceptio
     REVISION_AFTER_HEAD("the token revision lies after the head revision"),
 
     /**
-     * The token names a revision before the resource's last revert, which republished older records and
-     * restored an older node-key frontier.
+     * The token names a revision before the resource's last revert, which republished older records
+     * with the stamps they carried. Node keys are not reused by a revert (VER-104).
      */
     REVISION_BEFORE_LAST_REVERT("the resource was reverted after the token revision"),
 
