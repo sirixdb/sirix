@@ -88,9 +88,10 @@ final class GlobalValueDictionaryRadix {
     recordCount = saturatedAdd(recordCount, saturatedMultiply(reverseBuckets, REVERSE_PATH_BYTES + 1L));
     recordCount = saturatedAdd(recordCount, collisionRecords);
 
-    final long radixNodes = saturatedAdd(saturatedMultiply(lookupAdditions, PRIMARY_PATH_BYTES + SECONDARY_PATH_BYTES),
-        saturatedMultiply(reverseBuckets, REVERSE_PATH_BYTES));
-    final long radixBytes = saturatedMultiply(radixNodes, 2L + Short.BYTES + 16L * (Byte.BYTES + Long.BYTES));
+    final long radixNodes =
+        saturatedAdd(saturatedMultiply(lookupAdditions, PRIMARY_PATH_BYTES + (long) SECONDARY_PATH_BYTES),
+            saturatedMultiply(reverseBuckets, REVERSE_PATH_BYTES));
+    final long radixBytes = saturatedMultiply(radixNodes, 2L + Short.BYTES + 16L * (Byte.BYTES + (long) Long.BYTES));
     final long hashAndCollisionBytes =
         saturatedAdd(saturatedMultiply(collisionCandidates, 3L * (2L * Integer.BYTES + 2L * Long.BYTES)),
             saturatedMultiply(lookupAdditions, 25L));

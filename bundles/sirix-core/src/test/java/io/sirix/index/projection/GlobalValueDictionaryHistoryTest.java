@@ -3,6 +3,7 @@
  */
 package io.sirix.index.projection;
 
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.page.StorageEpochTestSupport;
@@ -331,12 +332,15 @@ final class GlobalValueDictionaryHistoryTest {
   }
 
   private static void copy(final Path from, final Path to) throws IOException {
+    final Path lock = from.resolve(DatabaseConfiguration.DatabasePaths.LOCK.getFile());
     try (final var files = Files.walk(from)) {
       for (final Path file : (Iterable<Path>) files::iterator) {
         final Path target = to.resolve(from.relativize(file).toString());
         if (Files.isDirectory(file)) {
           Files.createDirectories(target);
-        } else {
+        } else if (!file.equals(lock)) {
+          // The live process holds this file locked; Windows forbids reading it even for a copy. The
+          // image does not need it: opening a database creates its lock file.
           Files.copy(file, target);
         }
       }
