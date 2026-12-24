@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.restmethodparitytest",
+      "kind": "fail-before",
+      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-rest-api:offlineTest",
+      "filter": "io.sirix.rest.crud.RestMethodParityTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 12,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 12,
+      "base_failed": 10
+    },
+    {
+      "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.headgetselectionproperty",
+      "kind": "fail-before",
+      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-rest-api:offlineTest",
+      "filter": "io.sirix.rest.crud.HeadGetSelectionProperty",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.updatecommitmetadataproperty",
+      "kind": "fail-before",
+      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-rest-api:offlineTest",
+      "filter": "io.sirix.rest.crud.UpdateCommitMetadataProperty",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-kotlin-cli-test-io.sirix.cli.commands.createcommittest",
+      "kind": "fail-before",
+      "commit": "e6055b3d475b31f29d6b20ef99be9987baffb69a",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-kotlin-cli:test",
+      "filter": "io.sirix.cli.commands.CreateCommitTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 4,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 4,
+      "base_failed": 1
+    }
+  ]
+}
