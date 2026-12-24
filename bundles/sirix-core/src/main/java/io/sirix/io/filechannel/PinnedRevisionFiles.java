@@ -69,7 +69,7 @@ public final class PinnedRevisionFiles {
     try (final FileChannel data = FileChannel.open(resourceDirectory.resolve(DATA), StandardOpenOption.READ);
         final FileChannel revisions = FileChannel.open(resourceDirectory.resolve(REVISIONS), StandardOpenOption.READ)) {
       final byte[] record =
-          readFully(revisions, IOStorage.revisionsFileOffset(revision), IOStorage.REVISIONS_FILE_RECORD_SIZE);
+          read(revisions, IOStorage.revisionsFileOffset(revision), IOStorage.REVISIONS_FILE_RECORD_SIZE);
       final ByteBuffer fields = ByteBuffer.wrap(record).order(ByteOrder.LITTLE_ENDIAN);
       final RevisionFileData root = IOStorage.decodeRevisionRecord(revision, fields.getLong(), fields.getLong(),
           fields.getLong(), fields.getLong());
@@ -79,7 +79,7 @@ public final class PinnedRevisionFiles {
                                             .frameEnd();
       return new PinnedRevisionFiles(resourceDirectory, revision,
           Files.readAllBytes(resourceDirectory.resolve(SETTINGS)),
-          readFully(data, 0L, Math.toIntExact(IOStorage.DATA_REGION_START)), record, dataEnd);
+          read(data, 0L, Math.toIntExact(IOStorage.DATA_REGION_START)), record, dataEnd);
     } catch (final IOException e) {
       throw new SirixIOException("Could not read revision " + revision + " of " + resourceDirectory + ".", e);
     }
@@ -119,7 +119,9 @@ public final class PinnedRevisionFiles {
       throws IOException {
     final Path targetFile = targetResource.resolve(file);
     try (final FileChannel source = FileChannel.open(resource.resolve(file), StandardOpenOption.READ);
-        final FileChannel target = create(resource.resolve(file), targetFile)) {
+        final FileChannel target =
+            FileChannel.open(targetFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+      copyPermissions(resource.resolve(file), targetFile);
       final ByteBuffer first = ByteBuffer.wrap(captured);
       while (first.hasRemaining()) {
         target.write(first);
@@ -143,24 +145,17 @@ public final class PinnedRevisionFiles {
     try (final FileChannel data = FileChannel.open(resource.resolve(DATA), StandardOpenOption.READ);
         final FileChannel revisions = FileChannel.open(resource.resolve(REVISIONS), StandardOpenOption.READ)) {
       if (data.size() < dataEnd || !Arrays.equals(revisionRecord,
-          readFully(revisions, IOStorage.revisionsFileOffset(revision), IOStorage.REVISIONS_FILE_RECORD_SIZE))) {
+          read(revisions, IOStorage.revisionsFileOffset(revision), IOStorage.REVISIONS_FILE_RECORD_SIZE))) {
         throw new EOFException("Revision " + revision + " was removed from " + resource + " while it was copied");
       }
     }
   }
 
-  /** Creates {@code target} with the permissions of {@code source}, as copying the file would. */
-  private static FileChannel create(final Path source, final Path target) throws IOException {
-    final FileChannel channel = FileChannel.open(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-    try {
-      final PosixFileAttributeView permissions = Files.getFileAttributeView(target, PosixFileAttributeView.class);
-      if (permissions != null) {
-        permissions.setPermissions(Files.getPosixFilePermissions(source));
-      }
-      return channel;
-    } catch (final IOException | RuntimeException failure) {
-      channel.close();
-      throw failure;
+  /** Gives {@code target} the permissions of {@code source}, as copying the file would. */
+  private static void copyPermissions(final Path source, final Path target) throws IOException {
+    final PosixFileAttributeView permissions = Files.getFileAttributeView(target, PosixFileAttributeView.class);
+    if (permissions != null) {
+      permissions.setPermissions(Files.getPosixFilePermissions(source));
     }
   }
 
@@ -176,14 +171,9 @@ public final class PinnedRevisionFiles {
     }
   }
 
-  private static byte[] readFully(final FileChannel channel, final long offset, final int length) throws IOException {
+  private static byte[] read(final FileChannel channel, final long offset, final int length) throws IOException {
     final byte[] bytes = new byte[length];
-    final ByteBuffer buffer = ByteBuffer.wrap(bytes);
-    while (buffer.hasRemaining()) {
-      if (channel.read(buffer, offset + buffer.position()) < 0) {
-        throw new EOFException("Expected " + length + " bytes at " + offset);
-      }
-    }
+    FileChannelWriter.readFully(channel, ByteBuffer.wrap(bytes), offset);
     return bytes;
   }
 }

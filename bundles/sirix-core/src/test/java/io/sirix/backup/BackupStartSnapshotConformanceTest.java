@@ -1,7 +1,9 @@
 package io.sirix.backup;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.BackupPins;
 import io.sirix.access.Databases;
+import io.sirix.access.DatabasesInternals;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
@@ -47,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -138,6 +141,8 @@ final class BackupStartSnapshotConformanceTest {
   void backupHoldsExactlyTheResourcesAndRevisionsOfItsStart(final Model model) {
     try (final BackupTestStore store = twoResources(model)) {
       final Map<String, List<String>> atStart = store.contents();
+      final Map<String, Set<String>> filesAtStart =
+          Map.of("one", filePaths(store.resourcePath("one")), "two", filePaths(store.resourcePath("two")));
       final BackupSummary summary = BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
         @Override
         public void started() {
@@ -159,11 +164,67 @@ final class BackupStartSnapshotConformanceTest {
       for (final String name : List.of("one", "two")) {
         assertEquals(model == Model.JSON, hasFileOfALaterRevision(store.resourcePath(name), 3),
             "test setup: the JSON source has later update-diff sidecars");
-        assertFalse(hasFileOfALaterRevision(backupDir().resolve("resources").resolve(name), 3));
+        assertEquals(filesAtStart.get(name), filePaths(backupDir().resolve("resources").resolve(name)));
         assertEquals(6, store.history(name).size(), "the source keeps every commit");
       }
+      for (final ResourceSummary resource : summary.resources()) {
+        assertEquals(sizeOf(backupDir().resolve("resources").resolve(resource.resourceName())), resource.bytesCopied());
+      }
+      assertEquals(sizeOf(backupDir()), summary.totalBytesCopied());
       assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
     }
+  }
+
+  @Test
+  @DisplayName("TXN-614: runtime files are left out, and every other file of a resource is copied")
+  void onlyRuntimeFilesAreLeftOut() throws IOException {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Path resource = store.resourcePath("one");
+      Files.createDirectories(resource.resolve("projection-sort-spill"));
+      final Set<String> expected = new TreeSet<>(filePaths(resource));
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        for (final String runtimeFile : List.of("projection-sort-spill/run-1", "data/sirix.spill", "log/marker",
+            "update-operations/diff.json.tmp1")) {
+          writeFile(resource.resolve(runtimeFile));
+        }
+        for (final String unknownFile : List.of("indexes/notes.txt", "data/notes.txt", "notes.txt")) {
+          writeFile(resource.resolve(unknownFile));
+          expected.add(unknownFile);
+        }
+      }));
+      assertEquals(expected, filePaths(backupDir().resolve("resources").resolve("one")));
+    }
+  }
+
+  private static void writeFile(final Path file) {
+    try {
+      Files.writeString(file, "content");
+    } catch (final IOException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  @DisplayName("TXN-614: a restored database, whose files end at the pinned revision, can be backed up again")
+  void aRestoredDatabaseCanBeBackedUp(final Model model) {
+    final Path restored = tempDir.resolve("restored");
+    final Path secondBackup = tempDir.resolve("second");
+    try (final BackupTestStore store = twoResources(model)) {
+      final Map<String, List<String>> contents = store.contents();
+      BackupManager.backupDatabase(store.path(), backupDir());
+      BackupManager.restoreDatabase(backupDir(), restored);
+      BackupManager.backupDatabase(restored, secondBackup);
+      assertEquals(contents, store.restoredContents(secondBackup, tempDir.resolve("restored-again")));
+    }
+  }
+
+  private static Set<String> filePaths(final Path directory) {
+    return BackupTestStore.fileState(directory).keySet();
+  }
+
+  private static long sizeOf(final Path directory) {
+    return filePaths(directory).stream().mapToLong(file -> directory.resolve(file).toFile().length()).sum();
   }
 
   private static Set<String> entryNames(final Path directory) {
@@ -257,6 +318,9 @@ final class BackupStartSnapshotConformanceTest {
         final Future<IllegalStateException> drop =
             other.submit(() -> assertThrows(IllegalStateException.class, () -> store.drop("one")));
         assertInProgress(assertDoesNotThrow(() -> drop.get(30, TimeUnit.SECONDS)), "one");
+        final Future<IllegalStateException> removal =
+            other.submit(() -> assertThrows(IllegalStateException.class, () -> Databases.removeDatabase(store.path())));
+        assertInProgress(assertDoesNotThrow(() -> removal.get(30, TimeUnit.SECONDS)), "source-db");
         assertInProgress(assertThrows(SirixUsageException.class, begunBefore::publish), "one");
         assertInProgress(
             assertThrows(SirixUsageException.class, () -> store.database().beginResourceReplacement("two")), "two");
@@ -451,8 +515,39 @@ final class BackupStartSnapshotConformanceTest {
       });
       assertTrue(interruptKept.get(), "the interrupted caller observes its interrupt status");
       assertFalse(Files.exists(secondBackup), "the interrupted backup leaves no target");
+      assertBackupClosedItsHandle(store);
       assertEquals(Map.of("one", 3, "two", 3), manifest(first.resources()));
       store.drop("one");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: closing one backup's pins again leaves the pins of another backup in place")
+  void closingPinsAgainReleasesNothingMore() throws InterruptedException {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final BackupPins finished = pinAll(store);
+        final BackupPins running = pinAll(store)) {
+      finished.close();
+      finished.close();
+      assertInProgress(assertThrows(IllegalStateException.class, () -> store.drop("one")), "one");
+      running.close();
+      store.drop("one");
+    }
+  }
+
+  private static BackupPins pinAll(final BackupTestStore store) throws InterruptedException {
+    final BackupPins pins = BackupPins.beginStart(store.database());
+    assertEquals(2, pins.pinCurrentResources().added().size());
+    pins.endStart();
+    return pins;
+  }
+
+  /** The store's own handle is the only one: a backup leaves none open. */
+  private static void assertBackupClosedItsHandle(final BackupTestStore store) {
+    try {
+      assertEquals(Set.of(store.database()), DatabasesInternals.getOpenDatabases().get(store.path().toRealPath()));
+    } catch (final IOException e) {
+      throw new AssertionError(e);
     }
   }
 
@@ -474,6 +569,29 @@ final class BackupStartSnapshotConformanceTest {
         gateHolder.close();
         assertInProgress(assertDoesNotThrow(() -> drop.get(30, TimeUnit.SECONDS)), "one");
         assertEquals(atStart, store.contents());
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a database removal that was already waiting when the backup started is refused as well")
+  void aDatabaseRemovalAdmittedBeforeTheStartIsCheckedAgain() {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService other = Executors.newSingleThreadExecutor();
+        final ResourceReplacement gateHolder = store.database().beginResourceReplacement("one")) {
+      final Map<String, List<String>> atStart = store.contents();
+      final AtomicReference<Thread> remover = new AtomicReference<>();
+      final Future<IllegalStateException> removal = other.submit(() -> {
+        remover.set(Thread.currentThread());
+        return assertThrows(IllegalStateException.class, () -> Databases.removeDatabase(store.path()));
+      });
+      awaitBlocked(remover, removal);
+      assertFalse(removal.isDone(), "test setup: nothing is pinned yet, so the removal waits for the gate");
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        gateHolder.close();
+        assertInProgress(assertDoesNotThrow(() -> removal.get(30, TimeUnit.SECONDS)), "source-db");
+        assertEquals(atStart, store.contents(), "the open handles stay usable");
       }));
       assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
     }
@@ -557,6 +675,7 @@ final class BackupStartSnapshotConformanceTest {
           }));
       assertEquals(failure, thrown);
       assertFalse(Files.exists(backupDir()), "a failed backup removes its target");
+      assertBackupClosedItsHandle(store);
       assertEquals(4, store.commit("one", "after the failure"), "the writer lock is free");
       store.drop("one");
       store.drop("two");
@@ -567,13 +686,18 @@ final class BackupStartSnapshotConformanceTest {
   @Test
   @DisplayName("TXN-614: a start refused by an open writer releases the pins it already took")
   void aRefusedStartReleasesItsPins() {
-    try (final BackupTestStore store = twoResources(Model.JSON)) {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService other = Executors.newSingleThreadExecutor()) {
       try (final ResourceSession<?, ?> session = store.database().beginResourceSession("two");
           final NodeTrx writer = session.beginNodeTrx()) {
         assertNotNull(writer);
         assertThrows(SirixUsageException.class, () -> BackupManager.backupDatabase(store.path(), backupDir()));
       }
       assertFalse(Files.exists(backupDir()));
+      final Future<BackupSummary> next =
+          other.submit(() -> BackupManager.backupDatabase(store.path(), tempDir.resolve("next")));
+      assertEquals(Map.of("one", 3, "two", 3),
+          manifest(assertDoesNotThrow(() -> next.get(30, TimeUnit.SECONDS)).resources()));
       store.drop("one");
       store.drop("two");
     }

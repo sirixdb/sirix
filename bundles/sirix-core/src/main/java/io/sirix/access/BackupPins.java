@@ -70,7 +70,8 @@ public final class BackupPins implements AutoCloseable {
       return false;
     }
     database.backupPins().pin(name);
-    return pinned.add(name);
+    pinned.add(name);
+    return true;
   }
 
   /** The start instant has passed: lets the next backup start. The pins stay. */
@@ -81,7 +82,7 @@ public final class BackupPins implements AutoCloseable {
     }
   }
 
-  /** Releases this backup's pins. */
+  /** Releases this backup's pins; closing again releases nothing more. */
   @Override
   public void close() {
     database.backupPins().unpin(pinned);

@@ -63,14 +63,16 @@ final class BackupSnapshot implements AutoCloseable {
   private static final Duration DERIVED_QUIESCENCE_TIMEOUT =
       Duration.ofSeconds(BackupManager.DERIVED_QUIESCENCE_SECONDS);
 
+  /** The backup's own handle: its sessions, readers and writers end with it. */
+  private final Database<?> database;
   private final BackupPins pins;
-  private final List<ResourceSession<?, ?>> sessions = new ArrayList<>();
   private final List<PinnedResource> resources = new ArrayList<>();
   /** Set once an interrupt was taken off the thread; {@link BackupManager} restores it at the end. */
   private final boolean[] interrupted;
   private List<String> notBackedUp = List.of();
 
-  private BackupSnapshot(final BackupPins pins, final boolean[] interrupted) {
+  private BackupSnapshot(final Database<?> database, final BackupPins pins, final boolean[] interrupted) {
+    this.database = database;
     this.pins = pins;
     this.interrupted = interrupted;
   }
@@ -78,6 +80,7 @@ final class BackupSnapshot implements AutoCloseable {
   /**
    * Takes the snapshot of {@code database}. A failure releases everything it had taken.
    *
+   * @param database the backup's own handle, which the snapshot closes, also when this fails
    * @param interrupted element 0 is set if the thread was interrupted; its status is cleared so that
    *        the sessions can close, and the caller restores it
    */
@@ -89,11 +92,12 @@ final class BackupSnapshot implements AutoCloseable {
       pins = BackupPins.beginStart(database);
     } catch (final InterruptedException interruption) {
       interrupted[0] = true;
+      database.close();
       throw new SirixIOException("Interrupted while another backup of this database was starting.", interruption);
     }
-    final BackupSnapshot snapshot = new BackupSnapshot(pins, interrupted);
+    final BackupSnapshot snapshot = new BackupSnapshot(database, pins, interrupted);
     try {
-      snapshot.take(database, progress);
+      snapshot.take(progress);
       return snapshot;
     } catch (final RuntimeException | Error failure) {
       if (failure instanceof SirixThreadedException && failure.getCause() instanceof InterruptedException) {
@@ -118,13 +122,13 @@ final class BackupSnapshot implements AutoCloseable {
     return notBackedUp;
   }
 
-  private void take(final Database<?> database, final BackupProgress progress) {
+  private void take(final BackupProgress progress) {
     final List<Held> held = new ArrayList<>();
     BackupPins.Listing listing = pins.pinCurrentResources();
     while (!listing.added().isEmpty()) {
       progress.selected();
       for (final Path path : listing.added()) {
-        held.add(holdWriter(database, path));
+        held.add(holdWriter(path));
       }
       listing = pins.pinCurrentResources();
     }
@@ -136,7 +140,8 @@ final class BackupSnapshot implements AutoCloseable {
       resource.session().beginNodeReadOnlyTrx(head);
       resources.add(new PinnedResource(Pinned.capture(resource.path(), head), captureDerived(resource)));
     }
-    interrupted[0] |= Thread.interrupted();
+    // Taken off the thread first: an interrupted thread cannot close the writers.
+    interrupted[0] = Thread.interrupted();
     for (final Held resource : held) {
       resource.writer().close();
     }
@@ -147,9 +152,8 @@ final class BackupSnapshot implements AutoCloseable {
     progress.started();
   }
 
-  private Held holdWriter(final Database<?> database, final Path path) {
+  private Held holdWriter(final Path path) {
     final ResourceSession<?, ?> session = database.beginResourceSession(path.getFileName().toString());
-    sessions.add(session);
     // Refuse before writer creation can run marker recovery; recheck under the lock below.
     try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       reader.getStorageEngineReader().getUberPage().getFeatures().requireToolCompatible();
@@ -211,20 +215,14 @@ final class BackupSnapshot implements AutoCloseable {
     }
   }
 
-  /** Closes this backup's sessions and then releases its pins, whatever closing them reports. */
+  /**
+   * Closes this backup's handle with its sessions and then, whatever that reports, frees its pins.
+   */
   @Override
-  @SuppressWarnings("java:S1181")
   public void close() {
     interrupted[0] |= Thread.interrupted(); // an interrupted thread cannot close them
-    Throwable failure = null;
-    for (final ResourceSession<?, ?> session : sessions.reversed()) {
-      try {
-        session.close();
-      } catch (final RuntimeException | Error next) {
-        failure = ShardedPageCache.retainCleanupFailure(failure, next);
-      }
+    try (pins) {
+      database.close();
     }
-    pins.close();
-    ShardedPageCache.rethrowCleanupFailure(failure);
   }
 }

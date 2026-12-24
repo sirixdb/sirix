@@ -25,10 +25,11 @@ import io.sirix.utils.SirixFiles;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
@@ -217,8 +218,8 @@ public final class BackupManager {
 
       // Open the database FIRST: opening may mint or re-key the persisted database id (and
       // rewrite dbsetting.obj), so copying the config afterwards captures the final state.
-      try (final Database<?> database = openDatabase(source, databaseType);
-          final BackupSnapshot snapshot = BackupSnapshot.start(database, progress, interrupted)) {
+      try (final BackupSnapshot snapshot =
+          BackupSnapshot.start(openDatabase(source, databaseType), progress, interrupted)) {
         try {
           // Database-level files: dbsetting.obj is only ever replaced via an atomic temp-file move, so
           // reading it concurrently is safe.
@@ -322,9 +323,6 @@ public final class BackupManager {
    * update-diff sidecar of a revision after {@code head}.
    */
   private static boolean isOfLaterRevision(final Path relativePath, final int head) {
-    if (relativePath.getNameCount() != 2) {
-      return false;
-    }
     final Path directory = relativePath.getName(0);
     final String fileName = relativePath.getFileName().toString();
     if (directory.equals(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())) {
@@ -625,62 +623,42 @@ public final class BackupManager {
    */
   private static long copyTree(final Path sourceRoot, final Path targetRoot, final Predicate<Path> skipSubtree,
       final Predicate<Path> skipFile) {
-    final long[] bytesCopied = {0L};
     try {
-      Files.walkFileTree(sourceRoot, new SimpleFileVisitor<>() {
-        @Override
-        public FileVisitResult preVisitDirectory(final Path dir, final BasicFileAttributes attrs) throws IOException {
-          final Path relativePath = sourceRoot.relativize(dir);
-          if (relativePath.toString().isEmpty()) {
-            Files.createDirectories(targetRoot); // the root itself; its caller makes the name durable
-          } else {
-            if (skipSubtree.test(relativePath)) {
-              return FileVisitResult.SKIP_SUBTREE;
-            }
-            Files.createDirectories(targetRoot.resolve(relativePath));
-          }
-          return FileVisitResult.CONTINUE;
-        }
-
-        @Override
-        public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) throws IOException {
-          final Path relativePath = sourceRoot.relativize(file);
-          if (skipSubtree.test(relativePath) || skipFile.test(relativePath)) {
-            return FileVisitResult.CONTINUE;
-          }
-          final Path copy = targetRoot.resolve(relativePath);
-          Files.copy(file, copy, StandardCopyOption.COPY_ATTRIBUTES);
-          // A backup or restore is durable when it returns (TXN-616): contents here, names below.
-          DurableFiles.forceFile(copy);
-          bytesCopied[0] += attrs.size();
-          return FileVisitResult.CONTINUE;
-        }
-
-        @Override
-        public FileVisitResult visitFileFailed(final Path file, final IOException failure) throws IOException {
-          final Path relativePath = sourceRoot.relativize(file);
-          if (failure instanceof NoSuchFileException
-              && (skipSubtree.test(relativePath) || skipFile.test(relativePath))) {
-            return FileVisitResult.CONTINUE; // a running writer removed a file that is not copied anyway
-          }
-          throw failure;
-        }
-
-        @Override
-        public FileVisitResult postVisitDirectory(final Path dir, final @Nullable IOException failure)
-            throws IOException {
-          if (failure != null) {
-            throw failure;
-          }
-          // Every entry of this directory's copy exists now, including its subdirectories.
-          DurableFiles.syncDirectory(targetRoot.resolve(sourceRoot.relativize(dir)));
-          return FileVisitResult.CONTINUE;
-        }
-      });
-    } catch (final IOException e) {
+      return copyDirectory(sourceRoot, targetRoot, sourceRoot, skipSubtree, skipFile);
+    } catch (final IOException | DirectoryIteratorException e) {
       throw new SirixIOException("Copy from " + sourceRoot + " to " + targetRoot + " failed.", e);
     }
-    return bytesCopied[0];
+  }
+
+  /**
+   * One directory of {@link #copyTree}. An entry is judged by its name before it is read, so a
+   * running writer may remove a file that is not copied at any time.
+   */
+  private static long copyDirectory(final Path sourceRoot, final Path targetRoot, final Path directory,
+      final Predicate<Path> skipSubtree, final Predicate<Path> skipFile) throws IOException {
+    final Path targetDirectory = targetRoot.resolve(sourceRoot.relativize(directory));
+    Files.createDirectories(targetDirectory); // the root's name is made durable by the caller
+    long bytesCopied = 0L;
+    try (final DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+      for (final Path entry : entries) {
+        final Path relativePath = sourceRoot.relativize(entry);
+        if (skipSubtree.test(relativePath)) {
+          continue;
+        }
+        if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+          bytesCopied += copyDirectory(sourceRoot, targetRoot, entry, skipSubtree, skipFile);
+        } else if (!skipFile.test(relativePath)) {
+          final Path copy = targetRoot.resolve(relativePath);
+          Files.copy(entry, copy, StandardCopyOption.COPY_ATTRIBUTES);
+          // A backup or restore is durable when it returns (TXN-616): contents here, names below.
+          DurableFiles.forceFile(copy);
+          bytesCopied += Files.size(copy);
+        }
+      }
+    }
+    // Every entry of this directory's copy exists now, including its subdirectories.
+    DurableFiles.syncDirectory(targetDirectory);
+    return bytesCopied;
   }
 
   /** Size in bytes of all regular files below {@code dir}. */
