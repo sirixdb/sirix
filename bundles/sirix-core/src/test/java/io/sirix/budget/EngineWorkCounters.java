@@ -217,6 +217,18 @@ public final class EngineWorkCounters {
       "one row visited by dense row-mask construction", ProjectionRecordKeySet::denseRowsVisited,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
+  public static final WorkCounter PROJECTION_CODES_SUMMED_ROLLING = WorkCounter.gated("projection.codesSummedRolling",
+      "one divisor code summed from the running window", ProjectionColumnStore::codesSummedRolling,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_SUMMED_IN_PAIRS = WorkCounter.gated("projection.codesSummedInPairs",
+      "one divisor code summed two per load", ProjectionColumnStore::codesSummedInPairs,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_DICTIONARY_SLOTS = WorkCounter.gated("projection.dictionarySlots",
+      "one place looked at for the integer dictionary entry of a cell", ProjectionColumnStore::dictionarySlotsProbed,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
   public static final WorkCounter PROJECTION_KEY_SEGMENTS = WorkCounter.gated("projection.keySegments",
       "one projection KEYS segment requested", ProjectionColumnStore::keySegmentsFetched,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);

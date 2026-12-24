@@ -19,6 +19,7 @@ import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.List;
 import java.util.HexFormat;
+import java.util.SplittableRandom;
 import java.util.function.IntToLongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -249,6 +250,24 @@ final class ProjectionIntegerFormsTest {
         ? 0
         : (1L << 18) + row % 15);
     assertEquals(190, Column.of(less).body().length);
+  }
+
+  /**
+   * Cells whose search starts at the same place, the first or the last of the writer's 512: every
+   * entry is then in the way of the next one.
+   */
+  @ParameterizedTest
+  @ValueSource(longs = {0, 511})
+  void cellsThatMeetInTheWritersTableKeepTheirEntries(final long start) {
+    final long[] meeting = new SplittableRandom(511).longs(0, 1L << 50)
+                                                    .filter(cell -> cell * 0x9E3779B97F4A7C15L >>> 55 == start)
+                                                    .distinct()
+                                                    .limit(257)
+                                                    .toArray();
+    final long[] taken = cells(FULL, row -> meeting[row * 7 % 256]);
+    assertArrayEquals(IntegerLaneModel.dictionary(taken), Column.of(taken).lane());
+    final long[] tooMany = cells(FULL, row -> meeting[row * 7 % 257]);
+    assertArrayEquals(IntegerLaneModel.plain(tooMany), Column.of(tooMany).lane());
   }
 
   @Test

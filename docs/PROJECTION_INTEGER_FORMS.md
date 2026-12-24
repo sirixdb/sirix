@@ -119,9 +119,21 @@ shows on the JVM with that switch off. No timed comparison has run.
 | unpack, divisor, or codes for a filter (`unpackScaledInto`) | 29.6 | 16.1 |
 | unpack, dictionary (`unpackMappedInto`) | 13.9 | 10.3 |
 | sum, plain, 10 / 23 / 40 bits (`sumPacked`) | 20.1 / 33.1 / 45.1 | 12.5 / 17.6 / 16.3 |
-| sum, divisor codes over 19 bits (`sumPaired`) | 26.6 | 10.8 |
+| sum, divisor codes over 16 bits (`sumPaired`) | 26.6 | 10.8 |
 | sum, dictionary (`sumMapped`) | 11.7 | 8.3 |
 | read one dictionary entry, once per row group | 54.5 | 6.1 |
+
+The two loops over divisor codes cross at the same width for 64 to 1,024 rows on the JVM's default,
+which is why `sumCodes` changes over there. Each cell is `sumPacked` / `sumPaired`, 1,024 values:
+
+| Code width | 1 | 8 | 15 | 16 | 17 | 19 | 28 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| JVM default | 11.1 / 26.6 | 18.1 / 26.6 | 25.1 / 26.6 | 26.1 / 26.6 | 27.1 / 26.6 | 29.1 / 26.6 | 38.1 / 26.6 |
+| direct loads | 9.0 / 10.8 | 11.8 / 10.8 | 14.5 / 10.8 | 15.1 / 10.8 | 15.2 / 10.8 | 16.0 / 10.8 | 19.6 / 10.8 |
+
+The first version changed over after 19 bits, which cost widths 17 to 19 up to 2.5 instructions per
+value. With direct loads the pairs would pay from 6 bits on; one limit serves both, chosen for the
+JVM's default.
 
 What a row group pays once decides the two limits on small ones. The table gives the worst quotient of
 new to plain over the plain widths and the code widths the selection admits, the reading of
@@ -142,16 +154,22 @@ column, grows by six fields (36 bytes).
 
 ## Mutation of the changed lines
 
-534 mutants, 511 detected, none without a test. 18 of the others have an entry in
-[mutation-dispositions.toml](../.github/mutation-dispositions.toml): they give the same result and differ in cost at one
-boundary at most. Five are open. They change no result, only the work, and
-[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) does not call that equivalent:
+Mutants that give the same result and differ in cost at one boundary at most have an entry in
+[mutation-dispositions.toml](../.github/mutation-dispositions.toml). Five mutants changed only the
+work done, and [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) does not
+call that equivalent. None of them needed an entry:
 
-- Three in `ProjectionIntegerForms.slotOf`: a worse hash, or probing downwards. The dictionary found is the same; writing it
-  can take more probes.
-- Two in `Stream.sumBlock`: the other of two loops for the same sum of divisor codes, chosen by code width.
+- *Which loop sums divisor codes* (two): the choice stays, since the table above shows that it pays.
+  Two counters show how many codes each loop took, and
+  `ProjectionIntegerFormsWorkBudgetTest` checks them for every width.
+- *The hash of the writer's dictionary search* (two): the hash stays. Without it a cell looks at 128
+  places instead of 1.0 to 1.4 with 256 entries. A counter shows the places looked at, and the same
+  test allows two per cell.
+- *The direction of that search* (one): wrapping around at the end of the table is gone. With 256
+  places behind the last start no search reaches the end, and one that runs downwards leaves the
+  table, which ordinary cells show.
 
-No budget of this repository counts probes or instructions, so no standing test sees them.
+The counters are off in production, where the compiler drops them.
 
 ## Choices decided by the maintainer
 

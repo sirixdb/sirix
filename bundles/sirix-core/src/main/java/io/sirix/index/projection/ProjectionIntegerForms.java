@@ -8,6 +8,7 @@ import io.sirix.index.projection.ProjectionIndexRowGroupCodec.BitWriter;
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * The two forms of a projection body's integer lane beside plain frame-of-reference packing
@@ -39,15 +40,25 @@ final class ProjectionIntegerForms {
    * {@link ProjectionIndexRowGroupCodec#sumPacked} than with
    * {@link ProjectionIndexRowGroupCodec#sumPaired}.
    */
-  static final int WIDEST_ROLLING_SUM = 19;
+  static final int WIDEST_ROLLING_SUM = 16;
   /** Fewer rows would not pay for reading what the form puts in front of its codes. */
   static final int MIN_ROWS = 64;
   /** An entry costs a read as much as several codes, so each has to stand for a few rows. */
   static final int ROWS_PER_ENTRY = 4;
   static final int MAX_ENTRIES = 1 << ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH;
 
-  /** A power of two of at least twice {@link #MAX_ENTRIES}, so probe chains stay short. */
-  private static final int SLOTS = 2 * MAX_ENTRIES;
+  /** A hash of this many bits starts the search for a cell: twice as many places as entries. */
+  private static final int HASH_BITS = ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH + 1;
+  /**
+   * A search goes upwards and does not wrap: behind the last place it can start at there is room for
+   * every entry to be in its way.
+   */
+  private static final int SLOTS = (1 << HASH_BITS) + MAX_ENTRIES;
+
+  /** Counted only where {@link ProjectionColumnStore#segmentDiagEnabled()}. */
+  private static final LongAdder CODES_SUMMED_ROLLING = new LongAdder();
+  private static final LongAdder CODES_SUMMED_IN_PAIRS = new LongAdder();
+  private static final LongAdder SLOTS_PROBED = new LongAdder();
 
   /** No code of a lane is as large: a literal beyond every cell translates to it. */
   private static final long BEYOND_EVERY_CODE = 1L << ProjectionIndexRowGroupCodec.MAX_PAIRED_WIDTH;
@@ -150,9 +161,13 @@ final class ProjectionIntegerForms {
 
   /** The slot that holds {@code cell}, or the free one it belongs in. */
   private static int slotOf(final Scratch scratch, final long cell) {
-    int slot = (int) (cell * 0x9E3779B97F4A7C15L >>> Long.SIZE - 9);
+    final int start = (int) (cell * 0x9E3779B97F4A7C15L >>> Long.SIZE - HASH_BITS);
+    int slot = start;
     while (scratch.slotEntries[slot] != 0 && scratch.slotCells[slot] != cell) {
-      slot = slot + 1 & SLOTS - 1;
+      slot++;
+    }
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      SLOTS_PROBED.add(slot - start + 1);
     }
     return slot;
   }
@@ -331,6 +346,34 @@ final class ProjectionIntegerForms {
       throw new IllegalStateException("Corrupt integer lane: dictionary entry " + entry + " follows " + previous);
     }
     return entry;
+  }
+
+  /**
+   * Wrapped sum of {@code count} codes of a divisor lane, by the loop that is cheaper for the width.
+   */
+  static long sumCodes(final byte[] segment, final int from, final int count, final int width) {
+    if (width > WIDEST_ROLLING_SUM) {
+      if (ProjectionColumnStore.segmentDiagEnabled()) {
+        CODES_SUMMED_IN_PAIRS.add(count);
+      }
+      return ProjectionIndexRowGroupCodec.sumPaired(segment, from, count, width);
+    }
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_SUMMED_ROLLING.add(count);
+    }
+    return ProjectionIndexRowGroupCodec.sumPacked(segment, from, count, width);
+  }
+
+  static long codesSummedRolling() {
+    return CODES_SUMMED_ROLLING.sum();
+  }
+
+  static long codesSummedInPairs() {
+    return CODES_SUMMED_IN_PAIRS.sum();
+  }
+
+  static long slotsProbed() {
+    return SLOTS_PROBED.sum();
   }
 
   // ==================== literals in the domain of the codes ====================

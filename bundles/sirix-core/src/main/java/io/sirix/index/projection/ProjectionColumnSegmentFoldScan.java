@@ -210,10 +210,7 @@ public final class ProjectionColumnSegmentFoldScan {
         return ProjectionIndexRowGroupCodec.sumMapped(seg, byteOff, count, width, table);
       }
       if (selector == ProjectionIntegerForms.SELECTOR_DIVISOR) {
-        final long codes = width > ProjectionIntegerForms.WIDEST_ROLLING_SUM
-            ? ProjectionIndexRowGroupCodec.sumPaired(seg, byteOff, count, width)
-            : ProjectionIndexRowGroupCodec.sumPacked(seg, byteOff, count, width);
-        return base * count + divisor * codes;
+        return base * count + divisor * ProjectionIntegerForms.sumCodes(seg, byteOff, count, width);
       }
       return base * count + ProjectionIndexRowGroupCodec.sumPacked(seg, byteOff, count, width);
     }
