@@ -181,8 +181,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * @return NodeTrx return current instance
    * @throws SirixRevisionInUseException if open readers hold revisions after {@code revision}
    * @throws SirixRevisionPrunedException if retention has pruned the target revision
-   * @throws UnsupportedOperationException if the storage backend cannot truncate: in-memory storage, and
-   *         memory-mapped storage on a platform that does not shorten a mapped file (Windows)
+   * @throws UnsupportedOperationException if the storage backend cannot truncate: in-memory storage,
+   *         and memory-mapped storage on a platform that does not shorten a mapped file (Windows)
    */
   NodeTrx truncateTo(int revision);
 

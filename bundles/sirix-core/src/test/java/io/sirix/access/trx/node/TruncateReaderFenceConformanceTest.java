@@ -23,8 +23,10 @@ import io.sirix.exception.SirixRevisionInUseException.OpenReader;
 import io.sirix.exception.SirixRevisionInUseException.ReaderKind;
 import io.sirix.exception.TransactionCommitException;
 import io.sirix.exception.TransactionCommitException.Outcome;
+import io.sirix.index.ChangeListener;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
+import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.OS;
 import org.junit.jupiter.api.AfterEach;
@@ -37,6 +39,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -52,6 +57,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -61,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -106,7 +113,9 @@ final class TruncateReaderFenceConformanceTest {
     }
   }
 
-  /** Every backend this platform can truncate; MappedTruncateRefusalConformanceTest has the refusal. */
+  /**
+   * Every backend this platform can truncate; MappedTruncateRefusalConformanceTest has the refusal.
+   */
   static Stream<Arguments> stores() {
     return Stream.of(Model.values())
                  .flatMap(model -> Stream.of(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED)
@@ -590,6 +599,71 @@ final class TruncateReaderFenceConformanceTest {
       reader.get().close();
       first.truncateTo(HEAD);
       assertEquals(HEAD, fixture.session.getMostRecentRevisionNumber());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void indexMaintenanceOfPendingChangesEndsWithTheTruncationAndNotWithItsRefusal(final Model model) throws Exception {
+    try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL);
+        NodeTrx writer = fixture.session.beginNodeTrx()) {
+      final AtomicInteger aborts = new AtomicInteger();
+      observeIndexMaintenance(fixture, writer, new ChangeListener() {
+        @Override
+        public void listen(final IndexController.ChangeType type, final ImmutableNode node, final long pathNodeKey) {}
+
+        @Override
+        public void transactionAborted() {
+          aborts.incrementAndGet();
+        }
+      });
+      try (NodeReadOnlyTrx reader = fixture.session.beginNodeReadOnlyTrx(HEAD)) {
+        assertThrows(SirixRevisionInUseException.class, () -> writer.truncateTo(TARGET));
+        assertEquals(HEAD, reader.getRevisionNumber());
+      }
+      assertEquals(0, aborts.get());
+      writer.truncateTo(TARGET);
+      assertEquals(1, aborts.get());
+      writer.rollback();
+    }
+  }
+
+  /**
+   * Listeners come from index definitions only, so the observer takes the place of the writer's own.
+   */
+  private static void observeIndexMaintenance(final Fixture fixture, final NodeTrx writer,
+      final ChangeListener listener) throws ReflectiveOperationException {
+    final IndexController<?, ?> controller = fixture.session.getWtxIndexController(writer.getRevisionNumber());
+    final Field listeners = AbstractIndexController.class.getDeclaredField("listenerSnapshot");
+    listeners.setAccessible(true);
+    listeners.set(controller, new ChangeListener[] {listener});
+  }
+
+  /**
+   * The fence knows every open session, but must not keep a closed one, or its database handle,
+   * alive.
+   */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aClosedSessionIsNotRetained(final Model model) throws Exception {
+    try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL)) {
+      final ReferenceQueue<Object> collected = new ReferenceQueue<>();
+      final WeakReference<Object> closed = openAndCloseASession(fixture, collected);
+      // GC is an ownership oracle here; the bounded retry is only a collector/hang guard.
+      for (int round = 0; round < 30 && closed.get() != null; round++) {
+        System.gc();
+        collected.remove(100);
+      }
+      assertNull(closed.get(), "a closed session must not be retained");
+      assertEquals(HEAD, fixture.session.getMostRecentRevisionNumber());
+    }
+  }
+
+  private static WeakReference<Object> openAndCloseASession(final Fixture fixture,
+      final ReferenceQueue<Object> collected) {
+    try (Database<? extends ResourceSession<?, ?>> handle = fixture.model.open(fixture.path);
+        ResourceSession<?, ?> session = handle.beginResourceSession(RESOURCE)) {
+      return new WeakReference<>(session, collected);
     }
   }
 

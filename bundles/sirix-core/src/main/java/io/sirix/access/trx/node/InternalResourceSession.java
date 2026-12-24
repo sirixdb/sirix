@@ -90,7 +90,9 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   DatabaseNotifications.Retirement retireHistory(int revision);
 
-  /** Whether explicit truncation is refused because of {@link IOStorage#mayRefuseToShortenFiles()}. */
+  /**
+   * Whether explicit truncation is refused because of {@link IOStorage#mayRefuseToShortenFiles()}.
+   */
   boolean mayRefuseToShortenFiles();
 
   /**

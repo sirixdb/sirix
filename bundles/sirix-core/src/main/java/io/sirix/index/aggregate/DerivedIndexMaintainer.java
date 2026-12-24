@@ -509,7 +509,8 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       return advance(true, maxRevisions);
     }
 
-    private boolean advance(final boolean manual) {
+    /** Whether a pass made progress; after one that did not, the worker waits before it tries again. */
+    boolean advance(final boolean manual) {
       return advance(manual, 8);
     }
 
@@ -527,13 +528,12 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
           throw refused;
         }
         LOGGER.debug("Derived rewind postponed for {}", source.getResourcePath(), refused);
-        return false;
       } catch (final RuntimeException | Error exception) {
         poison(exception);
-        return false;
       } finally {
         historyLock.unlock();
       }
+      return false;
     }
 
     private boolean maintain(final boolean manual, final int maxRevisions) {

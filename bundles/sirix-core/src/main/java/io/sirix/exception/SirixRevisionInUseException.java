@@ -66,7 +66,7 @@ public final class SirixRevisionInUseException extends SirixRuntimeException {
       throw new IllegalArgumentException("A refusal must name at least one reader");
     }
     final int listed = Math.min(LISTED_READERS, readers.size());
-    final StringBuilder message = new StringBuilder(96 + 48 * listed);
+    final StringBuilder message = new StringBuilder(256);
     message.append("Cannot truncate to revision ")
            .append(targetRevision)
            .append(": open readers hold revisions it would remove: ");

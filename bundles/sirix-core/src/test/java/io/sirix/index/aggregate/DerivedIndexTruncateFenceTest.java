@@ -30,6 +30,7 @@ import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.declare
 import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.setNumber;
 import static io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest.state;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -104,6 +105,7 @@ final class DerivedIndexTruncateFenceTest {
         assertNull(resource.failure());
         // The background worker meets the same reader and retries on its own once it is gone.
         resource.resume();
+        assertFalse(resource.advance(false), "a postponed rewind is no progress, so the worker must wait");
         resource.pause();
         assertNull(resource.failure());
       }
@@ -129,6 +131,25 @@ final class DerivedIndexTruncateFenceTest {
         state(indexed).pause();
         writer.commit();
         assertEquals(idsTakenByACommit(plain, plainWriter), idsTakenByACommit(indexed, writer));
+      }
+    }
+  }
+
+  @Test
+  void aClosedDerivedResourceIsNotToldOfLaterCommits() {
+    try (Database<JsonResourceSession> database = create(StorageType.FILE_CHANNEL);
+        JsonResourceSession session = database.beginResourceSession("records");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      declareSimple(session, writer);
+      writer.commit();
+      final DatabaseNotifications notifications = ((AbstractResourceSession<?, ?>) session).getNotifications();
+      state(session).close();
+      notifications.awaitIdle(Duration.ofSeconds(30));
+      try (var held = notifications.retire()) {
+        setNumber(writer, 20);
+        writer.commit();
+        // What the commit announced would be held back here, and the wait would time out.
+        notifications.awaitIdle(Duration.ofMillis(1));
       }
     }
   }

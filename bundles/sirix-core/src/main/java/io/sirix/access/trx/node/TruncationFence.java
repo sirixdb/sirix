@@ -101,13 +101,6 @@ final class TruncationFence {
    * @throws IllegalArgumentException if the revision is being removed
    */
   Admission admit(final int revision) {
-    final Admission current = admission;
-    return revision <= current.limit
-        ? current
-        : awaitAdmission(revision);
-  }
-
-  private Admission awaitAdmission(final int revision) {
     for (;;) {
       final Admission current = admission;
       if (revision <= current.limit) {

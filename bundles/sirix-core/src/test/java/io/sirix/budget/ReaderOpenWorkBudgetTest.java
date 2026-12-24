@@ -36,8 +36,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -55,6 +58,13 @@ final class ReaderOpenWorkBudgetTest {
 
   /** Reads issued through any reader of the counted storage, by method name; guarded by itself. */
   private final Map<String, Integer> reads = new TreeMap<>();
+
+  /** Raw readers the counted storage has handed out and that are not closed yet; guarded by reads. */
+  private int openStorageReaders;
+
+  /** What the next read of a revision root and the next close of a reader fail with. */
+  private volatile RuntimeException rootFailure;
+  private volatile RuntimeException closeFailure;
 
   /** Runs when a reader of the counted storage has closed. */
   private volatile Runnable onReaderClose;
@@ -104,22 +114,64 @@ final class ReaderOpenWorkBudgetTest {
 
   @Test
   void openingAReaderReadsOnlyItsOwnRevision() {
-    assertReads(Map.of("readRevisionRootPage", 1), Map.of(), () -> {
+    final Map<String, Integer> warm = Map.of("createReader", 1);
+    assertReads(Map.of("createReader", 1, "readRevisionRootPage", 1), warm, () -> {
       try (StorageEngineReader reader = session.beginStorageEngineReader(2)) {
         assertEquals(2, reader.getRevisionNumber());
       }
     });
-    assertReads(Map.of("read", 3, "readRevisionRootPage", 1), Map.of(), () -> {
+    assertReads(Map.of("createReader", 1, "read", 3, "readRevisionRootPage", 1), warm, () -> {
       try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(2)) {
         assertEquals(2, reader.getRevisionNumber());
       }
     });
-    assertReads(Map.of("read", 6, "readRevisionRootPage", 1), Map.of(), () -> {
+    assertReads(Map.of("createReader", 1, "read", 6, "readRevisionRootPage", 1), warm, () -> {
       try (PathSummaryReader reader = session.openPathSummary(2)) {
         assertEquals(0, reader.getNodeKey());
       }
     });
-    assertReads(Map.of("readRevisionRootPage", 4), Map.of(), () -> assertEquals(4, session.getHistory().size()));
+    // Once loaded, the history opens nothing at all.
+    assertReads(Map.of("createReader", 4, "readRevisionRootPage", 4), Map.of(),
+        () -> assertEquals(4, session.getHistory().size()));
+  }
+
+  @Test
+  void aRevisionThatDoesNotExistIsRefusedWithoutTouchingStorage() {
+    assertReads(Map.of(), Map.of(),
+        () -> assertThrows(IllegalArgumentException.class, () -> session.beginStorageEngineReader(5)));
+  }
+
+  /**
+   * A truncation that overtakes an open makes it fail and start over, so a failed open keeps nothing.
+   */
+  @Test
+  void aFailedOpenClosesItsStorageReader() {
+    Databases.clearGlobalCaches();
+    final int before = openStorageReaders();
+    final IllegalStateException unreadable = new IllegalStateException("unreadable");
+    rootFailure = unreadable;
+    assertSame(unreadable, assertThrows(IllegalStateException.class, () -> session.beginStorageEngineReader(2)));
+    assertEquals(before, openStorageReaders());
+
+    // A close that fails as well does not hide why the open failed.
+    final IllegalStateException unclosable = new IllegalStateException("unclosable");
+    rootFailure = unreadable;
+    closeFailure = unclosable;
+    final IllegalStateException failure =
+        assertThrows(IllegalStateException.class, () -> session.beginStorageEngineReader(2));
+    assertSame(unreadable, failure);
+    assertArrayEquals(new Throwable[] {unclosable}, failure.getSuppressed());
+
+    try (StorageEngineReader reader = session.beginStorageEngineReader(2)) {
+      assertEquals(2, reader.getRevisionNumber());
+    }
+    assertEquals(before, openStorageReaders());
+  }
+
+  private int openStorageReaders() {
+    synchronized (reads) {
+      return openStorageReaders;
+    }
   }
 
   /** A session that starts on existing history opens no reader but the requested one. */
@@ -127,7 +179,7 @@ final class ReaderOpenWorkBudgetTest {
   void pathSummaryOfAReopenedSessionOpensOneReader() {
     session.close();
     session = database.beginResourceSession(RESOURCE);
-    assertReads(Map.of("read", 6, "readRevisionRootPage", 1), Map.of(), () -> {
+    assertReads(Map.of("createReader", 1, "read", 6, "readRevisionRootPage", 1), Map.of("createReader", 1), () -> {
       try (PathSummaryReader reader = session.openPathSummary(2)) {
         assertEquals(0, reader.getNodeKey());
       }
@@ -144,24 +196,24 @@ final class ReaderOpenWorkBudgetTest {
     final List<Integer> revisions = Collections.synchronizedList(new ArrayList<>());
     onReaderClose = () -> {
       onReaderClose = null;
-      final int before = countedRevisionRoots();
+      final int before = createdStorageReaders();
       revisions.add(session.getHistory(2, 2).getFirst().getRevision());
-      assertEquals(before, countedRevisionRoots(), "the closing reader's entry was not kept yet");
+      assertEquals(before, createdStorageReaders(), "the closing reader's entry was not kept yet");
     };
     assertEquals(2, session.getHistory(2, 2).getFirst().getRevision());
     assertEquals(List.of(2), revisions);
   }
 
-  private int countedRevisionRoots() {
+  private int createdStorageReaders() {
     synchronized (reads) {
-      return reads.getOrDefault("readRevisionRootPage", 0);
+      return reads.getOrDefault("createReader", 0);
     }
   }
 
   private void assertReads(final Map<String, Integer> cold, final Map<String, Integer> warm, final Runnable open) {
     Databases.clearGlobalCaches();
     assertEquals(cold, count(open), "a cold open reads more or less than its revision");
-    assertEquals(warm, count(open), "an open whose pages are cached reads storage");
+    assertEquals(warm, count(open), "an open whose pages are cached reads storage, or opens more than one reader");
   }
 
   private Map<String, Integer> count(final Runnable open) {
@@ -189,15 +241,37 @@ final class ReaderOpenWorkBudgetTest {
     @Override
     public IOStorage createStorage(final ResourceConfiguration configuration) {
       final IOStorage builtIn = StorageType.FILE_CHANNEL.getInstance(configuration);
-      return wrap(IOStorage.class, builtIn, (method, result) -> "createReader".equals(method)
-          ? wrap(Reader.class, (Reader) result, this::countRead)
-          : result);
+      return wrap(IOStorage.class, builtIn, (method, result) -> {
+        if (!"createReader".equals(method)) {
+          return result;
+        }
+        synchronized (reads) {
+          reads.merge(method, 1, Integer::sum);
+          openStorageReaders++;
+        }
+        return wrap(Reader.class, (Reader) result, this::countRead);
+      });
     }
 
     private Object countRead(final String method, final Object result) {
       if (method.startsWith("read") || method.startsWith("getRevisionFileData")) {
         synchronized (reads) {
           reads.merge(method, 1, Integer::sum);
+        }
+      }
+      final RuntimeException unreadable = rootFailure;
+      if (unreadable != null && "readRevisionRootPage".equals(method)) {
+        rootFailure = null;
+        throw unreadable;
+      }
+      if ("close".equals(method)) {
+        synchronized (reads) {
+          openStorageReaders--;
+        }
+        final RuntimeException unclosable = closeFailure;
+        if (unclosable != null) {
+          closeFailure = null;
+          throw unclosable;
         }
       }
       final Runnable closed = onReaderClose;

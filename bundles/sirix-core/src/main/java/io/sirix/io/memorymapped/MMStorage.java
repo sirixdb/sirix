@@ -74,10 +74,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class MMStorage implements IOStorage {
 
   /**
-   * Whether the platform refuses to shorten a file as long as a part of it is mapped, as Windows does.
-   * The mapping is shared by all readers and stays when the last one closes, and readers of retained
-   * revisions keep using it during a truncation, so it cannot be released first. The only place that
-   * decides this; not final, so that a test can take the decision of the other platform.
+   * Whether the platform refuses to shorten a file as long as a part of it is mapped, as Windows
+   * does. The mapping is shared by all readers and stays when the last one closes, and readers of
+   * retained revisions keep using it during a truncation, so it cannot be released first. The only
+   * place that decides this; not final, so that a test can take the decision of the other platform.
    */
   static volatile boolean mappedFilesCannotShrink = OS.isWindows();
 

@@ -57,8 +57,7 @@ final class MappedTruncateRefusalConformanceTest {
   Path directory;
 
   enum Model {
-    JSON,
-    XML
+    JSON, XML
   }
 
   @AfterEach
@@ -216,8 +215,7 @@ final class MappedTruncateRefusalConformanceTest {
   }
 
   private static String incarnationId(final ResourceSession<?, ?> session) throws IOException {
-    return JsonParser.parseString(
-        Files.readString(session.getResourceConfig().getResource().resolve("ressetting.obj")))
+    return JsonParser.parseString(Files.readString(session.getResourceConfig().getResource().resolve("ressetting.obj")))
                      .getAsJsonObject()
                      .get("incarnationId")
                      .getAsString();
