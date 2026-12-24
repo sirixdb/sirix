@@ -56,11 +56,13 @@ import io.brackit.query.util.annotation.FunctionAnnotation;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.JsonDiff;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBStore;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -127,11 +129,11 @@ public final class Diff extends AbstractFunction {
     }
     final var startNodeKey = FunUtil.getInt(args, 4, "startNodeKey", 0, null, false);
     final var maxLevel = FunUtil.getInt(args, 5, "maxLevel", 0, null, false);
-    final var document = collection.getDocument(resourceName);
-    if (document == null) {
-      throw new QueryException(new QNm("Resource not found: " + resourceName));
-    }
-    final var resourceSession = document.getResourceSession();
+    // QRY-803: the session is borrowed from the database, not reached through a document, whose
+    // reader the call would own and which nothing could close without evicting the session's
+    // shared readers of that revision.
+    final JsonResourceSession resourceSession = collection.getDatabase().beginResourceSession(resourceName);
+    requireDocument(collection, resourceSession, resourceName);
 
     // The Dewey-ID fast path reads the pre-computed per-revision diff sidecar. Its core reader does
     // the strict single read plus identity, integrity, Unicode, schema, and fragment-node checks;
@@ -157,10 +159,30 @@ public final class Diff extends AbstractFunction {
     }
 
     final JsonDiff jsonDiff = new BasicJsonDiff(collection.getDatabase().getName());
-    final String diffJson =
-        jsonDiff.generateDiff(document.getResourceSession(), oldRevision, newRevision, startNodeKey, maxLevel);
+    final String diffJson = jsonDiff.generateDiff(resourceSession, oldRevision, newRevision, startNodeKey, maxLevel);
 
     return parseJsonToBrackitItem(diffJson);
+  }
+
+  /**
+   * QRY-801: refuse the resource as missing when its implicit revision holds no document, exactly as
+   * the collection's document lookup does: revision 0, or a document node without a child. The probe
+   * reads what that lookup read and is closed before the diff opens its own readers (QRY-803).
+   */
+  private static void requireDocument(final JsonDBCollection collection, final JsonResourceSession session,
+      final String resourceName) {
+    final JsonDBStore store = collection.getJsonDBStore();
+    final int revision = store == null
+        ? session.getMostRecentRevisionNumber()
+        : store.implicitRevisions().revision(session);
+    if (revision != 0) {
+      try (final JsonNodeReadOnlyTrx probe = session.beginNodeReadOnlyTrx(revision)) {
+        if (probe.moveToFirstChild()) {
+          return;
+        }
+      }
+    }
+    throw new QueryException(new QNm("Resource not found: " + resourceName));
   }
 
   private Item readDiffFromFileAndCalculateViaDeweyIDs(String databaseName, String resourceName, int oldRevision,

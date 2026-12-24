@@ -665,6 +665,23 @@ A query that succeeds is outside this requirement: the release MUST NOT run for 
 
 The prompt MUST return after a failure without waiting for a store, database or session to close.
 
+### QRY-803 — `jn:diff` releases the read transactions it opens
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `execute` and `requireDocument` of [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
+- **Verified by:** [DiffReaderReleaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/diff/DiffReaderReleaseTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Issue 1650 ([write-up](../docs/postmortems/2026-12-24-jn-diff-open-reader.md)). Partial until the test has passed in a default CI lane. Only `jn:diff` is claimed. Not covered, and found leaking or over-releasing while this was written: `jn:valid-at` and `jn:open-bitemporal` keep the reader of the document they refuse when the resource has no valid-time configuration; the routed temporal group aggregation (`RoutedGroupRequest`, `TemporalAggregateRoute`) opens a document to read its configuration and index keys and keeps its reader; `xn:diff` closes the shared resource session it borrowed, and with it every transaction open on that session.
+
+`jn:diff` answers a value that holds no node read transaction. When a call returns, every read
+transaction it opened MUST be closed, on both of its routes - the stored per-revision diff and the
+computed diff - and the same MUST hold when it fails: on refused arguments, on a revision the
+resource does not have, and on the refusals of QRY-801. After a call, the resource session's number
+of open node transactions and of open storage readers MUST equal the numbers before it, however
+often it is called. The call MUST NOT close a transaction it did not open - a document an earlier
+expression read stays readable - and MUST NOT close the resource session, which it borrows from the
+database. Releasing MUST NOT add a read transaction or a page read to the call.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -712,6 +729,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
+| QRY-803 | `DiffReaderReleaseTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java
