@@ -126,7 +126,9 @@ readers and an open writer MUST stay usable.
 
 A storage MUST NOT hand a file channel that is already closed to a new reader. After a reader failed
 because its thread was interrupted, the next reader opened on the same session MUST read, whether or
-not other readers are open.
+not other readers are open. An open channel MUST be lent again: readers MUST NOT make the
+FILE_CHANNEL backend hold more channels of a resource than the eight pairs it shares, however many
+are open and however often they are opened.
 
 ### TXN-301 — Revision allocation
 
