@@ -53,6 +53,8 @@ final class PreparedLongReaderTest {
       final var root = mock(RevisionRootPage.class);
       final var indirect = new PageReference();
       when(root.getIndirectDocumentIndexPageReference()).thenReturn(indirect);
+      // The history lookup asks the pinned root for its last-revert revision; 0 means no revert.
+      when(pin.getActualRevisionRootPage()).thenReturn(root);
       for (int r = 0; r <= 10; r++) {
         when(pin.loadRevRoot(r)).thenReturn(root);
       }

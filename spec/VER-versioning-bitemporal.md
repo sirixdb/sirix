@@ -174,7 +174,7 @@ The *history* of node key k at revision n is the ascending list, without repeats
 - k exists in m-1 and does not exist in m: it was removed, or a revert published in m took it away;
 - k exists in both and its own name or value in m comes from another write than the one it shows in m-1: a write committed in m, or a revert published in m that republished an older write.
 
-A change of a child, a sibling or an ancestor is not a change of k. A revert that leaves k as m-1 has it is not a change of k, and neither is a revert between two revisions that both lack k. Revision 0 holds no node. A revision appears once however often its commit wrote k. A key allocated and removed inside one commit exists in no revision; its history is that one revision.
+A change of a child, a sibling or an ancestor is not a change of k. A revert that leaves k as m-1 has it is not a change of k, and neither is a revert between two revisions that both lack k. Revision 0 holds no node. A revision appears once however often its commit wrote k. A key allocated and removed inside one commit exists in no revision; its history is empty or names that one revision.
 
 Every interface that reports the history of a node or reads through it MUST use this list for the revision it reads at, also after one or several reverts: `ResourceSession.getRecordChangeRevisions`, `scanRecordHistory` and `scanValueRuns` (the newest revision), `RecordRevisionsLookup.revisionsFor` (the reader's revision), the histories a `PreparedLongReader` binds, `sdb:item-history` and `jn:last-existing`. The list MUST be the same after a cold reopen, with every versioning strategy, and in a history copy in the revision numbers of the copy (TXN-406).
 

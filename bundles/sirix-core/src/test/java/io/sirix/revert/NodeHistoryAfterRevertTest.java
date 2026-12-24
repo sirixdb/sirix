@@ -13,7 +13,6 @@ import io.sirix.axis.temporal.FutureAxis;
 import io.sirix.axis.temporal.PastAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.service.json.shredder.JsonShredder;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,8 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The smallest cases for the history of one node after a revert: the temporal axes (VER-208) and
- * the stored history (VER-207). The axis case failed before its fix; the history case is still
- * a known defect.
+ * the stored history (VER-207). Both failed before the fix that these tests started.
  */
 final class NodeHistoryAfterRevertTest {
 
@@ -67,7 +65,6 @@ final class NodeHistoryAfterRevertTest {
   }
 
   @Test
-  @Disabled("Known defect: a revert republishes the record-to-revisions entry of its target, so the history omits the revisions after the target and the revert")
   void recordHistoryNamesEveryRevisionThatChangedTheNode() {
     try (final Database<JsonResourceSession> database = createDatabase("history");
         final JsonResourceSession session = database.beginResourceSession(RESOURCE);

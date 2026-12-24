@@ -4,6 +4,7 @@ import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
+import io.sirix.axis.temporal.RevertLineage;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.DataRecord;
@@ -120,15 +121,24 @@ public final class PreparedLongReader {
 
   private void bindPage(final int field) {
     final long base = keys[field] & -((long) Constants.NDP_NODE_COUNT);
-    for (int i = lowerBound(base); i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
-      if (changes[i] == null) {
-        bindHistory(i);
+    // VER-207: after a revert the stored entries are completed; one lineage serves every key of
+    // the page. Without a revert there is none and nothing is allocated for it.
+    final RevertLineage lineage = RevertLineage.of(pin);
+    try {
+      for (int i = lowerBound(base); i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
+        if (changes[i] == null) {
+          bindHistory(i, lineage);
+        }
+      }
+    } finally {
+      if (lineage != null) {
+        lineage.close();
       }
     }
   }
 
-  private void bindHistory(final int i) {
-    final int[] history = RecordRevisionsLookup.revisionsFor(pin, keys[i]);
+  private void bindHistory(final int i, final @Nullable RevertLineage lineage) {
+    final int[] history = RecordRevisionsLookup.revisionsFor(pin, lineage, keys[i]);
     if (history == null) {
       changes[i] = UNAVAILABLE;
       return;

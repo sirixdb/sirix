@@ -165,4 +165,13 @@ public final class XmlResourceSessionImpl extends AbstractResourceSession<XmlNod
     initializeIndexController(revision, controller);
     return controller;
   }
+
+  /**
+   * The XML writer records no record-to-revisions index, whatever {@code storeNodeHistory} says, so
+   * an XML resource has no stored node history and its history scans visit every revision (VER-207).
+   */
+  @Override
+  protected boolean storesNodeHistory() {
+    return false;
+  }
 }
