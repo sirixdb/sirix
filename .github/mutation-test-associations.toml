@@ -81,7 +81,7 @@ tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
@@ -688,7 +688,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryReader"
-tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
+tests = ["io.sirix.index.path.summary.PathSummaryLoadFailureTest", "io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"

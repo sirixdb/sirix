@@ -2138,7 +2138,17 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       storageEngineReader = beginStorageEngineReader(revision);
     }
 
-    return PathSummaryReader.getInstance(storageEngineReader, this);
+    try {
+      return PathSummaryReader.getInstance(storageEngineReader, this);
+    } catch (final RuntimeException | Error failure) {
+      // The summary would have closed this reader, which pins its revision (TXN-911 clause 5).
+      try {
+        storageEngineReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
   }
 
   @Override
