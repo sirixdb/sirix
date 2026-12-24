@@ -2317,22 +2317,23 @@ final class XmlNodeTrxImpl extends
     assert trx != null;
     assert insert != null;
     final XmlNodeReadOnlyTrx rtx = trx.getResourceSession().beginNodeReadOnlyTrx(trx.getRevisionNumber());
-    assert rtx.getRevisionNumber() == trx.getRevisionNumber();
-    rtx.moveTo(trx.getNodeKey());
-    assert rtx.getNodeKey() == trx.getNodeKey();
-    if (rtx.getKind() == NodeKind.XML_DOCUMENT) {
-      rtx.moveToFirstChild();
-    }
-    if (!(rtx.isStructuralNode())) {
-      throw new IllegalStateException(
-          "Node to insert must be a structural node (Text, PI, Comment, Document root or Element)!");
-    }
-
-    // One publication scope and one count bracket: the copy inserts its records one at a time, and
-    // a count-based auto-commit between two of them would publish half of the copied subtree and
-    // split its count deltas, which are applied once per ancestor (TXN-902). Storage epochs publish
-    // nothing and stay due, so a large copy keeps its memory bound.
+    // JAPI-303: the reader is this copy's own, so every exit closes it, a refused source included.
     try {
+      assert rtx.getRevisionNumber() == trx.getRevisionNumber();
+      rtx.moveTo(trx.getNodeKey());
+      assert rtx.getNodeKey() == trx.getNodeKey();
+      if (rtx.getKind() == NodeKind.XML_DOCUMENT) {
+        rtx.moveToFirstChild();
+      }
+      if (!(rtx.isStructuralNode())) {
+        throw new IllegalStateException(
+            "Node to insert must be a structural node (Text, PI, Comment, Document root or Element)!");
+      }
+
+      // One publication scope and one count bracket: the copy inserts its records one at a time, and
+      // a count-based auto-commit between two of them would publish half of the copied subtree and
+      // split its count deltas, which are applied once per ancestor (TXN-902). Storage epochs publish
+      // nothing and stay due, so a large copy keeps its memory bound.
       beginAtomicOperation();
       try {
         beginCountedOperation();
