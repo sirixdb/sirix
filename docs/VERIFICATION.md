@@ -21,6 +21,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Mutation testing (PIT) | The tests **assert** on behavior instead of merely executing it — a surviving mutant is a code change no test noticed | `:sirix-core:pitest`, `verification.yml` workflow |
 | REST authorization guards | Refused mutations through query entry points (execute/evaluate/serialize/paginate) and function calls preserve revision counts, pending edits, index catalogues, projection metadata and derived aggregate headers. Database-scoped roles use the full collection name; the permission contract is in the [OpenAPI specification](../bundles/sirix-rest-api/src/main/resources/openapi.yaml) | `sirix-rest-api/src/test/kotlin/io/sirix/rest/**` (`QueryMutationAuthorizationTest`, `PermissionCheckingQueryTest`); `:sirix-rest-api:offlineTest` selects tests needing no Docker or Keycloak, and `gradle.yml`'s `TestRestApi` job gates `:sirix-rest-api:test` |
 | JUnit framework consistency | Query test classes do not mix standard JUnit 4 and Jupiter annotation markers, including inherited fixtures | `sirix-query/src/test/java/io/sirix/query/JUnitFrameworkConsistencyTest.java` (owns the guard's scope) |
+| Specification traceability | Which MUSTs no test cites, which citations lead nowhere, and which requirements only an opt-in lane verifies | [`spec_trace.py`](../spec/tools/spec_trace.py), [report-only CI job](#specification-traceability) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -230,14 +231,29 @@ requires that report alongside the engine reports. Sonar restores the PIT toolin
 import location, and requires it alongside the engine reports before analysis.
 
 The independent `Python mutation tooling` job discovers all `test_*.py` suites under
-`.github/scripts/tests/`, covering mutation tooling and changelog/lesson fragments, with branch
-coverage (85% minimum) and uploads `coverage-python`. Sonar requires this lane, downloads
-its XML to `build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
-through `sonar.python.coverage.reportPaths`. The root Python test directory is explicitly
-classified with `sonar.tests` and test-inclusion patterns that also preserve module Java/Kotlin
-tests. Python production source remains in analysis; tests are analyzed as tests and do not count
-toward production coverage. This small Python lane does not change the existing test lanes'
-dependencies or run a local JVM.
+`.github/scripts/tests/` and `spec/tools/tests/`, covering mutation tooling, changelog/lesson
+fragments and specification traceability, with branch coverage (85% minimum) and uploads
+`coverage-python`. Sonar requires this lane, downloads its XML to
+`build/reports/python/python-coverage.xml`, verifies the report exists, and imports it
+through `sonar.python.coverage.reportPaths`. The root Python test directories
+`.github/scripts/tests`, `tests/release` and `spec/tools/tests` are explicitly classified with
+`sonar.tests` and test-inclusion patterns that also preserve module Java/Kotlin tests, and the
+traceability tests' fixture repository is excluded from analysis, being parser input rather than
+code of this repository. Python production source remains in analysis; tests are analyzed as tests
+and do not count toward production coverage. This small Python lane does not change the existing
+test lanes' dependencies or run a local JVM: a suite that needs a JVM belongs in a Gradle-capable
+job instead, as
+[`tests/release/test_release_dependencies.py`](../tests/release/test_release_dependencies.py) does.
+That suite runs one step of the `Compile and package` job, which already pins JDK 25 and caches
+Gradle; it builds a throwaway two-module fixture against
+[`release-dependencies.gradle`](../gradle/release-dependencies.gradle) and asserts the guard's own
+refusal message and that nothing was published. It contributes no coverage to the Python lane's
+85% branch-coverage minimum, which measures `.github/scripts` and `spec/tools`. Run it locally
+with:
+
+```bash
+python3 -B -m unittest discover -s tests/release -p 'test_*.py'
+```
 
 The core XML report merges all core lanes' raw execution data, including the isolated test forks,
 using `:sirix-core:jacocoMergedReport`. Merging probes before generating XML preserves the union of
@@ -366,6 +382,15 @@ in package `p` the first matching step wins:
 3. Tests in `p` and its subpackages ending with `Test`, `Tests` or `IT`, only when there are at
    most `PACKAGE_TEST_LIMIT` of them.
 4. Otherwise the source is **unmapped**.
+
+Tests that verify the changed source's requirements join these candidates
+([CONV-406](../spec/CONV-conventions.md#conv-406--requirement-derived-test-selection)): before the
+analysis, `spec_trace.py select` writes `requirement-tests.json` from the chapters' *Code* links,
+the `spec: <ID>` tags of the source and the `@Verifies` annotations of the module's tests. A
+regression test that cites its requirement therefore needs no association. Derived tests count
+toward the same selection cap, so a union above it leaves the source unresolved. The step is
+advisory: an input the tool refuses leaves the lane without the file, and the lane then derives
+nothing rather than stopping.
 
 To select an existing behaviour test that the name-based rules miss, add an association in
 [`.github/mutation-test-associations.toml`](../.github/mutation-test-associations.toml).
@@ -602,7 +627,10 @@ entry fails in any of the six cases.
 The reporter itself is mutation-tested with mutmut under the same rules; its per-mutant record
 of equivalent survivors is
 [`.github/scripts/tests/MUTATION_DISPOSITIONS.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS.md),
-including the limits of the historical aggregate after review corrections.
+including the limits of the historical aggregate after review corrections. A test of the reporter
+has to load it under the module name `pr_mutation`: mutmut forwards a call to the mutant only when
+the active mutant's module matches the loaded module's, so a file that loads the same script under
+another name measures nothing and reports its mutants as surviving.
 
 The job runs on normal `pull_request` events, including forks and Dependabot, with only
 `contents: read`, no secrets, no persisted checkout credentials and read-only Gradle caches.
@@ -735,6 +763,63 @@ Locally:
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_private_text_gate.py'
 python3 .github/scripts/private_text_gate.py check --base-sha "$(git rev-parse origin/main)"
 ```
+
+## Specification traceability
+
+`Specification traceability` in [gradle.yml](../.github/workflows/gradle.yml) runs
+[`spec_trace.py`](../spec/tools/spec_trace.py) on every pull request and every push to `main`
+([CONV-401 to CONV-406](../spec/CONV-conventions.md#conv-401--requirement-references)). A test
+cites the requirement it verifies, and code may cite the requirement it implements:
+
+```java
+@Test
+@Verifies("TXN-307")          // io.sirix.spec.Verifies; repeat it for a second requirement
+void aFailedCleanupIsNoFailedCommit() { ... }
+```
+
+In Kotlin the form is the same. In a Python test it is the comment line `# @Verifies("CONV-402")`
+above the class or method; in code, `spec: TXN-307` inside any comment. The citation has to carry a
+test - a test method, or a type that declares or nests one, and for a Java or Kotlin type one it
+inherits - because nothing else ever runs; anywhere else it is reported as a malformed reference.
+A test annotation of this repository that carries `@Test` counts as one.
+
+The report has four parts, in the job summary and in the `spec-trace` artifact:
+
+- **Unmapped:** every MUST no test cites.
+- **Partial:** requirements whose tests run only in an opt-in lane (scheduled, dispatched or
+  release), or in none, with the reason: disabled, a system property no lane sets, a condition no
+  static reading decides. They are not `enforced`. The classes are defined in
+  [CONV-403](../spec/CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test).
+- **Defects:** a citation of an ID no chapter defines, or a retired or malformed one, a duplicate
+  ID, a requirement without one of its fields, a dead link or ID in a document, a status that
+  contradicts the trace table, an `enforced` claim without a default-lane test, a broken waiver.
+  A defect makes the check exit 1.
+- **Touched requirements:** the full text of each requirement the changed files belong to, so that
+  a review has the contract next to the diff.
+
+The report reads sources only. A test in a default lane is not proof that it passed. The reading
+of a lane is static: of an `if` only a comparison `github.event_name == '<event>'` is read.
+Every other condition - `github.event_name != '<event>'`, a job output such as
+`needs.Build.outputs.sonar-enabled`, an input, a repository variable - counts as unconditional, so
+a step or job it guards still reads as a default lane even though a pull request from a fork skips
+it ([CONV-403](../spec/CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test)).
+
+**Report-only, and the switch.** A failing check shows as a failed step and as annotations; the job
+stays green. The repository variable `SPEC_TRACE_BLOCKING=true` makes it blocking, and then every
+unmapped MUST without a waiver fails too. The maintainer sets it once every unmapped MUST is in
+[`spec/waivers.yml`](../spec/waivers.yml) with the issue that will close it, that file says
+`backlog: closed` on `main`, and `check --blocking` passes there
+([CONV-405](../spec/CONV-conventions.md#conv-405--report-only-rollout-and-the-switch-to-blocking)).
+The waiver file may only shrink after that: a new requirement arrives with its test.
+
+```bash
+python3 spec/tools/spec_trace.py check                                  # the whole report
+python3 spec/tools/spec_trace.py check --base-sha "$(git rev-parse origin/main)" --output /tmp/trace
+python3 -B -m unittest discover -s spec/tools/tests -p 'test_*.py'      # needs PyYAML and Hypothesis
+```
+
+The tool is mutation-tested with mutmut; the record is
+[`MUTATION_DISPOSITIONS.md`](../spec/tools/tests/MUTATION_DISPOSITIONS.md).
 
 ## Evidence manifest
 

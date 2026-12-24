@@ -681,10 +681,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   }
 
   /**
-   * Admit the writer of {@code canonicalName} so that the bound policy decides on its removal, and
-   * release it again. A refused admission closes the session this opened, so a refusal leaves the
-   * resource exactly as open as it was; an accepted one leaves the session for the removal below to
-   * close.
+   * Admit the writer of {@code canonicalName} so that the bound policy decides on its removal. A
+   * refused admission closes the session this opened, so a refusal leaves the resource exactly as
+   * open as it was; an accepted one leaves the session, and the writer on it, for the removal below
+   * to close.
    *
    * @param canonicalName the canonical name of the resource being removed
    * @throws RuntimeException if the policy refuses the removal; the removal is abandoned
@@ -692,14 +692,14 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
   private void admitRemovalWriter(final String canonicalName) {
     final OpenedSession<T> opened = beginResourceSession(canonicalName, null);
     try {
-      opened.session().beginNodeTrx().close();
+      // Beginning the writer is the admission the policy decides on, and nothing is written on it.
+      // Closing this session rolls the writer back and frees the write permit, so the writer needs
+      // no close of its own: the removal below closes the session it accepted, and the refusal
+      // path closes the session it opened.
+      opened.session().beginNodeTrx();
     } catch (final RuntimeException | Error refusal) {
       if (opened.newlyAcquired()) {
-        try {
-          opened.session().close();
-        } catch (final RuntimeException | Error cleanupFailure) {
-          refusal.addSuppressed(cleanupFailure);
-        }
+        opened.session().close();
       }
       throw refusal;
     }

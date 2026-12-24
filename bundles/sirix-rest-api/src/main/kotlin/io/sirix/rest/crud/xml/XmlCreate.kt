@@ -35,7 +35,7 @@ class XmlCreate(
     location: Path
 ) : AbstractCreateHandler<XmlResourceSession>(location) {
     override suspend fun insertResource(
-        dbFile: Path?, resPathName: String,
+        dbFile: Path, resPathName: String,
         ctx: RoutingContext
     ) {
         ctx.request().pause()

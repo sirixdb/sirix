@@ -9,8 +9,6 @@ import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import io.brackit.query.jdm.StructuredItemStore
-import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.access.ResourceAccessScope
 import io.sirix.access.User
@@ -21,47 +19,25 @@ import java.nio.file.Path
 
 abstract class AbstractDeleteHandler(protected val location: Path) {
     suspend fun handle(ctx: RoutingContext): Route {
-        val databaseName: String? = ctx.pathParam("database") ?: ctx.get("databaseName")
+        // DeleteHandler resolves the database before it delegates here, from the path parameter or
+        // from the name of the database it is iterating, so a request always names one. It also
+        // confines that name (REST-202) before it resolves it, and a name it iterated is a
+        // directory the storage root itself listed, so there is nothing left to confine here.
+        val databaseName: String = ctx.pathParam("database") ?: ctx.get("databaseName")!!
         val resource: String? = ctx.pathParam("resource")
         // A nodeId narrows the delete to one subtree. A malformed one must never read as "absent",
         // which would widen the delete to the whole resource.
         val nodeId: Long? = requireSubtreeNodeId(ctx)
 
-        if (databaseName != null) {
-            PathValidation.validatePathParam(databaseName, "database")
-        }
+        // REST-202: the resource name is the one path parameter no caller has confined yet.
         if (resource != null) {
             PathValidation.validatePathParam(resource, "resource")
         }
 
-        if (databaseName == null) {
-            dropDatabasesOfType(ctx, getDatabaseType())
-        } else {
-            delete(databaseName, resource, nodeId, ctx)
-        }
+        delete(databaseName, resource, nodeId, ctx)
 
         return ctx.currentRoute()!!
     }
-
-    protected suspend fun dropDatabasesOfType(ctx: RoutingContext, dbType: DatabaseType) {
-        // Initialize queryResource context and store.
-        val dbStore = createStore(ctx)
-
-        ctx.vertx().executeBlocking {
-            val databases = Files.list(location)
-
-            databases.use {
-                val targets = databases.filter { Files.isDirectory(it) && Databases.getDatabaseType(it) == dbType }
-                    .toList()
-                // Every database is judged before the first one is removed: the refusal of one of
-                // them must leave all of them as they were.
-                targets.forEach { requireNoStrictResource(it) }
-                targets.forEach { dbStore.drop(it.fileName.toString()) }
-            }
-        }.coAwait()
-    }
-
-    abstract fun createStore(ctx: RoutingContext): StructuredItemStore
 
     protected suspend fun delete(databaseName: String, resPathName: String?, nodeId: Long?, ctx: RoutingContext) {
         val dbFile = location.resolve(databaseName)
@@ -161,6 +137,4 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
             }
         }.coAwait()
     }
-
-    protected abstract fun getDatabaseType(): DatabaseType
 }

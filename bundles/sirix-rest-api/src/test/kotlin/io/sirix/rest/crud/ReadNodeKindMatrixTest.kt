@@ -458,7 +458,7 @@ class ReadNodeKindMatrixTest {
             }
             router.delete("/json/:database/:resource")
                 .handler { ctx -> ctx.put("user", NoneAuth.createUser()); ctx.next() }
-                .coroutineHandler(scope) { DeleteHandler(location, NoneAuth).handle(it) }
+                .coroutineHandler(scope) { DeleteHandler(location).handle(it) }
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
             try { block(client, server.actualPort()) } finally { server.close().coAwait() }

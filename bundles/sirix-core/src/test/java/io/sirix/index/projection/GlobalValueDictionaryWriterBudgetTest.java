@@ -1,13 +1,22 @@
 package io.sirix.index.projection;
 
+import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.ValueDictionaryEntryNode;
+import io.sirix.node.ValueDictionaryHeaderNode;
+import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -240,6 +249,85 @@ final class GlobalValueDictionaryWriterBudgetTest {
     assertEquals(2_047, writer.entryCount());
     assertEquals(retainedBefore, writer.retainedBytes());
     assertTrue(retainedBefore <= budget);
+  }
+
+  @Test
+  @DisplayName("FMT-308: a generation has room for a value exactly when it can take it, to the byte and to the entry")
+  void roomIsReportedExactly() {
+    for (final int entries : new int[] {1_500, 2_047, 4_000}) {
+      final long needed = generationOf(entries, Long.MAX_VALUE).estimatedFlushPeakBytes();
+      final GlobalValueDictionaryWriter exact = generationOf(entries - 1, needed);
+      assertTrue(exact.hasRoomFor(value(entries).length), entries + " values fit " + needed + " B");
+      exact.intern(value(entries), 0, value(entries).length);
+      assertFalse(exact.hasRoomFor(value(entries + 1).length));
+
+      final GlobalValueDictionaryWriter tight = generationOf(entries - 1, needed - 1);
+      assertFalse(tight.hasRoomFor(value(entries).length), entries + " values need " + needed + " B");
+    }
+    final GlobalValueDictionaryWriter full =
+        generationOf(GlobalValueDictionaryWriter.MAX_DISTINCT_ENTRIES_PER_APPEND - 1, Long.MAX_VALUE);
+    assertTrue(full.hasRoomFor(8));
+    full.intern(value(0), 0, value(0).length);
+    assertFalse(full.hasRoomFor(8), "a generation ends at its entry limit without any budget");
+  }
+
+  @Test
+  @DisplayName("FMT-308: the budget a generation reports room in is one its flush really completes in")
+  void theAdmittedGenerationFlushesWithinTheBudgetItReported(@TempDir final Path temporary) {
+    final int entries = 2_047;
+    final long needed = generationOf(entries, Long.MAX_VALUE).estimatedFlushPeakBytes();
+
+    final GlobalDictionaryBudgetExceededException refused =
+        assertThrows(GlobalDictionaryBudgetExceededException.class, () -> generationOf(entries, needed - 1),
+            "one byte below the reported need must refuse the value hasRoomFor declined");
+    assertEquals(entries - 1, refused.entryCount(), "the refusal lands on that value and not on an earlier one");
+
+    final Path path = temporary.resolve("db");
+    DictionaryFixture.create(path, VersioningType.SLIDING_SNAPSHOT);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession(DictionaryFixture.RESOURCE);
+        JsonNodeTrx transaction = session.beginNodeTrx()) {
+      transaction.insertArrayAsFirstChild();
+      final StorageEngineWriter writer = transaction.getStorageEngineWriter();
+      final GlobalValueDictionaryWriter exact = generationOf(entries, needed);
+
+      final long headerKey = exact.flush(writer.getNamePage(writer.getActualRevisionRootPage()),
+          GlobalValueDictionary.databaseTypeOf(writer), writer, writer.getLog());
+
+      final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
+      assertNotNull(header, "the generation the budget admitted must reach the store");
+      assertEquals(entries, header.getEntryCount());
+      assertEquals(new String(value(entries), StandardCharsets.UTF_8),
+          GlobalValueDictionary.value(headerKey, entries, writer));
+      transaction.rollback();
+    } finally {
+      Databases.getGlobalBufferManager().clearAllCaches();
+    }
+  }
+
+  @Test
+  @DisplayName("A value chunk the directory has a place for costs the chunk alone")
+  void aChunkWithinTheDirectoryCostsNoDirectory() {
+    final GlobalValueDictionaryWriter writer = new GlobalValueDictionaryWriter();
+    final byte[] first = new byte[GlobalValueDictionaryWriter.ARENA_CHUNK_BYTES];
+    writer.intern(first, 0, first.length);
+    for (int chunk = 2; chunk <= 16; chunk++) {
+      final long before = writer.retainedBytes();
+      final byte[] next = new byte[GlobalValueDictionaryWriter.ARENA_CHUNK_BYTES];
+      next[0] = (byte) chunk;
+      writer.intern(next, 0, next.length);
+      assertEquals(GlobalValueDictionaryWriter.ARENA_CHUNK_BYTES, writer.retainedBytes() - before);
+    }
+  }
+
+  private static GlobalValueDictionaryWriter generationOf(final int entries, final long budget) {
+    final GlobalValueDictionaryWriter writer = new GlobalValueDictionaryWriter(0, budget);
+    writer.markDecodeOnly();
+    for (int entry = 1; entry <= entries; entry++) {
+      final byte[] value = value(entry);
+      writer.intern(value, 0, value.length);
+    }
+    return writer;
   }
 
   @Test

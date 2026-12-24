@@ -24,9 +24,9 @@ import static org.junit.platform.commons.support.AnnotationSupport.findAnnotatio
  * disabled with a reason naming the requirement and the step, and {@link MemSteps} enables it.
  *
  * <p>
- * The repository has no {@code @Verifies} annotation yet (CONV-104 lists it as planned work), so
- * the requirement IDs of the annotation, of the class Javadoc and of the {@code @DisplayName}s are
- * the traceability link.
+ * A planned test is no evidence, so it carries no {@code @Verifies} (CONV-401). Until its step
+ * lands, the requirement IDs of the annotation, of the class Javadoc and of the
+ * {@code @DisplayName}s are the traceability link.
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

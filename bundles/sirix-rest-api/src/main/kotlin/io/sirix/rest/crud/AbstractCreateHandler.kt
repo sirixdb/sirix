@@ -213,7 +213,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             } catch (refused: SirixPreconditionFailedException) {
                 throw PreconditionFailureException(
                     HttpResponseStatus.PRECONDITION_FAILED.code(),
-                    refused.message ?: "Precondition failed.",
+                    // The engine's constructor builds the message, so it is never absent.
+                    refused.message!!,
                     ConditionalToken.entityTag(refused.currentIncarnationId, refused.headRevision)
                 )
             }
@@ -242,6 +243,8 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
 
         if (resource == null) {
             // A database-only route creates the database without consuming a resource body.
+            // REST-212: it names no resource a token could be about, so a supplied one is refused.
+            requireNoPreconditionHeader(ctx.request(), "a creation of a whole database")
             val dbFile = location.resolve(databaseName)
             val vertxContext = ctx.vertx().orCreateContext
             createDatabaseIfNotExists(dbFile, vertxContext)
@@ -391,7 +394,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
     }
 
-    abstract suspend fun insertResource(dbFile: Path?, resPathName: String, ctx: RoutingContext)
+    abstract suspend fun insertResource(dbFile: Path, resPathName: String, ctx: RoutingContext)
     abstract fun serializeResource(manager: T, revision: Int, routingContext: RoutingContext): Buffer
     abstract fun createDatabase(dbConfig: DatabaseConfiguration?)
 

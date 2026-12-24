@@ -298,6 +298,24 @@ A JSON value replacement that changes its JSON type MUST replace the node: the o
 
 A replacement copied from another JSON item MUST NOT reuse that source item’s identity as the replacement target identity. Future mutation of the source MUST NOT mutate the copied replacement. Structural subtree replacement MUST create replacement structure; same-type scalar value-change identity preservation in JAPI-301 MUST NOT be misread as retaining every descendant of a replaced object/array.
 
+### JAPI-303 — XML subtree copies are exact
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`copyNode`, `copyRecord`, `copyElement`
+- **Verified by:** [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. A document node as the source stands for the first node below it, so a comment or processing instruction before the root element is copied instead of the root element. That is unchanged and not claimed as a design.
+
+`copySubtreeAsFirstChild`, `copySubtreeAsLeftSibling`, `copySubtreeAsRightSibling` and `replaceNode(XmlNodeReadOnlyTrx)` MUST insert a subtree that equals the source subtree node by node, for a source of any retained revision of the same or of another resource. Equal means, in document order: the node kind; the prefix, local name and namespace URI; the value of every text, comment, processing instruction and attribute, character for character, including leading, trailing and inner white space, a text that holds only white space, and an empty comment, attribute or processing instruction; and the namespace and attribute nodes of every element in their stored order. Node keys, DeweyIDs and hashes belong to the target and are not part of the comparison. The source MUST be unchanged, and so MUST the position of the caller's source cursor.
+
+The copy holds the nodes of the subtree and no others: a namespace binding declared by an ancestor of the source root is not added to it. Only a copied root that is itself a text merges with a text beside it, as any inserted text does; the texts inside a copied element never merge with the target's. An element MUST be refused beside the document node or the root element, and a refused copy MUST insert nothing.
+
+A source that resolves to the document node of an empty document copies nothing: the call MUST insert no node and MUST NOT raise an error. `copySubtreeAsFirstChild`, `copySubtreeAsLeftSibling` and `copySubtreeAsRightSibling` then leave this transaction's cursor on the current node's existing first child, left sibling or right sibling, and on the current node itself when it has none, so the node key they report is not the key of a copy. That is unchanged behaviour and not claimed as a design.
+
+A copy is no import. `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling`, `replaceNode(XMLEventReader)` and `XmlShredder` read a document: they trim each run of character data, and drop a run that is then empty and an empty comment. This requirement does not change them, and a copy MUST NOT apply those rules.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -334,3 +352,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
+| JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |

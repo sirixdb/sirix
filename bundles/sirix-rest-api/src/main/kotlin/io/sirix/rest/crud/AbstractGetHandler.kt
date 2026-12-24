@@ -63,12 +63,14 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
         var body: Buffer?
 
-        if (!query.isNullOrEmpty()) {
+        val snapshot = if (query.isNullOrEmpty()) {
+            null
+        } else {
             // REST-212: a malformed precondition is refused from the request alone, before any storage
             // access. A well-formed one is evaluated when the query first writes to this resource.
             IfMatchHeader.of(ctx.request())
+            snapshotOf(ctx, jsonBody)
         }
-        val snapshot = if (query.isNullOrEmpty()) null else snapshotOf(ctx, jsonBody)
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
