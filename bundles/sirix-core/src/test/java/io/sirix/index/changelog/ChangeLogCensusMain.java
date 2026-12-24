@@ -12,6 +12,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -34,6 +35,7 @@ public final class ChangeLogCensusMain {
 
   private final TreeMap<String, long[]> lanes = new TreeMap<>();
   private final TreeMap<Integer, Long> revisions = new TreeMap<>();
+  private long worstExcess = Long.MIN_VALUE;
   private long fileBytes;
   private long framedBytes;
 
@@ -61,6 +63,19 @@ public final class ChangeLogCensusMain {
       }
       total.print("TOTAL " + root);
     }
+  }
+
+  /**
+   * By how many bytes the change-log leaf of {@code file} that misses the bound of FMT-229 most
+   * exceeds it; zero or less if every leaf meets it.
+   */
+  static long worstExcess(final Path file) throws IOException {
+    final ChangeLogCensusMain census = new ChangeLogCensusMain();
+    census.scan(file);
+    if (census.worstExcess == Long.MIN_VALUE) {
+      throw new IOException("No change-log leaf in " + file);
+    }
+    return census.worstExcess;
   }
 
   private void add(final String lane, final long bytes, final long count) {
@@ -115,6 +130,11 @@ public final class ChangeLogCensusMain {
     final int start = directory + slots * Short.BYTES;
     add("0 leaf headers, common prefixes, frame length", Integer.BYTES + (long) directory, 1);
     long used = 0;
+    long values = 0;
+    final long[] offsets = new long[slots];
+    final long[] suffixLengths = new long[slots];
+    final long[] valueLengths = new long[slots];
+    final byte[][] suffixes = new byte[slots][];
     for (int slot = 0; slot < slots; slot++) {
       int at = start + Short.toUnsignedInt(page.getShort(directory + slot * Short.BYTES));
       final int suffix = Short.toUnsignedInt(page.getShort(at));
@@ -129,9 +149,51 @@ public final class ChangeLogCensusMain {
       add(kind + " keys", suffix, 1);
       add(kind + " values", value, 1);
       used += 4L + suffix + value;
+      values += value;
+      offsets[slot] = Short.toUnsignedInt(page.getShort(directory + slot * Short.BYTES));
+      suffixLengths[slot] = suffix;
+      valueLengths[slot] = value;
+      suffixes[slot] = Arrays.copyOfRange(key, prefix.length, key.length);
     }
+    final long bound = 64 + lane(offsets) + lane(suffixLengths) + lane(valueLengths) + suffixLanes(suffixes);
+    worstExcess = Math.max(worstExcess, start + region - directory - values - bound);
     add("0 slot gaps", region - used, 1);
     add("0 side references", page.limit() - (start + (long) region), 1);
+  }
+
+  /** {@code ceil(n * w / 8)} for the largest unsigned distance to the smallest value. */
+  private static long lane(final long[] values) {
+    long smallest = -1L;
+    for (final long value : values) {
+      smallest = Long.compareUnsigned(value, smallest) < 0
+          ? value
+          : smallest;
+    }
+    long distances = 0;
+    for (final long value : values) {
+      distances |= value - smallest;
+    }
+    return ((long) values.length * (Long.SIZE - Long.numberOfLeadingZeros(distances)) + 7) / 8;
+  }
+
+  private static long suffixLanes(final byte[][] suffixes) {
+    int longest = 0;
+    for (final byte[] suffix : suffixes) {
+      longest = Math.max(longest, suffix.length);
+    }
+    long bytes = 0;
+    for (int from = 0; from < longest; from += Long.BYTES) {
+      final long[] words = new long[suffixes.length];
+      for (int slot = 0; slot < words.length; slot++) {
+        for (int at = from; at < Math.min(longest, from + Long.BYTES); at++) {
+          words[slot] = words[slot] << 8 | (at < suffixes[slot].length
+              ? suffixes[slot][at] & 0xff
+              : 0);
+        }
+      }
+      bytes += lane(words);
+    }
+    return bytes;
   }
 
   private static String kind(final byte[] key) {

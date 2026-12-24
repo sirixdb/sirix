@@ -1166,9 +1166,9 @@ Part 0 holds, in the notation of FMT-227:
 
 The offset of record `i` in its block is `base + i * stride + residual[i]`; offsets ascend strictly
 within 0 to 1,023. The writer MUST use `floor((last - first) / (n - 1))` as stride, 0 for one record.
-Bit 0 of a flag row is 1 for a record that is not an object; bits `1 + 3c` to `3 + 3c` are the flags
-unrepresentable, non-integral and non-double of column `c`. Rows are distinct, each is
-used, and none is that of an unexceptional record.
+Bits `3c` to `3c + 2` of a flag row are the flags unrepresentable, non-integral and non-double of
+column `c`, bit `3C` is 1 for a record that is not an object, and the bits above are zero. Rows are
+distinct, each is used, and none is that of an unexceptional record.
 
 If field 8 would exceed part 0, part 0 ends after field 7 and row `d` MUST occupy the parts
 `1 + d * R` to `d * R + R`, `R = ceil(row bytes / 2,048)`, each full except the last. Fields 1 to 7

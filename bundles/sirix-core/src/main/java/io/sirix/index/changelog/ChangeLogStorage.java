@@ -73,6 +73,10 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     return slotsWritten;
   }
 
+  long slotsRead() {
+    throw new UnsupportedOperationException("FMT-228");
+  }
+
   public void initialize(final int firstRevision, final byte[] kinds) {
     if (header == null) {
       if (firstRevision < 1 || kinds.length < 1 || kinds.length > 65535) {
