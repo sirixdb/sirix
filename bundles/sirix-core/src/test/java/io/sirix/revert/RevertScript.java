@@ -14,6 +14,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
 import java.nio.file.Path;
+import org.jspecify.annotations.Nullable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -207,7 +208,7 @@ final class RevertScript {
   }
 
   /** The entries of {@code history} that are at most {@code revision}; {@code null} when none is. */
-  static int[] upTo(final int[] history, final int revision) {
+  static int @Nullable [] upTo(final int[] history, final int revision) {
     int length = 0;
     while (length < history.length && history[length] <= revision) {
       length++;

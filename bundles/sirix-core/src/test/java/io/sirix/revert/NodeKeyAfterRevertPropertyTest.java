@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,7 +96,7 @@ final class NodeKeyAfterRevertPropertyTest {
             assertTrue(writer.moveTo(key));
             final String value = "u" + step;
             writer.setStringValue(value);
-            live.get(key)[1] = value;
+            requireNonNull(live.get(key))[1] = value;
           } else if (choice < 85) {
             writer.commit();
             committed.add(copy(live));
