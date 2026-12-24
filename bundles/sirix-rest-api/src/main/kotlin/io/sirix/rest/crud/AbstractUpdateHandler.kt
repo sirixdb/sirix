@@ -5,8 +5,8 @@ import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import java.nio.file.Path
 import java.time.Instant
-import io.sirix.access.trx.node.HashType
-import io.sirix.api.NodeTrx
+import io.sirix.api.NodeCursor
+import io.sirix.api.WritePrecondition.InsertionSide
 import io.vertx.core.http.HttpHeaders
 
 
@@ -47,40 +47,38 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         }
     }
     /**
-     * Optimistic-concurrency guard (REST-218; REST-212 records its scope). KNOWN DESIGN GAP
-     * (tracked for an API revision): the standard "If-Match" header is now accepted (the legacy
-     * request-"ETag" form remains for compatibility), but the check is still silently skipped for
-     * resources with hashType NONE and for an empty document root — the callers re-target a
-     * document root that has a child to that child, so only an empty one reaches this branch —
-     * and the JSONiq query path (POST /) has no protocol field to carry a hash at all, so
-     * concurrent whole-document or query-based edits remain last-writer-wins with no 412. Closing
-     * those requires an API design decision.
+     * The target of an update in the terms of TXN-311 (REST-204): an insertion mode addresses the
+     * insertion point beside or below the node, a replacement the node's subtree, and a request
+     * that names the document root or no node at all the whole resource (REST-212).
+     *
+     * @param mode the insertion mode in upper case
+     * @throws IllegalArgumentException (400) if [mode] is not an insertion mode of this route
      */
-    protected fun checkHashCode(ctx: RoutingContext, wtx: NodeTrx, resourceConfig: ResourceConfiguration) {
-        if (resourceConfig.hashType != HashType.NONE && !wtx.isDocumentRoot) {
-            checkNodeHashPrecondition(ctx, wtx.hash)
+    internal fun writeTarget(cursor: NodeCursor, nodeId: Long?, mode: String): WriteTarget {
+        if (nodeId == null) {
+            return WriteTarget.RESOURCE
+        }
+        return when (mode) {
+            "REPLACE" -> WriteTarget.subtree(nodeId)
+            "ASFIRSTCHILD" -> WriteTarget.firstChildOf(nodeId)
+            "ASLEFTSIBLING" -> WriteTarget.siblingOf(cursor, nodeId, InsertionSide.LEFT_SIBLING)
+            "ASRIGHTSIBLING" -> WriteTarget.siblingOf(cursor, nodeId, InsertionSide.RIGHT_SIBLING)
+            else -> throw IllegalArgumentException("Unsupported insertion mode '$mode'")
         }
     }
 
-    protected fun handleResponse(
-        ctx: RoutingContext,
-        maxNodeKey: Long,
-        hash: Long,
-        resourceConfig: ResourceConfiguration,
-        body: String?
-    ) {
-        if (maxNodeKey > 5000) {
-            ctx.response().statusCode = 200
+    /**
+     * A successful update published exactly one surviving resource head, so the response carries
+     * that head's token (REST-205) and a client can chain conditional writes without another read.
+     *
+     * @param publishedRevision the revision the update committed
+     */
+    protected fun putPublishedToken(ctx: RoutingContext, resourceConfig: ResourceConfiguration, publishedRevision: Int) {
+        ctx.response().putHeader(HttpHeaders.ETAG, ConditionalToken.entityTag(resourceConfig, publishedRevision))
+    }
 
-            if (resourceConfig.hashType != HashType.NONE) {
-                ctx.response().putHeader(HttpHeaders.ETAG, hash.toString())
-            }
-
-            ctx.response().end()
-        } else if (body != null) {
-            ctx.response().end(body)
-        } else {
-            ctx.response().end()
-        }
-        }
+    protected companion object {
+        /** An update whose resource grew beyond this node key is answered without echoing the resource. */
+        const val MAX_ECHOED_NODE_KEY = 5000L
+    }
 }

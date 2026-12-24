@@ -1,19 +1,14 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
-import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.ResourceSession
-import io.sirix.api.json.JsonResourceSession
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import java.nio.file.Path
-import java.time.LocalDateTime
-import java.time.ZoneId
 
 abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
         private val location: Path){
@@ -61,53 +56,31 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
             val manager = database.beginResourceSession(resource)
 
             manager.use {
-                eTagOf(manager, revision, revisionTimestamp, nodeId)?.let {
-                    ctx.response().putHeader(HttpHeaders.ETAG, it)
-                }
+                ctx.response().putHeader(HttpHeaders.ETAG, eTagOf(manager, revision, revisionTimestamp, nodeId))
             }
         }
 
         ctx.response().end()
     }
-    private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String? {
-        val withoutHashes = manager.resourceConfig.hashType == HashType.NONE
-        if (withoutHashes && nodeId == null) {
-            return null
+
+    /**
+     * REST-205: the token of the revision actually served, the one a revision number, a timestamp
+     * or the default selection resolved to. It does not depend on the resource's hash configuration.
+     * A `nodeId` selects no other token, but it must exist in that revision, as for GET.
+     */
+    private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String {
+        // The two single-revision selectors HEAD declares, `revision` and `revision-timestamp`, go
+        // through the resolver GET uses for them: a revision outside [1, most recent] and a
+        // timestamp in another zone must resolve, or be refused, identically on both, or HEAD hands
+        // out the token of a revision GET never serves. HEAD declares and resolves no other
+        // selector; the range selectors GET honours (start-revision/end-revision and their
+        // timestamp forms) are https://github.com/sirixdb/sirix/issues/1659.
+        val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)[0]
+        if (nodeId != null) {
+            manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
         }
-        val revisionNumber = getRevisionNumber(revision, revisionTimestamp, manager)
-        manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx ->
-            val cursor = rtx as NodeCursor
-            if (nodeId != null) {
-                cursor.moveToOrNotFound(nodeId)
-            } else if (rtx.isDocumentRoot) {
-                cursor.moveToFirstChild()
-            }
-            return if (withoutHashes) null else rtx.hash.toString()
-        }
+        return ConditionalToken.entityTag(manager.resourceConfig, revisionNumber)
     }
 
-    private fun getRevisionNumber(rev: String?, revTimestamp: String?, manager: T): Int {
-        return if (rev != null) {
-            requireIntParam("revision", rev)
-        } else if (revTimestamp != null) {
-            var revision = getRevisionNumber(manager, revTimestamp)
-            if (revision == 0) {
-                ++revision
-            } else {
-                revision
-            }
-        } else {
-            manager.mostRecentRevisionNumber
-        }
-    }
-
-    private fun getRevisionNumber(manager: T, revision: String): Int {
-        // Use the SAME parser as the GET path (Revisions.parseRevisionTimestamp): this handler
-        // previously parsed bare timestamps in the SERVER-LOCAL zone (vs GET's UTC) and rejected
-        // offset-bearing forms GET accepts — so HEAD could resolve a DIFFERENT revision than the
-        // matching GET and hand out the wrong revision's ETag.
-        val zdt = Revisions.parseRevisionTimestamp(revision)
-        return manager.getRevisionNumber(zdt.toInstant())
-    }
     abstract fun openDatabase(dbFile: Path): Database<T>
 }

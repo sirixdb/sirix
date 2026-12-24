@@ -193,7 +193,7 @@ class DeleteNodeIdValidationTest {
             for (path in listOf("/", "/:database", "/:database/:resource")) {
                 router.delete(path)
                     .handler { ctx -> ctx.put("user", user); ctx.next() }
-                    .coroutineHandler(scope) { DeleteHandler(location, NoneAuth).handle(it) }
+                    .coroutineHandler(scope) { DeleteHandler(location).handle(it) }
             }
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()

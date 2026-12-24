@@ -53,7 +53,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.Movement` | stable | [Movement.java](../bundles/sirix-core/src/main/java/io/sirix/api/Movement.java) | `390d33db6a09cb19c94c83563dcfc9eeef5eeafffe25e598cc847dd6375db92c` |
 | `io.sirix.api.NodeCursor` | stable | [NodeCursor.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeCursor.java) | `e1936bfb304cbf6aa933959a11abfda8b508e00a2ac0b115626bb563dc7a1805` |
 | `io.sirix.api.NodeReadOnlyTrx` | stable | [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java) | `128a285534549135b2f5cb32702b24a81dad377a3880aa993b1317eae31968ad` |
-| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `a11bad91c49bda351a0077fb95ee64a5bf2feb4f7ea66ef71526d7eb4650f972` |
+| `io.sirix.api.NodeTrx` | stable | [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java) | `cc0e4a9837a77ae7ee2081546006ab5e98fbd5bca466a39ecc7d5479f80263c8` |
 | `io.sirix.api.PostCommitHook` | expert | [PostCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PostCommitHook.java) | `56a830e10ceeaaff9466af87be1d404632b16653dcbd00bf2ce55cdc7f072e30` |
 | `io.sirix.api.PreCommitHook` | expert | [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java) | `f439321ae821118266704dfa807bc293b5f15e0c3bb29cb8e5c64d3e61210a8f` |
 | `io.sirix.api.RecordHistoryVisitor` | expert | [RecordHistoryVisitor.java](../bundles/sirix-core/src/main/java/io/sirix/api/RecordHistoryVisitor.java) | `cb1bb9de1c97472f3871a99a2d24f9b6cfcfeec213aa4b83a88925a05f468d26` |
@@ -65,6 +65,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.StorageEngineWriter` | internal | [StorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/api/StorageEngineWriter.java) | `59877fcd868ca33437d72e01e19a1e5b64c0fd9a395e053e1132a040251ebec3` |
 | `io.sirix.api.Transaction` | internal | [Transaction.java](../bundles/sirix-core/src/main/java/io/sirix/api/Transaction.java) | `087b01babaddf7444d2cc38eb4e515362d47e884dd47e1e96b86934063496478` |
 | `io.sirix.api.TransactionManager` | internal | [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/api/TransactionManager.java) | `f57a11b05cd671e7f1485db5f20015a5378cde37c127d57fbf0bdf099e65b429` |
+| `io.sirix.api.WritePrecondition` | stable | [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java) | `766aff9047137ffa0c1d7180857f945867eb02c24e7dd92487a20522c49d67fa` |
 | `io.sirix.api.json.JsonNodeReadOnlyTrx` | stable | [JsonNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeReadOnlyTrx.java) | `d4c8c67a6147f1a90611208c97ab9d6932bb730fac253c4f9b43779e0b155951` |
 | `io.sirix.api.json.JsonNodeTrx` | stable | [JsonNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonNodeTrx.java) | `f8f7a449f11d93a466b5d909582cec09e2bc0432113b0107762a9c6e23f41879` |
 | `io.sirix.api.json.JsonResourceSession` | stable | [JsonResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/json/JsonResourceSession.java) | `0c596e4c622441b058924f1f73b09682aef8ec167ad1db992bfe72bf4ccf2fcf` |
@@ -78,7 +79,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
 | `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
 | `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
-| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `5c54000fef19d1c4d0c8c96bb6b26d068b205c232147092b472d3f277b7be60d` |
+| `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `c648d279ab29add6ded6a7006d79ad375e516dc4c9a976a48d843ecbfc673b37` |
 | `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |
 | `io.sirix.access.User` | stable | [User.java](../bundles/sirix-core/src/main/java/io/sirix/access/User.java) | `641eff1314d825d395e9a5e8416fa4b5e1d404297179d6575f99460a75968857` |
 | `io.sirix.access.trx.node.AfterCommitState` | stable | [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java) | `d47399134850df4088e1c3b80289ca858cb3211a6862ebb5e46c55a451c6e681` |
@@ -90,6 +91,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.exception.SirixIOException` | stable | [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java) | `b189cb7a4f0e4351821972388f8da11d09c8e3b152e4b18834f28b26b736f9d7` |
 | `io.sirix.exception.SirixRevisionInUseException` | stable | [SirixRevisionInUseException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionInUseException.java) | `1daa233248c9c826d9806e64c1b6381bc1fa6934ce3026f5b46b17b7853ec4d7` |
 | `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | `6c9334f9a82dde5bebc7659aa616465558342316594a0a6b66a6b941ff494265` |
+| `io.sirix.exception.SirixPreconditionFailedException` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | `e581df415028e2e421496fb50ac67eeb9201d98906ae16443147afdbb56784ad` |
 | `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
 | `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `00781b3879734a6ec48eccbba7703803343534b7f91a55b03a5ae7ed047d6c1c` |
 | `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
@@ -300,6 +302,7 @@ Source: [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.
 [stable] NodeTrx rollback();
 [internal] void markRollbackOnly(Throwable cause);
 [stable] NodeTrx revertTo(int revision);
+[stable] void checkPrecondition(WritePrecondition precondition);
 [expert] NodeTrx addPreCommitHook(PreCommitHook hook);
 [expert] NodeTrx addPostCommitHook(PostCommitHook hook);
 [expert] default void runLocked(Runnable work);
@@ -598,6 +601,48 @@ Source: [TransactionManager.java](../bundles/sirix-core/src/main/java/io/sirix/a
 [internal] Transaction beginTransaction();
 [internal] TransactionManager closeTransaction(Transaction trx);
 [internal] @Override void close();
+```
+
+### io.sirix.api.WritePrecondition
+
+Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
+
+```text
+[stable] public final class WritePrecondition
+[stable] public static WritePrecondition subtreeUnchanged(final long incarnationId, final int revision, final long nodeKey);
+[stable] public static WritePrecondition insertionPointUnchanged(final long incarnationId, final int revision, final long parentKey, final long anchorKey, final InsertionSide side);
+[stable] public static WritePrecondition resourceUnchanged(final long incarnationId, final int revision);
+[stable] public long incarnationId();
+[stable] public int revision();
+[stable] public TargetKind targetKind();
+[stable] public long nodeKey();
+[stable] public long parentKey();
+[stable] public @Nullable InsertionSide side();
+[stable] @Override public String toString();
+```
+
+### io.sirix.api.WritePrecondition.TargetKind
+
+Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
+
+```text
+[stable] public enum TargetKind
+[stable] enum SUBTREE
+[stable] enum INSERTION_POINT
+[stable] enum RESOURCE
+```
+
+### io.sirix.api.WritePrecondition.InsertionSide
+
+Source: [WritePrecondition.java](../bundles/sirix-core/src/main/java/io/sirix/api/WritePrecondition.java).
+
+```text
+[stable] public enum InsertionSide
+[stable] enum FIRST_CHILD
+[stable] enum LAST_CHILD
+[stable] enum LEFT_SIBLING
+[stable] enum RIGHT_SIBLING
+[stable] public boolean isChildSide();
 ```
 
 ### io.sirix.api.json.JsonNodeReadOnlyTrx
@@ -1095,6 +1140,8 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [internal] public static String formatIncarnationId(final long incarnationId);
 [internal] public void publishFreshIncarnationId();
 [internal] public static void publishFreshIncarnationId(final Path resourceDirectory);
+[stable] public void publishRequirePreconditions(final boolean required);
+[stable] public static void publishRequirePreconditions(final Path resourceDirectory, final boolean required);
 [internal] public BinaryEncodingVersion getBinaryEncodingVersion();
 [stable] public boolean customCommitTimestamps();
 [internal] public ResourceConfiguration setID(final long id);
@@ -1110,6 +1157,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [internal] public Path getConfigFile();
 [stable] public boolean storeChildCount();
 [stable] public boolean hasDescendantCounts();
+[stable] public boolean requiresPreconditions();
 [stable] public boolean aggregateKernel();
 [stable] public boolean storeNodeHistory();
 [stable] public ValidTimeConfig getValidTimeConfig();
@@ -1150,6 +1198,7 @@ Source: [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/siri
 [stable] public Builder versioningApproach(final VersioningType versioning);
 [stable] public Builder hashType(final HashType hashType);
 [stable] public Builder descendantCounts(final boolean descendantCounts);
+[stable] public Builder requirePreconditions(final boolean requirePreconditions);
 [internal] public Builder byteHandlerPipeline(final ByteHandlerPipeline byteHandler);
 [stable] public Builder maxNumberOfRevisionsToRestore(final int revisionsToRestore);
 [stable] public Builder useDeweyIDs(final boolean useDeweyIDs);
@@ -1354,6 +1403,36 @@ Source: [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/
 [stable] public SirixRevisionPrunedException(final int revision, final Instant timestamp);
 [stable] public int getRevision();
 [stable] public Instant getTimestamp();
+```
+
+### io.sirix.exception.SirixPreconditionFailedException
+
+Source: [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java).
+
+```text
+[stable] public final class SirixPreconditionFailedException extends SirixRuntimeException
+[stable] public SirixPreconditionFailedException(final WritePrecondition precondition, final Failure failure, final long currentIncarnationId, final int headRevision);
+[stable] public WritePrecondition getPrecondition();
+[stable] public WritePrecondition.TargetKind getTargetKind();
+[stable] public Failure getFailure();
+[stable] public long getTokenIncarnationId();
+[stable] public int getTokenRevision();
+[stable] public long getCurrentIncarnationId();
+[stable] public int getHeadRevision();
+```
+
+### io.sirix.exception.SirixPreconditionFailedException.Failure
+
+Source: [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java).
+
+```text
+[stable] public enum Failure
+[stable] enum INCARNATION_MISMATCH
+[stable] enum REVISION_AFTER_HEAD
+[stable] enum REVISION_BEFORE_LAST_REVERT
+[stable] enum TARGET_ABSENT
+[stable] enum TARGET_CHANGED
+[stable] public String description();
 ```
 
 ### io.sirix.exception.UnsupportedStoreFeatureException
@@ -1776,12 +1855,9 @@ current writer-returning commit signatures below must be reconciled with the rec
 contract before freezing. Exact fields/method descriptors remain implementation work.
 FMT-402/VER-205 also require queryable original timestamp metadata for adjusted imported
 revisions; the exact metadata field/accessor is pending and belongs to stable history APIs.
-JAPI-111/TXN-311 require one conditional-write check on the write transaction, a precondition
-value type carrying the unsigned 64-bit resource incarnation id and the token revision together with the subtree,
-insertion-point or resource target kind, and a distinct
-precondition-failure exception carrying the token's incarnation id and revision, the current
-incarnation id and head revision, the target and the failing kind. The check belongs to the stable transaction core; neither the method nor the
-types exist at this baseline, so no `io.sirix.api.NodeTrx` entry above covers them yet.
+JAPI-111/TXN-311's conditional-write check is recorded above: `NodeTrx.checkPrecondition`, the
+value type `WritePrecondition` with its target kinds and insertion sides, and
+`SirixPreconditionFailedException` with its failing kind. All three belong to the stable transaction core.
 The new commit-outcome API belongs to the stable transaction core; listener registration
 and callback signatures belong to the labelled expert extension tier.
 

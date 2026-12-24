@@ -1,11 +1,10 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
+import io.sirix.access.ResourceAccessScope
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
-import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.ResourceSession
-import io.sirix.access.trx.node.HashType
 import io.sirix.query.ImplicitRevisionResolver
 import io.sirix.query.SirixQueryContext
 import io.sirix.query.json.BasicJsonDBStore
@@ -14,7 +13,6 @@ import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.http.HttpHeaders
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
@@ -72,7 +70,14 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
         var body: Buffer?
 
-        val snapshot = if (query.isNullOrEmpty()) null else snapshotOf(ctx, jsonBody)
+        val snapshot = if (query.isNullOrEmpty()) {
+            null
+        } else {
+            // REST-212: a malformed precondition is refused from the request alone, before any storage
+            // access. A well-formed one is evaluated when the query first writes to this resource.
+            IfMatchHeader.of(ctx.request())
+            snapshotOf(ctx, jsonBody)
+        }
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
@@ -198,6 +203,8 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 commitMessage,
                 commitTimestamp
             )
+            // REST-212: the engine asks this policy before every write the query performs.
+            val writePolicy = QueryWritePolicy(routingContext.request(), manager)
             var body: Buffer? = null
             queryCtx.use {
                 if (manager != null && dbCollection != null && contextRevision != null) {
@@ -205,12 +212,12 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                         openingPinned(snapshot) { manager.beginNodeReadOnlyTrx(contextRevision[0]) } as R
 
                     rtx.use {
-                        val nodeHash = bindQueryContext(
+                        bindQueryContext(
                             rtx, nodeId, manager, dbCollection, queryCtx, jsonDBStore,
                             snapshot != null && contextRevisionImplicit && contextRevision[0] == 0
                         )
 
-                        body = openingPinned(snapshot) {
+                        body = evaluating(writePolicy, snapshot) {
                             executeQueryAndSerialize(
                                 routingContext,
                                 xmlDBStore,
@@ -224,12 +231,9 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                                 contextRevision
                             )
                         }
-                        if (nodeHash != null) {
-                            routingContext.response().putHeader(HttpHeaders.ETAG, nodeHash.toString())
-                        }
                     }
                 } else {
-                    body = openingPinned(snapshot) {
+                    body = evaluating(writePolicy, snapshot) {
                         executeQueryAndSerialize(
                             routingContext,
                             xmlDBStore,
@@ -252,6 +256,13 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             body
         }, false).coAwait()
     }
+
+    /**
+     * Evaluates and serializes a query under [policy]: the engine consults it before every write
+     * the query performs, on this thread (REST-212).
+     */
+    private fun <V> evaluating(policy: QueryWritePolicy, snapshot: QuerySnapshot?, evaluate: () -> V): V =
+        ResourceAccessScope.where(policy).call<V, RuntimeException> { openingPinned(snapshot, evaluate) }
 
     fun snapshotOf(routingContext: RoutingContext, jsonBody: JsonObject?): QuerySnapshot? {
         val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
@@ -282,7 +293,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     private fun bindQueryContext(
         rtx: R, nodeId: Long?, manager: T, dbCollection: W,
         queryCtx: SirixQueryContext, jsonDBStore: JsonSessionDBStore, contextAbsent: Boolean
-    ): Long? {
+    ) {
         if (nodeId == null) {
             rtx.moveToFirstChild()
         } else {
@@ -290,15 +301,11 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             rtx.moveToOrNotFound(nodeId)
         }
         if (contextAbsent) {
-            return null
+            return
         }
-        val nodeHash = if (nodeId != null && manager.resourceConfig.hashType != HashType.NONE) {
-            (rtx as NodeReadOnlyTrx).hash
-        } else {
-            null
-        }
+        // REST-205: a query result is not the serialization of one revision and carries no ETag;
+        // a node hash is never an entity tag.
         handleQueryExtra(rtx, dbCollection, queryCtx, jsonDBStore)
-        return nodeHash
     }
 
     private suspend fun serializeResource(
