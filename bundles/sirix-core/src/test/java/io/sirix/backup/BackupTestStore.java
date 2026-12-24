@@ -17,6 +17,7 @@ import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.UncheckedIOException;
@@ -39,6 +40,8 @@ final class BackupTestStore implements AutoCloseable {
   enum Model {
     JSON, XML
   }
+
+  private static final String LOCK_FILE = DatabaseConfiguration.DatabasePaths.LOCK.getFile().toString();
 
   private final Model model;
   private final Path path;
@@ -161,12 +164,18 @@ final class BackupTestStore implements AutoCloseable {
     }
   }
 
-  /** A digest of every file below {@code directory}, by relative path. */
+  /**
+   * A digest of every file below {@code directory}, by its relative path with {@code /} separators.
+   * The lock file of an open database counts with its size: Windows lets nobody read a locked region.
+   */
   static Map<String, Integer> fileState(final Path directory) {
     try (final Stream<Path> files = Files.walk(directory)) {
       final Map<String, Integer> state = new TreeMap<>();
       for (final Path file : files.filter(Files::isRegularFile).toList()) {
-        state.put(directory.relativize(file).toString(), Arrays.hashCode(Files.readAllBytes(file)));
+        final String name = directory.relativize(file).toString().replace(File.separatorChar, '/');
+        state.put(name, name.equals(LOCK_FILE)
+            ? Math.toIntExact(Files.size(file))
+            : Arrays.hashCode(Files.readAllBytes(file)));
       }
       return state;
     } catch (final IOException e) {
