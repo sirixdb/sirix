@@ -343,14 +343,14 @@ public final class BitUnpackSimd {
 
   private static long decodeTail(final byte[] packed, final long bitOffset, final int bitWidth) {
     requireInside(packed, bitOffset, bitWidth);
+    if (bitWidth == 0) {
+      return 0L;
+    }
     final int shift = (int) (bitOffset & 7L);
-    long value = 0L;
-    int filled = -shift;
-    for (int at = (int) (bitOffset >>> 3); filled < bitWidth; at++, filled += 8) {
-      final long next = packed[at] & 0xFFL;
-      value |= filled < 0
-          ? next >>> shift
-          : next << filled;
+    int at = (int) (bitOffset >>> 3);
+    long value = (packed[at] & 0xFFL) >>> shift;
+    for (int filled = 8 - shift; filled < bitWidth; filled += 8) {
+      value |= (packed[++at] & 0xFFL) << filled;
     }
     return value & maskFor(bitWidth);
   }
@@ -368,13 +368,15 @@ public final class BitUnpackSimd {
       throw new IllegalArgumentException("Bit width must be 0..64: " + bitWidth);
     }
     requireInside(packed, bitOffset, bitWidth);
+    if (bitWidth == 0) {
+      return;
+    }
     final long bits = value & maskFor(bitWidth);
     final int shift = (int) (bitOffset & 7L);
     int at = (int) (bitOffset >>> 3);
-    for (int written = -shift; written < bitWidth; written += 8) {
-      packed[at++] |= (byte) (written < 0
-          ? bits << shift
-          : bits >>> written);
+    packed[at] |= (byte) (bits << shift);
+    for (int written = 8 - shift; written < bitWidth; written += 8) {
+      packed[++at] |= (byte) (bits >>> written);
     }
   }
 
