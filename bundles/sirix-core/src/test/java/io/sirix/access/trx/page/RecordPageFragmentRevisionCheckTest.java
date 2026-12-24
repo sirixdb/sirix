@@ -18,6 +18,7 @@ import io.sirix.page.PageKind;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * covers that page on this path: the chain entry carries none.
  * </p>
  */
+@Verifies("FMT-227")
 final class RecordPageFragmentRevisionCheckTest {
 
   private static final String RESOURCE = "resource";

@@ -32,6 +32,7 @@ import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -81,6 +82,7 @@ import static org.mockito.Mockito.mock;
  * TXN-304), and counts frames and bytes per commit and per page kind. Content is checked against a
  * model the test keeps on its own, for every revision, warm and after reopen, revert and truncate.
  */
+@Verifies("TXN-312")
 final class UnchangedContainerPagesTest {
 
   private static final String RESOURCE = "resource";
