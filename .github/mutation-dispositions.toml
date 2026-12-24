@@ -69,10 +69,10 @@ class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [178]
+indexes = [171]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
 justification = """TXN-615 clause 10 / BackupSummary's constructor contract: notBackedUp is
 List.copyOf of the supplied list, so the final Java record accessor cannot return null for
 any constructed summary. This Kotlin-generated platform-type assertion has no reachable
@@ -85,10 +85,10 @@ class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [198]
+indexes = [184]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
 justification = """TXN-615 clause 10 / BackupSummary's constructor contract: notBackedUp is
 List.copyOf of the supplied list, so the final Java record accessor cannot return null for
 any constructed summary. This Kotlin-generated platform-type assertion has no reachable
@@ -195,22 +195,24 @@ class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [100]
+indexes = [93]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
-justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to joinToString. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
+justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to joinToString. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. A local PIT run
+of the whole class executed this exact mutant and reported SURVIVED."""
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [122]
+indexes = [115]
 description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
 kind = "equivalent"
-checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
-justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to forEach. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
+checked_at = "96a2471bbcc869ae19f0cceb9fa25e2730996e98"
+justification = """TXN-613 CLI reporting: The derivedResources accessor is an immutable, non-null List.copyOf list passed to forEach. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. A local PIT run
+of the whole class executed this exact mutant and reported SURVIVED."""
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
