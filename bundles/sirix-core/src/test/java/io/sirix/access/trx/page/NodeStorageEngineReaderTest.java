@@ -12,7 +12,7 @@ import io.sirix.index.IndexType;
 import io.sirix.io.Reader;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.RevisionRootPage;
@@ -22,7 +22,6 @@ import io.sirix.settings.VersioningType;
 import org.junit.Assert;
 import org.junit.Test;
 
-import java.util.List;
 import java.lang.foreign.Arena;
 
 import static org.junit.Assert.assertEquals;
@@ -86,7 +85,7 @@ public final class NodeStorageEngineReaderTest {
         when(storage.read(any(PageReference[].class), eq(config))).thenReturn(new KeyValueLeafPage[] {older});
         final PageReference reference = new PageReference().setKey(4096);
         if (chain) {
-          reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 8192, 0L, 0L)));
+          reference.setPageFragments(PageFragments.of(1, 8192));
         }
         try {
           final IllegalStateException failure =
@@ -123,6 +122,26 @@ public final class NodeStorageEngineReaderTest {
           cache.clear();
         }
       }
+    }
+  }
+
+  /**
+   * A FULL resource has one fragment for each page; where storage holds none, the result is empty.
+   */
+  @Test
+  public void fullVersioningReportsAPageThatStorageDoesNotHoldAsNoFragment() {
+    final ResourceConfiguration config =
+        new ResourceConfiguration.Builder("absent-page").versioningApproach(VersioningType.FULL).build();
+    final InternalResourceSession<?, ?> session = createResourceManagerMock();
+    when(session.getResourceConfig()).thenReturn(config);
+    final BufferManager buffer = mock(BufferManager.class);
+    when(buffer.getRecordPageCache()).thenReturn(new ShardedPageCache<>(0));
+    try (var reader = new NodeStorageEngineReader(1, session, new UberPage(), 2, mock(Reader.class), buffer,
+        mock(RevisionRootPageReader.class), mock(TransactionIntentLog.class))) {
+      final var result = reader.getPageFragments(new PageReference().setKey(4096));
+      assertTrue(result.pages().isEmpty());
+      assertTrue(result.originalKeys().isEmpty());
+      assertEquals(4096L, result.storageKeyForFirstFragment());
     }
   }
 
@@ -191,8 +210,7 @@ public final class NodeStorageEngineReaderTest {
       });
 
       final PageReference chainReference =
-          new PageReference().setKey(headOffset)
-                             .setPageFragments(List.of(new PageFragmentKeyImpl(1, fragmentOffset, 0L, 0L)));
+          new PageReference().setKey(headOffset).setPageFragments(PageFragments.of(1, fragmentOffset));
       try (final var trx = new NodeStorageEngineReader(1, resourceManagerMock, new UberPage(), 3, pageReader,
           bufferManager, mock(RevisionRootPageReader.class), mock(TransactionIntentLog.class))) {
         final SirixIOException failure =

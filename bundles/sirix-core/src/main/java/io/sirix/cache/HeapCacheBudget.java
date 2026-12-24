@@ -48,7 +48,7 @@ public final class HeapCacheBudget {
   }
 
   public record Metrics(long heapBytes, long configuredBytes, long envelopeBytes, long workspaceReserveBytes,
-      Map<Pool, Limit> pools, Limit projectionFill) {
+      long parentPageBytes, Map<Pool, Limit> pools, Limit projectionFill) {
   }
 
   private static final class RuntimeBudget {
@@ -98,7 +98,7 @@ public final class HeapCacheBudget {
     final long fill = fillConfigured < 0
         ? fillCeiling
         : Math.min(fillConfigured, fillCeiling);
-    metrics = new Metrics(heapBytes, configured, envelope, heapBytes - envelope, Map.copyOf(limits),
+    metrics = new Metrics(heapBytes, configured, envelope, heapBytes - envelope, heapBytes / 8, Map.copyOf(limits),
         new Limit(fillConfigured, fillCeiling, fill));
   }
 
@@ -163,6 +163,15 @@ public final class HeapCacheBudget {
   /** Per-consumer planning ceiling within the reserved execution half; no free-heap declaration. */
   public long queryWorkspaceBytes() {
     return Math.min(metrics.heapBytes() / 8, metrics.workspaceReserveBytes() / 4);
+  }
+
+  /**
+   * What the parent pages of the page cache may keep alive, one eighth of the heap. It belongs to the
+   * reserved half, where these pages always were, so no pool of the envelope gives anything up.
+   */
+  // spec: MEM-303
+  public long parentPageBytes() {
+    return metrics.parentPageBytes();
   }
 
   public Metrics metrics() {

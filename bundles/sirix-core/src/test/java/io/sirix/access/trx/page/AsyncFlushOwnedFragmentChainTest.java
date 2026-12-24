@@ -18,12 +18,11 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.RevisionReferencesNode;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -159,12 +158,12 @@ final class AsyncFlushOwnedFragmentChainTest {
         nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT, -1, IndexType.DOCUMENT, revisionRoot);
     assertNotNull(reference, when);
     final int current = revisionRoot.getRevision();
-    final List<PageFragmentKey> chain = reference.getPageFragments();
+    final PageFragments chain = reference.getPageFragments();
     final Set<Integer> revisions = new HashSet<>();
-    for (final PageFragmentKey fragment : chain) {
-      assertTrue(fragment.revision() < current,
+    for (int i = 0; i < chain.size(); i++) {
+      assertTrue(chain.revision(i) < current,
           when + ": fragment chain " + chain + " names the revision being written (" + current + ")");
-      assertTrue(revisions.add(fragment.revision()), when + ": fragment chain " + chain + " repeats a revision");
+      assertTrue(revisions.add(chain.revision(i)), when + ": fragment chain " + chain + " repeats a revision");
     }
   }
 

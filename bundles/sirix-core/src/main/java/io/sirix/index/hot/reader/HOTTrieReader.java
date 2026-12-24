@@ -869,7 +869,9 @@ public final class HOTTrieReader implements AutoCloseable {
             throw structuralCorruption("indirect child " + childIdx + " resolves to an empty leaf");
           }
           if (firstKeyCacheEnabled) {
-            parent.cacheChildFirstKey(childIdx, firstKey);
+            storageEngineReader.getBufferManager()
+                               .getPageCache()
+                               .cachedPageGrew(parent.cacheChildFirstKey(childIdx, firstKey));
           }
           return firstKey;
         }

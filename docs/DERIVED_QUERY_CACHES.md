@@ -280,7 +280,9 @@ rows through one primitive buffer and an index sort rather than the generic tupl
 
 Projection, dictionary and HOT heap ceilings come from `HeapCacheBudget`: the envelope is
 `E = min(H / 2, configuredEnvelope)`, defaulting to `H / 2` of the runtime maximum heap `H`. The
-other half of the heap is reserved for execution, output, GC and application/metadata objects.
+other half of the heap is reserved for execution, output, GC and application/metadata objects. The
+parent pages of the page cache take at most `H / 8` of that half, whatever `E` is
+([MEM-303](../spec/MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes)).
 The following disjoint shares sum to at most `189 / 192` of `E`; unused shares are not borrowed.
 
 | Startup property | Default / maximum share |

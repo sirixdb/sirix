@@ -59,6 +59,11 @@ public abstract class AbstractForwardingPage extends ForwardingObject implements
   }
 
   @Override
+  public long retainedHeapBytes() {
+    return RetainedHeap.OBJECT_BYTES + delegate().retainedHeapBytes();
+  }
+
+  @Override
   public PageReference getOrCreateReference(final int offset) {
     return delegate().getOrCreateReference(offset);
   }

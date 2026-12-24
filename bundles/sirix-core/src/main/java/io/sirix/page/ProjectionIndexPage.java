@@ -250,4 +250,9 @@ public final class ProjectionIndexPage extends AbstractForwardingPage implements
   public String toString() {
     return ToStringHelper.of(this).add("delegate", delegate).toString();
   }
+
+  @Override
+  public long retainedHeapBytes() {
+    return super.retainedHeapBytes() + RetainedHeap.ofIntMap(maxHotPageKeys.size());
+  }
 }

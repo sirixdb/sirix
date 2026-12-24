@@ -5938,19 +5938,13 @@ public enum PageKind {
 
       // Read child references with embedded pageFragments — mirrors
       // SerializationType.readPageFragments so HOT leaf fragment chains survive parent round-trip.
-      // Database/resource ids on PageFragmentKeyImpl are placeholders and patched by
-      // Reader.fixupPageReferenceIds on the parent's references after this returns.
       final PageReference[] children = new PageReference[numChildren];
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = new PageReference();
         final long childKey = source.readLong();
         ref.setKey(childKey);
         final int fragmentCount = source.readByte() & 0xff;
-        for (int f = 0; f < fragmentCount; f++) {
-          final int fragRevision = source.readInt();
-          final long fragKey = source.readLong();
-          ref.addPageFragment(new PageFragmentKeyImpl(fragRevision, fragKey, 0L, 0L));
-        }
+        ref.setPageFragments(PageFragments.read(source, fragmentCount));
         children[i] = ref;
       }
 
@@ -6022,18 +6016,7 @@ public enum PageKind {
           continue;
         }
         sink.writeLong(ref.getKey());
-        final var fragments = ref.getPageFragments();
-        final int fragmentCount = fragments.size();
-        if (fragmentCount > 255) {
-          // One byte on the wire — a silent (byte) wrap would mis-frame everything after.
-          throw new IllegalStateException("Too many page fragments to serialize: " + fragmentCount + " (max 255)");
-        }
-        sink.writeByte((byte) fragmentCount);
-        for (int f = 0; f < fragmentCount; f++) {
-          final var fragKey = fragments.get(f);
-          sink.writeInt(fragKey.revision());
-          sink.writeLong(fragKey.key());
-        }
+        ref.getPageFragments().write(sink);
       }
 
     }

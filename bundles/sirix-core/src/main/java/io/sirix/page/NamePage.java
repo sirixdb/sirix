@@ -1330,4 +1330,15 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
 
     return false;
   }
+
+  @Override
+  public long retainedHeapBytes() {
+    long bytes = super.retainedHeapBytes() + RetainedHeap.ofIntMap(maxNodeKeys.size())
+        + RetainedHeap.ofIntMap(maxHotPageKeys.size()) + RetainedHeap.ofIntMap(currentMaxLevelsOfIndirectPages.size())
+        + RetainedHeap.ofIntMap(liveEntryNodeKeys.size());
+    for (final Roaring64Bitmap liveKeys : liveEntryNodeKeys.values()) {
+      bytes += RetainedHeap.ofBitmap(liveKeys);
+    }
+    return bytes;
+  }
 }

@@ -3,25 +3,23 @@ package io.sirix.access.trx.page;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
-import io.sirix.page.interfaces.PageFragmentKey;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 
-import java.util.List;
 import java.util.Objects;
 
 /** Bounded, writer-owned cache of immutable pages read back from uncommitted durable offsets. */
 final class WriterRecordPageCache implements AutoCloseable {
   static final int MIN_CAPACITY = 8;
   static final int MAX_CAPACITY = 256;
-  private static final long[] NO_FRAGMENTS = new long[0];
 
   private final NodeStorageEngineReader reader;
   private final Long2IntOpenHashMap slots;
   private final long[] offsets;
   private final long[] hashes;
   private final boolean[] hashPresent;
-  private final long[][] fragments;
+  private final PageFragments[] fragments;
   private final KeyValueLeafPage[] pages;
   private final int mask;
   private int next;
@@ -41,7 +39,7 @@ final class WriterRecordPageCache implements AutoCloseable {
     offsets = new long[capacity];
     hashes = new long[capacity];
     hashPresent = new boolean[capacity];
-    fragments = new long[capacity][];
+    fragments = new PageFragments[capacity];
     pages = new KeyValueLeafPage[capacity];
     mask = capacity - 1;
   }
@@ -61,10 +59,10 @@ final class WriterRecordPageCache implements AutoCloseable {
     final long offset = reference.getKey();
     final long hash = reference.getHashAsLong();
     final boolean present = reference.hasHash();
-    final List<PageFragmentKey> history = reference.getPageFragments();
+    final PageFragments history = reference.getPageFragments();
     final int cached = slots.get(offset);
-    if (cached >= 0 && hashes[cached] == hash && hashPresent[cached] == present
-        && sameFragments(fragments[cached], history) && !pages[cached].isClosed()) {
+    if (cached >= 0 && hashes[cached] == hash && hashPresent[cached] == present && history.equals(fragments[cached])
+        && !pages[cached].isClosed()) {
       return pages[cached];
     }
     // Evict before allocating the replacement, so the native-page count never exceeds the cap.
@@ -79,37 +77,17 @@ final class WriterRecordPageCache implements AutoCloseable {
       slots.remove(offsets[at]);
       previous.retire();
     }
-    final long[] captured = history.isEmpty()
-        ? NO_FRAGMENTS
-        : new long[Math.multiplyExact(history.size(), 2)];
-    for (int i = 0; i < history.size(); i++) {
-      captured[i * 2] = history.get(i).key();
-      captured[i * 2 + 1] = history.get(i).revision();
-    }
     final KeyValueLeafPage loaded = reader.readRecordPageFromExactReference(reference);
     offsets[at] = offset;
     hashes[at] = hash;
     hashPresent[at] = present;
-    fragments[at] = captured;
+    fragments[at] = history;
     pages[at] = loaded;
     slots.put(offset, at);
     if (cached < 0) {
       next = (at + 1) & mask;
     }
     return loaded;
-  }
-
-  private static boolean sameFragments(final long[] captured, final List<PageFragmentKey> history) {
-    if (captured.length != history.size() * 2) {
-      return false;
-    }
-    for (int i = 0; i < history.size(); i++) {
-      final PageFragmentKey fragment = history.get(i);
-      if (captured[i * 2] != fragment.key() || captured[i * 2 + 1] != fragment.revision()) {
-        return false;
-      }
-    }
-    return true;
   }
 
   @Override

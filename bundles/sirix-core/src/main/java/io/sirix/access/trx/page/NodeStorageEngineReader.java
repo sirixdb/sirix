@@ -98,6 +98,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageLayout;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
@@ -115,7 +116,6 @@ import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.VectorPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 import io.sirix.settings.DiagnosticSettings;
 import io.sirix.settings.Fixed;
@@ -469,6 +469,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     });
     if (page != null) {
       reference.setPage(page);
+      resourceBufferManager.getPageCache().swizzled(reference, page);
     }
     return page;
     // }
@@ -2469,7 +2470,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final PageReference[] fragmentRefs = new PageReference[count - 1];
     for (int i = 1; i < count; i++) {
       fragmentRefs[i - 1] =
-          new PageReference().setKey(fragmentKeys.get(i - 1).key()).setDatabaseId(databaseId).setResourceId(resourceId);
+          new PageReference().setKey(fragmentKeys.key(i - 1)).setDatabaseId(databaseId).setResourceId(resourceId);
     }
     hintDurableReferences(fragmentRefs, count - 1);
     try {
@@ -2958,7 +2959,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
       materializeFragments(pages);
-      return new PageFragmentsResult(pages, new ArrayList<>(pageReference.getPageFragments()), pageReference.getKey());
+      return new PageFragmentsResult(pages, pageReference.getPageFragments(), pageReference.getKey());
     } catch (final RuntimeException | Error failure) {
       for (final KeyValuePage<DataRecord> page : pages) {
         try {
@@ -2982,16 +2983,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * and gains only the overlap from the hint. Pages the batch read but this method could not hand
    * over are closed here; pages already in {@code pages} are the caller's to close on failure.
    */
-  private void readOwnedFragmentChain(final List<PageFragmentKey> fragments,
-      final List<KeyValuePage<DataRecord>> pages) {
+  private void readOwnedFragmentChain(final PageFragments fragments, final List<KeyValuePage<DataRecord>> pages) {
     final int count = fragments.size();
     if (count == 0) {
       return;
     }
     final PageReference[] references = new PageReference[count];
     for (int i = 0; i < count; i++) {
-      references[i] =
-          new PageReference().setKey(fragments.get(i).key()).setDatabaseId(databaseId).setResourceId(resourceId);
+      references[i] = new PageReference().setKey(fragments.key(i)).setDatabaseId(databaseId).setResourceId(resourceId);
     }
     hintDurableReferences(references, count);
     if (documentPagesUseTheTrieLane()) {
@@ -3173,7 +3172,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * Result of loading page fragments, including pages, original fragment keys, and storage key for
    * pages[0].
    */
-  record PageFragmentsResult(List<KeyValuePage<DataRecord>> pages, List<PageFragmentKey> originalKeys,
+  record PageFragmentsResult(List<KeyValuePage<DataRecord>> pages, PageFragments originalKeys,
       long storageKeyForFirstFragment) {
   }
 
@@ -3209,14 +3208,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           page.refuseUnresolvedGlobalTags(
               "the FULL-versioning fragment load, which may run under the record-page cache's load lock");
           page.ensureAllChunks();
-          return new PageFragmentsResult(Collections.singletonList(page), Collections.emptyList(),
-              pageReference.getKey());
+          return new PageFragmentsResult(Collections.singletonList(page), PageFragments.EMPTY, pageReference.getKey());
         } catch (final RuntimeException | Error failure) {
           releaseFragmentGuardAfterFailure(page, failure);
           throw failure;
         }
       }
-      return new PageFragmentsResult(Collections.emptyList(), Collections.emptyList(), pageReference.getKey());
+      return new PageFragmentsResult(Collections.emptyList(), PageFragments.EMPTY, pageReference.getKey());
     }
 
     // Other versioning types: load fragments from RecordPageFragmentCache
@@ -3225,7 +3223,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(revisionsToRead.length);
 
     // Save original fragment keys before any mutations
-    final var originalPageFragments = new ArrayList<>(pageReference.getPageFragments());
+    final var originalPageFragments = pageReference.getPageFragments();
     final long originalStorageKey = pageReference.getKey();
     final var pageReferenceWithKey =
         new PageReference().setKey(originalStorageKey).setDatabaseId(databaseId).setResourceId(resourceId);
@@ -3338,37 +3336,36 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * On failure every guard this call took is released and every page the batch read but nobody
    * adopted is closed; the caller never sees a partial list.
    */
-  private List<KeyValuePage<DataRecord>> getPreviousPageFragments(final List<PageFragmentKey> pageFragments) {
+  private List<KeyValuePage<DataRecord>> getPreviousPageFragments(final PageFragments pageFragments) {
     final int count = pageFragments.size();
     final Cache<PageReference, KeyValueLeafPage> fragmentCache = resourceBufferManager.getRecordPageFragmentCache();
     final List<KeyValuePage<DataRecord>> result = new ArrayList<>(count);
     // Misses keep a fresh PageReference each: the cache stores it as the entry's stable key.
     PageReference[] misses = null;
-    PageFragmentKey[] missKeys = null;
+    int[] missRevisions = null;
     int missCount = 0;
     try {
       final PageReference lookup = LOOKUP_REF.get();
       for (int i = 0; i < count; i++) {
-        final PageFragmentKey fragment = pageFragments.get(i);
-        lookup.setKey(fragment.key()).setDatabaseId(databaseId).setResourceId(resourceId);
+        final long key = pageFragments.key(i);
+        lookup.setKey(key).setDatabaseId(databaseId).setResourceId(resourceId);
         // Guarded probe with the thread-local lookup key: the map never stores the passed-in key.
         final KeyValueLeafPage cached = fragmentCache.getAndGuard(lookup);
         if (cached != null) {
-          assert fragment.revision() == cached.getRevision()
-              : "Revision mismatch: key=" + fragment.revision() + ", page=" + cached.getRevision();
+          assert pageFragments.revision(i) == cached.getRevision()
+              : "Revision mismatch: key=" + pageFragments.revision(i) + ", page=" + cached.getRevision();
           result.add(cached);
           continue;
         }
         if (misses == null) {
           misses = new PageReference[count - i];
-          missKeys = new PageFragmentKey[count - i];
+          missRevisions = new int[misses.length];
         }
-        misses[missCount] =
-            new PageReference().setKey(fragment.key()).setDatabaseId(databaseId).setResourceId(resourceId);
-        missKeys[missCount++] = fragment;
+        misses[missCount] = new PageReference().setKey(key).setDatabaseId(databaseId).setResourceId(resourceId);
+        missRevisions[missCount++] = pageFragments.revision(i);
       }
       if (missCount > 0) {
-        adoptFragmentBatch(fragmentCache, misses, missKeys, missCount, result);
+        adoptFragmentBatch(fragmentCache, misses, missRevisions, missCount, result);
       }
     } catch (final RuntimeException | Error failure) {
       for (int i = 0, size = result.size(); i < size; i++) {
@@ -3389,7 +3386,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * but this method did not adopt (a failure part way) are closed here, so nothing leaks a slot.
    */
   private void adoptFragmentBatch(final Cache<PageReference, KeyValueLeafPage> fragmentCache,
-      final PageReference[] misses, final PageFragmentKey[] missKeys, final int missCount,
+      final PageReference[] misses, final int[] missRevisions, final int missCount,
       final List<KeyValuePage<DataRecord>> result) {
     final PageReference[] batch = missCount == misses.length
         ? misses
@@ -3402,8 +3399,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (!(loadedPage instanceof KeyValueLeafPage fragment)) {
           throw new SirixIOException("Fragment key " + misses[adopted].getKey() + " does not reference a record page");
         }
-        assert missKeys[adopted].revision() == fragment.getRevision()
-            : "Revision mismatch: key=" + missKeys[adopted].revision() + ", page=" + fragment.getRevision();
+        assert missRevisions[adopted] == fragment.getRevision()
+            : "Revision mismatch: key=" + missRevisions[adopted] + ", page=" + fragment.getRevision();
         // Atomic cache-or-store with guard (handles the race with other threads). If another thread
         // won, its instance is cached and guarded for us. When the cache answered from its up-front
         // probe the loader never ran, so the cache never saw ours and the close below is the only
@@ -3484,7 +3481,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * on the intent log — fragment keys are committed offsets, valid for a writer's reader too. A
    * declined hint changes nothing: the pages read normally afterwards.
    */
-  private void hintUncachedFragments(final List<PageFragmentKey> fragments) {
+  private void hintUncachedFragments(final PageFragments fragments) {
     if (recordPagePrefetchBatch == 0) {
       return;
     }
@@ -3498,7 +3495,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     int n = 0;
     for (int i = 0; i < count; i++) {
-      final long key = fragments.get(i).key();
+      final long key = fragments.key(i);
       lookup.setKey(key).setDatabaseId(databaseId).setResourceId(resourceId);
       if (fragmentCache.get(lookup) != null) {
         continue; // resident — nothing for the device to do
@@ -4257,7 +4254,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   private List<HOTLeafPage> loadHOTPageFragments(PageReference chainRef, HOTLeafPage firstPage) {
     // Check if there are additional fragments to load
-    final List<PageFragmentKey> pageFragments = chainRef.getPageFragments();
+    final PageFragments pageFragments = chainRef.getPageFragments();
     final List<HOTLeafPage> fragments = new ArrayList<>(1 + pageFragments.size());
     fragments.add(firstPage);
     if (pageFragments.isEmpty()) {
@@ -4266,7 +4263,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // Load additional fragments from the versioning chain
     // Note: Fragment keys don't include hashes - only the first fragment can be verified
-    // Future improvement: Store fragment hashes in PageFragmentKey for complete verification
+    // Future improvement: Store fragment hashes in PageFragments for complete verification
     try {
       loadChainFragmentsGuarded(pageFragments, fragments);
     } catch (final Throwable loadFailed) {
@@ -4344,7 +4341,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param fragments the cleanup-owned window; element 0 is the caller's first page
    * @throws SirixIOException when a fragment is absent, not a HOT leaf, or carries another revision
    */
-  private void loadChainFragmentsGuarded(final List<PageFragmentKey> pageFragments, final List<HOTLeafPage> fragments) {
+  private void loadChainFragmentsGuarded(final PageFragments pageFragments, final List<HOTLeafPage> fragments) {
     final int count = pageFragments.size();
     final Cache<PageReference, HOTLeafPage> fragmentCache = resourceBufferManager.getHOTLeafFragmentCache();
     final HOTLeafPage[] window = new HOTLeafPage[count];
@@ -4353,7 +4350,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     int missCount = 0;
     try {
       for (int i = 0; i < count; i++) {
-        final long fragmentKey = pageFragments.get(i).key();
+        final long fragmentKey = pageFragments.key(i);
         // The probe cannot be retained by the cache; only a miss allocates the owned key that the
         // batch read and the adoption keep.
         final HOTLeafPage cached = probeGuardedFragment(fragmentCache,
@@ -4408,19 +4405,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
     }
     for (int i = 0; i < count; i++) {
-      final PageFragmentKey fragmentKey = pageFragments.get(i);
       final HOTLeafPage hotFragment = window[i];
       if (hotFragment == null) {
         // A SHORT window is worse than none: carryForwardAgingHOTEntries takes the LAST element as
         // the fragment about to age out, so a skipped fragment silently re-points that at the
         // wrong one — carrying entries that are not aging and losing the ones that are.
-        throw new SirixIOException("HOT fragment at key " + fragmentKey.key()
+        throw new SirixIOException("HOT fragment at key " + pageFragments.key(i)
             + " is absent or not a HOTLeafPage — the versioning window is incomplete");
       }
       final int physicalRevision = hotFragment.getRevision();
-      if (fragmentKey.revision() != physicalRevision) {
-        throw new SirixIOException("HOT fragment revision mismatch at key " + fragmentKey.key() + ": metadata revision="
-            + fragmentKey.revision() + ", physical header revision=" + physicalRevision);
+      if (pageFragments.revision(i) != physicalRevision) {
+        throw new SirixIOException("HOT fragment revision mismatch at key " + pageFragments.key(i)
+            + ": metadata revision=" + pageFragments.revision(i) + ", physical header revision=" + physicalRevision);
       }
     }
   }
@@ -4693,7 +4689,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             pageReader.readHOTProjectionEntry(reference, resourceConfig, key, sideReferenceKey, retainImage);
         if (selected != null) {
           if (selected.indirect() != null) {
-            reference.setPage(selected.indirect());
+            shareIndirectPage(canonicalKey, reference, selected.indirect());
           } else if (scope != null && selected.image() != null) {
             scope.rememberImage(this, reference, selected.image(), imageGeneration);
           }
@@ -4784,7 +4780,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // Side maps are complete in EVERY emitted image. Taking this reference from the fragment
       // supplying the value could resurrect an old segment after its owner changed elsewhere.
       final PageReference sideReference = fragment.getPageReference(sideReferenceKey);
-      final List<PageFragmentKey> older = reference.getPageFragments();
+      final PageFragments older = reference.getPageFragments();
       for (int index = 0;; index++) {
         final int entry = fragment.findEntry(key);
         if (entry >= 0) {
@@ -4796,11 +4792,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         final HOTLeafPage previous = fragment;
         fragment = null;
         previous.releaseGuard();
-        final PageFragmentKey next = older.get(index);
+        final long nextKey = older.key(index);
         // The cache probe cannot retain its key. Only a miss allocates the owned key that
         // loadPointFragment passes to disk/adoption; every cached older image reuses this probe.
         final PageReference nextReference =
-            LOOKUP_REF.get().setKey(next.key()).setDatabaseId(databaseId).setResourceId(resourceId);
+            LOOKUP_REF.get().setKey(nextKey).setDatabaseId(databaseId).setResourceId(resourceId);
         fragment = probeGuardedFragment(cache, nextReference);
         if (fragment == null) {
           if (chainExtent == UNCAPTURED_EXTENT) {
@@ -4809,8 +4805,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           fragment = loadPointFragment(cache, nextReference, nextReference, false, chainExtent);
         }
         visited++;
-        if (fragment.getRevision() != next.revision() || fragment.getIndexType() != IndexType.PROJECTION) {
-          throw new SirixIOException("Invalid projection fragment header at key " + next.key());
+        if (fragment.getRevision() != older.revision(index) || fragment.getIndexType() != IndexType.PROJECTION) {
+          throw new SirixIOException("Invalid projection fragment header at key " + nextKey);
         }
       }
     } finally {
@@ -4849,8 +4845,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     final Page loaded = pageReader.readHOTLeafFragment(allowIndirectHead
         ? readReference
         : ownedKey, resourceConfig, committedExtent);
-    if (allowIndirectHead && loaded instanceof HOTIndirectPage) {
-      readReference.setPage(loaded);
+    if (allowIndirectHead && loaded instanceof HOTIndirectPage indirect) {
+      shareIndirectPage(ownedKey, readReference, indirect);
       return null;
     }
     final HOTLeafPage fragment = adoptChainFragment(cache, ownedKey, loaded);
@@ -4858,6 +4854,28 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       throw new SirixIOException("Projection fragment at key " + readReference.getKey() + " is not a HOT leaf");
     }
     return fragment;
+  }
+
+  /**
+   * Hand a freshly read indirect page to the page cache, which charges it to the budget of parent
+   * pages, and swizzle the cached instance. A write transaction keeps its pages to itself.
+   */
+  // spec: MEM-303
+  private HOTIndirectPage shareIndirectPage(final PageReference canonicalKey, final PageReference reference,
+      final HOTIndirectPage loaded) {
+    if (trxIntentLog != null) {
+      reference.setPage(loaded);
+      return loaded;
+    }
+    return swizzleSharedPage(canonicalKey, reference,
+        (HOTIndirectPage) resourceBufferManager.getPageCache().get(canonicalKey, (_, _) -> loaded));
+  }
+
+  private HOTIndirectPage swizzleSharedPage(final PageReference canonicalKey, final PageReference reference,
+      final HOTIndirectPage shared) {
+    reference.setPage(shared);
+    resourceBufferManager.getPageCache().swizzled(canonicalKey, shared);
+    return shared;
   }
 
   private @Nullable Page loadHOTPage(final PageReference reference, final boolean retainLeafGuard) {
@@ -4914,6 +4932,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       if (cachedHot != null) {
         return cachedHot;
       }
+      if (trxIntentLog == null
+          && resourceBufferManager.getPageCache().get(canonicalKey) instanceof HOTIndirectPage cachedIndirect) {
+        return swizzleSharedPage(canonicalKey, reference, cachedIndirect);
+      }
 
       try {
         Page loadedPage = null;
@@ -4937,9 +4959,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           loadedPage = pageReader.read(reference, resourceConfig);
         }
 
-        if (loadedPage instanceof HOTIndirectPage) {
-          reference.setPage(loadedPage);
-          return loadedPage;
+        if (loadedPage instanceof HOTIndirectPage loadedIndirect) {
+          return shareIndirectPage(canonicalKey, reference, loadedIndirect);
         }
 
         if (loadedPage instanceof HOTLeafPage hotLeaf) {

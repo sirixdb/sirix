@@ -46,6 +46,7 @@ final class HOTGuardedPageHandoffTest {
     final Reader disk = mock(Reader.class);
     final BufferManager buffers = mock(BufferManager.class);
     final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1024L * 1024L);
+    when(buffers.getPageCache()).thenReturn(new EmptyCache<>());
     when(buffers.getHOTLeafPageCache()).thenReturn(cache);
     when(buffers.getHOTLeafFragmentCache()).thenReturn(new EmptyCache<>());
 

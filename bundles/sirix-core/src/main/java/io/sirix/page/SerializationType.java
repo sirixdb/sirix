@@ -33,7 +33,6 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.utils.GapList;
 import io.sirix.exception.SirixIOException;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 
 import java.io.IOException;
@@ -210,32 +209,14 @@ public enum SerializationType {
   }
 
   private static void readPageFragments(BytesIn<?> in, PageReference reference) throws IOException {
-    final int keysSize = in.readByte() & 0xff;
-    if (keysSize > 0) {
-      for (int i = 0; i < keysSize; i++) {
-        final var revision = in.readInt();
-        final var key = in.readLong();
-        // Note: Database and resource IDs will be set by Reader.fixupPageReferenceIds()
-        // after the page is fully deserialized. This matches PostgreSQL pattern.
-        reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0));
-      }
-    }
+    final int fragmentCount = in.readByte() & 0xff;
+    reference.setPageFragments(PageFragments.read(in, fragmentCount));
     final long key = in.readLong();
     reference.setKey(key);
   }
 
   private static void writePageFragments(BytesOut<?> out, PageReference pageReference) throws IOException {
-    final var keys = pageReference.getPageFragments();
-    if (keys.size() > 255) {
-      // The count is one byte on the wire — a silent (byte) wrap would mis-frame everything after.
-      throw new IllegalStateException("Too many page fragments to serialize: " + keys.size() + " (max 255)");
-    }
-    out.writeByte((byte) keys.size());
-    for (int index = 0; index < keys.size(); index++) {
-      final PageFragmentKey key = keys.get(index);
-      out.writeInt(key.revision());
-      out.writeLong(key.key());
-    }
+    pageReference.getPageFragments().write(out);
     out.writeLong(pageReference.getKey());
   }
 

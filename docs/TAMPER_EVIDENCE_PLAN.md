@@ -32,7 +32,7 @@ What it does **not** have is adversarial integrity:
   `nodeHashFunction` is XXH3; superblock and record checksums are XXH3) —
   recomputable by anyone, collision-findable, not a security control;
 - the page-Merkle coverage has a hole: **older page fragments** are referenced
-  by `(revision, key)` *without* hashes (`PageFragmentKeyImpl`), and the
+  by `(revision, key)` *without* hashes (`PageFragments`), and the
   reconstruction path builds hash-less references, so under the default
   `SLIDING_SNAPSHOT` versioning only the *newest* fragment of each page is
   verified (the code itself carries a TODO for this in
@@ -76,7 +76,7 @@ Two gaps must close, not one:
    per resource by ledger mode plus a superblock layout-version bump — noting
    that `Superblock.validate` currently hard-rejects any version ≠ 0, so the
    migration needs an explicit compatibility branch, not just a new constant.
-2. **Fragment coverage.** Extend `PageFragmentKey` from `(revision, key)` to
+2. **Fragment coverage.** Extend `PageFragments` from `(revision, key)` to
    `(revision, key, hash)` in ledger mode, so the parent's fragment list is
    itself a Merkle commitment. Without this, a page reconstructed from older
    fragments reads unverified bytes and the transitivity claim below is false

@@ -31,10 +31,9 @@ import io.sirix.page.FsstAwareSlotCopier;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.KeyValuePage;
-import io.sirix.page.interfaces.PageFragmentKey;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -265,10 +264,9 @@ public enum VersioningType {
       final boolean singleFragment = pages.size() == 1;
       final boolean carryLatest = isFullDumpRevision || !singleFragment;
       if (isFullDumpRevision) {
-        reference.setPageFragments(List.of());
+        reference.setPageFragments(PageFragments.EMPTY);
       } else if (singleFragment) {
-        reference.setPageFragments(List.of(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-            (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId())));
+        reference.setPageFragments(PageFragments.of(firstPage.getRevision(), reference.getKey()));
       }
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
@@ -475,13 +473,6 @@ public enum VersioningType {
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference.
       // NOTE (F7, re-deferred 2026-06-10): resetting this chain to empty on a full dump
@@ -493,7 +484,9 @@ public enum VersioningType {
       // Versioning/diff). The chain reset must be gated on the SAME predicate the serializer
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(
+          reference.getPageFragments()
+                   .prepend(firstPage.getRevision(), reference.getKey(), Math.max(1, revToRestore - 1)));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
@@ -741,16 +734,11 @@ public enum VersioningType {
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(
+          reference.getPageFragments()
+                   .prepend(firstPage.getRevision(), reference.getKey(), Math.max(1, revToRestore - 1)));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
@@ -1182,7 +1170,7 @@ public enum VersioningType {
     final T owned = pages.getFirst();
     final long recordPageKey = owned.getPageKey();
     final List<T> chain = pages.subList(1, pages.size());
-    final List<PageFragmentKey> chainKeys = reference.getPageFragments();
+    final PageFragments chainKeys = reference.getPageFragments();
     final PageContainer container;
     if (chain.isEmpty()) {
       // Nothing committed to combine: the page was created in this transaction, or the owned fragment
@@ -1204,8 +1192,8 @@ public enum VersioningType {
       // Replay the first copy-on-write: the combine takes the newest committed fragment's key from the
       // reference, so hand it that key for the duration and restore the owned fragment's key after.
       final long ownedKey = reference.getKey();
-      reference.setKey(chainKeys.getFirst().key());
-      reference.setPageFragments(new ArrayList<>(chainKeys.subList(1, chainKeys.size())));
+      reference.setKey(chainKeys.key(0));
+      reference.setPageFragments(chainKeys.withoutNewest());
       try {
         container = combineRecordPagesForModification(committedFragmentsTheFirstCopyOnWriteRead(chain), revToRestore,
             storageEngineReader, reference, log);
@@ -1660,7 +1648,7 @@ public enum VersioningType {
     // state without allocating on the failure path. This matters even though the reference itself is
     // already private: callers may catch the failure, and cleanup/release can fail after the bump but
     // before the new leaf has transferred to the transaction-intent log.
-    final List<PageFragmentKey> originalPageFragments = reference.getPageFragments();
+    final PageFragments originalPageFragments = reference.getPageFragments();
     // Snapshot the window's fragments BEFORE the chain bump (which mutates the chain), for the two
     // carry-forward strategies that re-read prior fragments:
     // - SLIDING_SNAPSHOT rotation: carry the aging (about-to-drop) fragment's still-live entries.
@@ -1683,10 +1671,10 @@ public enum VersioningType {
     try {
       // Capture the commit revision once. It stamps the new physical page and drives DIFFERENTIAL's
       // full-dump cadence; hotLeaf.getRevision() remains the actual revision of the prior physical
-      // head recorded in every newly prepended PageFragmentKey.
+      // head recorded in every newly prepended fragment.
       final int currentRevision = storageEngineReader.getRevisionNumber();
-      final boolean forceFullEmit = bumpHOTPageFragmentChain(reference, hotLeaf.getRevision(), currentRevision,
-          revsToRestore, storageEngineReader.getDatabaseId(), storageEngineReader.getResourceId());
+      final boolean forceFullEmit =
+          bumpHOTPageFragmentChain(reference, hotLeaf.getRevision(), currentRevision, revsToRestore);
 
       modifiedLeaf = hotLeaf.copyForRevision(currentRevision);
       if (this == FULL || forceFullEmit) {
@@ -1769,17 +1757,15 @@ public enum VersioningType {
    *
    * @param reference the leaf reference (mutated)
    * @param priorFragmentRevision actual revision written in the prior on-disk fragment's header;
-   *        every new {@link PageFragmentKeyImpl} records this value
+   *        every new fragment entry records this value
    * @param currentRevision revision currently being committed; DIFFERENTIAL compares it with the
    *        actual last-full-dump revision stored on its anchor
    * @param revToRestore strategy-bounded chain length
-   * @param databaseId the database id propagated into the new {@link PageFragmentKeyImpl}
-   * @param resourceId the resource id propagated into the new {@link PageFragmentKeyImpl}
    * @return {@code true} if the caller must force a full emit at commit (chain rotated) — only
    *         possible under non-FULL strategies; {@code false} otherwise
    */
   public boolean bumpHOTPageFragmentChain(final PageReference reference, final int priorFragmentRevision,
-      final int currentRevision, final int revToRestore, final long databaseId, final long resourceId) {
+      final int currentRevision, final int revToRestore) {
     if (this == FULL) {
       return false;
     }
@@ -1787,7 +1773,7 @@ public enum VersioningType {
     if (priorKey < 0) {
       return false;
     }
-    final List<PageFragmentKey> existing = reference.getPageFragments();
+    final PageFragments existing = reference.getPageFragments();
 
     if (this == DIFFERENTIAL) {
       // Mirror KVLP DIFFERENTIAL (combineRecordPagesForModification lines 269-367): a periodic FULL
@@ -1806,17 +1792,16 @@ public enum VersioningType {
       // leaf-write count than a continuously hot leaf. This is only a leaf-local serialization
       // decision (clear the chain and dirty the copied leaf); it never rebuilds the HOT subtree or
       // index.
-      final boolean fullDumpRevision = revToRestore <= 1
-          || (!existing.isEmpty() && (long) currentRevision - existing.getFirst().revision() >= revToRestore);
+      final boolean fullDumpRevision =
+          revToRestore <= 1 || (!existing.isEmpty() && (long) currentRevision - existing.revision(0) >= revToRestore);
       if (fullDumpRevision) {
-        reference.setPageFragments(List.of()); // this commit re-dumps the whole leaf; no chain
+        reference.setPageFragments(PageFragments.EMPTY); // this commit re-dumps the whole leaf; no chain
         return true;
       }
       if (existing.isEmpty()) {
         // The prior on-disk fragment IS the last full dump. Its key and revision must describe that
         // same physical image; currentRevision belongs exclusively to the new head being written.
-        reference.setPageFragments(
-            List.of(new PageFragmentKeyImpl(priorFragmentRevision, priorKey, databaseId, resourceId)));
+        reference.setPageFragments(PageFragments.of(priorFragmentRevision, priorKey));
       }
       // else: keep the existing chain (already the last-full-dump anchor); the prior on-disk fragment
       // is a cumulative delta that the writer re-emits, so do NOT advance the anchor to it.
@@ -1832,38 +1817,20 @@ public enum VersioningType {
       // (carryForwardAgingHOTEntries), so nothing becomes unreachable when the oldest drops. This
       // is what distinguishes SLIDING_SNAPSHOT from INCREMENTAL, whose rotation below re-dumps the
       // whole leaf.
-      final int slidingExistingSize = existing.size();
-      final ArrayList<PageFragmentKey> slidingNext =
-          new ArrayList<>(Math.min(slidingExistingSize + 1, Math.max(chainCap, 0)));
-      if (chainCap > 0) {
-        slidingNext.add(new PageFragmentKeyImpl(priorFragmentRevision, priorKey, databaseId, resourceId));
-        for (int i = 0; i < slidingExistingSize && slidingNext.size() < chainCap; i++) {
-          slidingNext.add(existing.get(i));
-        }
-      }
-      reference.setPageFragments(slidingNext);
-      assert slidingNext.size() <= chainCap
-          : "sliding chain overflow: size=" + slidingNext.size() + " > chainCap=" + chainCap;
+      reference.setPageFragments(chainCap > 0
+          ? existing.prepend(priorFragmentRevision, priorKey, chainCap)
+          : PageFragments.EMPTY);
       return false;
     }
 
     // INCREMENTAL: bounded delta chain with a periodic full re-emit at rotation.
     if (existing.size() + 1 > chainCap) {
-      reference.setPageFragments(List.of());
+      reference.setPageFragments(PageFragments.EMPTY);
       return true;
     }
 
-    final int existingSize = existing.size();
-    final ArrayList<PageFragmentKey> next = new ArrayList<>(existingSize + 1);
-    next.add(new PageFragmentKeyImpl(priorFragmentRevision, priorKey, databaseId, resourceId));
-    for (int i = 0; i < existingSize && next.size() < chainCap; i++) {
-      next.add(existing.get(i));
-    }
-    reference.setPageFragments(next);
-    // Invariant: the post-bump chain length never exceeds chainCap. If it does, future readers
-    // would walk fragments past the window and the rotation logic that depends
-    // on overflow detection breaks. Enabled only with `-ea`.
-    assert next.size() <= chainCap : "chain overflow: size=" + next.size() + " > chainCap=" + chainCap;
+    // The chain never grows past chainCap: readers would walk fragments past the window.
+    reference.setPageFragments(existing.prepend(priorFragmentRevision, priorKey, chainCap));
     return false;
   }
 

@@ -1,14 +1,11 @@
 package io.sirix.page.delegates;
 
 import io.sirix.page.OverflowPage;
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 import org.junit.Test;
 
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -39,10 +36,7 @@ public final class ReferencesPageCloneTest {
   private static void configureSourceReference(final PageReference reference) {
     reference.setKey(PERSISTENT_KEY);
     reference.setHash(HASH);
-    final List<PageFragmentKey> pageFragments = new ArrayList<>(2);
-    pageFragments.add(new PageFragmentKeyImpl(1, 42L, 7L, 8L));
-    pageFragments.add(new PageFragmentKeyImpl(2, 43L, 7L, 8L));
-    reference.setPageFragments(pageFragments);
+    reference.setPageFragments(PageFragments.of(1, 42L).append(2, 43L));
     // Swizzled in-memory page; the reference is resolvable via its disk key, so a clone must
     // NOT alias this pointer.
     reference.setPage(new OverflowPage(new byte[] {9}));
@@ -63,9 +57,11 @@ public final class ReferencesPageCloneTest {
     assertEquals("hash must remain present on the clone", true, clone.hasHash());
     assertEquals("hash must survive the clone", HASH, clone.getHashAsLong());
 
-    // (b) The fragment list must be equal but must not alias the source list.
+    // (b) The fragment list must be equal, and a change of the source must not reach the clone.
     assertEquals("page fragments must be equal", source.getPageFragments(), clone.getPageFragments());
-    assertNotSame("page fragments must not alias the source list", source.getPageFragments(), clone.getPageFragments());
+    source.addPageFragment(3, 44L);
+    assertEquals("a change of the source must not reach the clone", PageFragments.of(1, 42L).append(2, 43L),
+        clone.getPageFragments());
 
     // (c) The swizzled page pointer must NOT be copied when the reference is resolvable via a
     // persistent key (pre-fix: the raw pointer was copied and could be read after free).

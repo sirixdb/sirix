@@ -29,6 +29,7 @@
 package io.sirix.index.hot.page;
 
 import io.sirix.page.PageReference;
+import io.sirix.page.RetainedHeap;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.hot.SparsePartialKeys;
 import io.sirix.node.BytesOut;
@@ -297,6 +298,13 @@ public final class HOTIndirectPage implements Page {
 
   // ===== SIMD gather for MultiMask (vpshufb optimization) =====
   private static final VectorSpecies<Byte> BYTE_SPECIES = ByteVector.SPECIES_256;
+
+  /**
+   * What a page of the most children keeps alive besides its child references: itself, the vector
+   * shuffle, the partial keys and their search, the extraction positions and masks, and what reads
+   * build, the discriminative bits and the empty memo of the children's first keys.
+   */
+  private static final int OWN_HEAP_BYTES = 1_040;
 
   /**
    * Reads eight key bytes as one big-endian {@code long}, for {@link #getKeyWordAt}. Big-endian is
@@ -1006,14 +1014,17 @@ public final class HOTIndirectPage implements Page {
   /**
    * Memoize child {@code index}'s subtree first key. Only read-only sessions may call this — see
    * {@link #childFirstKeyCache}.
+   *
+   * @return the bytes the page keeps alive in addition from now on
    */
-  public void cacheChildFirstKey(final int index, final byte[] firstKey) {
+  public long cacheChildFirstKey(final int index, final byte[] firstKey) {
     AtomicReferenceArray<byte[]> cache = childFirstKeyCache;
     if (cache == null) {
       cache = new AtomicReferenceArray<>(MAX_NODE_ENTRIES);
       childFirstKeyCache = cache;
     }
     cache.set(index, firstKey);
+    return RetainedHeap.ofArray(firstKey.length, Byte.BYTES);
   }
 
   /**
@@ -1669,6 +1680,26 @@ public final class HOTIndirectPage implements Page {
       }
     }
     return refs;
+  }
+
+  @Override
+  public long retainedHeapBytes() {
+    long bytes = OWN_HEAP_BYTES + RetainedHeap.ofReferenceArray(numChildren);
+    for (int i = 0; i < numChildren; i++) {
+      if (childReferences[i] != null) {
+        bytes += RetainedHeap.ofReference(childReferences[i]);
+      }
+    }
+    final AtomicReferenceArray<byte[]> firstKeys = childFirstKeyCache;
+    if (firstKeys != null) {
+      for (int i = 0; i < MAX_NODE_ENTRIES; i++) {
+        final byte[] firstKey = firstKeys.get(i);
+        if (firstKey != null) {
+          bytes += RetainedHeap.ofArray(firstKey.length, Byte.BYTES);
+        }
+      }
+    }
+    return bytes;
   }
 
   @Override

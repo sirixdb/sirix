@@ -29,7 +29,7 @@
 package io.sirix.index.hot.page;
 
 import io.sirix.page.OverflowPage;
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import io.sirix.cache.FrameReusedException;
 import io.sirix.index.IndexType;
@@ -41,7 +41,6 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -362,9 +361,9 @@ class HOTLeafPageTest {
     assertThrows(IllegalStateException.class, hotLeafPage::estimatedCanonicalCacheRetainedHeapBytes);
     reference.setPage(null);
 
-    reference.addPageFragment(new PageFragmentKeyImpl(1, 41L, 0L, 0L));
+    reference.addPageFragment(1, 41L);
     assertThrows(IllegalStateException.class, hotLeafPage::estimatedCanonicalCacheRetainedHeapBytes);
-    reference.setPageFragments(List.of());
+    reference.setPageFragments(PageFragments.EMPTY);
     assertEquals(hotLeafPage.estimatedRetainedHeapBytes(), hotLeafPage.estimatedCanonicalCacheRetainedHeapBytes());
 
     hotLeafPage.setPageReference(7L, new PageReference());

@@ -2,11 +2,11 @@ package io.sirix.cache;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.RemovalCause;
-import com.github.benmanes.caffeine.cache.RemovalListener;
 import com.github.benmanes.caffeine.cache.stats.CacheStats;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.page.RetainedHeap;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.interfaces.IndexRootPage;
@@ -15,9 +15,16 @@ import io.sirix.utils.ConfigurationProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiFunction;
 
 public final class PageCache implements Cache<PageReference, Page> {
@@ -48,46 +55,184 @@ public final class PageCache implements Cache<PageReference, Page> {
   public static final int DEFAULT_MAX_ENTRIES = 50_000;
 
   /**
-   * Create a PageCache with an explicit entry-count cap.
+   * The map entry, its table slot, the policy node and the key a cached page needs besides itself.
+   */
+  private static final long ENTRY_OVERHEAD_BYTES = 2L * RetainedHeap.OBJECT_BYTES;
+
+  private final int maxEntries;
+
+  private final long maxBytes;
+
+  /** The smallest weight of an entry: at this weight {@link #maxEntries} pages fill the cache. */
+  private final long minWeight;
+
+  /**
+   * Bytes that cached pages may keep alive without being charged: what evicted pages hold that
+   * another cached page may still point at, and what cached pages grew by.
+   */
+  private final AtomicLong unchargedBytes = new AtomicLong();
+
+  /** The part of the budget left free for {@link #unchargedBytes}. */
+  private final long unchargedLimit;
+
+  private final ReentrantLock settling = new ReentrantLock();
+
+  /**
+   * Create a PageCache with an explicit entry-count cap and the byte budget of the running JVM.
    *
    * @param maxEntries the maximum number of cached pages; must be positive.
    */
   public PageCache(final int maxEntries) {
-    if (maxEntries <= 0) {
-      throw new IllegalArgumentException("maxEntries must be > 0, got " + maxEntries);
-    }
-    final RemovalListener<PageReference, Page> removalListener = (PageReference key, Page page, RemovalCause cause) -> {
-      assert key != null;
-      key.setPage(null);
-      assert page != null;
-
-      if (page instanceof KeyValueLeafPage keyValueLeafPage) {
-        if (keyValueLeafPage.getGuardCount() > 0) {
-          LOGGER.trace("PageCache: Page {} has active guards ({}), skipping close (cause={})", key.getKey(),
-              keyValueLeafPage.getGuardCount(), cause);
-          return;
-        }
-        keyValueLeafPage.close();
-      }
-    };
-
-    // Switched from byte-budget (maximumWeight + uniform weight=1000) to a
-    // straightforward entry-count cap. The previous configuration translated a
-    // 500 MB byte budget into ~500 k entries, well above the working set of
-    // any realistic bitemporal workload — soak runs accumulated one new
-    // metadata page per revision (NamePage, PathSummaryPage, IndirectPage)
-    // and never approached eviction. Computing real per-page byte size for
-    // JVM-heap-backed metadata pages (nested fastutil maps, references) is
-    // brittle without instrumentation, so a count cap is both simpler and
-    // more predictable for operators (one number, easy to size).
-    cache = Caffeine.newBuilder().maximumSize(maxEntries).removalListener(removalListener).recordStats().build();
-    LOGGER.info("PageCache created with maxEntries: {}", maxEntries);
+    this(maxEntries, HeapCacheBudget.global().parentPageBytes());
   }
 
   /**
-   * Compatibility byte estimate: one entry per 1,000 bytes (minimum one entry). Metadata eviction is
-   * count-based, so this is not a retained-heap byte guarantee. The explicit entry property wins over
-   * the deprecated byte property, which in turn wins over this constructor argument.
+   * Create a PageCache with both limits.
+   *
+   * @param maxEntries the maximum number of cached pages; must be positive
+   * @param maxBytes the Java heap the cached pages may keep alive; zero caches nothing
+   */
+  // spec: MEM-303
+  PageCache(final int maxEntries, final long maxBytes) {
+    if (maxEntries <= 0) {
+      throw new IllegalArgumentException("maxEntries must be > 0, got " + maxEntries);
+    }
+    if (maxBytes < 0) {
+      throw new IllegalArgumentException("maxBytes must be >= 0, got " + maxBytes);
+    }
+    this.maxEntries = maxEntries;
+    this.maxBytes = maxBytes;
+    unchargedLimit = maxBytes / 8;
+    // One policy enforces both limits: an entry weighs its bytes, but never less than an equal share of
+    // the budget, so maxEntries of the smallest entries fill it.
+    final long chargeable = maxBytes - unchargedLimit;
+    minWeight = Math.clamp(chargeable / maxEntries, 1L, Integer.MAX_VALUE);
+    cache = Caffeine.newBuilder()
+                    .maximumWeight(Math.min(chargeable, minWeight * maxEntries))
+                    .weigher(this::weightOf)
+                    .removalListener(this::removed)
+                    .executor(Runnable::run) // an admission has evicted, and counted that, when it returns
+                    .recordStats()
+                    .build();
+    LOGGER.info("PageCache created with maxEntries: {}", maxEntries);
+  }
+
+  private int weightOf(final PageReference key, final Page page) {
+    return (int) Math.clamp(retainedBytes(key, page), minWeight, Integer.MAX_VALUE);
+  }
+
+  /**
+   * What the entry keeps alive: the page and its key. Bounded work, on admission and eviction only.
+   */
+  private static long retainedBytes(final PageReference key, final Page page) {
+    return ENTRY_OVERHEAD_BYTES + RetainedHeap.ofReference(key) + page.retainedHeapBytes();
+  }
+
+  /** Runs after a page was evicted, removed or replaced, on the thread that did it. */
+  private void removed(final PageReference key, final Page page, final RemovalCause cause) {
+    assert key != null;
+    assert page != null;
+    key.clearPageIfSame(page);
+    unchargedBytes.addAndGet(retainedBytes(key, page)); // another cached page may still point at it
+
+    if (page instanceof KeyValueLeafPage keyValueLeafPage) {
+      if (keyValueLeafPage.getGuardCount() > 0) {
+        LOGGER.trace("PageCache: Page {} has active guards ({}), skipping close (cause={})", key.getKey(),
+            keyValueLeafPage.getGuardCount(), cause);
+        return;
+      }
+      keyValueLeafPage.close();
+    }
+  }
+
+  /**
+   * Bring the cache back inside its budget after an entry was put in, so that the bound holds when
+   * the admission returns.
+   */
+  private void settle() {
+    do {
+      cache.cleanUp(); // waits for an eviction of another thread, where the admission did not
+    } while (sweepIfOwed());
+  }
+
+  private boolean sweepIfOwed() {
+    if (!owesSweep()) {
+      return false;
+    }
+    settling.lock();
+    try {
+      if (owesSweep()) {
+        chargeWhatIsRetained();
+      }
+    } finally {
+      settling.unlock();
+    }
+    return true;
+  }
+
+  private boolean owesSweep() {
+    return unchargedBytes.get() > unchargedLimit;
+  }
+
+  /**
+   * One pass over the cached pages: release every evicted page one of them still points at, and weigh
+   * again every page that grew. It runs once for each {@link #unchargedLimit} bytes of evicted pages,
+   * so its cost is a fraction of what reading those pages cost.
+   */
+  private void chargeWhatIsRetained() {
+    // A page is counted after it left the cache: one counted before the reset is not taken for a cached
+    // page below, and one counted later is swept again.
+    unchargedBytes.set(0);
+    final Set<Page> cached = Collections.newSetFromMap(new IdentityHashMap<>());
+    cached.addAll(cache.asMap().values());
+    for (final Map.Entry<PageReference, Page> entry : cache.asMap().entrySet()) {
+      final Page page = entry.getValue();
+      releaseUncachedParents(page, cached);
+      final OptionalInt charged = cache.policy().eviction().orElseThrow().weightOf(entry.getKey());
+      if (charged.isPresent() && charged.getAsInt() != weightOf(entry.getKey(), page)) {
+        cache.asMap().computeIfPresent(entry.getKey(), (_, current) -> current); // weighs the entry again
+      }
+    }
+  }
+
+  /** Leaf pages stay: they hold frames, and their own caches release them. */
+  private static void releaseUncachedParents(final Page page, final Set<Page> cached) {
+    final List<PageReference> references = page.getReferences();
+    for (int i = 0, size = references.size(); i < size; i++) {
+      final PageReference reference = references.get(i);
+      if (reference == null || reference.getKey() == Constants.NULL_ID_LONG) {
+        continue; // without a storage key the pointer is the only way to the page
+      }
+      final Page child = reference.getPage();
+      if (child != null && !(child instanceof KeyValueLeafPage) && !(child instanceof HOTLeafPage)
+          && !cached.contains(child)) {
+        reference.clearPageIfSame(child);
+      }
+    }
+  }
+
+  @Override
+  public void cachedPageGrew(final long bytes) {
+    unchargedBytes.addAndGet(bytes);
+    if (owesSweep()) {
+      settle();
+    }
+  }
+
+  @Override
+  public void swizzled(final PageReference key, final Page page) {
+    if (cache.policy().getIfPresentQuietly(key) != page) {
+      // Evicted before the reference pointed at it, so its eviction may have been settled already. The
+      // next page put in settles it again.
+      unchargedBytes.addAndGet(retainedBytes(key, page));
+    }
+  }
+
+  /**
+   * Compatibility estimate of the entry-count cap: one entry per 1,000 bytes (minimum one entry). It
+   * is no byte budget; that is {@link HeapCacheBudget#parentPageBytes()} here too. The explicit entry
+   * property wins over the deprecated byte property, which in turn wins over this constructor
+   * argument.
    *
    * @param maxWeight legacy estimated byte budget; must be positive
    */
@@ -95,7 +240,7 @@ public final class PageCache implements Cache<PageReference, Page> {
     this(resolveMaxEntries(maxWeight));
   }
 
-  private static int resolveMaxEntries(final long maxWeightBytes) {
+  static int resolveMaxEntries(final long maxWeightBytes) {
     if (maxWeightBytes <= 0) {
       throw new IllegalArgumentException("Metadata cache byte estimate must be positive: " + maxWeightBytes);
     }
@@ -111,10 +256,19 @@ public final class PageCache implements Cache<PageReference, Page> {
     return (int) entries;
   }
 
-  /** Effective count cap used by the eviction policy. */
+  /** The entry-count cap. */
   public int maxEntries() {
-    // Cold configuration path: report the actual policy without enlarging the hot cache object.
-    return Math.toIntExact(cache.policy().eviction().orElseThrow().getMaximum());
+    return maxEntries;
+  }
+
+  /** The Java heap the cached pages may keep alive. */
+  public long maxBytes() {
+    return maxBytes;
+  }
+
+  /** What the cached pages are charged with at the moment, at most {@link #maxBytes()}. */
+  public long chargedBytes() {
+    return cache.policy().eviction().orElseThrow().weightedSize().orElseThrow();
   }
 
   @Override
@@ -127,6 +281,7 @@ public final class PageCache implements Cache<PageReference, Page> {
     assert !(value instanceof KeyValueLeafPage) || !value.isClosed();
     if (isCacheablePageType(key, value)) {
       cache.asMap().putIfAbsent(key, value);
+      settle();
     }
   }
 
@@ -160,9 +315,11 @@ public final class PageCache implements Cache<PageReference, Page> {
           ? page
           : null;
     });
-    return cached != null
-        ? cached
-        : computed[0];
+    if (cached == null) {
+      return computed[0];
+    }
+    settle();
+    return cached;
   }
 
   /**
@@ -232,6 +389,7 @@ public final class PageCache implements Cache<PageReference, Page> {
     if (isCacheablePageType(key, value)) {
       assert key.getKey() != Constants.NULL_ID_LONG;
       cache.put(key, value);
+      settle();
     }
   }
 

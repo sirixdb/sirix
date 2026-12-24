@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [MEM-303](MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes). The Java
+  heap that cached parent pages keep alive, the fragment lists of their references included, stays
+  within one eighth of the maximum heap at every restore window; the entry bound of the page cache
+  stays as a second limit.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

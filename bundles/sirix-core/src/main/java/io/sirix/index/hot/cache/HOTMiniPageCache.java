@@ -10,7 +10,6 @@ import io.sirix.index.projection.ProjectionSortedReadView;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.interfaces.Page;
-import java.util.List;
 import io.sirix.index.hot.page.HOTLeafEntry;
 import io.sirix.index.hot.page.HOTProjectionImage;
 import io.sirix.index.hot.page.HOTMiniPage;
@@ -427,9 +426,9 @@ public final class HOTMiniPageCache {
                                    .setDatabaseId(key.getDatabaseId())
                                    .setResourceId(key.getResourceId());
       if (reader != null && chainReference != null) {
-        // The caller may reuse its reference or fragment list before finishing. Copy only durable
-        // routing/checksum data; never retain a swizzled page without its guard.
-        pageKey.setPageFragments(List.copyOf(chainReference.getPageFragments()));
+        // The caller may reuse its reference before finishing. Copy only durable routing/checksum
+        // data; never retain a swizzled page without its guard.
+        pageKey.setPageFragments(chainReference.getPageFragments());
         if (chainReference.hasHash()) {
           pageKey.setHash(chainReference.getHashAsLong());
         }

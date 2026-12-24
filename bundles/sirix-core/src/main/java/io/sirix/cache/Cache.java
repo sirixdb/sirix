@@ -114,6 +114,24 @@ public interface Cache<K, V> {
   void put(K key, V value);
 
   /**
+   * Report that a value that may be cached keeps more heap alive than when it was put in. A cache
+   * with a byte budget charges it; the default has none.
+   *
+   * @param bytes the additional bytes
+   */
+  default void cachedPageGrew(long bytes) {}
+
+  /**
+   * Report that a reference, which a cached value may hold, points from now on at a value this cache
+   * handed out. A cache with a byte budget charges the value if it has left the cache since; the
+   * default has none.
+   *
+   * @param key the key the value was handed out for
+   * @param value the value
+   */
+  default void swizzled(K key, V value) {}
+
+  /**
    * Put all entries from a map into the cache.
    *
    * @param map map with entries to put into the cache
