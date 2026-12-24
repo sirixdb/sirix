@@ -4,8 +4,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.hot.hottriereaderstraddlingleafboundtest.boundinsidealeafthatstraddlesthemismatchbit",
       "kind": "fail-before",
-      "commit": "9c58b9f71363f2e91983defb0b0da2a31bc0ac7d",
-      "base": "8c95bedb4bd27edce0a74d0934b147961e955b44",
+      "commit": "c5a7fa3f25fb62b3182b5e59a382c056218cc386",
+      "base": "b242389d4f5c98ebd46f3c3396b7a17c6a319bcc",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.hot.HOTTrieReaderStraddlingLeafBoundTest.boundInsideALeafThatStraddlesTheMismatchBit",
       "verdict": "proven",
@@ -20,8 +20,8 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.hotabsentboundquerytest",
       "kind": "fail-before",
-      "commit": "9c58b9f71363f2e91983defb0b0da2a31bc0ac7d",
-      "base": "8c95bedb4bd27edce0a74d0934b147961e955b44",
+      "commit": "c5a7fa3f25fb62b3182b5e59a382c056218cc386",
+      "base": "b242389d4f5c98ebd46f3c3396b7a17c6a319bcc",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.HOTAbsentBoundQueryTest",
       "verdict": "proven",
