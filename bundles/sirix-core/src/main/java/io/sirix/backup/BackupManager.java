@@ -5,12 +5,11 @@ import io.sirix.access.DatabaseType;
 import io.sirix.access.InMemoryResources;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.io.Reader;
+import io.sirix.io.filechannel.PinnedRevisionFiles;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
-import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.BufferManagerImpl;
@@ -18,6 +17,7 @@ import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.index.projection.ProjectionSortedRunSpill;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.InterruptedFirstCommitRecovery;
 import io.sirix.utils.SirixFiles;
@@ -28,60 +28,35 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Semaphore;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 import static java.util.Objects.requireNonNull;
 
 /**
  * Online backup and restore for SirixDB databases.
  *
- * <h2>Consistency mechanism (why the copy is crash-consistent)</h2>
+ * <h2>Consistency mechanism</h2>
  *
- * SirixDB resources are append-only, and every mutation of a resource's on-disk state — the
- * {@code data/sirix.data} page store, the {@code data/sirix.revisions} revision index, index
- * definitions and the {@code update-operations} diff files — is made by a node read-write
- * transaction. Not all of them are made inside {@code commit()}: an
- * {@link io.sirix.access.trx.node.AfterCommitState#KEEP_OPEN_ASYNC_FLUSH} or
- * {@link io.sirix.access.trx.node.AfterCommitState#KEEP_OPEN_ASYNC_COMMIT} transaction flushes
- * pages to {@code sirix.data} from a background thread before its commit. What bounds all of them
- * is the writer lock: a read-write transaction can only be opened while holding the resource's
- * writer {@link Semaphore}, which is <em>JVM-global per resource path</em> (handed out by
- * {@code WriteLocksRegistry}, shared across every {@code Database}/{@code ResourceSession} handle
- * for the same resource — see {@code AbstractResourceSession#beginNodeTrx}), and closing it awaits
- * every pending asynchronous flush. Holding that semaphore therefore means no thread is writing the
- * resource's files.
+ * A backup copies the resources and the revision of each that were current when it started
+ * (TXN-614). {@link BackupSnapshot} takes that snapshot: it lists and pins the resources, holds the
+ * JVM-global writer lock of every one of them at one instant, and reads their heads there. Opening
+ * those writers also runs leftover-commit recovery.
  *
  * <p>
- * There is no public "lock only" hook on {@link ResourceSession}, so this class acquires the
- * semaphore the supported way: it opens a read-write transaction via
- * {@link ResourceSession#beginNodeTrx()}, performs <em>no</em> modifications, holds the transaction
- * open while that resource's files are copied, and afterwards closes the owning session, which
- * aborts and closes its transaction. Rolling back an empty transaction is purely in-memory (it
- * clears the transaction-intent log; verified against {@code NodeStorageEngineWriter#rollback}) —
- * it never writes to the resource files.
- *
- * <p>
- * While the writer semaphore is held by our empty transaction:
- * <ul>
- * <li>no other read-write transaction exists for that resource, so no bytes of {@code sirix.data}
- * are appended, the dual uber-page beacon slots (offsets 4096/8192) are not rewritten, and no
- * revision slot is added to {@code sirix.revisions} — the (data, revisions) pair is
- * <b>byte-stable</b> and mutually consistent at the last committed revision;</li>
- * <li>{@code beginNodeTrx} has already executed the leftover-{@code .commit}-marker crash recovery
- * (truncation to the last durable revision) <em>before</em> we start copying, so the image we copy
- * is a recovered, consistent state;</li>
- * <li>because the files are append-only with checksummed beacons, the copied image is exactly what
- * a crash-free shutdown at that revision would have left behind: opening the copy reads the beacon,
- * finds the last committed revision and never looks at bytes beyond it.</li>
- * </ul>
+ * The copy itself holds no writer lock. A resource is append-only: the bytes of a committed
+ * revision never change and later commits write behind them, so copying the page store and the
+ * revision index up to the pinned revision ({@link PinnedRevisionFiles}) yields exactly that
+ * history while writers go on. What a writer replaces in place was read at the start. The pins make
+ * dropping a resource of the snapshot fail at once until the backup has finished, and a truncate
+ * that removed a pinned revision fails the backup.
  *
  * <p>
  * Operational prerequisites and caveats are documented in {@code docs/BACKUP.md}.
@@ -92,16 +67,17 @@ import static java.util.Objects.requireNonNull;
  * {@code data/}, {@code ressetting.obj}, {@code indexes/}, {@code update-operations/}), preserving
  * the directory structure. Runtime files are skipped: the database {@code .lock} file, everything
  * inside a resource's transaction-intent-log directory ({@code log/}, which only ever holds the
- * in-flight {@code .commit} marker), and atomic-write temporaries ({@code *.tmp*} — both
- * {@code dbsetting*.tmp} and diff-file {@code *.json.tmp*} spill files).
+ * in-flight {@code .commit} marker), atomic-write temporaries ({@code *.tmp*} — both
+ * {@code dbsetting*.tmp} and diff-file {@code *.json.tmp*} spill files) and the spill files of open
+ * writers and index builds.
  *
  * <p>
  * Each backed-up resource's hidden {@code <name>$derived} sibling is copied with it (TXN-613). It
  * is a resource of its own that holds the temporal-aggregate data the public resource listing
  * hides, so omitting it would silently drop that data from the backup. A derived store is written
  * by the database's own {@code DerivedIndexMaintainer} rather than by a caller's transaction, so
- * the copy holds its history lock — the lock every derived publication, fold and rewind takes —
- * instead of its writer semaphore. A backup names the copied derived resources in
+ * its head is pinned under its history lock — the lock every derived publication, fold and rewind
+ * takes — instead of its writer semaphore. A backup names the copied derived resources in
  * {@link BackupSummary#derivedResources()}; one whose maintenance does not become quiescent within
  * {@value #DERIVED_QUIESCENCE_SECONDS} seconds is refused rather than copied mid-build.
  *
@@ -173,7 +149,10 @@ public final class BackupManager {
    */
   static final int DERIVED_QUIESCENCE_SECONDS = 5;
 
-  private static final Duration DERIVED_QUIESCENCE_TIMEOUT = Duration.ofSeconds(DERIVED_QUIESCENCE_SECONDS);
+  private static final String INDEX_CATALOGUE_SUFFIX = ".xml";
+
+  /** Name of the index catalogue of one revision. */
+  private static final Pattern INDEX_CATALOGUE = Pattern.compile("\\d{1,9}\\.xml");
 
   private BackupManager() {
     throw new AssertionError("May not be instantiated!");
@@ -181,7 +160,10 @@ public final class BackupManager {
 
   /**
    * Creates a consistent online backup of the SirixDB database at {@code databaseDir} in
-   * {@code targetDir}.
+   * {@code targetDir}: exactly the resources that exist when it starts, each with its history up to
+   * the revision current at that moment. Commits and creates continue while it copies; dropping one
+   * of those resources, replacing it or removing the database fails with a "backup in progress" error
+   * until this call ends.
    *
    * <p>
    * The target must either not exist or be an empty directory. Failure cleanup follows the
@@ -195,8 +177,14 @@ public final class BackupManager {
    * @throws SirixIOException if copying fails
    */
   public static BackupSummary backupDatabase(final Path databaseDir, final Path targetDir) {
+    return backupDatabase(databaseDir, targetDir, BackupProgress.NONE);
+  }
+
+  /** {@link #backupDatabase(Path, Path)}, reporting its steps to {@code progress}. */
+  static BackupSummary backupDatabase(final Path databaseDir, final Path targetDir, final BackupProgress progress) {
     requireNonNull(databaseDir);
     requireNonNull(targetDir);
+    requireNonNull(progress);
 
     final Path source = databaseDir.toAbsolutePath().normalize();
     final Path target = targetDir.toAbsolutePath().normalize();
@@ -229,11 +217,11 @@ public final class BackupManager {
 
       // Open the database FIRST: opening may mint or re-key the persisted database id (and
       // rewrite dbsetting.obj), so copying the config afterwards captures the final state.
-      try (final Database<?> database = openDatabase(source, databaseType)) {
+      try (final Database<?> database = openDatabase(source, databaseType);
+          final BackupSnapshot snapshot = BackupSnapshot.start(database, progress, interrupted)) {
         try {
-          // Phase A — database-level files (dbsetting.obj, keyselector/, …); the resource
-          // subtrees are copied per-resource under the writer lock in phase B. dbsetting.obj is
-          // only ever replaced via an atomic temp-file move, so reading it concurrently is safe.
+          // Database-level files: dbsetting.obj is only ever replaced via an atomic temp-file move, so
+          // reading it concurrently is safe.
           totalBytes += copyTree(source, target, rel -> rel.getName(0).toString().equals(RESOURCES_DIR.toString()),
               BackupManager::isTransientDatabaseFile);
 
@@ -244,25 +232,22 @@ public final class BackupManager {
             throw new SirixIOException("Could not create " + targetResources + ".", e);
           }
 
-          // Phase B — each resource, copied while holding ITS writer semaphore.
-          for (final Path resourcePath : database.listResources()) {
-            if (!Files.isDirectory(resourcePath)) {
-              continue; // stray non-directory entry below resources/ — not a resource
-            }
-            final String resourceName = resourcePath.getFileName().toString();
-            if (InMemoryResources.isInMemoryOwned(resourcePath)) {
-              // TXN-615 clause 10: an IN_MEMORY resource lives only in the open database.
-              notBackedUp.add(resourceName);
-              continue;
-            }
-            final CopiedResource copied = copyResource(database, resourcePath, targetResources, interrupted);
-            resourceSummaries.add(copied.resource());
-            final ResourceSummary derivedSummary = copied.derived();
-            if (derivedSummary != null) {
+          for (final BackupSnapshot.PinnedResource resource : snapshot.resources()) {
+            final BackupSnapshot.Pinned pinned = resource.source();
+            progress.copying(pinned.name());
+            final long bytes = copyPinned(pinned, targetResources);
+            resourceSummaries.add(new ResourceSummary(pinned.name(), pinned.revision(), bytes));
+            totalBytes += bytes;
+            final BackupSnapshot.Pinned derived = resource.derived();
+            if (derived != null) {
+              copyPinned(derived, targetResources);
+              final ResourceSummary derivedSummary =
+                  verifyDerivedResource(targetResources.resolve(derived.name()), pinned.revision());
               derivedSummaries.add(derivedSummary);
+              totalBytes += derivedSummary.bytesCopied();
             }
-            totalBytes += copied.totalBytesCopied();
           }
+          notBackedUp.addAll(snapshot.notBackedUp());
           // Each resource copy synced its own entries; their names in resources/ need this barrier.
           DurableFiles.syncDirectory(targetResources);
           totalBytes += reconcileResourceIds(target);
@@ -312,127 +297,44 @@ public final class BackupManager {
   }
 
   /**
-   * What copying one resource produced: its own summary, plus its hidden derived sibling's if it has
-   * one.
-   */
-  private record CopiedResource(ResourceSummary resource, @Nullable ResourceSummary derived) {
-
-    long totalBytesCopied() {
-      return resource.bytesCopied() + (derived == null
-          ? 0L
-          : derived.bytesCopied());
-    }
-  }
-
-  /**
-   * Copies one persistent resource and its hidden derived sibling while holding the resource's writer
-   * semaphore and, for the sibling, its maintainer's history lock.
-   */
-  private static CopiedResource copyResource(final Database<?> database, final Path resourcePath,
-      final Path targetResources, final boolean[] interrupted) {
-    final String resourceName = resourcePath.getFileName().toString();
-    try (final ResourceSession<?, ?> session = database.beginResourceSession(resourceName)) {
-      try {
-        // Refuse before writer creation can run marker recovery; recheck under the lock below.
-        try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
-          reader.getStorageEngineReader().getUberPage().getFeatures().requireToolCompatible();
-        }
-        // Acquire the resource's JVM-global writer semaphore (see class javadoc). This also runs
-        // leftover-.commit crash recovery before we copy. Fails fast (~5s) if another transaction is
-        // writing.
-        // This session owns the empty writer and aborts/closes it on every exit.
-        final NodeTrx lockHolder = session.beginNodeTrx();
-        lockHolder.getStorageEngineWriter().getUberPage().getFeatures().requireToolCompatible();
-        final int mostRecentRevision = session.getMostRecentRevisionNumber();
-        // The hidden derived sibling is quiesced before the source copy starts, so both halves of
-        // this resource are copied from one state the database never left.
-        final DerivedQuiescence derived = quiesceDerivedResource(session, resourcePath, interrupted);
-        try {
-          final long bytes = copyTree(resourcePath, targetResources.resolve(resourceName), rel -> false,
-              BackupManager::isTransientResourceFile);
-          final Path derivedPath = derived.derivedPath();
-          return new CopiedResource(new ResourceSummary(resourceName, mostRecentRevision, bytes), derivedPath == null
-              ? null
-              : copyDerivedResource(derivedPath, targetResources, mostRecentRevision));
-        } finally {
-          derived.release();
-        }
-      } finally {
-        interrupted[0] |= Thread.interrupted();
-      }
-    }
-  }
-
-  /**
-   * A source resource's hidden derived sibling, held at rest while the resource's files are copied.
+   * Copies one pinned resource directory at its pinned revision. Writers of the resource may be
+   * active; what they add is left out.
    *
-   * @param derivedPath the derived resource directory, or {@code null} if the source has none
-   * @param held the maintainer resource whose history lock this quiescence holds, or {@code null} if
-   *        the source has no derived sibling
+   * @return the number of bytes copied
    */
-  private record DerivedQuiescence(@Nullable Path derivedPath, DerivedIndexMaintainer.@Nullable Resource held) {
-
-    void release() {
-      if (held != null) {
-        held.unlockHistory();
-      }
-    }
-  }
-
-  /**
-   * Brings the hidden derived sibling of {@code resourcePath} to rest so its files can be copied.
-   *
-   * <p>
-   * A derived store is written by the database's own maintainer, not by a caller's transaction, so
-   * its writer semaphore stays taken for the maintainer's whole lifetime and is useless as a copy
-   * barrier. Its history lock is the barrier: every base publication, aggregate fold, summary fold
-   * and rewind holds it.
-   *
-   * @throws SirixIOException if maintenance does not become quiescent in time — the alternative would
-   *         be a partial copy of a store that is being written
-   */
-  // TXN-613: finishBackup restores interruption after writer/session/database/target cleanup,
-  // including
-  // cleanup failure. Re-interrupting here would prevent those interruptible lifetimes from closing.
-  @SuppressWarnings("java:S2142")
-  private static DerivedQuiescence quiesceDerivedResource(final ResourceSession<?, ?> session, final Path resourcePath,
-      final boolean[] interrupted) {
-    final Path derivedPath = resourcePath.resolveSibling(resourcePath.getFileName() + DerivedIndexMaintainer.SUFFIX);
-    if (!Files.isDirectory(derivedPath)) {
-      return new DerivedQuiescence(null, null);
-    }
-    // Opening a visible source with an existing sibling installs that sibling's maintainer.
-    final DerivedIndexMaintainer.Resource maintained =
-        requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
-    final boolean quiescent;
+  private static long copyPinned(final BackupSnapshot.Pinned pinned, final Path targetResources) {
+    final Path target = targetResources.resolve(pinned.name());
     try {
-      quiescent = maintained.tryLockHistory(DERIVED_QUIESCENCE_TIMEOUT);
-    } catch (final InterruptedException interruption) {
-      interrupted[0] = true;
-      throw new SirixIOException(
-          "Interrupted while waiting for the derived resource " + derivedPath.getFileName() + " to become quiescent.",
-          interruption);
+      final long pinnedBytes = pinned.files().copyTo(target);
+      final long bytes = pinnedBytes + copyTree(pinned.path(), target,
+          rel -> rel.startsWith(ProjectionSortedRunSpill.RESOURCE_SPILL_DIRECTORY), rel -> isTransientResourceFile(rel)
+              || PinnedRevisionFiles.covers(rel) || isOfLaterRevision(rel, pinned.revision()));
+      pinned.files().requireStillPresent();
+      return bytes;
+    } catch (final IOException e) {
+      throw new SirixIOException("Copy of resource " + pinned.name() + " at revision " + pinned.revision() + " failed.",
+          e);
     }
-    if (!quiescent) {
-      throw new SirixIOException("The derived resource " + derivedPath.getFileName()
-          + " is still being built: its maintenance did not become quiescent within " + DERIVED_QUIESCENCE_SECONDS
-          + "s, and copying it now would make the backup partial. "
-          + "Retry the backup once its temporal-aggregate maintenance has caught up.");
-    }
-    if (maintained.hasPendingTruncate()) {
-      maintained.unlockHistory();
-      throw new SirixIOException("The derived resource " + derivedPath.getFileName()
-          + " has a pending history rewind. Retry the backup once its temporal-aggregate maintenance has caught up.");
-    }
-    return new DerivedQuiescence(derivedPath, maintained);
   }
 
-  /** Copies a quiesced derived resource and reports the verified copy's state. */
-  private static ResourceSummary copyDerivedResource(final Path derivedPath, final Path targetResources,
-      final int sourceHead) {
-    final Path target = targetResources.resolve(derivedPath.getFileName());
-    copyTree(derivedPath, target, rel -> false, BackupManager::isTransientResourceFile);
-    return verifyDerivedResource(target, sourceHead);
+  /**
+   * Whether {@code relativePath}, relative to a resource directory, is an index catalogue or an
+   * update-diff sidecar of a revision after {@code head}.
+   */
+  private static boolean isOfLaterRevision(final Path relativePath, final int head) {
+    if (relativePath.getNameCount() != 2) {
+      return false;
+    }
+    final Path directory = relativePath.getName(0);
+    final String fileName = relativePath.getFileName().toString();
+    if (directory.equals(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())) {
+      return JsonDiffSidecar.isAbove(fileName, head);
+    }
+    if (!directory.equals(ResourceConfiguration.ResourcePaths.INDEXES.getPath())
+        || !INDEX_CATALOGUE.matcher(fileName).matches()) {
+      return false;
+    }
+    return Integer.parseInt(fileName, 0, fileName.length() - INDEX_CATALOGUE_SUFFIX.length(), 10) > head;
   }
 
   /**
@@ -689,15 +591,16 @@ public final class BackupManager {
 
   /**
    * Transient resource-level entries ({@code relativePath} relative to the resource directory):
-   * everything inside the transaction-intent-log directory (the {@code .commit} marker), and
-   * atomic-write temporaries (diff-file {@code *.tmp*} spills).
+   * everything inside the transaction-intent-log directory (the {@code .commit} marker), the spill
+   * file of an open writer, and atomic-write temporaries (diff-file {@code *.tmp*} spills).
    */
   private static boolean isTransientResourceFile(final @Nullable Path relativePath) {
     if (relativePath == null) {
       return false;
     }
     final String fileName = relativePath.getFileName().toString();
-    return relativePath.getName(0).toString().equals(INTENT_LOG_DIR_NAME) || fileName.contains(".tmp");
+    return relativePath.getName(0).toString().equals(INTENT_LOG_DIR_NAME)
+        || fileName.equals(PinnedRevisionFiles.SPILL_FILENAME) || fileName.contains(".tmp");
   }
 
   /**
@@ -751,6 +654,16 @@ public final class BackupManager {
           DurableFiles.forceFile(copy);
           bytesCopied[0] += attrs.size();
           return FileVisitResult.CONTINUE;
+        }
+
+        @Override
+        public FileVisitResult visitFileFailed(final Path file, final IOException failure) throws IOException {
+          final Path relativePath = sourceRoot.relativize(file);
+          if (failure instanceof NoSuchFileException
+              && (skipSubtree.test(relativePath) || skipFile.test(relativePath))) {
+            return FileVisitResult.CONTINUE; // a running writer removed a file that is not copied anyway
+          }
+          throw failure;
         }
 
         @Override

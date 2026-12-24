@@ -1,0 +1,772 @@
+package io.sirix.backup;
+
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.trx.node.AbstractResourceSession;
+import io.sirix.api.Database;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceReplacement;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.backup.BackupManager.BackupSummary;
+import io.sirix.backup.BackupManager.ResourceSummary;
+import io.sirix.backup.BackupTestStore.Model;
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixThreadedException;
+import io.sirix.exception.SirixUsageException;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.index.aggregate.DerivedIndexTestSupport;
+import io.sirix.index.aggregate.TemporalAggregateDeclarations;
+import io.sirix.io.StorageType;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
+
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import static io.brackit.query.util.path.Path.parse;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * TXN-614: a backup copies exactly the resources and revisions that were current when it started,
+ * and dropping one of them while it runs fails at once. Every concurrent step is placed through
+ * {@link BackupProgress}, so no test depends on timing.
+ */
+@Verifies("TXN-614")
+@Timeout(120)
+final class BackupStartSnapshotConformanceTest {
+
+  private static final String IN_PROGRESS = "backup in progress";
+
+  @TempDir
+  Path tempDir;
+
+  private BackupTestStore twoResources(final Model model) {
+    final BackupTestStore store = new BackupTestStore(model, tempDir.resolve("source-db"));
+    for (final String name : List.of("one", "two")) {
+      store.create(name);
+      for (int revision = 1; revision <= 3; revision++) {
+        store.commit(name, name + "-" + revision);
+      }
+    }
+    return store;
+  }
+
+  private Path backupDir() {
+    return tempDir.resolve("backup");
+  }
+
+  private static Map<String, Integer> manifest(final List<ResourceSummary> resources) {
+    final Map<String, Integer> manifest = new TreeMap<>();
+    for (final ResourceSummary resource : resources) {
+      manifest.put(resource.resourceName(), resource.mostRecentRevision());
+    }
+    return manifest;
+  }
+
+  private static void assertInProgress(final Exception refusal, final String name) {
+    assertTrue(refusal.getMessage().contains(IN_PROGRESS), refusal::getMessage);
+    assertTrue(refusal.getMessage().contains(name), refusal::getMessage);
+  }
+
+  private static BackupProgress onStart(final Runnable action) {
+    return new BackupProgress() {
+      @Override
+      public void started() {
+        action.run();
+      }
+    };
+  }
+
+  private static BackupProgress onFirstCopy(final Runnable action) {
+    final AtomicBoolean done = new AtomicBoolean();
+    return new BackupProgress() {
+      @Override
+      public void copying(final String resourceName) {
+        if (done.compareAndSet(false, true)) {
+          action.run();
+        }
+      }
+    };
+  }
+
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  @DisplayName("TXN-614: commits and creates after the start stay out of the backup")
+  void backupHoldsExactlyTheResourcesAndRevisionsOfItsStart(final Model model) {
+    try (final BackupTestStore store = twoResources(model)) {
+      final Map<String, List<String>> atStart = store.contents();
+      final BackupSummary summary = BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
+        @Override
+        public void started() {
+          store.commit("one", "after the start");
+          store.commit("two", "after the start");
+          assertTrue(store.create("later"));
+          store.commit("later", "after the start");
+        }
+
+        @Override
+        public void copying(final String resourceName) {
+          store.commit("one", "while copying " + resourceName);
+          store.commit("two", "while copying " + resourceName);
+        }
+      });
+
+      assertEquals(Map.of("one", 3, "two", 3), manifest(summary.resources()));
+      assertEquals(Set.of("one", "two"), entryNames(backupDir().resolve("resources")));
+      for (final String name : List.of("one", "two")) {
+        assertEquals(model == Model.JSON, hasFileOfALaterRevision(store.resourcePath(name), 3),
+            "test setup: the JSON source has later update-diff sidecars");
+        assertFalse(hasFileOfALaterRevision(backupDir().resolve("resources").resolve(name), 3));
+        assertEquals(6, store.history(name).size(), "the source keeps every commit");
+      }
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+  }
+
+  private static Set<String> entryNames(final Path directory) {
+    try (final Stream<Path> entries = Files.list(directory)) {
+      return Set.copyOf(entries.map(entry -> entry.getFileName().toString()).toList());
+    } catch (final IOException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  /** Whether an index catalogue or update-diff sidecar of a revision after {@code head} exists. */
+  private static boolean hasFileOfALaterRevision(final Path resource, final int head) {
+    final Pattern later = Pattern.compile("(?:.*toRev)?([0-9]+)(?:-enriched)?\\.(?:xml|json)");
+    return Stream.concat(entryNames(resource.resolve("indexes")).stream(),
+        entryNames(resource.resolve("update-operations")).stream()).anyMatch(name -> {
+          final Matcher matcher = later.matcher(name);
+          return matcher.matches() && Integer.parseInt(matcher.group(1)) > head;
+        });
+  }
+
+  @Test
+  @DisplayName("TXN-614: a resource created and a commit made before the start instant are in the backup")
+  void theStartIsTheLastListingThatAddsNothing() {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final AtomicBoolean first = new AtomicBoolean(true);
+      final BackupSummary summary = BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
+        @Override
+        public void selected() {
+          if (first.getAndSet(false)) {
+            store.commit("one", "before the start");
+            store.create("joined");
+            store.commit("joined", "before the start");
+            // Selected but not yet started: the drop is refused all the same.
+            assertInProgress(assertThrows(IllegalStateException.class, () -> store.drop("two")), "two");
+          }
+        }
+      });
+      assertEquals(Map.of("one", 4, "two", 3, "joined", 1), manifest(summary.resources()));
+      assertEquals(store.contents(), store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  @DisplayName("TXN-614: a drop during a backup is refused and changes nothing")
+  void aRefusedDropChangesNothing(final Model model) {
+    try (final BackupTestStore store = twoResources(model)) {
+      final Map<String, List<String>> atStart = store.contents();
+      final AtomicInteger refusals = new AtomicInteger();
+      final Runnable dropBoth = () -> {
+        final Map<String, Integer> files = BackupTestStore.fileState(store.path());
+        for (final String name : List.of("one", "two")) {
+          final long id = store.database().getResourceID(name);
+          assertInProgress(assertThrows(IllegalStateException.class, () -> store.drop(name)), name);
+          assertEquals(id, store.database().getResourceID(name));
+          refusals.incrementAndGet();
+        }
+        assertEquals(files, BackupTestStore.fileState(store.path()));
+        assertEquals(atStart, store.contents());
+      };
+      BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
+        @Override
+        public void started() {
+          dropBoth.run();
+        }
+
+        @Override
+        public void copying(final String resourceName) {
+          dropBoth.run();
+        }
+      });
+      assertEquals(6, refusals.get(), "refused before, during and after each resource's own copy");
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+
+      store.drop("one");
+      assertEquals(Set.of("two"), store.contents().keySet(), "the finished backup released its pins");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: replacing a pinned resource is a drop, and a refused drop never waits")
+  void replacementIsRefusedAndADropDoesNotWaitForAnotherOperation() {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService other = Executors.newSingleThreadExecutor();
+        // Holds the mutation gate of "one": a drop that waited for it could not return before this closes.
+        final ResourceReplacement begunBefore = store.database().beginResourceReplacement("one")) {
+      final Map<String, List<String>> atStart = store.contents();
+      store.create(begunBefore.stagedResourceName());
+      store.commit(begunBefore.stagedResourceName(), "replacement");
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        final Future<IllegalStateException> drop =
+            other.submit(() -> assertThrows(IllegalStateException.class, () -> store.drop("one")));
+        assertInProgress(assertDoesNotThrow(() -> drop.get(30, TimeUnit.SECONDS)), "one");
+        assertInProgress(assertThrows(SirixUsageException.class, begunBefore::publish), "one");
+        assertInProgress(
+            assertThrows(SirixUsageException.class, () -> store.database().beginResourceReplacement("two")), "two");
+        assertEquals(atStart, store.contents());
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+      begunBefore.publish();
+      assertEquals(1, store.history("one").size(), "the replacement publishes once the backup has finished");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: removing the database of a running backup is refused and keeps it open")
+  void removingTheDatabaseIsRefused() {
+    final BackupTestStore store = twoResources(Model.JSON);
+    try (store) {
+      final Map<String, List<String>> atStart = store.contents();
+      BackupManager.backupDatabase(store.path(), backupDir(), onFirstCopy(() -> {
+        final Map<String, Integer> files = BackupTestStore.fileState(store.path());
+        final IllegalStateException refusal =
+            assertThrows(IllegalStateException.class, () -> Databases.removeDatabase(store.path()));
+        assertInProgress(refusal, store.path().getFileName().toString());
+        assertEquals(files, BackupTestStore.fileState(store.path()));
+        assertEquals(atStart, store.contents(), "the open handles stay usable");
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+    Databases.removeDatabase(store.path());
+    assertFalse(Files.exists(store.path()), "the finished backup released its pins");
+  }
+
+  @Test
+  @DisplayName("TXN-614, TXN-615: IN_MEMORY and later resources are not pinned")
+  void resourcesOutsideTheSnapshotCanBeDropped() {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      store.create("ram", StorageType.IN_MEMORY);
+      store.commit("ram", "volatile");
+      final BackupSummary summary = BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        store.drop("ram");
+        store.create("later");
+        store.drop("later");
+        assertEquals(Set.of("one", "two"), store.contents().keySet());
+      }));
+      assertEquals(List.of("ram"), summary.notBackedUp());
+      assertEquals(Map.of("one", 3, "two", 3), manifest(summary.resources()));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @DisplayName("TXN-614: two overlapping backups each release only their own pins")
+  void overlappingBackupsReleaseOnlyTheirOwnPins(final boolean firstFinishesFirst) throws Exception {
+    final Path secondBackup = tempDir.resolve("second");
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService threads = Executors.newFixedThreadPool(2)) {
+      final Map<String, List<String>> firstStart = store.contents();
+      final Gate first = new Gate();
+      final Future<BackupSummary> firstRun =
+          threads.submit(() -> BackupManager.backupDatabase(store.path(), backupDir(), first));
+      first.awaitStarted(firstRun);
+
+      store.commit("one", "between the starts");
+      store.create("late");
+      store.commit("late", "between the starts");
+      final Map<String, List<String>> secondStart = store.contents();
+      final Gate second = new Gate();
+      final Future<BackupSummary> secondRun =
+          threads.submit(() -> BackupManager.backupDatabase(store.path(), secondBackup, second));
+      second.awaitStarted(secondRun);
+      store.commit("one", "after both starts");
+
+      final Gate earlier = firstFinishesFirst
+          ? first
+          : second;
+      earlier.finish.countDown();
+      (firstFinishesFirst
+          ? firstRun
+          : secondRun).get();
+
+      assertInProgress(assertThrows(IllegalStateException.class, () -> store.drop("one")), "one");
+      if (firstFinishesFirst) {
+        assertInProgress(assertThrows(IllegalStateException.class, () -> store.drop("late")), "late");
+      } else {
+        store.drop("late"); // only the finished second backup had pinned it
+      }
+      first.finish.countDown();
+      second.finish.countDown();
+
+      assertEquals(Map.of("one", 3, "two", 3), manifest(firstRun.get().resources()));
+      assertEquals(Map.of("one", 4, "two", 3, "late", 1), manifest(secondRun.get().resources()));
+      assertEquals(firstStart, store.restoredContents(backupDir(), tempDir.resolve("first-restored")));
+      assertEquals(secondStart, store.restoredContents(secondBackup, tempDir.resolve("second-restored")));
+      store.drop("one");
+      store.drop("two");
+    }
+  }
+
+  /** Holds a backup right after its start until {@code finish} opens. */
+  private static final class Gate implements BackupProgress {
+    private final CountDownLatch started = new CountDownLatch(1);
+    private final CountDownLatch finish = new CountDownLatch(1);
+
+    @Override
+    public void started() {
+      started.countDown();
+      try {
+        finish.await();
+      } catch (final InterruptedException e) {
+        throw new AssertionError(e);
+      }
+    }
+
+    void awaitStarted(final Future<?> run) throws Exception {
+      while (started.getCount() > 0) {
+        if (run.isDone()) {
+          run.get();
+        }
+        Thread.onSpinWait();
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: starts of one database do not overlap, so neither fails on the other's writer locks")
+  void concurrentStartsBothSucceed() throws Exception {
+    final Path secondBackup = tempDir.resolve("second");
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService threads = Executors.newSingleThreadExecutor()) {
+      final AtomicReference<Thread> secondThread = new AtomicReference<>();
+      final AtomicReference<Future<BackupSummary>> secondRun = new AtomicReference<>();
+      final AtomicBoolean firstStarted = new AtomicBoolean();
+      final AtomicBoolean secondSelectedEarly = new AtomicBoolean();
+      final BackupSummary first = BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
+        @Override
+        public void selected() {
+          if (secondRun.get() != null) {
+            return;
+          }
+          secondRun.set(threads.submit(() -> {
+            secondThread.set(Thread.currentThread());
+            return BackupManager.backupDatabase(store.path(), secondBackup, new BackupProgress() {
+              @Override
+              public void selected() {
+                secondSelectedEarly.compareAndSet(false, !firstStarted.get());
+              }
+            });
+          }));
+          awaitBlocked(secondThread, secondRun.get());
+        }
+
+        @Override
+        public void started() {
+          firstStarted.set(true);
+        }
+      });
+      assertEquals(manifest(first.resources()), manifest(secondRun.get().get().resources()));
+      assertFalse(secondSelectedEarly.get(), "the second backup selects nothing before the first has started");
+    }
+  }
+
+  /** Returns once {@code thread} waits inside its backup, or the backup ended. */
+  private static void awaitBlocked(final AtomicReference<Thread> thread, final Future<?> run) {
+    while (!run.isDone()) {
+      final Thread candidate = thread.get();
+      if (candidate != null && candidate.getState() == Thread.State.WAITING) {
+        return;
+      }
+      Thread.onSpinWait();
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a backup interrupted while another one starts ends without disturbing it")
+  void interruptionWhileWaitingToStartIsPreserved() throws Exception {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService threads = Executors.newSingleThreadExecutor()) {
+      final Path secondBackup = tempDir.resolve("second");
+      final AtomicBoolean once = new AtomicBoolean();
+      final AtomicBoolean interruptKept = new AtomicBoolean();
+      final BackupSummary first = BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
+        @Override
+        public void selected() {
+          if (once.getAndSet(true)) {
+            return;
+          }
+          final AtomicReference<Thread> thread = new AtomicReference<>();
+          final Future<?> run = threads.submit(() -> {
+            thread.set(Thread.currentThread());
+            assertThrows(SirixIOException.class, () -> BackupManager.backupDatabase(store.path(), secondBackup));
+            interruptKept.set(Thread.interrupted());
+          });
+          awaitBlocked(thread, run);
+          thread.get().interrupt();
+          assertDoesNotThrow(() -> run.get());
+        }
+      });
+      assertTrue(interruptKept.get(), "the interrupted caller observes its interrupt status");
+      assertFalse(Files.exists(secondBackup), "the interrupted backup leaves no target");
+      assertEquals(Map.of("one", 3, "two", 3), manifest(first.resources()));
+      store.drop("one");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a drop that was already waiting when the backup started is refused as well")
+  void aDropAdmittedBeforeTheStartIsCheckedAgain() throws Exception {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService other = Executors.newSingleThreadExecutor();
+        final ResourceReplacement gateHolder = store.database().beginResourceReplacement("one")) {
+      final Map<String, List<String>> atStart = store.contents();
+      final AtomicReference<Thread> dropper = new AtomicReference<>();
+      final Future<IllegalStateException> drop = other.submit(() -> {
+        dropper.set(Thread.currentThread());
+        return assertThrows(IllegalStateException.class, () -> store.drop("one"));
+      });
+      awaitBlocked(dropper, drop);
+      assertFalse(drop.isDone(), "test setup: nothing is pinned yet, so the drop waits for the gate");
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        gateHolder.close();
+        assertInProgress(assertDoesNotThrow(() -> drop.get(30, TimeUnit.SECONDS)), "one");
+        assertEquals(atStart, store.contents());
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614, TXN-613: interrupting a backup that waits for a writer lock keeps the interrupt status")
+  void interruptionWhileWaitingForAWriterIsPreserved() throws Exception {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ExecutorService threads = Executors.newSingleThreadExecutor()) {
+      try (final ResourceSession<?, ?> session = store.database().beginResourceSession("two");
+          final NodeTrx writer = session.beginNodeTrx()) {
+        assertNotNull(writer);
+        final AtomicReference<Thread> thread = new AtomicReference<>();
+        final Future<Boolean> interruptKept = threads.submit(() -> {
+          thread.set(Thread.currentThread());
+          assertThrows(SirixThreadedException.class, () -> BackupManager.backupDatabase(store.path(), backupDir()));
+          return Thread.interrupted();
+        });
+        while (!waitsForAWriterLock(thread.get())) {
+          assertFalse(interruptKept.isDone(), "test setup: the backup must reach the busy writer lock");
+          Thread.onSpinWait();
+        }
+        thread.get().interrupt();
+        assertTrue(interruptKept.get(), "the interrupted caller observes its interrupt status");
+      }
+      assertFalse(Files.exists(backupDir()));
+      store.drop("one");
+      store.drop("two");
+    }
+  }
+
+  private static boolean waitsForAWriterLock(final @Nullable Thread thread) {
+    return thread != null && thread.getState() == Thread.State.TIMED_WAITING
+        && Arrays.stream(thread.getStackTrace()).anyMatch(frame -> frame.getMethodName().equals("beginNodeTrx"));
+  }
+
+  @Test
+  @DisplayName("TXN-614: the copied stores keep the permissions of their source")
+  void copiedStoresKeepTheirPermissions() throws IOException {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Path relative = Path.of("resources", "one", "data", "sirix.data");
+      final Path source = store.path().resolve(relative);
+      assumeTrue(Files.getFileAttributeView(source, PosixFileAttributeView.class) != null);
+      final Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rw-------");
+      Files.setPosixFilePermissions(source, ownerOnly);
+      BackupManager.backupDatabase(store.path(), backupDir());
+      assertEquals(ownerOnly, Files.getPosixFilePermissions(backupDir().resolve(relative)));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"selected", "started", "one", "two"})
+  @DisplayName("TXN-614: a backup that fails at any step releases its pins and writers")
+  void aFailedBackupReleasesItsPins(final String step) {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final IllegalArgumentException failure = new IllegalArgumentException("injected at " + step);
+      final IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+          () -> BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
+            @Override
+            public void selected() {
+              failAt("selected");
+            }
+
+            @Override
+            public void started() {
+              failAt("started");
+            }
+
+            @Override
+            public void copying(final String resourceName) {
+              assertInProgress(assertThrows(IllegalStateException.class, () -> store.drop(resourceName)), resourceName);
+              failAt(resourceName);
+            }
+
+            private void failAt(final String reached) {
+              if (reached.equals(step)) {
+                throw failure;
+              }
+            }
+          }));
+      assertEquals(failure, thrown);
+      assertFalse(Files.exists(backupDir()), "a failed backup removes its target");
+      assertEquals(4, store.commit("one", "after the failure"), "the writer lock is free");
+      store.drop("one");
+      store.drop("two");
+      assertEquals(Map.of(), store.contents());
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a start refused by an open writer releases the pins it already took")
+  void aRefusedStartReleasesItsPins() {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      try (final ResourceSession<?, ?> session = store.database().beginResourceSession("two");
+          final NodeTrx writer = session.beginNodeTrx()) {
+        assertNotNull(writer);
+        assertThrows(SirixUsageException.class, () -> BackupManager.backupDatabase(store.path(), backupDir()));
+      }
+      assertFalse(Files.exists(backupDir()));
+      store.drop("one");
+      store.drop("two");
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @DisplayName("TXN-614: a history cut below its pin never becomes a backup of the pinned revision")
+  void aTruncateBelowThePinIsRefusedOrFailsTheBackup(final boolean reissueTheRevisions) {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Map<String, List<String>> atStart = store.contents();
+      final AtomicBoolean truncated = new AtomicBoolean();
+      // Whether the truncate itself is refused belongs to TXN-404; both outcomes are legal here.
+      final BackupProgress truncate = onStart(() -> {
+        try {
+          store.truncate("two", 1);
+          truncated.set(true);
+        } catch (final RuntimeException refusedByAnOpenReader) {
+          return;
+        }
+        if (reissueTheRevisions) {
+          store.commit("two", "two-2");
+          store.commit("two", "two-3");
+        }
+      });
+      SirixIOException failure = null;
+      try {
+        BackupManager.backupDatabase(store.path(), backupDir(), truncate);
+      } catch (final SirixIOException detected) {
+        failure = detected;
+      }
+      if (truncated.get()) {
+        assertNotNull(failure, "the pinned revision is gone, so the backup must fail");
+        assertTrue(failure.getMessage().contains("two"), failure::getMessage);
+        assertFalse(Files.exists(backupDir()));
+        store.drop("two");
+      } else {
+        assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: truncating only revisions made after the start leaves the backup exact")
+  void aTruncateBackToThePinKeepsTheBackup() {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Map<String, List<String>> atStart = store.contents();
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        store.commit("two", "discarded");
+        store.truncate("two", 3);
+        store.commit("two", "reissued");
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: an uncommitted writer opened during the copy leaves no trace in the backup")
+  void anOpenWriterDuringTheCopyIsNotBackedUp() {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Map<String, List<String>> atStart = store.contents();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store.path());
+          final JsonResourceSession session = database.beginResourceSession("one")) {
+        final AtomicReference<JsonNodeTrx> open = new AtomicReference<>();
+        BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+          open.set(session.beginNodeTrx());
+          open.get().moveToDocumentRoot();
+          open.get().moveToFirstChild();
+          open.get().remove();
+        }));
+        open.get().rollback();
+        open.get().close();
+      }
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614, TXN-613: the hidden derived store is copied at the head it had at the start")
+  void derivedStateIsCopiedAtItsPinnedHead() throws IOException {
+    final Path source = tempDir.resolve("temporal-db");
+    final String derived = "records" + DerivedIndexMaintainer.SUFFIX;
+    try (final BackupTestStore store = new BackupTestStore(Model.JSON, source)) {
+      createTemporal(store, "records", true);
+      createTemporal(store, "plain", false);
+      final Map<String, List<String>> atStart = store.contents();
+      final int derivedHead = derivedHead(store, "records");
+      final Path derivedData = Path.of("resources", derived, "data", "sirix.data");
+      final BackupSummary summary = BackupManager.backupDatabase(source, backupDir(), new BackupProgress() {
+        @Override
+        public void copying(final String resourceName) {
+          // The source and its derived store both advance; the plain resource gains a derived store.
+          commitTemporal(store, "records");
+          declareAggregate(store, "plain");
+          assertTrue(Files.exists(store.resourcePath("plain" + DerivedIndexMaintainer.SUFFIX)));
+          assertTrue(derivedHead(store, "records") > derivedHead);
+        }
+      });
+      assertEquals(Map.of("records", 2, "plain", 2), manifest(summary.resources()));
+      assertEquals(Map.of(derived, derivedHead), manifest(summary.derivedResources()));
+      assertFalse(entryNames(backupDir().resolve("resources")).contains("plain" + DerivedIndexMaintainer.SUFFIX));
+      assertTrue(hasFileOfALaterRevision(store.resourcePath("records"), 2), "test setup: later index catalogues");
+      assertFalse(hasFileOfALaterRevision(backupDir().resolve("resources").resolve("records"), 2));
+      assertTrue(entryNames(backupDir().resolve("resources").resolve("records").resolve("indexes")).contains("2.xml"));
+
+      // Everything the copy holds is what the source's derived store holds up to the pinned revision.
+      final byte[] copied = Files.readAllBytes(backupDir().resolve(derivedData));
+      final byte[] live = Files.readAllBytes(source.resolve(derivedData));
+      assertTrue(copied.length < live.length, "test setup: the live derived store has grown");
+      assertArrayEquals(Arrays.copyOfRange(live, 12288, copied.length),
+          Arrays.copyOfRange(copied, 12288, copied.length));
+
+      final Path restored = tempDir.resolve("restored");
+      final BackupSummary restore = BackupManager.restoreDatabase(backupDir(), restored);
+      assertEquals(Map.of(derived, derivedHead), manifest(restore.derivedResources()));
+      try (final BackupTestStore copy = new BackupTestStore(Model.JSON, restored)) {
+        assertEquals(atStart, copy.contents());
+        assertEquals(derivedHead, derivedHead(copy, "records"), "the restored derived store is current, not rebuilt");
+      }
+    }
+  }
+
+  private static int derivedHead(final BackupTestStore store, final String name) {
+    try (final ResourceSession<?, ?> session = store.database().beginResourceSession(name)) {
+      DerivedIndexTestSupport.await(session);
+      final DerivedIndexMaintainer.Resource resource = ((AbstractResourceSession<?, ?>) session).getDerivedResource();
+      try (final StorageEngineReader reader = installed(resource).openSummaryReader()) {
+        return reader.getRevisionNumber();
+      }
+    }
+  }
+
+  private static DerivedIndexMaintainer.Resource installed(final DerivedIndexMaintainer.Resource resource) {
+    assertNotNull(resource, "the derived resource is installed");
+    return resource;
+  }
+
+  private static void createTemporal(final BackupTestStore store, final String name, final boolean aggregate) {
+    store.database()
+         .createResource(ResourceConfiguration.newBuilder(name)
+                                              .storageType(StorageType.FILE_CHANNEL)
+                                              .validTimePaths("lo", "hi")
+                                              .storeDiffs(false)
+                                              .build());
+    try (final JsonResourceSession session = (JsonResourceSession) store.database().beginResourceSession(name);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""
+          [{"g":1,"n":10,"lo":"2024-01-01T00:00:00Z","hi":"2025-01-01T00:00:00Z"}]
+          """), JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    if (aggregate) {
+      declareAggregate(store, name);
+    } else {
+      commitTemporal(store, name);
+    }
+  }
+
+  private static void declareAggregate(final BackupTestStore store, final String name) {
+    try (final JsonResourceSession session = (JsonResourceSession) store.database().beginResourceSession(name)) {
+      if (((AbstractResourceSession<?, ?>) session).getDerivedResource() != null) {
+        return;
+      }
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final IndexDef projection = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+            List.of(parse("/[]/g", PathParser.Type.JSON), parse("/[]/n", PathParser.Type.JSON),
+                parse("/[]/lo", PathParser.Type.JSON), parse("/[]/hi", PathParser.Type.JSON)),
+            List.of(Type.LON, Type.LON, Type.STR, Type.STR), 0, IndexDef.DbType.JSON);
+        session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(projection), writer);
+        TemporalAggregateDeclarations.declare(session.getWtxIndexController(writer.getRevisionNumber()), writer, "/[]",
+            List.of("g"), List.of("sum(n)"));
+        writer.commit();
+      }
+      DerivedIndexTestSupport.await(session);
+    }
+  }
+
+  private static void commitTemporal(final BackupTestStore store, final String name) {
+    try (final JsonResourceSession session = (JsonResourceSession) store.database().beginResourceSession(name);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      writer.moveToRightSibling();
+      writer.moveToFirstChild();
+      writer.setNumberValue(session.getMostRecentRevisionNumber() * 100);
+      writer.commit();
+      DerivedIndexTestSupport.await(session);
+    }
+  }
+}

@@ -395,9 +395,13 @@ public final class Databases {
    * Delete a database and all its data, force-closing its local handles first. If session or backend
    * cleanup fails, removal stops with ownership retained so cleanup can be retried.
    *
+   * <p>
+   * A running backup of the database refuses its removal at once and leaves it open (TXN-614).
+   *
    * @param dbFile the database at this path should be deleted
    * @throws SirixIOException if Sirix fails to delete the database
    * @throws SirixDatabaseLockException if another process owns the database
+   * @throws IllegalStateException if a backup of the database is in progress
    */
   // Throwable identity, not value equality, determines whether addSuppressed would suppress itself.
   @SuppressWarnings("ReferenceEquality")
@@ -409,7 +413,13 @@ public final class Databases {
       if (!Files.exists(dbFile)) {
         return;
       }
-      checkNotRemoving(canonicalDatabasePath(dbFile));
+      final Path path = canonicalDatabasePath(dbFile);
+      checkNotRemoving(path);
+      final OpenDatabase<?> owner = OPEN_DATABASES.get(path);
+      if (owner != null) {
+        // TXN-614: refused at once, before waiting for the gate or closing any handle.
+        owner.localDatabase.backupPins().requireNoPins(path);
+      }
     }
     // Removing a whole database takes the exclusive database hold, so it waits for every resource
     // operation in it: a store or load authorized against one of its resources must not have the
@@ -439,6 +449,7 @@ public final class Databases {
             ? Set.of()
             : Set.copyOf(registered);
         lock = owner.lock;
+        owner.localDatabase.backupPins().beginDatabaseRemoval(path);
       }
       REMOVING_DATABASES.add(path);
     }
@@ -452,6 +463,9 @@ public final class Databases {
     } finally {
       synchronized (Databases.class) {
         REMOVING_DATABASES.remove(path);
+        if (owner != null) {
+          owner.localDatabase.backupPins().endDatabaseRemoval();
+        }
       }
     }
   }

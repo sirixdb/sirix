@@ -81,7 +81,7 @@ tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
@@ -268,10 +268,31 @@ class = "io.sirix.index.name.NameIndexRecheck"
 tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.budget.NameIndexRecheckWorkBudgetTest"]
 
 
+# TXN-614: the start snapshot, its pins and its file copy are observed through whole backups.
+[[association]]
+class = "io.sirix.backup.BackupSnapshot"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.backup.BackupDerivedResourceTest"]
+
+[[association]]
+class = "io.sirix.access.BackupPins"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.BackupPinRegistry"
+tests = ["io.sirix.access.BackupPinRegistryTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
+
+[[association]]
+class = "io.sirix.io.filechannel.PinnedRevisionFiles"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.backup.BackupDerivedResourceTest"]
+
+[[association]]
+class = "io.sirix.diff.JsonDiffSidecar"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest"]
+
 # TXN-613 backup/restore exercises isolated readers and derived-store acceptance end to end.
 [[association]]
 class = "io.sirix.backup.BackupManager"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.backup.BackupRestoreTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.IncarnationIdConformanceTest"]
+tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.backup.BackupRestoreTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
 
 [[association]]
 class = "io.sirix.access.DatabaseConfiguration"
@@ -389,7 +410,7 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageSelectBoundsTest", "io.sirix
 
 [[association]]
 class = "io.sirix.access.Databases"
-tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
+tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
 
 [[association]]
 class = "io.sirix.io.DurableFiles"
