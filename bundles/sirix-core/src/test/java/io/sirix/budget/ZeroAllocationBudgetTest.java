@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.budget.ZeroAllocationBudget.Windows;
+import io.sirix.spec.Verifies;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.parallel.Isolated;
  * suites that use it inherit these guarantees, so each of them carries the clauses once, here.
  */
 @Isolated
+@Verifies("CONV-306")
 final class ZeroAllocationBudgetTest {
 
   private static final int OPERATIONS = 4_096;

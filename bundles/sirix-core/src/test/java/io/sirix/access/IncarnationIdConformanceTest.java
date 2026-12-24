@@ -16,6 +16,7 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -60,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Written before the implementation and enabled unchanged by the change that implemented FMT-209;
  * no assertion may be weakened (docs/DEVELOPMENT.md section 2).
  */
+@Verifies("FMT-209")
 final class IncarnationIdConformanceTest {
 
   /** CONF-102: a 16-digit lowercase hexadecimal string. */

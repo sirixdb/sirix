@@ -551,3 +551,46 @@ The only production caller, `write_results`, always passes the output directory'
 | Mutant | Line | Original | Mutated |
 |---|---|---|---|
 | `x_comment_only_sources__mutmut_40` | 260 | details, _, path = os.fsdecode(record).partition('\t') | details, _, path = os.fsdecode(record).rpartition('\t') |
+
+## Requirement-derived tests round (CONV-406)
+
+Run: mutmut 3.8.1 against `test_pr_mutation*.py` (`source_paths = pr_mutation.py`) on
+`pr_mutation.py` blob `e7edd1f3b5a1da934f75826c587257b023f498ab` with
+`test_pr_mutation_requirements.py` blob `c4cb9b6f79818c9a7891dabf86f96d8416e59847`, scoped by
+mutant name to what this change wrote: the 26 mutants of `add_requirement_tests` and the five
+mutants of `run` on the call it gained (`x_run__mutmut_22` to `26`). Measured: 31 mutants, 29
+killed, 2 survived, 0 without a covering test. Both survivors are on a line this change wrote and
+are recorded below. The sections above still describe commit
+`90e275f5c5c714cef13bb308c60457509fc630b2`; nothing in them was measured again here, and `run`'s
+remaining mutants were not measured either, because only its new line is in this round's scope.
+Line numbers are of the revision this round measured.
+
+Changed after that measurement, not measured again: merging main brought in the comment-only-source
+change of CONV-205, so `pr_mutation.py` is now blob
+`06ad6bc8a765d5f47c26e5da534662f4e81b8072`. `add_requirement_tests` is byte-identical and only moved
+— it begins at line 1038 and the two survivors below are now on line 1052 — so this round's
+measurement of it stands. `run` did change: it gained the `comment_only` argument of
+`write_results`, so `x_run__mutmut_22` to `26` no longer name the five mutants of the call this
+change added, and the five are unmeasured on the new blob.
+
+Reproduce as the first section describes, plus one condition this round found by getting it wrong:
+a test file must load the script under the module name `pr_mutation`, as `test_pr_mutation.py` and
+`test_pr_mutation_dispositions.py` do. mutmut's trampoline forwards a call to the mutant only when
+the active mutant's module matches the loaded module's `__module__`, so a file that loads the same
+script under another name runs the original function throughout. The first run of this round
+measured 3 killed and 23 surviving for `add_requirement_tests` because
+`test_pr_mutation_requirements.py` loaded it as `scripts.pr_mutation`; the three kills came from the
+sibling files that already load it under that name. The name is now `pr_mutation`, and the
+totals above are from the run that followed.
+
+### equivalent (wording): 2
+
+CONV-406 fixes that a `requirement-tests.json` in another shape fails the run; the wording of the
+refusal is not specified. Both mutants change only the closing half of the message, keeping the file
+name the caller matches on, so no specified behaviour differs. A test for the wording itself is what
+CONV-202 forbids.
+
+| Mutant | Line | Original | Mutated |
+|---|---|---|---|
+| `x_add_requirement_tests__mutmut_19` | 952 | 'lists of exact top-level test classes') | 'XXlists of exact top-level test classesXX') |
+| `x_add_requirement_tests__mutmut_20` | 952 | 'lists of exact top-level test classes') | 'LISTS OF EXACT TOP-LEVEL TEST CLASSES') |

@@ -35,6 +35,8 @@ UNRESOLVED_KINDS = ('unmapped', 'over-limit')
 # environment variable or other input may add, ignore or relax a disposition (CONV-203).
 DISPOSITIONS_FILE = '.github/mutation-dispositions.toml'
 ASSOCIATIONS_FILE = '.github/mutation-test-associations.toml'
+# Written by spec/tools/spec_trace.py into the lane's output directory (CONV-406).
+REQUIREMENT_TESTS_FILE = 'requirement-tests.json'
 # These entry points share an executable release contract whose name spans several classes.
 # Augment the heuristic matches; the ordinary source candidate limit still applies.
 CONTRACT_TESTS = {name: ('io.sirix.query.scan.VectorizedReleaseCorrectnessTest',) for name in (
@@ -1031,6 +1033,25 @@ def load_associations(root):
             errors.append(f'association {name}: {", ".join(absent)} not declared in the tests of '
                           f'{module}; update or delete the association')
     return ({} if errors else associations), errors
+
+
+def add_requirement_tests(associations, output):
+    """`associations` plus the tests derived from the changed sources' requirements (CONV-406)."""
+    path = output / REQUIREMENT_TESTS_FILE
+    if not path.is_file():
+        return associations
+    try:
+        derived = json.loads(path.read_text())
+    except ValueError as error:
+        raise ValueError(f'{REQUIREMENT_TESTS_FILE} is not valid JSON: {error}') from None
+    if not isinstance(derived, dict) or not all(
+            TOP_LEVEL_NAME.fullmatch(name) and isinstance(tests, list) and tests
+            and all(isinstance(test, str) and TOP_LEVEL_NAME.fullmatch(test) for test in tests)
+            for name, tests in derived.items()):
+        raise ValueError(f'{REQUIREMENT_TESTS_FILE} must map exact top-level classes to non-empty '
+                         'lists of exact top-level test classes')
+    return {**associations, **{name: tuple(sorted({*associations.get(name, ()), *tests}))
+                               for name, tests in derived.items()}}
 
 
 class CompiledClasses:
@@ -2080,6 +2101,7 @@ def run(root, output, seconds, blocking, only=(), skip=()):
     associations, association_errors = load_associations(root)
     association_verdict = {'file': ASSOCIATIONS_FILE, 'errors': association_errors,
                            'count': len(associations)}
+    associations = add_requirement_tests(associations, output)
     results = analyze_modules(
         root, output, selected, changed, seconds, associations, restrict=True,
         progress=lambda interim: write_results(output, interim,

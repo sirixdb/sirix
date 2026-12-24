@@ -1,0 +1,10 @@
+test {
+    useJUnitPlatform()
+}
+
+tasks.register('crashTest', Test) {
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching 'demo.CrashTest'
+    }
+}
