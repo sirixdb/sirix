@@ -13,6 +13,8 @@ import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.DurableFiles;
@@ -258,6 +260,130 @@ final class ResourceReplacementTest {
       try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
         assertEquals(NEW, firstValue(session));
       }
+    }
+  }
+
+  /**
+   * REST-217: a conditional publish requires the target to be at the state the precondition was
+   * decided against. The replacement's hold orders operations on the name, not writers inside the
+   * resource, so a commit can land on the target while the new content is staged: the publish refuses
+   * it instead of discarding it, and the commit survives a cold reopen with the target's history and
+   * path summary.
+   */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aConditionalPublishRefusesACommitThatLandedOnTheTarget(final Model model) {
+    createDatabase(model, databasePath);
+    final TargetState expected;
+    final long laterKey;
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath)) {
+      expected = createConditionalTarget(database, model);
+
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW, model);
+        try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+          laterKey = commitNextValue(session, model, expected.valueKey(), "later");
+        }
+        final SirixPreconditionFailedException refusal = assertThrows(SirixPreconditionFailedException.class,
+            () -> replacement.publish(expected.incarnationId(), expected.headRevision()));
+        assertEquals(SirixPreconditionFailedException.Failure.TARGET_CHANGED, refusal.getFailure());
+        assertEquals(expected.incarnationId(), refusal.getCurrentIncarnationId(),
+            "the commit kept the incarnation the token named");
+        assertEquals(expected.headRevision() + 1, refusal.getHeadRevision(),
+            "the refusal must name the head the client has to re-read");
+      }
+
+      assertEquals(Set.of(TARGET), resourceNames(database), "a refused publish must stage nothing");
+      assertNoLeftovers(model);
+    }
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath);
+        ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+      assertEquals(expected.headRevision() + 1, session.getMostRecentRevisionNumber(),
+          "the refused publish must keep the history it would have discarded");
+      assertEquals(OLD, valueAt(session, model, session.getMostRecentRevisionNumber(), expected.valueKey()));
+      assertEquals("later", valueAt(session, model, session.getMostRecentRevisionNumber(), laterKey),
+          "the commit the publish refused to discard must be readable");
+      assertEquals(expected.paths(), pathCount(session), "the target keeps its path summary");
+    }
+  }
+
+  /**
+   * REST-217: a conditional publish is refused when the target no longer carries the incarnation id
+   * the token named, which is what a truncate, a restore or an earlier replacement leaves behind.
+   */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aConditionalPublishRefusesAnotherIncarnationOfTheTarget(final Model model) {
+    createDatabase(model, databasePath);
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath)) {
+      final TargetState expected = createConditionalTarget(database, model);
+
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW, model);
+        ResourceConfiguration.publishFreshIncarnationId(resourceDirectory(TARGET));
+        final SirixPreconditionFailedException refusal = assertThrows(SirixPreconditionFailedException.class,
+            () -> replacement.publish(expected.incarnationId(), expected.headRevision()));
+        assertEquals(SirixPreconditionFailedException.Failure.INCARNATION_MISMATCH, refusal.getFailure());
+        assertNotEquals(expected.incarnationId(), refusal.getCurrentIncarnationId());
+      }
+
+      assertEquals(Set.of(TARGET), resourceNames(database), "a refused publish must stage nothing");
+      assertNoLeftovers(model);
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(expected.headRevision(), session.getMostRecentRevisionNumber());
+        assertEquals(OLD, valueAt(session, model, expected.headRevision(), expected.valueKey()),
+            "the target must hold what it held before the refusal");
+      }
+    }
+  }
+
+  /**
+   * REST-217: with the target still at the expected state, the conditional publish carries through.
+   */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aConditionalPublishCarriesAnUnchangedTargetThrough(final Model model) {
+    createDatabase(model, databasePath);
+    final long publishedKey;
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath)) {
+      final TargetState expected = createConditionalTarget(database, model);
+
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        publishedKey = stage(database, replacement.stagedResourceName(), NEW, model);
+        replacement.publish(expected.incarnationId(), expected.headRevision());
+      }
+
+      assertEquals(Set.of(TARGET), resourceNames(database));
+      assertNoLeftovers(model);
+    }
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath);
+        ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+      assertEquals(1, session.getMostRecentRevisionNumber(), "the published history starts over");
+      assertEquals(NEW, valueAt(session, model, 1, publishedKey), "the target must hold the staged content");
+    }
+  }
+
+  /** The state of a target a conditional publish is given, as the precondition check reads it. */
+  private record TargetState(long incarnationId, int headRevision, long valueKey, long paths) {
+  }
+
+  /** A target with a path summary and one committed value, and the state a token would name. */
+  private TargetState createConditionalTarget(final Database<? extends ResourceSession<?, ?>> database,
+      final Model model) {
+    assertTrue(database.createResource(
+        ResourceConfiguration.newBuilder(TARGET).storageType(StorageType.FILE_CHANNEL).buildPathSummary(true).build()),
+        "the target must be creatable");
+    try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+      final long valueKey = commitFirstValue(session, model, OLD);
+      return new TargetState(session.getResourceConfig().getIncarnationId(), session.getMostRecentRevisionNumber(),
+          valueKey, pathCount(session));
+    }
+  }
+
+  /** The number of path-summary records: the derived state a refused publish must leave alone. */
+  private long pathCount(final ResourceSession<?, ?> session) {
+    try (final PathSummaryReader summary = session.openPathSummary()) {
+      return summary.getMaxNodeKey();
     }
   }
 
@@ -1900,8 +2026,13 @@ final class ResourceReplacementTest {
    * and none of them carries a publish record.
    */
   private void assertNoLeftovers() {
+    assertNoLeftovers(Model.JSON);
+  }
+
+  /** The same for a database of {@code model}. */
+  private void assertNoLeftovers(final Model model) {
     final Set<String> listed;
-    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+    try (Database<? extends ResourceSession<?, ?>> database = open(model, databasePath)) {
       listed = resourceNames(database);
     }
     for (final Path resource : resourceDirectories()) {
@@ -1918,13 +2049,19 @@ final class ResourceReplacementTest {
   /** Write {@code value} as the only content of a new resource named {@code resourceName}. */
   private void stage(final Database<? extends ResourceSession<?, ?>> database, final String resourceName,
       final String value) {
+    stage(database, resourceName, value, Model.JSON);
+  }
+
+  /** The same for a database of {@code model}; returns the key of the value it committed. */
+  private long stage(final Database<? extends ResourceSession<?, ?>> database, final String resourceName,
+      final String value, final Model model) {
     assertTrue(database.createResource(ResourceConfiguration.newBuilder(resourceName)
                                                             .storageType(StorageType.FILE_CHANNEL)
                                                             .buildPathSummary(false)
                                                             .build()),
         "the staging resource must be creatable");
     try (ResourceSession<?, ?> session = database.beginResourceSession(resourceName)) {
-      commitFirstValue(session, Model.JSON, value);
+      return commitFirstValue(session, model, value);
     }
   }
 

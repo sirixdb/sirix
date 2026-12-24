@@ -9,7 +9,7 @@
   precondition, so clients could not identify the failed check from the stale response.
 - **Why tests missed it.** The stale delete check asserted a fragment of the generic text.
   The update test covered omission alone.
-- **Regression.** Run `./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.crud.MissingNodePreconditionTest`.
+- **Regression.** `MissingNodePreconditionTest` covered this until the node-hash precondition was retired for the revision token. Run its successor: `./gradlew :sirix-rest-api:offlineTest --tests io.sirix.rest.crud.ConditionalWriteTokenTest`.
   Both formats failed the new message assertion on both routes before the fix. The tests
   also check the JSON error object, unchanged revision and target, and a valid delete retry.
 - **[Lesson](../LESSONS.md).** Check the identity and reason of each failed precondition
