@@ -4714,6 +4714,21 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, slotNumber);
   }
 
+  /** Whether this page holds node history as runs (FMT-241). */
+  public boolean holdsNodeHistoryRuns() {
+    return false;
+  }
+
+  /** What this node-history page says of a node (FMT-243). */
+  public @Nullable DataRecord readNodeHistory(final long nodeKey) {
+    throw new UnsupportedOperationException("FMT-243 is not implemented: " + nodeKey);
+  }
+
+  /** The node history of a page out of its fragments, newest first (FMT-243). */
+  public static KeyValueLeafPage mergeNodeHistory(final List<KeyValueLeafPage> fragments, final int revision) {
+    throw new UnsupportedOperationException("FMT-243 is not implemented: " + fragments.size() + ", " + revision);
+  }
+
   /**
    * Returns a primitive int array of populated slot indices for O(k) iteration.
    * <p>

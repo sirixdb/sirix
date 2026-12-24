@@ -1,0 +1,444 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.page;
+
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
+import io.sirix.node.FsstSymbolTableNode;
+import io.sirix.settings.Constants;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
+
+import static io.sirix.page.NodeHistoryImage.REMOVED;
+import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
+import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
+import static io.sirix.page.NodeHistoryPageFixture.assertSays;
+import static io.sirix.page.NodeHistoryPageFixture.read;
+import static io.sirix.page.NodeHistoryPageFixture.workingPage;
+import static io.sirix.page.NodeHistoryPageFixture.write;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-241 and the reading half of FMT-243: the bytes of a node-history page and what they say. */
+@Verifies("FMT-241")
+@Verifies("FMT-243")
+final class NodeHistoryPageConformanceTest {
+
+  private static final SortedMap<Integer, Long> NO_OVERFLOW = new TreeMap<>();
+
+  private static int[] list(final int... revisions) {
+    return revisions;
+  }
+
+  /** {@code count} revisions from {@code first} on, each {@code gap} after its predecessor. */
+  private static int[] ascending(final int first, final int count, final int gap) {
+    final int[] list = new int[count];
+    for (int i = 0; i < count; i++) {
+      list[i] = first + i * gap;
+    }
+    return list;
+  }
+
+  /** Write the entries, compare with the specified bytes, read them back and compare the answers. */
+  private static byte[] assertRoundTrip(final long pageKey, final int revision, final Object[] entries) {
+    final byte[] expected = NodeHistoryImage.of(pageKey, revision, 0, entries, NO_OVERFLOW).bytes();
+    for (final boolean descending : new boolean[] {false, true}) {
+      final KeyValueLeafPage page = workingPage(UNSALTED, pageKey, revision, entries, descending);
+      try {
+        assertEquals(HexFormat.of().formatHex(expected), HexFormat.of().formatHex(write(UNSALTED, page)));
+      } finally {
+        page.close();
+      }
+    }
+    final KeyValueLeafPage read = read(UNSALTED, expected);
+    try {
+      assertEquals(pageKey, read.getPageKey());
+      assertEquals(revision, read.getRevision());
+      assertTrue(read.holdsNodeHistoryRuns());
+      assertSays(entries, read);
+    } finally {
+      read.close();
+    }
+    return expected;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Frozen bytes, written by hand from the table of FMT-241
+  // -------------------------------------------------------------------------------------------
+
+  private static final String EMPTY = "15 00 00" // page kind 21, version 0, no flags
+      + "00 01" // page key 0, revision 1
+      + "0000000000000000" // no salt
+      + "00 00 00 00" // no runs
+      + "00"; // no short lists
+
+  private static final String ONE_RUN = "15 00 00" + "05 ac02" // page key 5, revision 300
+      + "0000000000000000" + "01 00 00 00" // one run, starting in the first quarter
+      + "01 07 00 00" // one list; base 7, width 0, no deltas
+      + "00" // the run starts at slot 0
+      + "01"; // code 1 in one bit
+
+  /**
+   * Slots 0 and 1 [3], 2 [3, 5, 6], 3 nothing, 255 and 256 removed, 257 [1 to 11], 1000 to 1023 [3].
+   */
+  private static final String EVERY_SECTION = "15 00 07" // removed runs, long lists, overflow pages
+      + "01 0b" // page key 1, revision 11
+      + "0807060504030201" // salt
+      + "04 02 00 01" // runs per quarter: 0 2 3 255 | 257 258 | none | 1000
+      + "02 03 00 02 01" // two short lists; base 3, width 0; two deltas of width 1
+      + "01" // one long list
+      + "00 02 03 ff 01 02 e8" // starts
+      // codes 1 2 0 4 3 0 1 in 3 bits: 001 010 000 100 011 000 001 from the lowest bit
+      + "113804"
+      // firsts: width 0, no byte; ends 0 0 2 in 2 bits: 00 00 10
+      + "20"
+      // deltas 5-3-1=1, 6-5-1=0 in 1 bit
+      + "01" + "%s" // long ends and long words
+      + "02 0500 e703 0040000000000000 0100000000000000"; // overflow pages of slots 5 and 999
+
+  private static String hex(final String spaced) {
+    return spaced.replace(" ", "");
+  }
+
+  @Test
+  void bytesOfAnEmptyPageArePinned() {
+    final KeyValueLeafPage page = workingPage(UNSALTED, 0, 1);
+    try {
+      assertEquals(hex(EMPTY), HexFormat.of().formatHex(write(UNSALTED, page)));
+    } finally {
+      page.close();
+    }
+    final KeyValueLeafPage read = read(UNSALTED, HexFormat.of().parseHex(hex(EMPTY)));
+    try {
+      assertSays(new Object[SLOTS], read);
+    } finally {
+      read.close();
+    }
+  }
+
+  @Test
+  void bytesOfAFullPageOfOneRunArePinned() {
+    final Object[] entries = new Object[SLOTS];
+    Arrays.fill(entries, list(7));
+    assertEquals(hex(ONE_RUN), HexFormat.of().formatHex(assertRoundTrip(5, 300, entries)));
+  }
+
+  @Test
+  void bytesOfAPageWithEverySectionArePinned() {
+    final Object[] entries = new Object[SLOTS];
+    entries[0] = entries[1] = list(3);
+    entries[2] = list(3, 5, 6);
+    entries[255] = entries[256] = REMOVED;
+    entries[257] = ascending(1, 11, 1);
+    Arrays.fill(entries, 1000, SLOTS, list(3));
+    // The words of 1 to 11 in the integer encoding of record kind 35, which this page keeps.
+    final NodeHistoryImage words = NodeHistoryImage.of(1, 11, 0, entries, NO_OVERFLOW);
+    final StringBuilder longLists = new StringBuilder();
+    longLists.append("%02x000000".formatted(words.longWords.length));
+    for (final int word : words.longWords) {
+      longLists.append("%08x".formatted(Integer.reverseBytes(word)));
+    }
+    assertEquals(11, words.longWords[0], "the first word is the number of revisions");
+
+    final byte[] image = HexFormat.of().parseHex(hex(EVERY_SECTION).formatted(longLists));
+    final KeyValueLeafPage read = read(UNSALTED, image);
+    try {
+      assertSays(entries, read);
+      assertEquals(2, read.getReferencesMap().size());
+      assertEquals(0x4000, read.getPageReference(SLOTS + 5).getKey());
+      assertEquals(1, read.getPageReference(SLOTS + 999).getKey());
+    } finally {
+      read.close();
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Round trips
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void everyWidthOfFirstsAndDeltasRoundTrips() {
+    for (int width = 0; width <= 31; width++) {
+      final int widest = (int) ((1L << width) - 1);
+      final Object[] entries = new Object[SLOTS];
+      entries[3] = list(0);
+      entries[4] = list(widest);
+      entries[700] = list(widest / 2 + 1);
+      assertRoundTrip(9, Integer.MAX_VALUE, entries);
+
+      // A gap of 2^(width - 1) needs `width` bits once one is taken off.
+      final int gap = width == 0
+          ? 1
+          : (1 << width - 1) + 1;
+      final Object[] gaps = new Object[SLOTS];
+      gaps[0] = list(0, gap);
+      gaps[511] = list(0, 1, 1 + gap);
+      gaps[512] = list(2, 3);
+      final byte[] image = assertRoundTrip(9, Integer.MAX_VALUE, gaps);
+      assertEquals(width, NodeHistoryImage.of(9, 0, 0, gaps, NO_OVERFLOW).deltaWidth);
+      assertTrue(image.length < 80, "width " + width + " takes " + image.length + " bytes");
+    }
+  }
+
+  @Test
+  void smallestAndLargestRevisionsRoundTrip() {
+    final Object[] entries = new Object[SLOTS];
+    entries[0] = list(0);
+    entries[1] = list(Integer.MAX_VALUE);
+    entries[2] = list(0, Integer.MAX_VALUE);
+    entries[3] = list(0, 1, 2, 3, 4, 5, 6, 7, 8, Integer.MAX_VALUE);
+    entries[SLOTS - 1] = list(Integer.MAX_VALUE - 1, Integer.MAX_VALUE);
+    assertRoundTrip((1L << 53) - 1, Integer.MAX_VALUE, entries);
+  }
+
+  @Test
+  void runsOfOneSlotRoundTrip() {
+    final Object[] twoLists = new Object[SLOTS];
+    final Object[] distinct = new Object[SLOTS];
+    final Object[] everyOther = new Object[SLOTS];
+    for (int slot = 0; slot < SLOTS; slot++) {
+      twoLists[slot] = list(slot % 2 + 1);
+      distinct[slot] = ascending(slot, 10, slot + 1);
+      if (slot % 2 == 1) {
+        everyOther[slot] = slot % 4 == 1
+            ? REMOVED
+            : list(1, 2);
+      }
+    }
+    assertRoundTrip(1, 20, twoLists);
+    assertRoundTrip(1, 20, distinct);
+    assertRoundTrip(1, 20, everyOther);
+  }
+
+  @Test
+  void oneEntryInAnySlotIsFoundThereAndNowhereElse() {
+    for (final int slot : new int[] {0, 1, 63, 64, 255, 256, 257, 511, 512, 767, 768, 1022, 1023}) {
+      for (final Object entry : new Object[] {REMOVED, list(4), list(4, 9), ascending(1, 40, 3)}) {
+        final Object[] entries = new Object[SLOTS];
+        entries[slot] = entry;
+        assertRoundTrip(2, 200, entries);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {10, 11, 12, 31, 32, 33, 64, 127, 128, 129, 200, 256, 257, 1000, 5000})
+  void listsOnBothSidesOfTheShortLimitRoundTrip(final int length) {
+    final Object[] entries = new Object[SLOTS];
+    Arrays.fill(entries, 10, 300, ascending(1, length, 1));
+    entries[301] = ascending(5, length, 2);
+    entries[302] = list(5);
+    assertRoundTrip(3, 20_000, entries);
+  }
+
+  /** The inline limit stays where the slotted page has it: 1,023 bytes of record image. */
+  @Test
+  void aListBeyondTheInlineLimitGoesToAnOverflowPage() {
+    // Gaps of 2^30 do not compress: a list of n takes about n words.
+    final int[] fits = irregular(238);
+    final int[] tooLarge = irregular(300);
+    final int fitWords = NodeHistoryImage.of(0, 0, 0, entriesOf(fits), NO_OVERFLOW).longWords.length;
+    final int largeWords = NodeHistoryImage.of(0, 0, 0, entriesOf(tooLarge), NO_OVERFLOW).longWords.length;
+    assertTrue(6 + 4 * fitWords <= Constants.MAX_RECORD_SIZE, "fixture: " + fitWords + " words");
+    assertTrue(6 + 4 * largeWords > Constants.MAX_RECORD_SIZE, "fixture: " + largeWords + " words");
+    assertRoundTrip(1, 7, entriesOf(fits));
+
+    final Object[] entries = entriesOf(tooLarge);
+    entries[901] = list(1, 2);
+    final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
+    try {
+      write(UNSALTED, page);
+      final Map<Long, PageReference> references = page.getReferencesMap();
+      assertEquals(1, references.size());
+      references.get(SLOTS + 900L).setKey(4711);
+
+      final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4711L));
+      entries[900] = null;
+      final byte[] image = write(UNSALTED, page);
+      assertArrayEquals(NodeHistoryImage.of(1, 7, 0, entries, overflow).bytes(), image,
+          "the page is written again once the overflow page has its key");
+      final KeyValueLeafPage read = read(UNSALTED, image);
+      try {
+        assertSays(entries, read);
+        assertEquals(4711, read.getPageReference(SLOTS + 900L).getKey());
+      } finally {
+        read.close();
+      }
+    } finally {
+      page.close();
+    }
+  }
+
+  private static Object[] entriesOf(final int[] list) {
+    final Object[] entries = new Object[SLOTS];
+    entries[900] = list;
+    return entries;
+  }
+
+  /** Revisions whose gaps span 24 bits in every block. */
+  private static int[] irregular(final int length) {
+    final int[] list = new int[length];
+    for (int i = 1; i < length; i++) {
+      list[i] = list[i - 1] + (i % 16 == 0
+          ? 1 << 24
+          : 1);
+    }
+    return list;
+  }
+
+  @Test
+  void aLaterEntryReplacesAnEarlierOne() {
+    final Object[] entries = new Object[SLOTS];
+    Arrays.fill(entries, list(1));
+    final KeyValueLeafPage page = workingPage(UNSALTED, 0, 3, entries, false);
+    try {
+      page.setRecord(NodeHistoryPageFixture.record(17, list(1, 3)));
+      page.setRecord(NodeHistoryPageFixture.record(18, REMOVED));
+      entries[17] = list(1, 3);
+      entries[18] = REMOVED;
+      assertArrayEquals(NodeHistoryImage.of(0, 3, 0, entries, NO_OVERFLOW).bytes(), write(UNSALTED, page));
+    } finally {
+      page.close();
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Salt
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  @Verifies("FMT-206")
+  void aSaltedPageCarriesANonzeroSaltThatSurvivesReading() {
+    final ResourceConfiguration salted = ResourceConfiguration.newBuilder("salted").saltRecordPages(true).build();
+    final Object[] entries = new Object[SLOTS];
+    entries[8] = list(2);
+    final KeyValueLeafPage page = workingPage(salted, 0, 2, entries, false);
+    try {
+      final byte[] image = write(salted, page);
+      long salt = 0;
+      for (int i = 7; i >= 0; i--) {
+        salt = salt << 8 | image[5 + i] & 0xFF;
+      }
+      assertNotEquals(0, salt);
+      assertArrayEquals(NodeHistoryImage.of(0, 2, salt, entries, NO_OVERFLOW).bytes(), image);
+      final KeyValueLeafPage read = read(salted, image);
+      try {
+        assertEquals(salt, PageLayout.saltForWrite(read.getSlottedPage(), true));
+        assertArrayEquals(image, write(salted, read), "a page that was read writes the same image");
+      } finally {
+        read.close();
+      }
+    } finally {
+      page.close();
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // What a writer refuses
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void aListThatIsNoHistoryIsNotWritten() {
+    for (final int[] list : new int[][] {{}, {3, 3}, {3, 2}, {-1}, {-1, 2}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11},
+        {-5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}}) {
+      final Object[] entries = new Object[SLOTS];
+      entries[1] = list(1);
+      entries[2] = list;
+      final KeyValueLeafPage page = workingPage(UNSALTED, 0, 3, entries, false);
+      try {
+        assertThrows(IllegalStateException.class, () -> write(UNSALTED, page), Arrays.toString(list));
+      } finally {
+        page.close();
+      }
+    }
+  }
+
+  @Test
+  void aRecordOfAnotherKindIsNotWritten() {
+    final KeyValueLeafPage page = workingPage(UNSALTED, 0, 3);
+    try {
+      page.setRecord(new FsstSymbolTableNode(4, new byte[] {1, 2, 3}));
+      assertThrows(IllegalStateException.class, () -> write(UNSALTED, page));
+    } finally {
+      page.close();
+    }
+  }
+
+  @Test
+  void aPageThatWasReadIsNotModified() {
+    final Object[] entries = new Object[SLOTS];
+    entries[8] = list(2);
+    final KeyValueLeafPage read = read(UNSALTED, NodeHistoryImage.of(0, 2, 0, entries, NO_OVERFLOW).bytes());
+    try {
+      assertThrows(IllegalStateException.class, () -> read.setRecord(NodeHistoryPageFixture.record(9, list(2))));
+      assertSays(entries, read);
+      assertNull(read.getRecord(9));
+    } finally {
+      read.close();
+    }
+  }
+
+  @Test
+  void aCopyOfAReadPageSaysTheSame() {
+    final Object[] entries = new Object[SLOTS];
+    Arrays.fill(entries, 100, 900, list(2, 4));
+    entries[901] = ascending(1, 30, 2);
+    final KeyValueLeafPage read = read(UNSALTED, NodeHistoryImage.of(6, 60, 0, entries, NO_OVERFLOW).bytes());
+    final KeyValueLeafPage copy = read.deepCopy();
+    read.close();
+    try {
+      assertTrue(copy.holdsNodeHistoryRuns());
+      assertSays(entries, copy);
+    } finally {
+      copy.close();
+    }
+  }
+
+  @Test
+  void aWorkingPageHoldsNoRuns() {
+    final KeyValueLeafPage page = workingPage(UNSALTED, 0, 3);
+    try {
+      assertFalse(page.holdsNodeHistoryRuns());
+    } finally {
+      page.close();
+    }
+  }
+
+  /** Node history in the slotted form, which it had before it became runs, is damage. */
+  @Test
+  @Verifies("FMT-404")
+  void nodeHistoryInTheSlottedFormIsRefused() {
+    final byte[] documents = slottedImage(IndexType.DOCUMENT);
+    final byte[] changedNodes = slottedImage(IndexType.CHANGED_NODES);
+    final int indexTypeAt = Arrays.mismatch(documents, changedNodes);
+    assertEquals(IndexType.CHANGED_NODES.getID(), changedNodes[indexTypeAt], "fixture");
+    read(UNSALTED, changedNodes).close();
+    changedNodes[indexTypeAt] = IndexType.RECORD_TO_REVISIONS.getID();
+    assertThrows(SirixIOException.class, () -> read(UNSALTED, changedNodes).close());
+  }
+
+  private static byte[] slottedImage(final IndexType indexType) {
+    final KeyValueLeafPage page = new KeyValueLeafPage(0, indexType, UNSALTED, 1, null, null, false);
+    try {
+      page.setRecord(NodeHistoryPageFixture.record(5, list(1)));
+      return write(UNSALTED, page);
+    } finally {
+      page.close();
+    }
+  }
+}
