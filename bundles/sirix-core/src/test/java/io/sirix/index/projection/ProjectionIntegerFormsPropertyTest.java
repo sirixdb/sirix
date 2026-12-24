@@ -25,8 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Generated columns: the writer emits the bytes the reference encoder computes, every decoder returns
- * the cells, and the direct scan answers like a loop over the values.
+ * Generated columns: the writer emits the bytes the reference encoder computes, every decoder
+ * returns the cells, and the direct scan answers like a loop over the values.
  */
 @Verifies("FMT-231")
 final class ProjectionIntegerFormsPropertyTest {
@@ -74,8 +74,8 @@ final class ProjectionIntegerFormsPropertyTest {
   Arbitrary<Recipe> recipes() {
     final Arbitrary<Integer> rows = Arbitraries.oneOf(Arbitraries.of(1, 2, 63, 64, 65, 1_023, 1_024),
         Arbitraries.integers().between(1, ProjectionIndexRowGroupPage.MAX_ROWS));
-    final Arbitrary<Long> strides = Arbitraries.oneOf(Arbitraries.of(1L, 2L, 60L, 86_400L, 1L << 33),
-        Arbitraries.longs().between(1, 5_000_000));
+    final Arbitrary<Long> strides =
+        Arbitraries.oneOf(Arbitraries.of(1L, 2L, 60L, 86_400L, 1L << 33), Arbitraries.longs().between(1, 5_000_000));
     final Arbitrary<Long> bases = Arbitraries.of(0L, -1L, 1_704_067_200L, -5_000_000_000L, Long.MIN_VALUE,
         Long.MAX_VALUE, Long.MAX_VALUE - (1L << 50));
     return Combinators.combine(Arbitraries.of(Shape.class), Arbitraries.integers().between(0, 64), rows,
@@ -129,9 +129,11 @@ final class ProjectionIntegerFormsPropertyTest {
           ? ColumnPredicate.numeric(0, COMPARISONS[i], low)
           : ColumnPredicate.numericBetween(0, random.nextBoolean()
               ? Op.GE
-              : Op.GT, low, random.nextBoolean()
+              : Op.GT, low,
+              random.nextBoolean()
                   ? Op.LE
-                  : Op.LT, high);
+                  : Op.LT,
+              high);
       assertScan(store, groups, new ColumnPredicate[] {predicate});
     }
     assertScan(store, groups, new ColumnPredicate[0]);
@@ -160,7 +162,11 @@ final class ProjectionIntegerFormsPropertyTest {
     final String what = predicates.length == 0
         ? "no predicate"
         : predicates[0].op + " " + predicates[0].longLit + " " + predicates[0].highLit;
-    assertEquals(count, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), predicates, store.fetcher()),
+    // Without a predicate every row counts, also one that has no value.
+    final long rows = predicates.length == 0
+        ? groups.stream().mapToLong(group -> group.values().length).sum()
+        : count;
+    assertEquals(rows, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), predicates, store.fetcher()),
         what);
     final long[] extremes = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, extremes,
@@ -168,8 +174,8 @@ final class ProjectionIntegerFormsPropertyTest {
     assertArrayEquals(new long[] {min, max}, new long[] {extremes[2], extremes[3]}, what);
     if (magnitude < 1e15) {
       final long[] sums = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
-      ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, sums,
-          store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_SUM);
+      ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, sums, store.fetcher(),
+          ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_SUM);
       assertArrayEquals(new long[] {count, sum}, new long[] {sums[0], sums[1]}, what);
     }
     if (predicates.length == 1) {

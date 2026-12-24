@@ -4,6 +4,8 @@
 package io.sirix.index.projection;
 
 import io.sirix.index.projection.IntegerLaneModel.Column;
+import io.sirix.index.projection.IntegerLaneModel.Store;
+import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec.EncodedRowGroup;
 import io.sirix.index.projection.ProjectionIndexRowGroupCodec.Cursor;
 import io.sirix.node.SegmentAccess;
@@ -15,6 +17,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
+import java.util.List;
 import java.util.HexFormat;
 import java.util.function.IntToLongFunction;
 
@@ -24,7 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The bytes of each form of the integer lane, the limits between them and what a reader refuses. */
+/**
+ * The bytes of each form of the integer lane, the limits between them and what a reader refuses.
+ */
 @Verifies("FMT-231")
 final class ProjectionIntegerFormsTest {
 
@@ -80,9 +85,9 @@ final class ProjectionIntegerFormsTest {
     // 2024-01-01 plus 0, 1, 2, 3, 0, 1, ... days: base, selector, 86400, two bits, eight codes.
     final Column days = new Column(ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP,
         cells(64, row -> 1_704_067_200L + 86_400L * (row & 3)), null);
-    final byte[] expected = HexFormat.of()
-                                     .parseHex("8000926500000000" + "42" + "8051010000000000" + "02"
-                                         + "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4");
+    final byte[] expected =
+        HexFormat.of()
+                 .parseHex("8000926500000000" + "42" + "8051010000000000" + "02" + "e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4");
     assertArrayEquals(expected, days.lane());
     assertArrayEquals(days.values(), decode(expected, 64));
   }
@@ -135,15 +140,28 @@ final class ProjectionIntegerFormsTest {
 
   @Test
   void lanesOfSixtyFourBitsKeepThePlainForm() {
-    assertEquals(IntegerLaneModel.DICTIONARY, selector(cells(FULL, row -> row % 2 == 0
-        ? 0
-        : (1L << 56) - 1)));
+    assertEquals(IntegerLaneModel.DICTIONARY, selector(cells(FULL, row -> row % 3 == 2
+        ? (1L << 56) - 1
+        : row % 3)));
     assertEquals(64, selector(cells(FULL, row -> row % 2 == 0
         ? 0
         : 1L << 56)));
     assertEquals(64, selector(cells(FULL, row -> row % 2 == 0
         ? Long.MIN_VALUE
         : Long.MAX_VALUE)));
+  }
+
+  @Test
+  void anEmptyRowGroupHasNoCells() {
+    final Column empty = Column.of();
+    final byte[] body = empty.body();
+    assertEquals(7, body.length, "segment header and flags, no lane");
+    final Store store = Store.of(List.of(empty.encoded(), Column.of(5, 125, 245).encoded()));
+    final ColumnPredicate[] all = {};
+    assertEquals(3, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), all, store.fetcher()));
+    final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), all, 0, result, store.fetcher());
+    assertArrayEquals(new long[] {3, 375, 5, 245}, result);
   }
 
   @Test
@@ -154,44 +172,68 @@ final class ProjectionIntegerFormsTest {
 
   @Test
   void aTieGoesToTheDivisor() {
-    // 16 rows, one bit each: divisor 9 + 8 + 1 + 2 bytes, dictionary of two 9 + 1 + 8 + 2.
-    final long[] values = cells(16, row -> (row & 1) * 0xF0_0000_0000L);
+    // 64 rows, one bit each: divisor 9 + 8 + 1 + 8 bytes, dictionary of two 9 + 1 + 8 + 8.
+    final long[] values = cells(64, row -> (row & 1) * 0xF0_0000_0000L);
     assertEquals(IntegerLaneModel.divisor(values).length, IntegerLaneModel.dictionary(values).length);
     assertEquals(IntegerLaneModel.DIVISOR, selector(values));
+  }
+
+  @Test
+  void fewerThanSixtyFourRowsKeepThePlainForm() {
+    for (final int distinct : new int[] {2, 13}) {
+      final IntToLongFunction days = row -> 86_400L * (row % distinct);
+      final IntToLongFunction codes = row -> 1L << 3 * (row % distinct);
+      assertEquals(IntegerLaneModel.DIVISOR, selector(cells(64, days)));
+      assertEquals(64 - Long.numberOfLeadingZeros(86_400L * (distinct - 1)), selector(cells(63, days)));
+      assertEquals(distinct == 2
+          ? IntegerLaneModel.DIVISOR
+          : IntegerLaneModel.DICTIONARY, selector(cells(64, codes)));
+      assertEquals(3 * (distinct - 1), selector(cells(63, codes)));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {64, 67, 68, 1_020, 1_023})
+  void anEntryStandsForAtLeastFourRows(final int rows) {
+    final IntToLongFunction scattered = row -> row * 0x9E3779B97F4A7C15L >>> 8 | 1L;
+    final int most = rows / 4;
+    assertEquals(IntegerLaneModel.DICTIONARY, selector(cells(rows, row -> scattered.applyAsLong(row % most))));
+    assertEquals(56, selector(cells(rows, row -> scattered.applyAsLong(row % (most + 1)))));
   }
 
   @Test
   void theNewFormHasToSaveATenthOfTheSegment() {
     boolean taken = false;
     boolean kept = false;
-    for (int rows = 2; rows <= 64; rows++) {
-      final long[] values = cells(rows, row -> 1_000_000L * (row % 13));
+    for (int unit = 2; unit <= 40; unit++) {
+      final long divisor = unit;
+      final long step = 63 * divisor;
+      final long[] values = cells(64, row -> step * row + divisor * (row & 1));
       final int plain = IntegerLaneModel.LANE_OFFSET + IntegerLaneModel.plain(values).length;
-      final int shorter = IntegerLaneModel.LANE_OFFSET
-          + Math.min(IntegerLaneModel.divisor(values).length, IntegerLaneModel.dictionary(values).length);
+      final int shorter = IntegerLaneModel.LANE_OFFSET + IntegerLaneModel.divisor(values).length;
       final boolean worth = 10 * shorter <= 9 * plain;
       assertEquals(worth
           ? shorter
-          : plain, Column.of(values).body().length, "rows " + rows);
+          : plain, Column.of(values).body().length, "divisor " + divisor);
       taken |= worth;
       kept |= !worth && shorter < plain;
     }
-    assertTrue(taken && kept, "the rows cover both sides of the rule");
+    assertTrue(taken && kept, "the divisors cover both sides of the rule");
   }
 
   @Test
   void exactlyATenthIsEnough() {
-    // Plain: 24 + 9 + 27 = 60 bytes with 12 rows of 18 bits; 24 + 18 + 12 = 54 with codes of 8 bits.
-    final long[] exact = cells(12, row -> 1_000L * (row == 0
+    // Plain: 24 + 9 + 207 = 240 bytes with 66 rows of 25 bits; 24 + 18 + 174 = 216 with 21 bits.
+    final long[] exact = cells(66, row -> 9L * (row == 0
         ? 0
-        : 200 + row));
-    assertEquals(60, IntegerLaneModel.LANE_OFFSET + IntegerLaneModel.plain(exact).length);
-    assertEquals(54, Column.of(exact).body().length);
-    // A quotient of nine bits takes 14 bytes in place of 12: 56 of 60 is not a tenth.
-    final long[] less = cells(12, row -> 500L * (row == 0
+        : 2_000_000 + row));
+    assertEquals(240, IntegerLaneModel.LANE_OFFSET + IntegerLaneModel.plain(exact).length);
+    assertEquals(216, Column.of(exact).body().length);
+    // A quotient of 22 bits takes 224 bytes.
+    final long[] less = cells(66, row -> 9L * (row == 0
         ? 0
-        : 400 + row));
-    assertEquals(60, Column.of(less).body().length);
+        : 2_100_000 + row));
+    assertEquals(240, Column.of(less).body().length);
   }
 
   @Test
@@ -210,8 +252,7 @@ final class ProjectionIntegerFormsTest {
   @Test
   void everyIntegerKindTakesTheForms() {
     for (final byte kind : new byte[] {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG,
-        ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP, ProjectionIndexRowGroupPage.COLUMN_KIND_DATE,
-        ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL}) {
+        ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP, ProjectionIndexRowGroupPage.COLUMN_KIND_DATE}) {
       final Column column = new Column(kind, cells(FULL, row -> 700L * (row % 90)), null);
       assertEquals(IntegerLaneModel.DIVISOR, column.lane()[SELECTOR], "kind " + kind);
     }

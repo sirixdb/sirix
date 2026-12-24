@@ -26,12 +26,14 @@ import java.util.TreeMap;
  *
  * <p>
  * The page store is walked frame by frame, so every revision's copy of a segment counts. A segment
- * lies in an overflow page of its own (kind 9), or, up to 512 bytes, in an index leaf (kind 12). For
- * each integer lane the program also computes, from the decoded values, what other encodings would
- * take. Those figures are computed and not written.
+ * lies in an overflow page of its own (kind 9), or, up to 512 bytes, in an index leaf (kind 12).
+ * For each integer lane the program also computes, from the decoded values, what other encodings
+ * would take. Those figures are computed and not written.
  * </p>
  *
- * <pre>java ... io.sirix.index.projection.ProjectionColumnCensus store/data/sirix.data ...</pre>
+ * <pre>
+ * java ... io.sirix.index.projection.ProjectionColumnCensus store/data/sirix.data ...
+ * </pre>
  */
 public final class ProjectionColumnCensus {
 
@@ -39,9 +41,7 @@ public final class ProjectionColumnCensus {
   private static final int HOT_LEAF_KIND = 12;
   private static final int PROJECTION_FLAG = 0x02;
   private static final int COMPRESSED_FLAG = 0x01;
-  /** kind, version, flags and the decoded length in front of an uncompressed payload. */
-  private static final int OVERFLOW_ENVELOPE = 7;
-  /** {@code base:i64, width:u8} in front of plain packed values. */
+  /** {@code base:i64, selector:u8} in front of every form. */
   private static final int PLAIN_HEAD = 9;
   private static final int SECONDS_PER_DAY = 86_400;
   private static final int SECONDS_PER_MINUTE = 60;
@@ -57,9 +57,10 @@ public final class ProjectionColumnCensus {
     long dictionaryRaw;
     long dictionaryPacked;
     long daySplit;
-    long best;
-    long divisorWins;
-    long dictionaryWins;
+    /** The shortest of plain, divisor and dictionary without any of the limits of FMT-231. */
+    long unlimited;
+    long divisorSegments;
+    long dictionarySegments;
   }
 
   private final TreeMap<String, Lane> lanes = new TreeMap<>();
@@ -164,7 +165,6 @@ public final class ProjectionColumnCensus {
     lane.segments++;
     lane.payload += payload;
     lane.stored += stored;
-    lane.best += stored;
     if (outerCodec) {
       lane.outerCodecSegments++;
     }
@@ -173,34 +173,37 @@ public final class ProjectionColumnCensus {
   /**
    * A BODY names no column and no row count, so both are derived: the packed length bounds the rows,
    * and a lane whose packing base lies between 2001 and 2100 in epoch seconds is called a timestamp.
-   * The bounds in the header cannot decide it: a column of {@code Z} times keeps the empty pair there.
+   * The bounds in the header cannot decide it: a column of {@code Z} times keeps the empty pair
+   * there.
    */
   private void countIntegerBody(final byte[] body, final int stored, final boolean outerCodec, final String place) {
     final long min = ProjectionIndexRowGroupCodec.getLongLE(body, 7);
     final long max = ProjectionIndexRowGroupCodec.getLongLE(body, 15);
     final int marker = ProjectionIndexColumnSegmentCodec.BODY_PRESENCE_MARKER_OFFSET
         + presenceBytes(body, ProjectionIndexColumnSegmentCodec.BODY_PRESENCE_MARKER_OFFSET);
-    final int packedAt = marker + 1 + PLAIN_HEAD;
-    if (marker < 0 || packedAt >= body.length) {
+    final int laneAt = marker + 1;
+    if (marker < 0 || laneAt + PLAIN_HEAD >= body.length) {
       add(lane("BODY without present cells (" + place + ")"), body.length, stored, outerCodec);
       return;
     }
-    final int width = body[packedAt - 1] & 0xFF;
-    final long base = ProjectionIndexRowGroupCodec.getLongLE(body, marker + 1);
-    if (width < 1 || width > 64 || base != min && min <= max) {
+    final int selector = body[laneAt + PLAIN_HEAD - 1] & 0xFF;
+    final int width = codeWidth(body, laneAt);
+    final long base = ProjectionIndexRowGroupCodec.getLongLE(body, laneAt);
+    if (width < 1 || base != min && min <= max) {
       add(lane("BODY constant, boolean or escaped (" + place + ")"), body.length, stored, outerCodec);
       return;
     }
     final int rows =
-        Math.min(ProjectionIndexRowGroupPage.MAX_ROWS, (int) ((body.length - packedAt) * 8L / width));
+        Math.min(ProjectionIndexRowGroupPage.MAX_ROWS, (int) ((body.length - codesAt(body, laneAt)) * 8L / width));
     final long[] values = ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-        new ProjectionIndexRowGroupCodec.Cursor(body, marker + 1), rows);
+        new ProjectionIndexRowGroupCodec.Cursor(body, laneAt), rows);
     final boolean timestamp = base > 978_307_200L && base < 4_102_444_800L;
     final Lane lane = lane((timestamp
         ? "BODY timestamp, " + unit(values) + " ("
-        : width == Long.SIZE
+        : selector == Long.SIZE
             ? "BODY integer, 64 bits ("
-            : "BODY integer (") + place + ")");
+            : "BODY integer (")
+        + place + ")");
     lane.values += rows;
     lane.segments++;
     lane.payload += body.length;
@@ -208,11 +211,13 @@ public final class ProjectionColumnCensus {
     if (outerCodec) {
       lane.outerCodecSegments++;
     }
-    final int plain = PLAIN_HEAD + packed(rows, width);
-    final int fixed = body.length - plain;
-    final int envelope = place.equals("page")
-        ? Integer.BYTES + OVERFLOW_ENVELOPE
-        : 3;
+    if (selector == ProjectionIntegerForms.SELECTOR_DIVISOR) {
+      lane.divisorSegments++;
+    } else if (selector == ProjectionIntegerForms.SELECTOR_DICTIONARY) {
+      lane.dictionarySegments++;
+    }
+    final int plain = plainBytes(values);
+    final int fixed = laneAt;
     final int divisor = divisorBytes(values);
     final int dictionaryRaw = dictionaryBytes(values, false);
     final int dictionaryPacked = dictionaryBytes(values, true);
@@ -222,21 +227,30 @@ public final class ProjectionColumnCensus {
     lane.daySplit += Math.min(plain, timestamp
         ? splitBytes(values)
         : plain) + fixed;
-    // The rule under test: a new form is taken only where it saves a tenth of the whole segment.
-    int chosen = Math.min(divisor, dictionaryRaw);
-    if (10L * (chosen + fixed) <= 9L * body.length) {
-      if (chosen == divisor) {
-        lane.divisorWins++;
-      } else {
-        lane.dictionaryWins++;
-      }
-      chosen += fixed + envelope;
-      lane.best += place.equals("page")
-          ? (chosen + 7) & -8
-          : chosen;
-    } else {
-      lane.best += stored;
-    }
+    lane.unlimited += Math.min(plain, Math.min(divisor, dictionaryRaw)) + fixed;
+  }
+
+  /** Bits of one code of the lane at {@code laneAt}; 0 for a constant or a form of another kind. */
+  private static int codeWidth(final byte[] body, final int laneAt) {
+    final int selector = body[laneAt + PLAIN_HEAD - 1] & 0xFF;
+    return switch (selector) {
+      case ProjectionIntegerForms.SELECTOR_DIVISOR -> body[laneAt + PLAIN_HEAD + Long.BYTES] & 0xFF;
+      case ProjectionIntegerForms.SELECTOR_DICTIONARY ->
+        ProjectionIntegerForms.codeWidth((body[laneAt + PLAIN_HEAD] & 0xFF) + 1);
+      default -> selector <= Long.SIZE
+          ? selector
+          : 0;
+    };
+  }
+
+  /** Where the codes of the lane at {@code laneAt} start. */
+  private static int codesAt(final byte[] body, final int laneAt) {
+    final int at = laneAt + PLAIN_HEAD;
+    return switch (body[at - 1] & 0xFF) {
+      case ProjectionIntegerForms.SELECTOR_DIVISOR -> at + ProjectionIntegerForms.DIVISOR_BYTES;
+      case ProjectionIntegerForms.SELECTOR_DICTIONARY -> ProjectionIntegerForms.codesOf(at, (body[at] & 0xFF) + 1);
+      default -> at;
+    };
   }
 
   /**
@@ -249,13 +263,12 @@ public final class ProjectionColumnCensus {
     }
     for (int words = ProjectionIndexRowGroupPage.MAX_ROWS >>> 6; body[at] == 2 && words > 0; words--) {
       final int head = at + 1 + (words << 3);
-      if (head + PLAIN_HEAD >= body.length) {
+      if (head + PLAIN_HEAD + ProjectionIntegerForms.DIVISOR_BYTES >= body.length) {
         continue;
       }
-      final int width = body[head + PLAIN_HEAD - 1] & 0xFF;
-      final int packed = body.length - head - PLAIN_HEAD;
-      if (width > 0 && width <= Long.SIZE && packed > packed((words - 1) << 6, width)
-          && packed <= packed(words << 6, width)) {
+      final int width = codeWidth(body, head);
+      final int packed = body.length - codesAt(body, head);
+      if (width > 0 && packed > packed((words - 1) << 6, width) && packed <= packed(words << 6, width)) {
         return words << 3;
       }
     }
@@ -281,7 +294,14 @@ public final class ProjectionColumnCensus {
     return (count * width + 7) >>> 3;
   }
 
-  /** base, escape, divisor:i64, width, packed quotients. */
+  /** What the plain form of the values takes. */
+  private static int plainBytes(final long[] values) {
+    final long min = Arrays.stream(values).min().orElseThrow();
+    final long max = Arrays.stream(values).max().orElseThrow();
+    return PLAIN_HEAD + packed(values.length, ProjectionIndexRowGroupCodec.rangeWidth(min, max));
+  }
+
+  /** base, selector, divisor:i64, width, packed quotients. */
   private static int divisorBytes(final long[] values) {
     return PLAIN_HEAD + Long.BYTES + 1 + packed(values.length, quotientWidth(values));
   }
@@ -321,7 +341,9 @@ public final class ProjectionColumnCensus {
     final int entryBytes = packedEntries
         ? divisorBytes(entries)
         : distinct * Long.BYTES;
-    return PLAIN_HEAD + 2 + 1 + entryBytes + packed(values.length, ProjectionIndexRowGroupCodec.widthOf(distinct - 1L));
+    return PLAIN_HEAD + 1 + entryBytes - (packedEntries
+        ? 0
+        : Long.BYTES) + packed(values.length, ProjectionIndexRowGroupCodec.widthOf(distinct - 1L));
   }
 
   /** Day and second of the day as two lanes, each in its own smallest form. */
@@ -341,20 +363,19 @@ public final class ProjectionColumnCensus {
 
   private void report() {
     System.out.printf("page stores: %,d bytes up to the last frame%n", fileBytes);
-    System.out.printf("%-36s %9s %8s %12s %12s | %12s %12s %12s %12s | %12s %7s %7s %6s%n", "lane", "segments", "outer",
-        "payload", "stored", "divisor", "dict raw", "dict packed", "day+second", "rule", "div", "dict", "b/val");
+    System.out.printf("%-36s %9s %8s %12s %12s | %12s %12s %12s %12s %12s | %7s %7s %6s%n", "lane", "segments", "outer",
+        "payload", "stored", "divisor", "dict raw", "dict packed", "day+second", "unlimited", "div", "dict", "b/val");
     long stored = 0;
-    long best = 0;
     for (final var entry : lanes.entrySet()) {
       final Lane lane = entry.getValue();
       stored += lane.stored;
-      best += lane.best;
-      System.out.printf("%-36s %,9d %,8d %,12d %,12d | %,12d %,12d %,12d %,12d | %,12d %,7d %,7d %6.2f%n", entry.getKey(),
-          lane.segments, lane.outerCodecSegments, lane.payload, lane.stored, lane.divisor, lane.dictionaryRaw,
-          lane.dictionaryPacked, lane.daySplit, lane.best, lane.divisorWins, lane.dictionaryWins, lane.values == 0
+      System.out.printf("%-36s %,9d %,8d %,12d %,12d | %,12d %,12d %,12d %,12d %,12d | %,7d %,7d %6.2f%n",
+          entry.getKey(), lane.segments, lane.outerCodecSegments, lane.payload, lane.stored, lane.divisor,
+          lane.dictionaryRaw, lane.dictionaryPacked, lane.daySplit, lane.unlimited, lane.divisorSegments,
+          lane.dictionarySegments, lane.values == 0
               ? 0.0
               : 8.0 * lane.stored / lane.values);
     }
-    System.out.printf("%-36s %,12d stored, %,12d under the rule%n", "total", stored, best);
+    System.out.printf("%-36s %,12d stored%n", "total", stored);
   }
 }

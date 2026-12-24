@@ -27,10 +27,13 @@ import java.util.Set;
 import java.util.SplittableRandom;
 
 /**
- * Builds the two order stores {@link ProjectionColumnCensus} counts beside SH1: one JSON and one XML
- * resource with real times of day, sparse codes and wide identifiers, followed by small commits.
+ * Builds the two order stores {@link ProjectionColumnCensus} counts beside SH1: one JSON and one
+ * XML resource with real times of day, sparse codes and wide identifiers, followed by small
+ * commits.
  *
- * <pre>java ... ProjectionCensusStores json|xml directory rows commits rowsPerCommit</pre>
+ * <pre>
+ * java ... ProjectionCensusStores json|xml directory rows commits rowsPerCommit
+ * </pre>
  */
 public final class ProjectionCensusStores {
 

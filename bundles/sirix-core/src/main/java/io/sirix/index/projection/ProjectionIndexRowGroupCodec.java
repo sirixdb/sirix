@@ -1130,9 +1130,8 @@ final class ProjectionIndexRowGroupCodec {
    * Inverse of {@link #encodeForBitPacked}/{@link #encodeForBitPackedDouble}: FOR base + width +
    * packed values, where width byte {@link ProjectionAlpEncoding#WIDTH_ESCAPE_ALP} selects the ALP
    * branch (double columns only ever WRITE it, but decode is safe unconditionally — no other encoder
-   * emits it). Width bytes 66..255 remain RESERVED escapes for future numeric encodings — rejecting
-   * them loudly keeps those additive (old readers fail attributably instead of misparsing packed
-   * bits), with no version machinery.
+   * emits it) and the two selectors of {@link ProjectionIntegerForms} the forms of an integer lane.
+   * Every other byte above 56 except 64 is unassigned and refused.
    */
   static long[] decodeForBitPackedColumn(final Cursor in, final int rowCount) {
     final long[] values = new long[rowCount];
@@ -1156,9 +1155,11 @@ final class ProjectionIndexRowGroupCodec {
       ProjectionAlpEncoding.decodeInto(in, rowCount, out);
       return;
     }
-    if (width > 64) {
-      throw new IllegalStateException("Reserved numeric-encoding escape " + width + " — written by a newer version");
+    if (ProjectionIntegerForms.isForm(width)) {
+      in.pos = ProjectionIntegerForms.decodeInto(in.buf, in.pos, width, base, rowCount, out);
+      return;
     }
+    requirePlainRun(in, width, rowCount);
     unpackInto(in, rowCount, width, base, out, 0);
   }
 
@@ -1174,10 +1175,20 @@ final class ProjectionIndexRowGroupCodec {
       ProjectionAlpEncoding.decodeInto(in, rowCount, out, outBase);
       return;
     }
-    if (width > 64) {
-      throw new IllegalStateException("Reserved numeric-encoding escape " + width + " — written by a newer version");
+    if (ProjectionIntegerForms.isForm(width)) {
+      in.pos = ProjectionIntegerForms.decodeInto(in.buf, in.pos, width, base, rowCount, out, outBase);
+      return;
     }
+    requirePlainRun(in, width, rowCount);
     in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
+  }
+
+  /** Refuse a selector no plain lane has, and a run that ends behind the segment (FMT-231). */
+  private static void requirePlainRun(final Cursor in, final int width, final int rowCount) {
+    if (clampPackWidth(width) != width || width > Long.SIZE) {
+      throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
+    }
+    ProjectionIntegerForms.requireBytes(in.buf, in.pos, ProjectionIntegerForms.runBytes(rowCount, width));
   }
 
   /** {@link #decodePlainForBitPackedInto(Cursor, int, long[])} into a segment at {@code outBase}. */
@@ -1755,15 +1766,14 @@ final class ProjectionIndexRowGroupCodec {
 
   /**
    * Unpack {@code count} codes of {@code width} bits, 1 to {@value #MAX_PAIRED_WIDTH}, as
-   * {@code base + scale * code}. Two codes share one load, which is what pays for the
-   * multiplication: {@link #unpackInto(byte[], int, int, int, long, long[], int)} loads once per
-   * value. The packed run has to lie inside {@code src}.
+   * {@code base + scale * code}. Two codes share one load, which is what pays for the multiplication:
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} loads once per value. The packed
+   * run has to lie inside {@code src}.
    *
    * @return the byte position behind the run
    */
   static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
-      final long scale, final long[] out,
-      final int outOff) {
+      final long scale, final long[] out, final int outOff) {
     final long mask = (1L << width) - 1L;
     final int safeBytes = src.length - Long.BYTES;
     final int step = 2 * width;
@@ -1793,8 +1803,7 @@ final class ProjectionIndexRowGroupCodec {
    * bytes per value from {@code outBase} on.
    */
   static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
-      final long scale, final MemorySegment out,
-      final long outBase) {
+      final long scale, final MemorySegment out, final long outBase) {
     final long mask = (1L << width) - 1L;
     final int safeBytes = src.length - Long.BYTES;
     final int step = 2 * width;

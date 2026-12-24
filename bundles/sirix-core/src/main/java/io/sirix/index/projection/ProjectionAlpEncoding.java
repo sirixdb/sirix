@@ -9,9 +9,9 @@ import java.lang.foreign.MemorySegment;
 /**
  * ALP (Adaptive Lossless floating-Point) encoding for {@code NUMERIC_DOUBLE} BODY streams
  * (docs/PROJECTION_INDEX_STORAGE_REDESIGN.md §2.6, §11-6), landed behind the reserved width-byte
- * escape {@link #WIDTH_ESCAPE_ALP} in the shared FOR wire form — escape bytes 66..255 stay reserved
- * and reject loudly exactly as before, and pre-ALP double stores decode unchanged (their width
- * bytes are ≤ 64).
+ * escape {@link #WIDTH_ESCAPE_ALP} in the shared FOR wire form — 66 and 67 select
+ * {@link ProjectionIntegerForms}, 68..255 stay reserved and reject loudly exactly as before, and
+ * pre-ALP double stores decode unchanged (their width bytes are ≤ 64).
  *
  * <h2>Scheme</h2>
  *

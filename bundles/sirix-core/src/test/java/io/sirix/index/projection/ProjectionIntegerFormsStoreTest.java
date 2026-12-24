@@ -44,7 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The integer lanes in a real resource: after every commit, revert, reopen and interrupted commit,
- * under each versioning strategy, the projection of every revision holds the rows a plain list holds.
+ * under each versioning strategy, the projection of every revision holds the rows a plain list
+ * holds.
  */
 @Isolated
 @Verifies("FMT-231")
@@ -56,10 +57,9 @@ final class ProjectionIntegerFormsStoreTest {
   private static final long FIRST_DAY = Instant.parse("2024-01-01T00:00:00Z").getEpochSecond();
   private static final DateTimeFormatter SECOND =
       DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
-  private static final IndexDef DEFINITION =
-      IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
-          Arrays.stream(FIELDS).map(field -> parse("/[]/" + field, PathParser.Type.JSON)).toList(),
-          List.of(Type.DATI, Type.LON, Type.LON), 0, IndexDef.DbType.JSON);
+  private static final IndexDef DEFINITION = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+      Arrays.stream(FIELDS).map(field -> parse("/[]/" + field, PathParser.Type.JSON)).toList(),
+      List.of(Type.DATI, Type.LON, Type.LON), 0, IndexDef.DbType.JSON);
 
   @TempDir
   Path directory;

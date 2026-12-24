@@ -857,7 +857,7 @@ public final class ProjectionIndexColumnSegmentCodec {
               ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL,
               ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT, ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP,
               ProjectionIndexRowGroupPage.COLUMN_KIND_DATE ->
-            ProjectionIndexRowGroupCodec.encodeForBitPacked(body, page.numericColumn(c), rowCount);
+            ProjectionIntegerForms.encode(body, page.numericColumn(c), rowCount);
           case ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE ->
             ProjectionIndexRowGroupCodec.encodeForBitPackedDouble(body, page.numericColumn(c), rowCount);
           case ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN -> {
@@ -1683,6 +1683,20 @@ public final class ProjectionIndexColumnSegmentCodec {
       }
       default -> throw new IllegalStateException("Column " + col + " (kind " + kind + ") is not body-only sliceable");
     }
+  }
+
+  /**
+   * The length that decides whether a segment lies in its HOT leaf or in a page of its own. An
+   * integer body counts as its plain form (FMT-231), any other segment with its own bytes.
+   */
+  static int placedLength(final byte columnKind, final byte[] segment, final int rowCount) {
+    if (rowCount == 0 || !bodyLongLane(columnKind) || segment[SEGMENT_HEADER_BYTES - 1] != SEG_KIND_BODY) {
+      return segment.length;
+    }
+    final int presenceBytes = segment[BODY_PRESENCE_MARKER_OFFSET] == 2
+        ? (rowCount + 63 >>> 6) * Long.BYTES
+        : 0;
+    return ProjectionIntegerForms.leastPlainLength(segment, BODY_PRESENCE_MARKER_OFFSET + 1 + presenceBytes, rowCount);
   }
 
   /**

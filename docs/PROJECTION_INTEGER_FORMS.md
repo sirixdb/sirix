@@ -66,6 +66,36 @@ Computed per segment from the decoded values; a form that is larger counts as to
   days, it is the divisor form with an empty second lane.
 - SH1's integer columns (ids, cost, quantity, grade) are uniform over their range: no form helps.
 
+## After: the same stores written with FMT-231
+
+| Store | Page bytes | Projection bytes stored | Change of the projection |
+|---|---:|---:|---:|
+| SH1, tier `t100k` | 449,291,016 | 29,905,695 | -25.0 % |
+| JSON orders, loaded once | 9,767,144 | 1,761,620 | -21.8 % (was 2,253,772) |
+| JSON orders, after 24 commits of 200 changed amounts | 26,784,848 | 6,794,476 | -6.8 % |
+| XML orders | 6,860,792 | 881,012 | -21.8 % |
+
+| Store | Lane that changed | Payload before | Payload after | Stored before | Stored after |
+|---|---|---:|---:|---:|---:|
+| SH1 | timestamps, whole days | 21,164,611 | 7,551,640 | 17,161,984 | 7,172,480 |
+| JSON orders | timestamps, whole days | 290,734 | 79,116 | 292,200 | 80,488 |
+| JSON orders | timestamps, whole minutes | 265,734 | 141,616 | 267,200 | 142,992 |
+| JSON orders | price in steps of 50, status codes | | | 5,815,660 | 5,659,436 |
+| XML orders | timestamps, whole days | 145,367 | 39,558 | 146,104 | 40,248 |
+| XML orders | timestamps, whole minutes | 132,867 | 70,808 | 133,600 | 71,496 |
+| XML orders | price in steps of 50, status codes | | | 392,988 | 314,884 |
+
+The rows with price and status are the totals of all integers below 64 bits. Timestamps with real
+seconds stay at 484,320 (JSON) and 242,096 (XML) bytes, SH1's integers at 21,690,778: to the byte what
+they were. The outer codec still shrinks 1,055 of SH1's 7,110 timestamp segments, before 3,212, so a
+cold read decompresses fewer of them.
+
+A small commit writes what it wrote before: 59,860 page bytes for one changed cell and 709,071 for
+200. The first version of the change wrote 66,538 and 722,943, because bodies that had become shorter
+than 512 bytes moved into the HOT leaves, which every commit that touches them writes again. The
+placement rule of FMT-231 keeps them in their pages. It also keeps the number of side pages, and with
+it the page reads of a scan, at what they were: SH1 has 13,197 + 7,110 integer pages before and after.
+
 ## Statements of the study, checked against main (e3fb06d)
 
 - *Scans work on the encoded values with SIMD.* Only in part. `ProjectionColumnSegmentFoldScan` reads
@@ -79,22 +109,36 @@ Computed per segment from the decoded values; a form that is larger counts as to
 
 ## Instructions per value
 
-Counted by running the machine code the JIT compiler emitted in a CPU emulator, 1,024 values per
-call. The JVM assembles an 8-byte load from single bytes (`MANUAL_LE`); a native image loads it at
-once, which the second column shows on the JVM with that switch off.
+Counted by running the machine code the JIT compiler emitted in a CPU emulator. The JVM assembles an
+8-byte load from single bytes (`MANUAL_LE`); a native image loads it at once, which the second column
+shows on the JVM with that switch off. No timed comparison has run.
 
-| Loop | JVM default | direct loads |
+| Loop, 1,024 values | JVM default | direct loads |
 |---|---:|---:|
-| unpack, plain, any width to 56 | 63.1 | 22.6 |
-| unpack, plain, 64 bits | 42.1 | not measured |
-| sum, plain, 10 / 19 / 23 bits | 23.9 / 30.1 / 32.9 | 14.3 / 16.2 / 17.1 |
-| sum, plain, 64 bits | not measured | 1.4 |
-| unpack, divisor, two codes per load | 29.6 | 15.6 |
-| unpack, dictionary, eight codes per load | 13.2 | 9.9 |
-| sum, dictionary | 11.7 | 8.1 |
+| unpack, plain, any width to 56 | 59.1 | 21.6 |
+| unpack, divisor, or codes for a filter (`unpackScaledInto`) | 29.6 | 16.1 |
+| unpack, dictionary (`unpackMappedInto`) | 13.9 | 10.3 |
+| sum, plain, 10 / 23 / 40 bits (`sumPacked`) | 20.1 / 33.1 / 45.1 | 12.5 / 17.6 / 16.3 |
+| sum, divisor codes over 19 bits (`sumPaired`) | 26.6 | 10.8 |
+| sum, dictionary (`sumMapped`) | 11.7 | 8.3 |
+| read one dictionary entry, once per row group | 54.5 | 6.1 |
 
-These are the prototype loops that fixed the limits of FMT-231. A dictionary adds the load of its
-table once per segment.
+What a row group pays once decides the two limits on small ones. The table gives the worst quotient of
+new to plain over the plain widths and the code widths the selection admits, the reading of
+divisor and entries included (that share is estimated from the compiled code, not measured in place).
+
+| Read | from 32 rows | from 64 rows |
+|---|---:|---:|
+| unpack, divisor | 0.86 | 0.81 |
+| sum, divisor | 1.18 | 0.99 |
+| unpack, dictionary | 0.83 | 0.70 |
+| filter, dictionary | 0.87 | 0.86 |
+| sum, dictionary | 1.11 | 0.99 |
+
+Without the limit of one entry for four rows, a filter over 512 rows with 256 entries would reach 1.01
+and a sum over few rows more. Decoding allocates nothing in any form
+(`ProjectionIntegerFormsAllocationTest`). The direct scan's per-column stream object, one per scan and
+column, grows by six fields (36 bytes).
 
 ## Choices a maintainer may decide differently
 
@@ -104,18 +148,22 @@ table once per segment.
    (6.4 %) and nothing in SH1. The outer codec already halves these segments on disk.
 2. **Real times of day get no form of their own.** Recommended: day and second as two lanes save
    nothing on them, and a filter would have to read both. The price is that such columns stay at
-   about 19 bits per value.
+   about 19 bits per value, before and after.
 3. **The outer codec stays as it is** (FMT-216, at least 20 % saving, whole segment). Recommended,
    since no part of a segment depends on it. Taking it off integer bodies would make a cold read
-   cheaper and cost the runs it still finds, at most what the recount below shows.
+   cheaper and cost the runs it still finds, about 0.5 MB of 7.2 MB for the timestamps of SH1.
 4. **Dictionary entries are eight bytes each.** Recommended: they are read without unpacking. Packing
    them saves 3,528 payload bytes in the JSON store. In SH1 they matter only where the divisor is
    the better form anyway.
-5. **At most 256 entries, codes of at most 28 bits.** Recommended: beyond them a load no longer yields
-   enough codes to pay for the extra step. Neither limit costs a byte in the three stores beyond
-   what the recount shows.
+5. **At most 256 entries and one for four rows, codes of at most 28 bits, at least 64 rows.**
+   Recommended: beyond these a read takes more instructions than today. None of them costs a byte in
+   the three stores: every lane below 64 bits has the size it would have without them.
 6. **The saving is measured on the whole segment before the outer codec**, so equal cells give equal
    bytes and no trial compression runs on a write. The other choice, measuring after it, would keep
    the plain form for some repetitive columns.
 7. **Double columns are left alone.** They have the decimal form. A dictionary could serve doubles
    with few distinct values later under selector 67.
+8. **A body in a new form stays where its plain form would lie.** Recommended: a small commit then
+   writes no more than before. Storing every body of at most 512 bytes in the HOT leaf would save a
+   page read per such body on a cold scan, and 1,082 bytes in the JSON store as loaded, for 6,678
+   bytes more in every commit of one cell.

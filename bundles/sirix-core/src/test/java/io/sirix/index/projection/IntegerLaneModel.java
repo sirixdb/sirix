@@ -94,7 +94,7 @@ final class IntegerLaneModel {
   /** The lane a 1.0 writer emits for {@code cells} behind {@code laneOffset} bytes of segment. */
   static byte[] lane(final long[] cells, final int laneOffset) {
     final byte[] plain = plain(cells);
-    if ((plain[HEAD_BYTES - 1] & 0xFF) == Long.SIZE) {
+    if (cells.length < 64 || (plain[HEAD_BYTES - 1] & 0xFF) == Long.SIZE) {
       return plain;
     }
     byte[] shortest = null;
@@ -150,7 +150,7 @@ final class IntegerLaneModel {
     for (final long cell : cells) {
       distinct.add(cell);
     }
-    if (distinct.size() < 2 || distinct.size() > 256) {
+    if (distinct.size() < 2 || distinct.size() > Math.min(256, cells.length / 4)) {
       return null;
     }
     final List<Long> entries = new ArrayList<>(distinct);

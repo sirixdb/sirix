@@ -1051,7 +1051,8 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
                Only row-group-major slots carry tails. Append eligibility, reader resolution
                and atomic folding are specified in PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md §9.
     slotKind ≥ 1: BARE segment slot — { u8 kind } [+ raw segment bytes]
-               kind 0 = INLINE (bytes follow, used when ≤ 512 B); kind 1 = REFERENCED
+               kind 0 = INLINE (bytes follow, used when ≤ 512 B; an integer body counts with
+               its plain form's length, FMT-231 placement); kind 1 = REFERENCED
                (bytes in one OverflowPage off the side map). The CONTAINER carries no magic,
                no version and no hash — a segment's integrity is its descriptor entry's
                byteLen + xxh3, re-checked at assembly, so a second on-disk hash would be pure

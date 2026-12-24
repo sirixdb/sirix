@@ -402,6 +402,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.cache.ScratchLeaseTest'
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
+        includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
     }
 }
 
@@ -423,7 +424,6 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
         includeTestsMatching 'io.sirix.cache.FrameReuseAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
-        includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
     }
 }

@@ -17,7 +17,9 @@ import java.lang.foreign.MemorySegment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Decoding a row group's integer lane into a slab allocates nothing, whatever its form (CONV-306). */
+/**
+ * Decoding a row group's integer lane into a slab allocates nothing, whatever its form (CONV-306).
+ */
 @Isolated
 @Verifies("FMT-231")
 final class ProjectionIntegerFormsAllocationTest {
@@ -53,12 +55,13 @@ final class ProjectionIntegerFormsAllocationTest {
     assertEquals(form.selector, lane[8]);
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment slab = arena.allocate(8L * ROWS, 64);
-      // The cursor is the caller's object in every form; the tables behind it are this thread's.
-      ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "decoding a " + form + " lane", 2_000, 3,
+      // The cursor is the caller's; it is reused so that only the decoder's own work is measured.
+      final Cursor cursor = new Cursor(lane, 0);
+      ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "decoding a " + form + " lane", 2_000, 3,
           (operations, plantedObjects) -> {
             long read = 0;
             for (int i = 0; i < operations; i++) {
-              final Cursor cursor = new Cursor(lane, 0);
+              cursor.skip(-cursor.position());
               ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(cursor, ROWS, slab, 0);
               read++;
               if (i < plantedObjects) {
