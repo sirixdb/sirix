@@ -1180,10 +1180,13 @@ below 32 GiB) it MUST NOT exceed 6 bytes plus, per child, 13 bytes with a hash o
 10 + 12·c without, 9 + 12·c for a HOT child. A commit MUST write an indirect page at most once, however
 many records below it changed.
 
-**Acceptance criteria.** For generated blocks compare the size with the bound. For series of
-commits on a tree with three leaf pages and on a tree with a full parent, at restore windows 3, 8
-and 32, walk the data file, and for every indirect page of every commit compare its stored bytes
-with the bound computed from its decoded children; require one image per page key and commit.
+**Acceptance criteria.** For series of commits on a tree with about three leaf pages and on a tree
+with about forty leaf pages under one parent, at restore windows 3, 8 and 32, walk the data file.
+For every indirect page and every HOT indirect page of every commit require that its stored block
+is exactly the block of its decoded children, and compare the size of that block with the bound
+and with the fixed-width form. Require that every such page is named by a page of the commit that
+wrote it. A parent with all 1,024 children is counted by a program, not by a test
+([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
 
 ### FMT-231 — Owner-link form of an indirect page
 
