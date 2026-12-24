@@ -62,6 +62,15 @@ final class ProjectionIntegerFormsPlacementTest {
     return Column.of(values);
   }
 
+  private static Column withGaps(final int rows) {
+    final boolean[] present = new boolean[rows];
+    for (int row = 0; row < rows; row++) {
+      present[row] = row % 7 != 3;
+    }
+    final Column full = column(rows, row -> new long[] {0, 9, 10}[row % 3]);
+    return new Column(full.kind(), full.values(), present);
+  }
+
   private static int plainLength(final Column column) {
     return column.laneOffset() + IntegerLaneModel.plain(column.cells()).length;
   }
@@ -108,7 +117,11 @@ final class ProjectionIntegerFormsPlacementTest {
         // Divisor: 426 bytes for 2,593, and 67 for 271.
         column(1_024, row -> 86_400L * (row & 7)), column(100, row -> 86_400L * (row & 3)),
         // A plain body of exactly the limit, and one of a byte more.
-        column(958, row -> new long[] {0, 9, 10}[row % 3]), column(959, row -> new long[] {0, 9, 10}[row % 3])});
+        column(958, row -> new long[] {0, 9, 10}[row % 3]), column(959, row -> new long[] {0, 9, 10}[row % 3]),
+        // The same limit for cells far from zero: the distance between them counts, not their size.
+        column(958, row -> 1_704_067_200_000L + new long[] {0, 9, 10}[row % 3]),
+        // And with a bit per row for the values that are missing, 96 bytes.
+        withGaps(766), withGaps(767)});
   }
 
   @Test

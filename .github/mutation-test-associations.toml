@@ -1135,3 +1135,8 @@ tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+# FMT-231: where a column segment lies is tested through slots written one by one.
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexHOTStorage"
+tests = ["io.sirix.index.projection.ProjectionIndexDescriptorStorageTest"]

@@ -3,6 +3,7 @@
  */
 package io.sirix.index.projection;
 
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.Arena;
@@ -20,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * every width and count, also where the run ends with the array, and leave the cells around their
  * output alone.
  */
+@Verifies("FMT-231")
 final class NarrowCodeUnpackTest {
 
   private static final long UNTOUCHED = 0x5A5A5A5A5A5A5A5AL;

@@ -17,14 +17,15 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.util.Arrays;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The direct scan over a column whose row groups are coded in the new forms answers every comparison
- * like a loop over the values, for literals below, on, between and beyond the cells.
+ * The direct scan over a column whose row groups are coded in the new forms answers every
+ * comparison like a loop over the values, for literals below, on, between and beyond the cells.
  */
 @Verifies("FMT-231")
 final class ProjectionIntegerFormsScanTest {
@@ -88,6 +89,19 @@ final class ProjectionIntegerFormsScanTest {
       }
       assertScan(store, groups, new ColumnPredicate[0]);
     }
+  }
+
+  @Test
+  void everyRowGroupIsReadWithItsOwnDictionary() {
+    final List<Column> groups = IntStream.range(0, 3).mapToObj(group -> {
+      final long[] values = new long[ROWS];
+      Arrays.setAll(values, row -> 1_000L * group + (1L << 4 * (row % 7) + group));
+      return Column.of(values);
+    }).toList();
+    groups.forEach(group -> assertEquals(IntegerLaneModel.DICTIONARY, group.lane()[8]));
+    final Store store = Store.of(groups.stream().map(Column::encoded).toList());
+    assertScan(store, groups, new ColumnPredicate[0]);
+    assertScan(store, groups, new ColumnPredicate[] {ColumnPredicate.numeric(0, Op.GT, 1_001)});
   }
 
   /** What each bound promises: comparing codes with it is comparing cells with the literal. */
@@ -174,6 +188,15 @@ final class ProjectionIntegerFormsScanTest {
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, extremes,
         store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_MIN | ProjectionColumnSegmentFoldScan.AGG_MAX);
     assertArrayEquals(new long[] {min, max}, new long[] {extremes[2], extremes[3]}, what);
+    // Asked for alone, an extreme is folded by a loop of its own.
+    final long[] least = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, least, store.fetcher(),
+        ProjectionColumnSegmentFoldScan.AGG_MIN);
+    assertEquals(min, least[2], "least, " + what);
+    final long[] greatest = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, greatest,
+        store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_MAX);
+    assertEquals(max, greatest[3], "greatest, " + what);
     if (magnitude < 1e15) {
       final long[] sums = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
       ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, sums, store.fetcher(),

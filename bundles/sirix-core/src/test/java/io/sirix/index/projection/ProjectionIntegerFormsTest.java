@@ -237,6 +237,39 @@ final class ProjectionIntegerFormsTest {
   }
 
   @Test
+  void exactlyATenthIsEnoughForADictionary() {
+    // Plain: 24 + 9 + 157 = 190 bytes with 66 rows of 19 bits; 24 + 10 + 13 * 8 + 33 = 171.
+    final long[] exact = cells(66, row -> row % 14 == 0
+        ? 0
+        : (1L << 18) + row % 14);
+    assertEquals(190, IntegerLaneModel.LANE_OFFSET + IntegerLaneModel.plain(exact).length);
+    assertEquals(171, Column.of(exact).body().length);
+    // One entry more takes 179 bytes.
+    final long[] less = cells(66, row -> row % 15 == 0
+        ? 0
+        : (1L << 18) + row % 15);
+    assertEquals(190, Column.of(less).body().length);
+  }
+
+  @Test
+  void decodersStopBehindTheLane() {
+    final int rows = 70;
+    for (final byte[] lane : new byte[][] {IntegerLaneModel.divisor(cells(rows, row -> 700L * (row % 9))),
+        IntegerLaneModel.dictionary(cells(rows, row -> 1L << row % 9))}) {
+      final byte[] followed = Arrays.copyOf(lane, lane.length + 1);
+      followed[lane.length] = 0x5A;
+      final Cursor heap = new Cursor(followed, 0);
+      ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(heap, rows, new long[rows]);
+      assertEquals(0x5A, heap.readByte());
+      try (Arena arena = Arena.ofConfined()) {
+        final Cursor slab = new Cursor(followed, 0);
+        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(slab, rows, arena.allocate(8L * rows, 8), 0);
+        assertEquals(0x5A, slab.readByte());
+      }
+    }
+  }
+
+  @Test
   void rowsWithoutAValueCountAsTheirStoredCell() {
     final boolean[] present = new boolean[FULL];
     for (int row = 0; row < FULL; row++) {
