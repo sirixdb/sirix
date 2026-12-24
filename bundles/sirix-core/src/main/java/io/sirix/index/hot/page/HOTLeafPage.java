@@ -99,7 +99,7 @@ import java.util.function.IntConsumer;
  * </ul>
  * 
  * <p>
- * Ordinary and packed memory layouts and their copy ownership are documented in
+ * The two memory layouts, ordinary slots and stored sections, and their copy ownership are documented in
  * {@code docs/HOT_INDEX_SPECIFICATION.md}, sections 3.2 and 3.4.
  * </p>
  * 
@@ -308,9 +308,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private MemorySegment slotMemory;
   private Runnable releaser;
   /**
-   * Per-entry offsets for ordinary slots: MAX_ENTRIES long for every writable leaf. An immutable
-   * compact mode-zero image owns exactly {@code entryCount} offsets; writable copies restore full
-   * capacity. Packed images keep their directory in {@link #packedBody} instead.
+   * Per-entry offsets for ordinary slots: MAX_ENTRIES long for every writable leaf, empty for a
+   * stored leaf, which reads its sections through {@link #packedBody}.
    */
   private final char[] slotOffsets;
   private int entryCount;

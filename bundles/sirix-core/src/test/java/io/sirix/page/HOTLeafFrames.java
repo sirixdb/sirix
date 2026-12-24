@@ -44,6 +44,7 @@ public final class HOTLeafFrames {
     /** The compact image of the fragment cache. */
     FRAGMENT;
 
+    @SuppressWarnings("MustBeClosedChecker") // The leaf that takes over the frame closes its arena.
     public HOTLeafPage read(final byte[] image) throws IOException {
       return switch (this) {
         case HEAP ->

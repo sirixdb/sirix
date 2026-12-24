@@ -21,8 +21,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Store written by the 1.0 format writer (u16 HOT leaf directories), with five indexes and three
- * revisions.
+ * Store written by the 1.0 format writer, with five indexes and three revisions.
  */
 public final class LegacyPageReadersFixtureTest {
   @Rule
@@ -45,14 +44,10 @@ public final class LegacyPageReadersFixtureTest {
         }
       }
     }
-    // This pre-freeze archive is a page-reader oracle, not an old settings-schema contract.
-    // Supply FMT-209's required metadata only in the extracted copy; retain every frozen page byte.
+    // A known FMT-209 incarnation id, in the extracted copy only; every frozen page byte stays.
     final Path settingsFile = directory.resolve("resources/fixture/ressetting.obj");
     final JsonObject settings = JsonParser.parseString(Files.readString(settingsFile)).getAsJsonObject();
     settings.addProperty("incarnationId", "0123456789abcdef");
-    // The archive predates CONF-110's required member too. Its resource has hashKind NONE, which
-    // under the earlier rule meant that no counts were maintained: descendantCounts false.
-    settings.addProperty("descendantCounts", false);
     Files.writeString(settingsFile, settings.toString());
     final Path data = directory.resolve("resources/fixture/data/sirix.data");
     final byte[] before = Files.readAllBytes(data);

@@ -765,6 +765,10 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
   runtimes. Candidates are verified against the full suffix, with binary search over suffixes as
   the fallback; the result is the index or
   `−(insertionPoint + 1)` (`#findEntry`, `#buildPextIndex`, `#pextSearch`, `#simdEqualitySearchBytes`, `#binarySearchSuffix`).
+- **In-leaf search of a stored leaf**: after the same common-prefix check, a leaf in bit columns packs
+  the probe once and compares it with the packed codes; a leaf in suffix bytes is searched like
+  ordinary slots, the PEXT index included. No key is decoded for either
+  ([FMT-228](../spec/FMT-disk-format.md#fmt-228--hot-leaf-key-section)).
 - **Side-reference map**: `PageReference`s to overflow pages owned by entries (used by projection
   segments and referenced CAS/VALIDTIME posting chunks), with a lifecycle ACTIVE → RETIRED → RELEASING → RELEASED
   (`#SIDE_REFERENCES_ACTIVE`, `#SideReferenceMap`, `#retireAndReleaseSideReferences`).

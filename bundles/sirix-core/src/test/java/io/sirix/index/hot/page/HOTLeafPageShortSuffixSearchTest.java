@@ -3,6 +3,8 @@
  */
 package io.sirix.index.hot.page;
 
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
@@ -21,17 +23,15 @@ import java.util.SplittableRandom;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Lookups of probe keys shorter than eight bytes in an ordinary (mode-zero) leaf follow the leaf's
- * key order: unsigned byte-wise lexicographic order, a proper prefix sorting first
- * ({@link Arrays#compareUnsigned(byte[], byte[])} is the oracle). A present key returns its slot,
- * an absent key {@code -(insertionPoint + 1)}. This holds on a writable leaf and on a compact image
- * whose last slots end within eight bytes of its slot region, and each search step costs one
- * counted suffix load while its word lies inside the region.
+ * Lookups of probe keys shorter than eight bytes follow the leaf's key order: unsigned byte-wise
+ * lexicographic order, a proper prefix sorting first ({@link Arrays#compareUnsigned(byte[], byte[])}
+ * is the oracle). A present key returns its entry, an absent key {@code -(insertionPoint + 1)}. This
+ * holds on a writable leaf, where each search step costs one counted suffix load, and on a compact
+ * image in either stored key form.
  */
 @Isolated
 final class HOTLeafPageShortSuffixSearchTest {
@@ -62,16 +62,20 @@ final class HOTLeafPageShortSuffixSearchTest {
     }
   }
 
-  /**
-   * A compact image's slot region ends at its last slot, so the words of the last suffixes would
-   * cross it; those steps take the ordinary comparator and give the same answers.
-   */
-  @Test
-  void shortProbesNearTheEndOfACompactImageFollowTheSameOrder() throws Exception {
+  /** The words of the last entries of an image reach to its end and are read in part. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void shortProbesNearTheEndOfACompactImageFollowTheSameOrder(final boolean suffixBytes) throws Exception {
     final SplittableRandom random = new SplittableRandom(0xc0de);
     final TreeSet<byte[]> keys = new TreeSet<>(ORDER);
     while (keys.size() < 100) {
       keys.add(randomBytes(random, 1 + random.nextInt(7)));
+    }
+    if (suffixBytes) {
+      // One suffix above 64 bytes keeps the bytes of all of them (FMT-217).
+      final byte[] wide = new byte[65];
+      wide[0] = 2;
+      keys.add(wide);
     }
     final byte[] wire;
     try (HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PROJECTION);
@@ -87,10 +91,10 @@ final class HOTLeafPageShortSuffixSearchTest {
     try (HOTLeafPage compact =
         (HOTLeafPage) new PagePersister().deserializeHOTLeafFragment(CONFIG, source, SerializationType.DATA)) {
       assertTrue(compact.isCompactImage());
-      assertFalse(compact.hasPackedBody(), "keys of at most eight bytes stay in mode zero (FMT-217)");
+      assertTrue(compact.hasPackedBody());
       final List<byte[]> sorted = new ArrayList<>(keys);
       final List<byte[]> probes = probes(new byte[0], random, keys);
-      // The largest keys sit in the last slots, whose eight-byte words leave the region.
+      // The largest keys sit in the last entries.
       probes.addAll(sorted.subList(sorted.size() - 4, sorted.size()));
       assertLookups(compact, sorted, probes);
     }
@@ -120,57 +124,6 @@ final class HOTLeafPageShortSuffixSearchTest {
         final long before = HOTLeafPage.suffixProbeReads();
         assertEquals(expected, leaf.findEntry(key), "slot for " + probe);
         assertEquals(comparisons[0], HOTLeafPage.suffixProbeReads() - before, "loads for " + probe);
-      }
-    }
-  }
-
-  /**
-   * A compact image's slot region ends with its last slot, which is a two-byte suffix length, the
-   * suffix and a two-byte value length (FMT-211/212). When suffix and value take six bytes together,
-   * that slot's suffix word ends exactly at the region's end: it lies inside the region and the step
-   * is one counted load. One byte less and the word would cross the end, so the step takes the
-   * ordinary comparator, which loads the compared bytes one at a time. 127 keys make a perfect search
-   * tree, so the probed slots are the ones {@link Arrays#binarySearch(Object[], Object, Comparator)}
-   * compares.
-   */
-  @Test
-  void aSuffixWordEndingAtTheSlotRegionBoundaryIsStillOneLoad() throws Exception {
-    assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
-    for (final int lastSuffix : new int[] {6, 5}) {
-      final byte[][] keys = new byte[127][];
-      for (int i = 0; i < keys.length - 1; i++) {
-        keys[i] = new byte[] {(byte) (2 * i + 1)};
-      }
-      final byte[] largest = new byte[lastSuffix];
-      Arrays.fill(largest, (byte) 0xff);
-      keys[keys.length - 1] = largest;
-      final byte[] wire;
-      try (HOTLeafPage leaf = new HOTLeafPage(7, 1, IndexType.PROJECTION);
-          MemorySegmentBytesOut out = new MemorySegmentBytesOut(64 * 1024)) {
-        for (final byte[] key : keys) {
-          assertTrue(leaf.put(key, new byte[0]));
-        }
-        leaf.setCompleteDump(true);
-        new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
-        wire = out.toByteArray();
-      }
-      try (HOTLeafPage compact = (HOTLeafPage) new PagePersister().deserializeHOTLeafFragment(CONFIG,
-          new ByteArrayBytesIn(wire), SerializationType.DATA)) {
-        assertTrue(compact.isCompactImage());
-        assertFalse(compact.hasPackedBody(), "keys of at most eight bytes stay in mode zero (FMT-217)");
-        final int[] comparisons = new int[1];
-        final int expected = Arrays.binarySearch(keys, largest, (a, b) -> {
-          comparisons[0]++;
-          return Arrays.compareUnsigned(a, b);
-        });
-        final long before = HOTLeafPage.suffixProbeReads();
-        assertEquals(expected, compact.findEntry(largest), "slot of the largest key");
-        final long loads = HOTLeafPage.suffixProbeReads() - before;
-        // Every step but the last reads one word; the last reads one word, or compares the probe's
-        // own bytes when its word would leave the region.
-        assertEquals(lastSuffix == 6
-            ? comparisons[0]
-            : comparisons[0] - 1 + lastSuffix, loads, "loads with a " + lastSuffix + "-byte last suffix");
       }
     }
   }

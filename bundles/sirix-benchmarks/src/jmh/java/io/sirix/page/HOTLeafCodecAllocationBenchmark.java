@@ -12,7 +12,6 @@ import io.sirix.io.memorymapped.MMFileReader;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
-import io.sirix.node.Utils;
 import io.sirix.settings.VersioningType;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -36,7 +35,7 @@ import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 
 /**
- * GC-profiled raw/encoded pairs for directory serialization and owned projection results.
+ * GC-profiled leaf serialization, materialization and owned projection results, one arm per build.
  */
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)
@@ -44,7 +43,7 @@ import org.openjdk.jmh.annotations.Warmup;
 @Warmup(iterations = 5, time = 1)
 @Measurement(iterations = 5, time = 1)
 public class HOTLeafCodecAllocationBenchmark {
-  // The paired runner requests RAW explicitly on the pre-u16 baseline.
+  // The paired runner requests RAW explicitly on the baseline build.
   @Param({"ENCODED"})
   public String encoding;
   @Param({"ZERO", "REPEATED"})
@@ -145,30 +144,14 @@ public class HOTLeafCodecAllocationBenchmark {
           throw new IllegalStateException("Fixture overflow");
         }
       }
-      if (encoded) {
-        PageKind.HOT_LEAF_PAGE.serializePage(config, output, page, SerializationType.DATA);
-      } else {
-        // This fixture is dense and has no side references. Keep its raw control independent of
-        // new production helpers so this same benchmark class can run over unchanged main classes.
-        output.writeByte((byte) 12);
-        output.writeByte((byte) 0);
-        output.writeByte((byte) 0);
-        Utils.putVarLong(output, page.getPageKey());
-        output.writeInt(page.getRevision());
-        output.writeByte(page.getIndexType().getID());
-        output.writeShort((short) page.getCommonPrefixLen());
-        output.write(page.getCommonPrefix(), 0, page.getCommonPrefixLen());
-        output.writeInt(page.getEntryCount());
-        output.writeInt(page.getUsedSlotsSize());
-        for (int i = 0; i < page.getEntryCount(); i++) {
-          output.writeInt(page.getSlotOffset(i));
-        }
-        output.writeSegment(page.slots(), 0, page.getUsedSlotsSize());
-      }
-
+      PageKind.HOT_LEAF_PAGE.serializePage(config, output, page, SerializationType.DATA);
       final byte[] bytes = output.toByteArray();
-      if (encoded && (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != 0x04)) {
-        throw new IllegalStateException("Unexpected fixture envelope");
+      // The label names the arm, and each arm is written by its own build: RAW by main, whose slots
+      // have a u16 directory (flag 0x04), ENCODED by the sections of FMT-227, which have no flag.
+      if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (encoded
+          ? 0
+          : 4)) {
+        throw new IllegalStateException("The running build does not write the leaf form of this arm");
       }
       source = new ByteArrayBytesIn(bytes);
       buffer = ByteBuffer.wrap(bytes);
@@ -204,7 +187,7 @@ public class HOTLeafCodecAllocationBenchmark {
         case 5 -> {
           nativeInput.position(1);
           try (HOTLeafPage decoded = (HOTLeafPage) PageKind.deserializeHOTLeafFragment(nativeInput)) {
-            // Materialized pages escape to their reader/cache in production in both arms.
+            // Materialized pages escape to their reader/cache in production.
             result = decoded;
             checksum = decoded.getUsedSlotsSize();
           }

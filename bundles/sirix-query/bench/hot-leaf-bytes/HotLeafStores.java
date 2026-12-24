@@ -30,7 +30,7 @@ import static io.brackit.query.util.path.Path.parse;
  * comes from a fixed seed, so two runs of one build write the same bytes.
  *
  * <p>
- * Usage: {@code HotLeafStores <json|xml> <new-database-directory> <records> [commits]}
+ * Usage: {@code HotLeafStores <json|xml> <new-database-directory> <records> [commits [changes]]}
  */
 public final class HotLeafStores {
 
@@ -41,8 +41,8 @@ public final class HotLeafStores {
   private HotLeafStores() {}
 
   public static void main(final String[] args) throws Exception {
-    if (args.length < 3 || args.length > 4) {
-      System.err.println("Usage: HotLeafStores <json|xml> <new-database-directory> <records> [commits]");
+    if (args.length < 3 || args.length > 5) {
+      System.err.println("Usage: HotLeafStores <json|xml> <new-database-directory> <records> [commits [changes]]");
       System.exit(2);
       return;
     }
@@ -52,10 +52,11 @@ public final class HotLeafStores {
     }
     Files.createDirectories(path.getParent());
     final int records = Integer.parseInt(args[2]);
-    final int commits = args.length == 4 ? Integer.parseInt(args[3]) : 10;
+    final int commits = args.length >= 4 ? Integer.parseInt(args[3]) : 10;
+    final int changes = args.length == 5 ? Integer.parseInt(args[4]) : Math.max(1, records / 200);
     switch (args[0]) {
-      case "json" -> json(path, records, commits);
-      case "xml" -> xml(path, records, commits);
+      case "json" -> json(path, records, commits, changes);
+      case "xml" -> xml(path, records, commits, changes);
       default -> throw new IllegalArgumentException("unknown store " + args[0]);
     }
   }
@@ -83,7 +84,8 @@ public final class HotLeafStores {
     return IndexDefs.createCASIdxDef(false, type, Set.of(parse(path, parser)), id, db);
   }
 
-  private static void json(final Path path, final int records, final int commits) throws Exception {
+  private static void json(final Path path, final int records, final int commits, final int changes)
+      throws Exception {
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE).validTimePaths("vf", "vt").storeDiffs(false)
@@ -119,7 +121,7 @@ public final class HotLeafStores {
         int next = records;
         for (int commit = 0; commit < commits; commit++) {
           final StringBuilder one = new StringBuilder(256);
-          for (int i = 0; i < Math.max(1, records / 200); i++) {
+          for (int i = 0; i < changes; i++) {
             one.setLength(0);
             appendOrder(one, random, ++next);
             wtx.moveTo(array);
@@ -137,7 +139,8 @@ public final class HotLeafStores {
        .append(instant(random, EPOCH + random.nextInt(86_400 * 90))).append("</added></item>");
   }
 
-  private static void xml(final Path path, final int records, final int commits) throws Exception {
+  private static void xml(final Path path, final int records, final int commits, final int changes)
+      throws Exception {
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE).buildPathSummary(true).build());
@@ -161,7 +164,7 @@ public final class HotLeafStores {
         final long catalog = wtx.getNodeKey();
         int next = records;
         for (int commit = 0; commit < commits; commit++) {
-          for (int i = 0; i < Math.max(1, records / 200); i++) {
+          for (int i = 0; i < changes; i++) {
             wtx.moveTo(catalog);
             wtx.insertElementAsFirstChild(new QNm("item"));
             wtx.insertAttribute(new QNm("id"), Integer.toString(++next));

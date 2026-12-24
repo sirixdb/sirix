@@ -2,7 +2,7 @@
 
 Historical evidence for the retired kind-local leaf compression experiment. Its codec classes,
 test names and settings below do not describe the current
-[kind-12 format](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+[kind-12 format](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
 
 - Fix / issue: review R1, S1 HOT leaf payload codec.
 - Symptom: a 4,256-byte slot payload retained a 64 KiB decoded frame after an encoded read, while raw production reads retained one 8 KiB allocation; cache charging increased and fewer leaves fit.

@@ -267,8 +267,8 @@ The incarnation id MUST be an independent uniform unsigned 64-bit value drawn fr
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`, `serializeHOTLeaf`
-- **Verified by:** **Planned:** HOTLeafLayoutConformanceTest (golden images, every flag bit), MixedLeafFormatConformance across backends and revision reconstruction, including standard extensions.
-- **Evidence class:** doc-only (unverified automation)
+- **Verified by:** [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTLeafStoreLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafStoreLifecycleTest.java); [LegacyEnvelopeImagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LegacyEnvelopeImagesTest.java) **Planned:** the store of mixed history over compressing pipelines and the other storage backends.
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** Replaces the page-local body modes of the first draft (superseded wording in [RETIRED.md](RETIRED.md#superseded-wording-ids-retained)). A leaf has one layout; the forms of its two sections are owned by FMT-227 to FMT-229.
 
 A HOT leaf image MUST start with `[kind=0x0c][V0=0x00][flags:u8]`.
@@ -300,8 +300,8 @@ standard extension. Reject each unassigned flag bit.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`, `serializeHOTLeaf`; [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java):`read`
-- **Verified by:** **Planned:** HOTLeafLayoutConformanceTest (golden images, limits, truncation at every length, trailing bytes, damaged fields) across the materialized and the selective readers.
-- **Evidence class:** doc-only (unverified automation)
+- **Verified by:** [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTLeafPageNativeWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafPageNativeWireTest.java); [HOTCompactFragmentReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/HOTCompactFragmentReadTest.java)
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** Replaces the u16 slot directory and the length-prefixed slots of the first draft (superseded wording in [RETIRED.md](RETIRED.md#superseded-wording-ids-retained)).
 
 After the envelope a leaf holds, in this order:
@@ -472,7 +472,7 @@ that decode, and a frame beyond the scratch is scanned.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java):`prepare`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`serializeHOTLeaf`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`keepsProjectionOverflowCodec`
-- **Verified by:** [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ProjectionSortedFullImagePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSortedFullImagePackingTest.java) **Planned:** HOTLeafWriterConformanceTest (form choice, sparse selection, source bounds) and paired latency, allocation and equivalent-workload size gates.
+- **Verified by:** [ProjectionOverflowEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ProjectionOverflowEncodingTest.java); [ProjectionSortedFullImagePackingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionSortedFullImagePackingTest.java); [HOTLeafWriterConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafWriterConformanceTest.java); [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java) **Planned:** paired latency and equivalent-workload size gates.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The 2026-11-30 native+PGO gate rejected an earlier packed leaf writer, whose leaves were expanded when they entered the leaf cache. FMT-230 forbids that expansion. No timing exists for the present layout; a paired native measurement on a quiet machine is required before merge. Projection outer compression inherits the existing default-on overflow setting. Its reads-first evidence is pending, including the scored leaf run, native-image allocation checks and comparison store measurements.
 
@@ -914,11 +914,11 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 ### FMT-227 — HOT leaf sections
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java); [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
-- **Verified by:** No existing test mapped. **Planned:** HOTLeafSectionsConformanceTest: a plain model of (key, value) lists against the written and re-read leaf for every index kind.
-- **Evidence class:** doc-only (unverified automation)
+- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java)
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** This is the interface between the shared leaf and the index kinds that store values in it. It is written before the layouts so that a value section for the change log can be built against it. Value form 2 is set aside for that section and is refused until its requirement exists.
 
 A nonempty HOT leaf holds `n` entries, `1 ≤ n ≤ 512`, in strictly ascending unsigned byte order of
@@ -983,11 +983,11 @@ behind the frame, and a span column whose total or last end is wrong.
 ### FMT-228 — HOT leaf key section
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
-- **Verified by:** No existing test mapped. **Planned:** HOTLeafKeySectionPropertyTest: keys of every length and column width against a sorted list, with present, absent, shorter, longer and neighbouring probes.
-- **Evidence class:** doc-only (unverified automation)
+- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTLeafPageRoutingIndexWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPageRoutingIndexWorkTest.java); [HOTLeafKeyContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafKeyContractTest.java); [HOTLeafPagePackedKeyBitsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPagePackedKeyBitsTest.java)
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** The bit columns keep only what differs between the keys of one leaf. They need `Long.compress` once per word of a probe and `Long.expand` once per word of a key that is decoded. The JDK replaces both by one instruction on x86-64 with BMI2; without it they are short loops. The trie search already depends on the same instruction.
 
 The *suffix* of a key is what follows the common prefix. Suffixes are strictly ascending in
@@ -1052,11 +1052,11 @@ words, a group that ends exactly at 64 bits, and lengths 0 to 65. Require at mos
 ### FMT-229 — HOT leaf value sections
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java); [NodeReferencesSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java)
-- **Verified by:** No existing test mapped. **Planned:** HOTLeafValueSectionPropertyTest: arbitrary byte strings and ordinal lists against a plain list, every ordinal width from 0 to 16.
-- **Evidence class:** doc-only (unverified automation)
+- **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTPackedPostingDeltaTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTPackedPostingDeltaTest.java)
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** Folded Roaring payloads and their side-page markers keep their bytes. The earlier frame-of-reference postings are removed (FMT-404).
 
 **Form 0, opaque bytes** (PROJECTION, TEMPORAL_AGGREGATE, CHANGE_LOG).
@@ -1109,19 +1109,22 @@ values only. Refuse each damaged field listed above through every reader.
 ### FMT-230 — HOT leaves are read as stored
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`adoptCompleteHOTLeaf`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeHOTLeaf`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java)
-- **Verified by:** No existing test mapped. **Planned:** HOTLeafCacheAdmissionTest (the cached leaf is the stored one), HOTLeafCodecAllocationTest and the HOT work budgets with their present bounds.
-- **Evidence class:** doc-only (unverified automation)
+- **Verified by:** [HOTLeafCacheAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/HOTLeafCacheAdmissionTest.java); [HOTLeafCodecAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafCodecAllocationTest.java); [HOTLeafPageRoutingIndexWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPageRoutingIndexWorkTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTCompactFragmentReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/filechannel/HOTCompactFragmentReadTest.java); [HOTProjectionImageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTProjectionImageTest.java)
+- **Evidence class:** code+test (source inspection)
 - **Gap/note:** The reason for this requirement is the November measurement: a packed leaf that is expanded when it enters the cache costs a cold read more than the smaller page saves.
 
 A leaf that one stored image describes completely MUST stay in the stored form in memory, in the
 leaf cache and in every reader. Loading it MUST NOT expand it into ordinary slots and MUST NOT do
 work or allocate memory that grows with the number of its entries, except to copy the image as one
-block. A leaf in suffix bytes (FMT-228 form 0) with at most 32 entries MAY build the same bounded routing
-index a leaf in ordinary slots has; bit columns need none. Entry spans, lengths and ordinals are therefore checked when they are read, not when the page
-is loaded. A read that fails such a check on a leaf whose stamp is still valid is corruption; on an
+block. Two bounded exceptions exist. A leaf in suffix bytes (FMT-228 form 0) with at most 32 entries
+MAY build the same routing index a leaf in ordinary slots has; bit columns need none. The immutable
+image of a projection leaf that the metadata cache retains MAY hold one word for each key of at most
+eight bytes and one for the place of its value, charged to that cache; an image that is not retained
+MUST NOT. Entry spans, lengths and ordinals are therefore checked when they are read, not when the
+page is loaded. A read that fails such a check on a leaf whose stamp is still valid is corruption; on an
 invalid stamp it is retried
 ([HOT_INDEX_SPECIFICATION §4.9.3](../docs/HOT_INDEX_SPECIFICATION.md#493-optimistic-leaf-reads-seqlock-over-frame-slot-versions)).
 
@@ -1180,7 +1183,7 @@ The 1.0 format/API capability set MUST NOT advertise a DeweyID HOT forward/rever
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`enterMutation`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`resolveHOTPageForTraversal`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`compareSubtreeExtreme`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`consolidateNodeLeaves`
-- **Verified by:** [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java):`whenAMutationEndsTheLeavesItHeldBecomeReclaimable` (clause 5), `aRequiredReadThatKeepsLosingItsLeafFailsByName` (the interim bound); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HOTStructuralValidatorLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralValidatorLeafRetentionTest.java) (clause 3's "a mutation MUST NOT report the index malformed because a leaf was evicted": the structural validation that follows a published splice, with every unheld leaf retired at the publication boundary and evicted again at every engine call); [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same eviction sweeps with explicit packing-policy inputs for the modes defined by FMT-210, as described in [release acceptance](../docs/VERIFICATION.md#hot-leaf-encoding-release-acceptance), because consolidation copies entries from packed sources rather than the raw leaves these sweeps used.
+- **Verified by:** [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java); [HOTIncrementalInsertLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIncrementalInsertLeafRetentionTest.java); [HOTIndexWriterLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTIndexWriterLeafRetentionTest.java):`whenAMutationEndsTheLeavesItHeldBecomeReclaimable` (clause 5), `aRequiredReadThatKeepsLosingItsLeafFailsByName` (the interim bound); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java):`mutationsSurviveLeafEviction`; [HOTStructuralValidatorLeafRetentionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralValidatorLeafRetentionTest.java) (clause 3's "a mutation MUST NOT report the index malformed because a leaf was evicted": the structural validation that follows a published splice, with every unheld leaf retired at the publication boundary and evicted again at every engine call); [HotWriterLeafRetentionAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest.java) **Planned:** HOTWriterLeafLifetimeConformance: a second thread evicting through the shared page cache while two resources write, with released frames poisoned, on every versioning type. **Planned:** the same eviction sweeps with leaves in both key forms (FMT-228), as described in [release acceptance](../docs/VERIFICATION.md#hot-leaf-encoding-release-acceptance).
 - **Evidence class:** code+test (the eviction sweeps evict at every engine call of a mutation, with released frames poisoned, and compare the whole index with a model; the clause 6 allocation budget passes before the fix as well, by design -- the violation it distinguishes is the fix itself adding per-put allocation or a sibling hold, which is what it caught twice during this change)
 - **Gap/note:** Deferred reclamation is not implemented yet; it is a separate task, and until it lands this requirement is met only in part. In the interim a required re-resolution is bounded, and at the bound the mutation raises `SirixLeafRetiredException`, which names leaf retirement and is distinct by type from corruption, I/O, exhausted frame memory and an absent key. No published revision changes, a reader opened after the failure sees the same contents as before, and explicit rollback stays available. Commit is refused if the transaction's private index state may have changed. The shared `assertTransactionWritable` seam surfaces that refusal as `SirixIOException` with the leaf-retirement failure as its cause; changing that shared exception type is outside this change. The refusal is implemented in the writer but has no single-threaded witness, because the only reachable instance of the bound is the required read a put performs before it enters its mutation, where nothing private has been built. A 24-point starvation sweep over the consolidation shape shows why: points 1 to 3 fail on that pre-mutation read and every later point completes, since inside a mutation leaves arrive through the guarding resolver, which takes the guard as part of resolution and leaves no window for a handed-out leaf to be retired. The refusal arm, and the lost-guard retry it belongs to, are covered only by the planned concurrent-evictor conformance case, where deferred reclamation removes the window altogether. The eviction tests otherwise evict on the writing thread. The requirement covers one index mutation (put, posting removal, posting-chunk replacement). A writer read outside a mutation takes its own guard or validates an optimistic stamp and is outside these tests. The caller duty behind clause 4 is checked by an assertion that runs only where assertions are enabled, so a standalone caller that violates it in production is not detected. See the [postmortem](../docs/postmortems/2026-11-hot-writer-unheld-leaf-reads.md).
 
@@ -1688,10 +1691,10 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
-| FMT-227 | See [FMT-227 evidence and remaining gaps](#fmt-227--hot-leaf-sections). | designed |
-| FMT-228 | See [FMT-228 evidence and remaining gaps](#fmt-228--hot-leaf-key-section). | designed |
-| FMT-229 | See [FMT-229 evidence and remaining gaps](#fmt-229--hot-leaf-value-sections). | designed |
-| FMT-230 | See [FMT-230 evidence and remaining gaps](#fmt-230--hot-leaves-are-read-as-stored). | designed |
+| FMT-227 | See [FMT-227 evidence and remaining gaps](#fmt-227--hot-leaf-sections). | partial |
+| FMT-228 | See [FMT-228 evidence and remaining gaps](#fmt-228--hot-leaf-key-section). | partial |
+| FMT-229 | See [FMT-229 evidence and remaining gaps](#fmt-229--hot-leaf-value-sections). | partial |
+| FMT-230 | See [FMT-230 evidence and remaining gaps](#fmt-230--hot-leaves-are-read-as-stored). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

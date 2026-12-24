@@ -66,4 +66,4 @@
   The shared-value and grouped-prefix layouts discussed here were later
   [retired before adoption](../../spec/RETIRED.md#retired-before-adoption);
   the current leaf-mode contract is owned by
-  [FMT-210](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+  [FMT-210](../../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).

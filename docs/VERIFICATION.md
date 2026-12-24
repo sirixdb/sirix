@@ -899,12 +899,10 @@ python3 .github/scripts/dco_signoff.py check --base-sha "$(git rev-parse origin/
 ## HOT leaf encoding release acceptance
 
 Use the [paired read and allocation gate](../bundles/sirix-benchmarks/scripts/HOT_LEAF_CODEC_GATE.md)
-for the FMT-210 through FMT-217 change. Score the leaf read endpoints
+for a change to FMT-210, FMT-211, FMT-217 or FMT-227 through FMT-230. Score the leaf read endpoints
 individually against the recorded main baseline. Apply the zero-allocation criterion on
 the JVM and native image. Record which paths the allocation counters cover.
-Run the existing [work budgets](#running-the-layers) with their existing
-bounds. Include a warmed allocation budget for packed ordinal search and
-sorted intersection with preallocated inputs and results.
+Run the existing [work budgets](#running-the-layers) with their existing bounds.
 
 Once the leaf endpoints pass, run the SH1 t250k and t1M read legs
 with warm reads, a fresh process with a warm OS cache, and device-cold
@@ -913,12 +911,11 @@ each projection payload category proposed for default outer compression.
 Record the category, its paired result and the writer setting in the
 change review before enabling the policy. On equivalent datasets and
 revision histories, total stored bytes must fall below main. Report
-bytes and percentage changes for the whole store and by page kind.
+bytes and percentage changes for the whole store and by page kind. Count the lanes of the leaves with
+the [leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md).
 
-Include the packed leaf modes in the HOT eviction reconstruction
-sweeps using explicit packing-policy inputs; the production writer policy is owned by
-[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
-Exercise one-byte length fields and framed postings under frame replacement. Compare stable
+Run the HOT eviction reconstruction sweeps with keys that give both key forms
+([FMT-228](../spec/FMT-disk-format.md#fmt-228--hot-leaf-key-section)). Compare stable
 historical reads and reconstructed keys, values and postings with
 an independent non-evicting oracle.
 
@@ -958,8 +955,8 @@ The normal core task also runs `:sirix-core:hotLeafNarrowVectorAllocationTest`, 
 HotSpot C2 fork with `-XX:MaxVectorSize=16`. Its JVM arguments unlock experimental
 options before disabling JVMCI; verify this fork on the CI Temurin JDK as well as
 the workstation JDK, since invalid ordering prevents any test from running.
-It retains the strict raw/encoded codec
-allocation gate and checks both cached lookup overloads against unsigned key ordering
+It holds leaf writing, loading and selection to
+the bytes the former slot form allocated, and checks both cached lookup overloads against unsigned key ordering
 and zero allocation for byte, short and int partial keys. The normal-width clean fork
 also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
 

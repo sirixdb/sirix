@@ -113,39 +113,10 @@ Only that boundary takes one extra constant-time compensation step under CONV-20
 with no allocation or data-dependent work added.
 The hosted sampled report executed 600 tests and retained this exact boundary mutant."""
 
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "differingBit"
-descriptor = "(II)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [27]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "48d3fe9efdfbe9031ce1faea43eb71ff2e749570"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time
-step. The single input is a common tail length end that is a multiple of 8 with no difference found
-before it: the mutant runs one more iteration at pos == end. keyTailWord pads bytes beyond a key with
-zeros, so for equal lengths both words are zero and the loop ends as before (-1); for unequal lengths
-the existing Math.min caps the returned bit at end * 8, the original's result. That iteration is the one
-extra constant-time step."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "readWord"
-descriptor = "(II)J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [61]
-description = "Replaced integer subtraction with addition"
-kind = "equivalent"
-checked_at = "48d3fe9efdfbe9031ce1faea43eb71ff2e749570"
-justification = """The shift count 48 - i * 8 becomes 48 + i * 8, where i is 0 or 4 at this statement. For
-i = 0 both are 48. For i = 4 the original shifts by 16 and the mutant by 80; the JLS masks a long
-shift count to its low six bits (80 & 63 = 16), so both execute the identical shift. Results, errors and
-cost are the same for every input."""
-
 # FMT-305: two boundaries the NAME key encoding and the frontier route walk make unreachable.
 # Each argument was checked by applying the mutant to a source copy and running the behaviour
 # tests, not by reading the code alone.
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "blockRoutesToPart"
@@ -177,7 +148,6 @@ prefix advances by whole character widths, `encoded[0] & 0xFF`, or a char of a s
 AsciiKeyBytes.isAsciiPrefix accepted, which is below 0x80. 0x80 is a continuation byte and cannot
 lead a character of well-formed UTF-8, which is what String.getBytes(UTF_8) produces. Every other
 byte takes the same branch under both forms."""
-
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
@@ -631,49 +601,6 @@ programs. The only resource that branch names, /native/linux-aarch64/libsirix_lz
 a missing resource and return null, and the Java decoder runs. Re-review when a linux-aarch64 library is
 bundled (issue 1450)."""
 
-# HOTPostingFrame (FMT-214): boundaries that are unreachable or decide nothing.
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "encodeIfSmaller"
-descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [5]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """length < 2 becomes length <= 2. The only input that changes arm is length == 2, which the original
-also rejects one statement later: the count byte it then reads is either 0 or makes 2 + count * 8 differ
-from 2, and both return 0, the 'keep the source form' result. The mutant returns the same 0 earlier,
-without that read; nothing is written in either program."""
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "encodeIfSmaller"
-descriptor = "(Ljava/lang/foreign/MemorySegment;IILjava/lang/foreign/MemorySegment;I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [129]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """packedLength >= length becomes packedLength > length; they differ only when the packed frame is exactly
-as long as its source. That input cannot occur: the source is 2 + 8c bytes for c ordinals and the frame
-5 + (c - 1)w with w = 0 only for c = 1 and w in {1, 2} otherwise, and 5 = 10, 4 + c = 2 + 8c and
-3 + 2c = 2 + 8c have no solution in positive integers. Every reachable input takes the same arm."""
-
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "indexOf"
-descriptor = "(Ljava/lang/foreign/MemorySegment;II)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [53]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """bit < wanted becomes bit <= wanted; they differ only when bit == wanted, and the statement just before
-returns middle for that input, so the mutated comparison never sees it. Every reachable input takes the
-same arm."""
-
 # PageKind: overflow envelope boundary that decides nothing.
 
 [[mutant]]
@@ -699,71 +626,7 @@ IllegalStateException before exposing data, with no decoded-payload reservation.
 
 # Cost-only or practically unreachable boundaries approved by the maintainer.
 
-[[mutant]]
-class = "io.sirix.index.hot.HOTPostingFrame"
-method = "intersect"
-descriptor = "(Ljava/lang/foreign/MemorySegment;ILjava/lang/foreign/MemorySegment;ILjava/util/function/IntConsumer;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [65]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """a <= b becomes a < b; the only input that changes arm is a == b, just after that ordinal was emitted.
-The original then advances both sides, the mutant advances only the right side and advances the left
-on the next iteration (both postings are strictly ascending, so the new right ordinal exceeds a), or
-returns when the right side is exhausted, where no later left ordinal could match. The same ordinals
-are emitted in the same order; each equal pair costs one extra constant-time loop iteration. Maintainer
-decision (key pit-cost-boundaries-2, 2026-11-27)."""
-
 # Cost-only or equally valid writer choices approved by the maintainer (pit-cost-boundaries-3).
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTProjectionImage"
-method = "indexPackedWordSlots"
-descriptor = "()[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [17]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
-packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
-the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
-turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
-8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTProjectionImage"
-method = "indexPackedWordSlots"
-descriptor = "()[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [19]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
-packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
-the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
-turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
-8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTProjectionImage"
-method = "indexPackedWordSlots"
-descriptor = "()[J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [22]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
-justification = """The mutant only changes whether a prepared packed image derives the word index or keeps the checked
-packed search (findValidatedValueRef). Both are binary searches over the same validated keys and return
-the same entry, and retainedSizeBytes charges exactly the array that is held. The '> 8 -> >=' variant
-turns the index off for 8-byte packed keys, which this writer never emits (FMT-217 prefers mode zero for
-8-byte projection keys) but another writer may. Results identical; cost differs between two O(log n)
-searches. Maintainer decision (key pit-cost-boundaries-3, 2026-11-27)."""
 
 # HOTLeafPage: decision 102's cost-only boundary class.
 

@@ -29,15 +29,15 @@ public final class HotLeafCensus {
   private static final int MAX_FRAME = 1 << 26;
   private static final int HOT_LEAF = 12;
 
-  private static final String[] LANES = {"header", "prefix", "directory", "key lengths", "keys", "value lengths",
-      "posting tag+count", "posting ordinals", "other values", "side references"};
+  private static final String[] LANES = {"header", "prefix", "key section start", "key lengths", "keys",
+      "value section start", "value lengths", "posting ordinals", "other values", "side references"};
   private static final int HEADER = 0;
   private static final int PREFIX = 1;
-  private static final int DIRECTORY = 2;
+  private static final int KEY_START = 2;
   private static final int KEY_LENGTHS = 3;
   private static final int KEYS = 4;
-  private static final int VALUE_LENGTHS = 5;
-  private static final int POSTING_COUNTS = 6;
+  private static final int VALUE_START = 5;
+  private static final int VALUE_LENGTHS = 6;
   private static final int POSTINGS = 7;
   private static final int OTHER_VALUES = 8;
   private static final int SIDE_REFERENCES = 9;
@@ -46,6 +46,7 @@ public final class HotLeafCensus {
     private final long[] lanes = new long[LANES.length];
     private long pages;
     private long complete;
+    private long bitColumns;
     private long entries;
     private long ordinals;
     private long bytes;
@@ -125,7 +126,7 @@ public final class HotLeafCensus {
       final Map<String, Totals> totals) {
     int at = start + 2;
     final int flags = page.get(at++);
-    if ((flags & ~5) != 0) {
+    if ((flags & ~1) != 0) {
       throw new IllegalStateException("leaf flags " + flags);
     }
     while (page.get(at++) < 0) {
@@ -137,49 +138,109 @@ public final class HotLeafCensus {
     at += Short.BYTES + prefixLength;
     final int countWord = page.getInt(at);
     final int count = countWord & Integer.MAX_VALUE;
-    final int used = page.getInt(at + Integer.BYTES);
-    final int directory = at + 2 * Integer.BYTES;
-    final int slots = directory + Short.BYTES * count;
+    at += Integer.BYTES;
     final Totals total = totals.computeIfAbsent(kind(index), ignored -> new Totals());
     total.pages++;
     total.complete += countWord < 0 ? 1 : 0;
     total.entries += count;
     total.bytes += length;
     final long[] lanes = total.lanes;
-    lanes[HEADER] += directory - start - prefixLength;
     lanes[PREFIX] += prefixLength;
-    lanes[DIRECTORY] += slots - directory;
-    lanes[SIDE_REFERENCES] += start + length - slots - used;
-    final boolean postings = index <= 7 || index == 11;
-    int slotBytes = 0;
-    for (int i = 0; i < count; i++) {
-      final int slot = slots + Short.toUnsignedInt(page.getShort(directory + Short.BYTES * i));
-      final int keyLength = Short.toUnsignedInt(page.getShort(slot));
-      final int value = slot + 2 * Short.BYTES + keyLength;
-      final int valueLength = Short.toUnsignedInt(page.getShort(value - Short.BYTES));
-      lanes[KEY_LENGTHS] += Short.BYTES;
-      lanes[KEYS] += keyLength;
-      lanes[VALUE_LENGTHS] += Short.BYTES;
-      if (postings && valueLength > 1 && page.get(value) == 0) {
-        lanes[POSTING_COUNTS] += 2;
-        lanes[POSTINGS] += valueLength - 2;
-        total.ordinals += (valueLength - 2) / Long.BYTES;
-      } else {
-        lanes[OTHER_VALUES] += valueLength;
+    lanes[HEADER] += at - start - prefixLength;
+    if (count > 0) {
+      final int forms = Byte.toUnsignedInt(page.get(at++));
+      lanes[HEADER]++;
+      final boolean postings = index <= 7 || index == 11;
+      if ((forms & 15) > 1 || forms >>> 4 != (postings ? 1 : 0)) {
+        throw new IllegalStateException("forms " + forms + " of " + kind(index));
       }
-      slotBytes += 2 * Short.BYTES + keyLength + valueLength;
+      if ((forms & 15) == 1) {
+        total.bitColumns++;
+        at = bitColumns(page, at, count, lanes);
+      } else {
+        at = bytes(page, at, count, lanes, KEY_START, KEY_LENGTHS, KEYS);
+      }
+      at = postings
+          ? postings(page, at, count, total)
+          : bytes(page, at, count, lanes, VALUE_START, VALUE_LENGTHS, OTHER_VALUES);
     }
-    if (slotBytes != used) {
-      throw new IllegalStateException("slots hold " + slotBytes + " of " + used + " bytes");
+    final int rest = start + length - at;
+    if (rest < 0 || rest > 0 && flags == 0) {
+      throw new IllegalStateException("sections end " + rest + " bytes before the frame");
     }
+    lanes[SIDE_REFERENCES] += rest;
+  }
+
+  /** The bytes of a packed column. */
+  private static int column(final int count, final int width) {
+    return (count * width + 7) >>> 3;
+  }
+
+  /** The bytes of a span column: what the lengths have above {@code least} each. */
+  private static int span(final int count, final int least, final int sum) {
+    if (sum < count * least) {
+      throw new IllegalStateException("lengths add up to " + sum);
+    }
+    return column(count, Integer.SIZE - Integer.numberOfLeadingZeros(sum - count * least));
+  }
+
+  private static int bytes(final MappedByteBuffer page, final int at, final int count, final long[] lanes,
+      final int startLane, final int lengthLane, final int byteLane) {
+    final int sum = Short.toUnsignedInt(page.getShort(at + 2));
+    final int lengths = span(count, Short.toUnsignedInt(page.getShort(at)), sum);
+    lanes[startLane] += 4;
+    lanes[lengthLane] += lengths;
+    lanes[byteLane] += sum;
+    return at + 4 + lengths + sum;
+  }
+
+  private static int bitColumns(final MappedByteBuffer page, final int at, final int count, final long[] lanes) {
+    final int least = Byte.toUnsignedInt(page.get(at));
+    final int longest = Byte.toUnsignedInt(page.get(at + 1));
+    final int lengths = column(count, Integer.SIZE - Integer.numberOfLeadingZeros(longest - least));
+    int keys = 0;
+    int group = 0;
+    for (int word = 0; word < longest; word += Long.BYTES) {
+      int bits = 0;
+      for (int i = word; i < Math.min(longest, word + Long.BYTES); i++) {
+        bits += Integer.bitCount(Byte.toUnsignedInt(page.get(at + 2 + i)));
+      }
+      if (group + bits > Long.SIZE) {
+        keys += column(count, group);
+        group = 0;
+      }
+      group += bits;
+    }
+    keys += column(count, group);
+    lanes[KEY_START] += 2 + 2 * longest;
+    lanes[KEY_LENGTHS] += lengths;
+    lanes[KEYS] += keys;
+    return at + 2 + 2 * longest + lengths + keys;
+  }
+
+  private static int postings(final MappedByteBuffer page, final int at, final int count, final Totals total) {
+    final int ordinals = Short.toUnsignedInt(page.getShort(at + 1));
+    final int width = page.get(at + 5);
+    final int carried = Short.toUnsignedInt(page.getShort(at + 6));
+    final int counts = span(count, Byte.toUnsignedInt(page.get(at)), ordinals);
+    final int packed = column(ordinals, width);
+    int end = at + 8 + counts + packed + 2 * Short.BYTES * carried;
+    final int carriedBytes = carried == 0 ? 0 : Short.toUnsignedInt(page.getShort(end - Short.BYTES));
+    end += carriedBytes;
+    total.ordinals += ordinals;
+    total.lanes[VALUE_START] += 8;
+    total.lanes[VALUE_LENGTHS] += counts + 2L * Short.BYTES * carried;
+    total.lanes[POSTINGS] += packed;
+    total.lanes[OTHER_VALUES] += carriedBytes;
+    return end;
   }
 
   private static void print(final Map<String, Totals> totals, final long fileBytes) {
     System.out.println("data files: " + fileBytes + " bytes");
     for (final Map.Entry<String, Totals> entry : totals.entrySet()) {
       final Totals total = entry.getValue();
-      System.out.printf("%s: %d bytes in %d leaves (%d complete), %d entries, %d posting ordinals%n", entry.getKey(),
-          total.bytes, total.pages, total.complete, total.entries, total.ordinals);
+      System.out.printf("%s: %d bytes in %d leaves (%d complete, %d with bit columns), %d entries, %d posting ordinals%n", entry.getKey(),
+          total.bytes, total.pages, total.complete, total.bitColumns, total.entries, total.ordinals);
       long sum = 0;
       for (int lane = 0; lane < LANES.length; lane++) {
         sum += total.lanes[lane];
