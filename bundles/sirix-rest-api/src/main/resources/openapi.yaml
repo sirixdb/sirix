@@ -1918,6 +1918,7 @@ components:
       additionalProperties: false
       properties:
         value: { type: array, maxItems: 0 }
+
     MetadataWrappedNode:
       type: object
       description: |
