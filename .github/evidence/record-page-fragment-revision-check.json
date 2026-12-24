@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.page.recordpagefragmentrevisionchecktest",
       "kind": "fail-before",
-      "commit": "3f0437ad81d585704f9514a29ea9820621eadda8",
+      "commit": "08d44ea0ab5c2b1cfe6c5f5ebb50072bca8468a1",
       "base": "c5d1f4d14c0c253b54bc5901bd1c7e6cc8f53cb3",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.page.RecordPageFragmentRevisionCheckTest",
