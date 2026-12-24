@@ -80,6 +80,8 @@ final class TruncationFence {
   /** Held only while the reader maps are walked: never across a wait, an I/O or a callback. */
   private final ReentrantLock checking = new ReentrantLock();
 
+  // An admission has only final fields, so the volatile reference publishes all of it.
+  @SuppressWarnings("java:S3077")
   private volatile Admission admission = Admission.unrestricted();
 
   TruncationFence(final AbstractResourceSession<?, ?> owner) {
