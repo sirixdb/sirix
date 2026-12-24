@@ -17,6 +17,7 @@ import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.Path;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static java.util.Objects.requireNonNull;
 
@@ -58,13 +59,13 @@ public final class DurabilityFence {
 
   private static final ConcurrentHashMap<Path, DurabilityFence> REGISTRY = new ConcurrentHashMap<>();
 
-  /** The commit whose outcome is unknown; immutable so one volatile read gives a consistent view. */
+  /** The commit whose outcome is unknown; immutable so one read gives a consistent view. */
   private record UnknownOutcome(int revision, long commitTimestampMicros, Throwable cause) {
   }
 
-  private volatile @Nullable Throwable failedBarrier;
+  private final AtomicReference<@Nullable Throwable> failedBarrier = new AtomicReference<>();
 
-  private volatile @Nullable UnknownOutcome unknownOutcome;
+  private final AtomicReference<@Nullable UnknownOutcome> unknownOutcome = new AtomicReference<>();
 
   private DurabilityFence() {}
 
@@ -99,16 +100,14 @@ public final class DurabilityFence {
    * @return the failure, or {@code null} while every barrier succeeded
    */
   public @Nullable Throwable failedBarrier() {
-    return failedBarrier;
+    return failedBarrier.get();
   }
 
   /**
    * Records a failed durability barrier. The first failure stays; a later one does not replace it.
    */
-  private synchronized void barrierFailed(final Throwable failure) {
-    if (failedBarrier == null) {
-      failedBarrier = failure;
-    }
+  private void barrierFailed(final Throwable failure) {
+    failedBarrier.compareAndSet(null, failure);
   }
 
   /**
@@ -136,7 +135,7 @@ public final class DurabilityFence {
    *         cause
    */
   public void requireIntact() throws BarrierRefusedException {
-    final Throwable failure = failedBarrier;
+    final Throwable failure = failedBarrier.get();
     if (failure != null) {
       throw new BarrierRefusedException(failure);
     }
@@ -154,14 +153,12 @@ public final class DurabilityFence {
   public synchronized CommitOutcomeUnknownException commitOutcomeUnknown(final int revision,
       final long commitTimestampMicros, final Throwable cause) {
     requireNonNull(cause, "cause");
-    UnknownOutcome latched = unknownOutcome;
+    UnknownOutcome latched = unknownOutcome.get();
     if (latched == null) {
       latched = new UnknownOutcome(revision, commitTimestampMicros, cause);
-      unknownOutcome = latched;
-      if (failedBarrier == null) {
-        // Whatever failed in hardening, the files are as uncertain as after a failed force.
-        failedBarrier = cause;
-      }
+      unknownOutcome.set(latched);
+      // Whatever failed in hardening, the files are as uncertain as after a failed force.
+      failedBarrier.compareAndSet(null, cause);
     }
     return report(latched);
   }
@@ -173,7 +170,7 @@ public final class DurabilityFence {
    * @return the report, or {@code null} if the resource is not fenced
    */
   public @Nullable CommitOutcomeUnknownException unknownOutcome() {
-    final UnknownOutcome latched = unknownOutcome;
+    final UnknownOutcome latched = unknownOutcome.get();
     return latched == null
         ? null
         : report(latched);
@@ -185,7 +182,7 @@ public final class DurabilityFence {
    * @return {@code true} from the first unknown outcome until the fence is discarded
    */
   public boolean isFenced() {
-    return unknownOutcome != null;
+    return unknownOutcome.get() != null;
   }
 
   /**
@@ -195,7 +192,7 @@ public final class DurabilityFence {
    * @return {@code true} if the resource is fenced by a candidate at or below {@code revision}
    */
   public boolean isUnknown(final int revision) {
-    final UnknownOutcome latched = unknownOutcome;
+    final UnknownOutcome latched = unknownOutcome.get();
     return latched != null && revision >= latched.revision();
   }
 

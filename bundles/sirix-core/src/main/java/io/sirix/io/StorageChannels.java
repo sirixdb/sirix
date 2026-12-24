@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static java.util.Objects.requireNonNull;
 
@@ -35,7 +36,7 @@ public final class StorageChannels {
     FileChannel decorate(Path file, FileChannel channel, boolean writeThrough);
   }
 
-  private static volatile @Nullable Decorator decorator;
+  private static final AtomicReference<@Nullable Decorator> DECORATOR = new AtomicReference<>();
 
   private StorageChannels() {
     throw new AssertionError("static utility");
@@ -47,7 +48,7 @@ public final class StorageChannels {
    * @param newDecorator the decorator, or {@code null} for none
    */
   public static void decorateWriterChannels(final @Nullable Decorator newDecorator) {
-    decorator = newDecorator;
+    DECORATOR.set(newDecorator);
   }
 
   /**
@@ -62,7 +63,7 @@ public final class StorageChannels {
   public static FileChannel writerChannel(final Path file, final FileChannel channel, final boolean writeThrough) {
     requireNonNull(channel, "channel");
     final Path directory = requireNonNull(file, "file").toAbsolutePath().normalize().getParent();
-    final Decorator current = decorator;
+    final Decorator current = DECORATOR.get();
     final FileChannel opened = current == null
         ? channel
         : requireNonNull(current.decorate(file, channel, writeThrough), "decorated channel");
