@@ -8,6 +8,7 @@ import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.node.XmlDBNode;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * QRY-902: {@code xn:diff} borrows the session of the resource. What the query context reads before
  * and after it stays usable, and the call keeps no transaction open.
  */
+@Verifies("QRY-902")
 final class XmlDiffSessionTest {
 
   private static final String DIFF = "xn:diff('replay','resource',1,2)";

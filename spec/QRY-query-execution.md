@@ -674,7 +674,7 @@ The prompt MUST return after a failure without waiting for a store, database or 
 - **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java)
 - **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Partial, because three cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted subtree is dropped by the copy (#1648). On a resource with a path summary, a script can run into a defect of the path-summary writer that ordinary writes meet as well (an attribute is renamed, its owner removed, and something inserted under the path another element shares with it, #1647).
+- **Gap/note:** Partial, because two cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted element is dropped (#1686).
 
 `xn:diff($db, $resource, $rev1, $rev2)` MUST answer an XQuery update script that names the document
 of `$rev1`. Run on the unchanged resource, the script MUST produce a revision whose document equals
@@ -706,11 +706,11 @@ A revision the resource does not have MUST fail the call.
 
 ### QRY-902 — A diff borrows the session of the resource
 
-- **Level:** MUST · **Status:** implemented · **Since:** 1.0
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java of `jn:diff`](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
 - **Verified by:** [XmlDiffSessionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffSessionTest.java); the property of QRY-901 checks the open transactions around every diff
 - **Evidence class:** code+test
-- **Gap/note:** `jn:diff` never closed the session. It keeps the transaction of its document lookup open until the session closes, as every `jn:doc` does; that is not covered here.
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `jn:diff` never closed the session. It keeps the transaction of its document lookup open until the session closes, as every `jn:doc` does; that is not covered here.
 
 A database hands out one session per resource and owns its lifetime (QRY-801). `xn:diff` and
 `jn:diff` MUST NOT close it, whether they answer or fail. A document that the query context read

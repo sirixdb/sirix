@@ -11,6 +11,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -40,12 +41,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Every edit names its records by a position in document order and takes the first record from
  * there on that fits; an edit that no record fits is left out. Any list of edits is therefore
  * legal, so a failing one shrinks to a short one.
- *
- * <p>
- * The resources keep no path summary: on main its writer fails for some of these edits, with or
- * without a diff (a rename of an attribute whose path another element shares, then the removal of
- * its owner, then an insertion under that path). {@link XmlDiffScriptTest} runs on the defaults.
  */
+@Verifies("QRY-901")
+@Verifies("QRY-902")
 class XmlDiffScriptPropertyTest {
 
   private static final AtomicInteger RESOURCES = new AtomicInteger();
@@ -97,13 +95,13 @@ class XmlDiffScriptPropertyTest {
 
   @Property(tries = 250)
   void theScriptAppliedToTheFirstRevisionYieldsTheSecond(@ForAll("documents") final String document,
-      @ForAll("edits") final List<Edit> edits, @ForAll final boolean hashes) {
+      @ForAll("edits") final List<Edit> edits, @ForAll final boolean hashes, @ForAll final boolean pathSummary) {
     final String resource = "r" + RESOURCES.incrementAndGet();
     final XmlResourceSession session = replay.create(ResourceConfiguration.newBuilder(resource)
                                                                           .hashType(hashes
                                                                               ? HashType.ROLLING
                                                                               : HashType.NONE)
-                                                                          .buildPathSummary(false)
+                                                                          .buildPathSummary(pathSummary)
                                                                           .build(),
         resource, document);
     int applied = 0;
@@ -240,7 +238,7 @@ class XmlDiffScriptPropertyTest {
         if (!select(writer, edit.target(), () -> !writer.isElement())) {
           yield false;
         }
-        // Never empty: a copied subtree loses an empty comment, whoever copies it.
+        // Never empty: an element that a query inserts loses its empty comments.
         writer.setValue("v" + value(edit).strip());
         yield true;
       }

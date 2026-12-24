@@ -9,6 +9,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Node keys follow document order at import, an element's namespaces and attributes directly behind
  * it: in {@code <r><a/>t<b/></r>} the root is 1, {@code a} 2, the text 3 and {@code b} 4.
  */
+@Verifies("QRY-901")
 final class XmlDiffScriptTest {
 
   private static final String RESOURCE = "resource";

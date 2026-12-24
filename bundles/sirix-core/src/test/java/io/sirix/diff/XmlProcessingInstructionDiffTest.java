@@ -14,6 +14,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.DiffFactory.DiffOptimized;
 import io.sirix.diff.DiffFactory.DiffType;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -29,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * A processing instruction has a name and a value. The XML diffs compared only its name when they
  * decided between an updated and an equal node, and reported new data as no difference (QRY-901).
  */
+@Verifies("QRY-901")
 final class XmlProcessingInstructionDiffTest {
 
   private static final long INSTRUCTION = 2;
