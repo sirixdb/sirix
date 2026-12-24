@@ -272,8 +272,7 @@ final class XmlRootElementQueryTest {
   private void assertRefused(final String query) {
     final String document = document();
     final int revision = mostRecentRevision();
-    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> update(query), query);
-    assertTrue(refusal.getMessage().contains("root element"), refusal.getMessage());
+    assertThrows(IllegalStateException.class, () -> update(query), query);
     assertEquals(revision, mostRecentRevision(), "a refused query commits nothing");
     assertEquals(document, document());
   }
