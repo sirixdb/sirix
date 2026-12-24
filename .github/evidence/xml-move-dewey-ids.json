@@ -4,23 +4,23 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.xml.xmlmovedeweyidtest",
       "kind": "fail-before",
-      "commit": "0e686971e6265e23e4e85d239b32d7a7680c8eda",
+      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
       "base": "e3fb06d68130d270a4a722275cb49561e5244060",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.xml.XmlMoveDeweyIdTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 47,
+      "head_tests": 49,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 47,
-      "base_failed": 45
+      "base_tests": 49,
+      "base_failed": 47
     },
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.xml.xmldeweyidhistorytest",
       "kind": "fail-before",
-      "commit": "0e686971e6265e23e4e85d239b32d7a7680c8eda",
+      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
       "base": "e3fb06d68130d270a4a722275cb49561e5244060",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.xml.XmlDeweyIdHistoryTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.property.xmldeweyidhistorypropertytest",
       "kind": "fail-before",
-      "commit": "0e686971e6265e23e4e85d239b32d7a7680c8eda",
+      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
       "base": "e3fb06d68130d270a4a722275cb49561e5244060",
       "task": ":sirix-core:test",
       "filter": "io.sirix.property.XmlDeweyIdHistoryPropertyTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.node.sirixdeweyidrelationstest",
       "kind": "fail-before",
-      "commit": "0e686971e6265e23e4e85d239b32d7a7680c8eda",
+      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
       "base": "e3fb06d68130d270a4a722275cb49561e5244060",
       "task": ":sirix-core:test",
       "filter": "io.sirix.node.SirixDeweyIDRelationsTest",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.xml.xmlautocommitmoveandimporttest",
       "kind": "fail-before",
-      "commit": "0e686971e6265e23e4e85d239b32d7a7680c8eda",
+      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
       "base": "e3fb06d68130d270a4a722275cb49561e5244060",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest",
