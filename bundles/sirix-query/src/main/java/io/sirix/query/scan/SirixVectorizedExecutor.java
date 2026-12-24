@@ -109,6 +109,7 @@ import io.sirix.page.pax.ObjectKeyNameKeyRegion;
 import io.sirix.page.pax.RecordOrdinalRegion;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.page.pax.StringDictSketch;
+import io.sirix.page.pax.SignedZeroBounds;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.settings.Constants;
 
@@ -9900,6 +9901,50 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     return ProjectionIndexScan.ColumnPredicate.numericBetween(column, ProjectionIndexScan.Op.GE, lo,
         ProjectionIndexScan.Op.LE, hi);
+  }
+
+  /**
+   * The closed interval {@code {lo, hi}} of longs that satisfy {@code L <op> d} for an
+   * {@code xs:double} literal, compared as the language compares them: as doubles (QRY-904).
+   *
+   * <p>
+   * Every fold that decides an integer column by such a literal takes its bounds from here. Rounding
+   * the literal with floor or ceil is not the same: above 2^53 several longs share one double, and
+   * {@code -0.0} orders below the double of zero. Called once per query.
+   *
+   * @return the interval, with {@code lo > hi} when no long satisfies the comparison, or {@code null}
+   *         for a NaN literal or an operator without an interval
+   */
+  private static long @Nullable [] longIntervalOf(final int cmpOp, final double d) {
+    if (Double.isNaN(d)) {
+      return null;
+    }
+    long lo = Long.MIN_VALUE;
+    long hi = Long.MAX_VALUE;
+    switch (cmpOp) {
+      case OP_GT -> lo = firstLongWithCompareAtLeast(d, 1);
+      case OP_GE -> lo = firstLongWithCompareAtLeast(d, 0);
+      case OP_LT -> hi = lastLongWithCompareAtMost(d, -1);
+      case OP_LE -> hi = lastLongWithCompareAtMost(d, 0);
+      case OP_EQ -> {
+        lo = firstLongWithCompareAtLeast(d, 0);
+        hi = lastLongWithCompareAtMost(d, 0);
+      }
+      default -> {
+        return null;
+      }
+    }
+    // Both searches answer the far end of the range when no long satisfies the comparison.
+    return scalarEvalDbl((double) lo, cmpOp, d) && scalarEvalDbl((double) hi, cmpOp, d)
+        ? new long[] {lo, hi}
+        : new long[] {0L, -1L};
+  }
+
+  /**
+   * Whether {@code d} is negative zero, which the language orders below zero and {@code <} does not.
+   */
+  private static boolean isNegativeZero(final double d) {
+    return Double.doubleToRawLongBits(d) == Long.MIN_VALUE;
   }
 
   /**
@@ -26020,20 +26065,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * <p>
    * A leaf's own CONSTANT is resolved here too, once per scan: a string leaf's UTF-8 bytes in the
-   * single-element wrapper the FSST memo keys on by identity, and a floating-point leaf's exact
-   * decimal image. Both used to be rebuilt per leaf per page, which allocated on the scan path and —
-   * for the string wrapper — turned the encoded-literal memo into a guaranteed miss for the fused
-   * kernel as well.
+   * single-element wrapper the FSST memo keys on by identity. It used to be rebuilt per leaf per
+   * page, which allocated on the scan path and turned the encoded-literal memo into a guaranteed miss
+   * for the fused kernel as well.
    *
    * @param fieldNames leaf field names, positionally aligned with the two key arrays
    * @param strLeaves the tree's string-equality leaves, positionally aligned with {@code strLiterals}
    * @param strLiterals one stable single-element UTF-8 wrapper per string leaf
-   * @param fpLeaves the tree's floating-point leaves, positionally aligned with {@code fpValues}
-   * @param fpValues each floating-point threshold's exact decimal image
+   * @param decLeaves the tree's decimal leaves, positionally aligned with {@code decImageExact}
+   * @param decImageExact whether each decimal threshold is its own double image
    */
   private record TreeRoute(PredicateNode tree, String[] fieldNames, int[] fieldNameKeys, long[] fieldPathNodeKeys,
-      PredicateNode.StrEq[] strLeaves, byte[][][] strLiterals, PredicateNode.FpCmp[] fpLeaves,
-      @Nullable BigDecimal[] fpValues, PredicateNode.DecCmp[] decLeaves, boolean[] decImageExact) {
+      PredicateNode.StrEq[] strLeaves, byte[][][] strLiterals, PredicateNode.DecCmp[] decLeaves,
+      boolean[] decImageExact) {
 
     /** The leaf's field index, or {@code -1} when this scan resolved no such field. */
     int indexOf(final String field) {
@@ -26050,17 +26094,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (int i = 0; i < strLeaves.length; i++) {
         if (strLeaves[i] == leaf) {
           return strLiterals[i];
-        }
-      }
-      return null;
-    }
-
-    /** This leaf's exact decimal threshold, or {@code null} when it is not one of the tree's leaves. */
-    @Nullable
-    BigDecimal decimalOf(final PredicateNode.FpCmp leaf) {
-      for (int i = 0; i < fpLeaves.length; i++) {
-        if (fpLeaves[i] == leaf) {
-          return fpValues[i];
         }
       }
       return null;
@@ -26090,8 +26123,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Collect the tree's string and floating-point leaves, so each one's constant is built once per
-   * scan rather than once per leaf per page.
+   * Collect the tree's string and decimal leaves, so each one's constant is prepared once per scan
+   * rather than once per leaf per page.
    *
    * <p>
    * Identity, not equality, is the key the selector looks these up by: the tree is immutable and
@@ -26100,24 +26133,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * array slot and spares a deep record comparison in the page loop.
    */
   private static void collectTreeLeaves(final PredicateNode node, final List<PredicateNode.StrEq> strLeaves,
-      final List<PredicateNode.FpCmp> fpLeaves, final List<PredicateNode.DecCmp> decLeaves) {
-    switch (node) {
-      case PredicateNode.StrEq s -> strLeaves.add(s);
-      case PredicateNode.FpCmp f -> fpLeaves.add(f);
-      case PredicateNode.DecCmp d -> decLeaves.add(d);
-      case PredicateNode.And a -> {
-        for (final PredicateNode c : a.children()) {
-          collectTreeLeaves(c, strLeaves, fpLeaves, decLeaves);
-        }
-      }
-      case PredicateNode.Or o -> {
-        for (final PredicateNode c : o.children()) {
-          collectTreeLeaves(c, strLeaves, fpLeaves, decLeaves);
-        }
-      }
-      case PredicateNode.Not n -> collectTreeLeaves(n.child(), strLeaves, fpLeaves, decLeaves);
-      default -> {
-      }
+      final List<PredicateNode.DecCmp> decLeaves) {
+    final List<PredicateNode> children = switch (node) {
+      case PredicateNode.And a -> a.children();
+      case PredicateNode.Or o -> o.children();
+      case PredicateNode.Not n -> List.of(n.child());
+      default -> List.of();
+    };
+    for (final PredicateNode child : children) {
+      collectTreeLeaves(child, strLeaves, decLeaves);
+    }
+    if (node instanceof final PredicateNode.StrEq s) {
+      strLeaves.add(s);
+    } else if (node instanceof final PredicateNode.DecCmp d) {
+      decLeaves.add(d);
     }
   }
 
@@ -26418,23 +26447,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       pathNodeKeys[f] = resolveTargetPathNodeKey(sourcePath, cp.fieldNames[f]);
     }
     final List<PredicateNode.StrEq> strLeaves = new ArrayList<>();
-    final List<PredicateNode.FpCmp> fpLeaves = new ArrayList<>();
     final List<PredicateNode.DecCmp> decLeaves = new ArrayList<>();
-    collectTreeLeaves(cp.tree, strLeaves, fpLeaves, decLeaves);
+    collectTreeLeaves(cp.tree, strLeaves, decLeaves);
     final PredicateNode.StrEq[] strNodes = strLeaves.toArray(new PredicateNode.StrEq[0]);
     final byte[][][] strLiterals = new byte[strNodes.length][][];
     for (int i = 0; i < strNodes.length; i++) {
       strLiterals[i] = new byte[][] {strNodes[i].value().getBytes(StandardCharsets.UTF_8)};
-    }
-    final PredicateNode.FpCmp[] fpNodes = fpLeaves.toArray(new PredicateNode.FpCmp[0]);
-    final @Nullable BigDecimal[] fpValues = new BigDecimal[fpNodes.length];
-    for (int i = 0; i < fpNodes.length; i++) {
-      final double v = fpNodes[i].value();
-      // BigDecimal(double) is the EXACT-value constructor, so this is the threshold itself, not a
-      // rounded rendering of it; a non-finite literal has no decimal image and declines per page.
-      fpValues[i] = Double.isFinite(v)
-          ? new BigDecimal(v)
-          : null;
     }
     final PredicateNode.DecCmp[] decNodes = decLeaves.toArray(new PredicateNode.DecCmp[0]);
     final boolean[] decImageExact = new boolean[decNodes.length];
@@ -26448,8 +26466,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // this compares the literal against the number its image really is, not against a rendering.
       decImageExact[i] = value != null && Double.isFinite(image) && value.compareTo(new BigDecimal(image)) == 0;
     }
-    return plan.withTreeRoute(new TreeRoute(cp.tree, cp.fieldNames, nameKeys, pathNodeKeys, strNodes, strLiterals,
-        fpNodes, fpValues, decNodes, decImageExact));
+    return plan.withTreeRoute(
+        new TreeRoute(cp.tree, cp.fieldNames, nameKeys, pathNodeKeys, strNodes, strLiterals, decNodes, decImageExact));
   }
 
   private RegionCountPlan planRegionCount(final CompiledPredicate cp) {
@@ -26629,14 +26647,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * Absorb a numeric comparison leaf into this field's interval, and answer whether it was
-   * representable. Fractional thresholds fold into the LONG side; see
-   * {@link #fusedFractionalThreshold} for why that is sound here.
+   * representable. Fractional thresholds fold into the LONG side: a double literal through
+   * {@link #longIntervalOf}, a decimal one through {@link #fusedFractionalThreshold}.
    */
   private static boolean absorbFusedNumericLeaf(final CompiledPredicate cp, final int i, final int nFields,
       final byte[] kind, final long[] lo, final long[] hi) {
     final byte op = cp.ops[i];
-    final boolean fractional = op == CompiledPredicate.OP_FP_CMP || op == CompiledPredicate.OP_DEC_CMP;
-    if (op != CompiledPredicate.OP_NUM_CMP && !fractional) {
+    if (op != CompiledPredicate.OP_NUM_CMP && op != CompiledPredicate.OP_FP_CMP && op != CompiledPredicate.OP_DEC_CMP) {
       return false; // an OR needs the union rather than the intersection this kernel computes
     }
     final int field = cp.fieldIdx[i];
@@ -26648,7 +26665,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return false;
     }
     kind[field] = FusedLeaf.KIND_NUM;
-    if (fractional) {
+    if (op == CompiledPredicate.OP_FP_CMP) {
+      final long[] interval = longIntervalOf(cp.cmpOp[i], cp.dblLit[i]);
+      if (interval == null || interval[0] > interval[1]) {
+        return false; // no long satisfies the leaf; the records answer
+      }
+      lo[field] = Math.max(lo[field], interval[0]);
+      hi[field] = Math.min(hi[field], interval[1]);
+      return true;
+    }
+    if (op == CompiledPredicate.OP_DEC_CMP) {
       final double t = fusedFractionalThreshold(cp, i);
       return !Double.isNaN(t) && applyFusedFractionalBound(cp.cmpOp[i], t, field, lo, hi);
     }
@@ -26656,8 +26682,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * The fractional threshold of leaf {@code i} as a double, or {@code NaN} when it cannot be folded
-   * into the long side at all.
+   * The threshold of decimal leaf {@code i} as a double, or {@code NaN} when it cannot be folded into
+   * the long side at all.
    *
    * <p>
    * Folding through floor/ceil — {@code v > 1990.5} for a long v is {@code v >= 1991} — is sound
@@ -26668,19 +26694,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * conversion would saturate.
    */
   private static double fusedFractionalThreshold(final CompiledPredicate cp, final int i) {
-    final double t;
-    if (cp.ops[i] == CompiledPredicate.OP_FP_CMP) {
-      t = cp.dblLit[i];
-    } else {
-      final BigDecimal dec = cp.decLit[i];
-      if (dec == null) {
-        return Double.NaN;
-      }
-      final double image = dec.doubleValue();
-      if (!Double.isFinite(image) || dec.compareTo(new BigDecimal(image)) != 0) {
-        return Double.NaN;
-      }
-      t = image;
+    final BigDecimal dec = cp.decLit[i];
+    final double t = dec.doubleValue();
+    if (!Double.isFinite(t) || dec.compareTo(new BigDecimal(t)) != 0) {
+      return Double.NaN;
     }
     return Math.abs(t) >= 9.0e18
         ? Double.NaN
@@ -27025,45 +27042,34 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       branchDec.apply(cp.cmpOp[node], BigDecimal.valueOf(t));
       return new BranchInterval(lo, hi, dlo, dhi, doublesServable, branchDec.toInterval());
     }
-    if (op == CompiledPredicate.OP_FP_CMP || op == CompiledPredicate.OP_DEC_CMP) {
-      final double t;
-      if (op == CompiledPredicate.OP_FP_CMP) {
-        t = cp.dblLit[node];
-      } else {
-        final BigDecimal dec = cp.decLit[node];
-        if (dec == null) {
-          return null;
-        }
-        final double image = dec.doubleValue();
-        if (!Double.isFinite(image)) {
-          return null;
-        }
-        if (dec.compareTo(new BigDecimal(image)) != 0) {
-          // The same split foldNumericInterval makes: only the DOUBLE side is lost. The branch
-          // still folds exactly in decimal space, and the long side below is taken from `dec`
-          // itself. Without this a disjunction of ordinary price literals produced no plan at all.
-          doublesServable = false;
-        }
-        t = image;
-      }
+    if (op == CompiledPredicate.OP_FP_CMP) {
+      final NumFold leaf = new NumFold();
+      return foldDoubleLiteralLeaf(cp, node, leaf)
+          ? new BranchInterval(leaf.lo, leaf.hi, leaf.dlo, leaf.dhi, leaf.doublesServable, null)
+          : null;
+    }
+    if (op == CompiledPredicate.OP_DEC_CMP) {
+      final BigDecimal dec = cp.decLit[node];
+      final double t = dec.doubleValue();
       if (Double.isNaN(t) || Math.abs(t) >= 9.0e18) {
         return null;
+      }
+      if (dec.compareTo(new BigDecimal(t)) != 0) {
+        // The same split foldNumericInterval makes: only the DOUBLE side is lost. The branch
+        // still folds exactly in decimal space, and the long side below is taken from `dec`
+        // itself. Without this a disjunction of ordinary price literals produced no plan at all.
+        doublesServable = false;
       }
       // The long side folds from the EXACT threshold where one exists. Taking floor/ceil of a
       // rounded image is wrong at an integer boundary: a decimal a hair below 1000 whose image
       // rounds to 1000.0 yields floor 1000, admitting a long the predicate excludes.
       final long floorExact;
       final long ceilExact;
-      if (op == CompiledPredicate.OP_DEC_CMP) {
-        try {
-          floorExact = cp.decLit[node].setScale(0, RoundingMode.FLOOR).longValueExact();
-          ceilExact = cp.decLit[node].setScale(0, RoundingMode.CEILING).longValueExact();
-        } catch (final ArithmeticException e) {
-          return null; // outside long range; the records answer
-        }
-      } else {
-        floorExact = (long) Math.floor(t);
-        ceilExact = (long) Math.ceil(t);
+      try {
+        floorExact = dec.setScale(0, RoundingMode.FLOOR).longValueExact();
+        ceilExact = dec.setScale(0, RoundingMode.CEILING).longValueExact();
+      } catch (final ArithmeticException e) {
+        return null; // outside long range; the records answer
       }
       switch (cp.cmpOp[node]) {
         case OP_GT -> {
@@ -27098,9 +27104,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
       }
       final DecFold branchDec = new DecFold();
-      branchDec.apply(cp.cmpOp[node], op == CompiledPredicate.OP_DEC_CMP
-          ? cp.decLit[node]
-          : new BigDecimal(t));
+      branchDec.apply(cp.cmpOp[node], dec);
       return new BranchInterval(lo, hi, dlo, dhi, doublesServable, branchDec.toInterval());
     }
     return null;
@@ -27452,16 +27456,22 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
         continue;
       }
-      if (op != CompiledPredicate.OP_FP_CMP && op != CompiledPredicate.OP_DEC_CMP) {
+      if (op == CompiledPredicate.OP_FP_CMP) {
+        if (!foldDoubleLiteralLeaf(cp, i, f)) {
+          return null;
+        }
+        continue;
+      }
+      if (op != CompiledPredicate.OP_DEC_CMP) {
         return null;
       }
       final double t = foldedFractionalThreshold(cp, i, f);
       if (Double.isNaN(t)) {
-        return null; // NaN matches nothing anywhere; magnitudes near Long range are edge soup
+        return null; // no literal, or a magnitude near the long range
       }
       // `doublesServable` is CUMULATIVE: an earlier leaf may already have dropped the double side,
       // and a decimal leaf then folds the long side from its exact literal rather than its image.
-      final boolean folded = !f.doublesServable && op == CompiledPredicate.OP_DEC_CMP
+      final boolean folded = !f.doublesServable
           ? foldExactDecimalLeaf(cp, i, f)
           : foldFractionalLeaf(cp, i, t, f);
       if (!folded) {
@@ -27525,8 +27535,50 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * The fractional threshold of leaf {@code i} as a double, or {@code NaN} when the predicate cannot
-   * be folded at all. Drops the double side as a side effect when a decimal literal has no faithful
+   * Narrow the accumulators by a comparison with an {@code xs:double} literal; {@code false} refuses
+   * the predicate.
+   *
+   * <p>
+   * Such a literal is compared with the double of each stored number (QRY-904). The long side
+   * therefore takes the interval of longs whose double satisfies it, and the decimal side is given
+   * up: several decimals share one double, so exact decimal bounds would select other values. The
+   * double side takes the literal as written, except for {@code -0.0}, whose place just below zero no
+   * bound compared with {@code <=} can express.
+   */
+  private static boolean foldDoubleLiteralLeaf(final CompiledPredicate cp, final int i, final NumFold f) {
+    final int cmpOp = cp.cmpOp[i];
+    final double t = cp.dblLit[i];
+    final long[] longs = longIntervalOf(cmpOp, t);
+    if (longs == null) {
+      return false;
+    }
+    if (longs[0] > longs[1]) {
+      f.emptyLongs();
+    } else {
+      f.lo = Math.max(f.lo, longs[0]);
+      f.hi = Math.min(f.hi, longs[1]);
+    }
+    switch (cmpOp) {
+      case OP_GT -> f.dlo = Math.max(f.dlo, Math.nextUp(t));
+      case OP_GE -> f.dlo = Math.max(f.dlo, t);
+      case OP_LT -> f.dhi = Math.min(f.dhi, Math.nextDown(t));
+      case OP_LE -> f.dhi = Math.min(f.dhi, t);
+      default -> { // OP_EQ: longIntervalOf admits no other operator
+        f.dlo = Math.max(f.dlo, t);
+        f.dhi = Math.min(f.dhi, t);
+      }
+    }
+    if (isNegativeZero(t)) {
+      f.doublesServable = false;
+    }
+    f.dec.apply(cmpOp, null);
+    f.sawCmp = true;
+    return true;
+  }
+
+  /**
+   * The threshold of decimal leaf {@code i} as a double, or {@code NaN} when the predicate cannot be
+   * folded at all. Drops the double side as a side effect when a decimal literal has no faithful
    * double image.
    *
    * <p>
@@ -27536,12 +27588,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * exact-decimal tag can, and the long side then folds from the literal itself.
    */
   private static double foldedFractionalThreshold(final CompiledPredicate cp, final int i, final NumFold f) {
-    if (cp.ops[i] == CompiledPredicate.OP_FP_CMP) {
-      final double t = cp.dblLit[i];
-      return Math.abs(t) >= 9.0e18
-          ? Double.NaN
-          : t;
-    }
     final BigDecimal dec = cp.decLit[i];
     if (dec == null) {
       return Double.NaN;
@@ -27614,9 +27660,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Narrow all three intervals by a fractional comparison. The long side folds through floor/ceil —
+   * Narrow all three intervals by a decimal comparison. The long side folds through floor/ceil —
    * {@code v > 1990.5} for a long v is {@code v >= 1991} — and the double side takes the threshold as
-   * written. This is what finally serves {@code $u.year gt 1990.5} from columns.
+   * written. This is what finally serves {@code $u.year gt 1990.5} from columns. Entered only while
+   * every threshold so far is its own double image.
    */
   private static boolean foldFractionalLeaf(final CompiledPredicate cp, final int i, final double t, final NumFold f) {
     switch (cp.cmpOp[i]) {
@@ -27661,12 +27708,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
     }
-    // The threshold's EXACT value: the literal itself for a decimal, and for a double literal its
-    // exact binary value, which is what the predicate actually means. A wide binary expansion just
-    // fails the long fit in DecFold, dropping the decimal side; the tag then keeps its record path.
-    f.dec.apply(cp.cmpOp[i], cp.ops[i] == CompiledPredicate.OP_DEC_CMP
-        ? cp.decLit[i]
-        : new BigDecimal(t));
+    f.dec.apply(cp.cmpOp[i], cp.decLit[i]);
     f.sawCmp = true;
     return true;
   }
@@ -28119,10 +28161,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           selectNumber(pathNodeKey, nameKey, matched, offset, count, n.op(), n.value(), out);
         // A floating-point leaf's threshold IS a double, so its image is faithful by construction;
         // a decimal leaf's need not be, and the flag was decided once per scan.
-        case PredicateNode.FpCmp f ->
-          selectDouble(pathNodeKey, nameKey, matched, offset, count, f.op(), route.decimalOf(f), true, out);
-        case PredicateNode.DecCmp d ->
-          selectDouble(pathNodeKey, nameKey, matched, offset, count, d.op(), d.value(), route.imageIsExact(d), out);
+        case PredicateNode.FpCmp f -> selectDouble(pathNodeKey, nameKey, matched, offset, count, f.op(), null,
+            f.value(), !isNegativeZero(f.value()), out);
+        case PredicateNode.DecCmp d -> selectDouble(pathNodeKey, nameKey, matched, offset, count, d.op(), d.value(),
+            Double.NaN, route.imageIsExact(d), out);
         default -> false;
       };
     }
@@ -28433,15 +28475,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * threshold's ulp on the wrong side — and this route runs where the shape kernels already declined
      * for that very reason, so it would silently undo their refusal.
      *
-     * @param imageFaithful whether {@code value} IS its own double image; see
+     * <p>
+     * An {@code xs:double} literal has no decimal form here, on purpose: it is compared with the double
+     * of each stored number (QRY-904), and an exact-decimal tag cannot say which of its decimals share
+     * the literal's double.
+     *
+     * @param decimal the threshold of a decimal literal, or {@code null} for an {@code xs:double} one
+     * @param fpLiteral the {@code xs:double} threshold; read only when {@code decimal} is {@code null}
+     * @param imageFaithful whether double bounds can decide the threshold; for a decimal literal see
      *        {@link TreeRoute#imageIsExact}
      */
     private boolean selectDouble(final long pathNodeKey, final int nameKey, final int matched, final int offset,
-        final int count, final String op, final @Nullable BigDecimal value, final boolean imageFaithful,
-        final long[] out) {
-      if (value == null) {
-        return false;
-      }
+        final int count, final String op, final @Nullable BigDecimal decimal, final double fpLiteral,
+        final boolean imageFaithful, final long[] out) {
       final MemorySegment dbl = page.doublePayload();
       if (dbl == null || dbl.byteSize() == 0) {
         return false;
@@ -28465,9 +28511,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
       final boolean selected = dh.tagEnc[tag] == DoubleRegion.ENC_DEC
-          ? selectDecimalTag(dbl, dh, tag, op, value, out)
+          ? decimal != null && selectDecimalTag(dbl, dh, tag, op, decimal, out)
           // The tag recodes doubles and no double is this threshold: the records answer.
-          : imageFaithful && selectDoubleTag(dbl, dh, tag, op, value.doubleValue(), out);
+          : imageFaithful && selectDoubleTag(dbl, dh, tag, op, decimal != null
+              ? decimal.doubleValue()
+              : fpLiteral, out);
       if (!selected) {
         return false;
       }
@@ -28529,7 +28577,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         case "le", "eq" -> v;
         default -> Double.POSITIVE_INFINITY;
       };
-      return DoubleRegionSimd.selectTagRange(dbl, dh, tag, dlo, dhi, out);
+      return !SignedZeroBounds.undecided(dh, tag, dlo, dhi)
+          && DoubleRegionSimd.selectTagRange(dbl, dh, tag, dlo, dhi, out);
     }
   }
 
@@ -29668,6 +29717,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : ordinal;
   }
 
+  /**
+   * Count one double tag's values in {@code [lo, hi]} as the language orders doubles, or
+   * {@link DoubleRegionSimd#REFUSED}.
+   */
+  private static long countDoubleTag(final MemorySegment payload, final DoubleRegion.Header h, final int tag,
+      final double lo, final double hi, final long @Nullable [] liveBits) {
+    return SignedZeroBounds.undecided(h, tag, lo, hi)
+        ? DoubleRegionSimd.REFUSED
+        : DoubleRegionSimd.countTagRangeMasked(payload, h, tag, lo, hi, liveBits);
+  }
+
   /** Count the double column's live rows, one pass per disjoint interval; {@code -1} refuses. */
   private static long countMixedDoubleSide(final MemorySegment dblPayload, final DoubleRegion.Header dh, final int dTag,
       final RegionCountPlan plan, final long[] dblLive, final RegionHeaderScratch scratch) {
@@ -29682,7 +29742,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       long total = 0;
       for (int k = 0; k < div.length; k += 2) {
         // REFUSED is not a count: a decimal tag cannot be decided from double bounds.
-        final long part = DoubleRegionSimd.countTagRangeMasked(dblPayload, dh, dTag, div[k], div[k + 1], dblLive);
+        final long part = countDoubleTag(dblPayload, dh, dTag, div[k], div[k + 1], dblLive);
         if (part == DoubleRegionSimd.REFUSED) {
           return -1L;
         }
@@ -29702,7 +29762,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // kernel's `!(dlo <= dhi)` guard would score an unanswerable tag as a clean ZERO.
       return -1L;
     }
-    final long whole = DoubleRegionSimd.countTagRangeMasked(dblPayload, dh, dTag, plan.dlo(), plan.dhi(), dblLive);
+    final long whole = countDoubleTag(dblPayload, dh, dTag, plan.dlo(), plan.dhi(), dblLive);
     // REFUSED is negative, which the caller reads as "the records answer": an exact-decimal tag
     // cannot be decided from double bounds.
     return whole == DoubleRegionSimd.REFUSED
@@ -30365,6 +30425,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     final double dlo = plan.dlo();
     final double dhi = plan.dhi();
+    if (SignedZeroBounds.undecided(dh, dTag, dlo, dhi)) {
+      return -1L; // before the shortcuts below: they compare with <, which equates both zeros
+    }
     if (dhi < dlo || dh.tagMax[dTag] < dlo || dh.tagMin[dTag] > dhi) {
       return 0L;
     }
@@ -30522,7 +30585,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return -1L; // this tag recodes doubles and the union has no double form: records
       }
       for (int k = 0; k < div.length; k += 2) {
-        final long part = DoubleRegionSimd.countTagRange(dblPayload, dh, dTag, div[k], div[k + 1]);
+        final long part = countDoubleTag(dblPayload, dh, dTag, div[k], div[k + 1], null);
         if (part == DoubleRegionSimd.REFUSED) {
           return -1L;
         }

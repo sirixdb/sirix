@@ -9,7 +9,9 @@ import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.DblNumeric;
 import io.brackit.query.atomic.DecNumeric;
 import io.brackit.query.atomic.IntNumeric;
+import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
+import io.brackit.query.jdm.Iter;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Object;
 import io.sirix.access.Databases;
@@ -30,6 +32,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -54,6 +57,7 @@ public final class QryFixture {
   private final VersioningType versioning;
   private final StorageType storage;
   private final boolean pathSummary;
+  private boolean pathStatistics = true;
 
   public QryFixture(final Path dir, final String db) {
     this(dir, db, VersioningType.FULL, null, true);
@@ -70,6 +74,15 @@ public final class QryFixture {
     this.versioning = Objects.requireNonNull(versioning);
     this.storage = storage;
     this.pathSummary = pathSummary;
+  }
+
+  /**
+   * Resources stored from now on keep no page list per path, so a scan learns itself which pages hold
+   * a field.
+   */
+  public QryFixture withoutPathStatistics() {
+    pathStatistics = false;
+    return this;
   }
 
   public String db() {
@@ -96,6 +109,9 @@ public final class QryFixture {
         BasicJsonDBStore.newBuilder().location(dir).buildPathSummary(pathSummary).versioningType(versioning);
     if (storage != null) {
       builder.storageType(storage);
+    }
+    if (!pathStatistics) {
+      builder.buildPathStatistics(false);
     }
     return builder.build();
   }
@@ -160,8 +176,44 @@ public final class QryFixture {
     }
   }
 
+  /**
+   * An executor's outcome with the column-only counts and aggregates on or off; off leaves every page
+   * to its records.
+   */
+  public Outcome routeWithColumns(final String resource, final int revision, final String query, final int threads,
+      final boolean columns) throws Exception {
+    return evaluateOn(resource, revision, query, threads, executor -> executor.setRegionOnlyCountEnabled(columns));
+  }
+
+  /**
+   * {@code function} over {@code field} of the records of the top-level array that {@code predicate}
+   * selects.
+   */
+  public Outcome aggregateWithColumns(final String resource, final int revision, final PredicateNode predicate,
+      final String function, final String field, final int threads, final boolean columns) throws Exception {
+    try (var store = newStore();
+        JsonResourceSession session = store.lookup(db).getDatabase().beginResourceSession(resource)) {
+      final int bound = revision < 0
+          ? session.getMostRecentRevisionNumber()
+          : revision;
+      final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, bound, threads);
+      try {
+        executor.setRegionOnlyCountEnabled(columns);
+        return Outcome.of(executor.executePredicateAggregate(null, new String[] {"[]"}, predicate, function, field));
+      } finally {
+        executor.close();
+      }
+    }
+  }
+
   public Outcome routeWithStartupSwitch(final String resource, final int revision, final String query,
       final int threads) throws Exception {
+    return evaluateOn(resource, revision, query, threads, _ -> {
+    });
+  }
+
+  private Outcome evaluateOn(final String resource, final int revision, final String query, final int threads,
+      final Consumer<SirixVectorizedExecutor> configuration) throws Exception {
     try (var store = newStore();
         var ctx = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
@@ -171,6 +223,7 @@ public final class QryFixture {
             ? session.getMostRecentRevisionNumber()
             : revision;
         final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, bound, threads);
+        configuration.accept(executor);
         SequentialPipelineStrategy.setVectorizedExecutor(executor);
         try {
           return evaluate(chain, ctx, query);
@@ -289,6 +342,43 @@ public final class QryFixture {
     }
   }
 
+  /** One single-threaded executor on the most recent revision, kept open across queries. */
+  public ColumnSession openColumns(final String resource) {
+    return new ColumnSession(resource);
+  }
+
+  /** See {@link #openColumns}. */
+  public final class ColumnSession implements AutoCloseable {
+    private final BasicJsonDBStore store = newStore();
+    private final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+    private final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+    private final JsonResourceSession session;
+    private final SirixVectorizedExecutor executor;
+
+    private ColumnSession(final String resource) {
+      session = store.lookup(db).getDatabase().beginResourceSession(resource);
+      executor = new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
+    }
+
+    public Outcome route(final String query) {
+      SequentialPipelineStrategy.setVectorizedExecutor(executor);
+      try {
+        return evaluate(chain, ctx, query);
+      } finally {
+        SequentialPipelineStrategy.setVectorizedExecutor(null);
+      }
+    }
+
+    @Override
+    public void close() throws Exception {
+      executor.close();
+      session.close();
+      chain.close();
+      ctx.close();
+      store.close();
+    }
+  }
+
   /** The commit instant of {@code revision} of {@code resource}. */
   public Instant revisionTimestamp(final String resource, final int revision) {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(dir.resolve(db));
@@ -370,6 +460,11 @@ public final class QryFixture {
           members.put(object.name(i).getLocalName(), of(object.value(i)));
         }
         return object(members);
+      }
+      try (Iter items = result.iterate()) {
+        if (items.next() == null) {
+          return new Outcome("empty-sequence()", "", null);
+        }
       }
       return new Outcome(result.getClass().getSimpleName(), String.valueOf(result), null);
     }
