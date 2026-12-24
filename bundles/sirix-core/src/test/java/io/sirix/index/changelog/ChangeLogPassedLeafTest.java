@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,10 +62,33 @@ final class ChangeLogPassedLeafTest {
       });
       commit(writer, log -> slab(log, 20, 1));
     }
-    final Map<Integer, Integer> slots =
-        ChangeLogCensusMain.slotsByRevision(path.resolve("resources/data/data/sirix.data"));
-    assertEquals(4 * (CHUNKS + 1), slots.get(1));
-    assertEquals(3, slots.get(2), "one chunk, one extent and one slot of the leaf they passed");
+    final Map<Integer, List<String>> stored = stored(path);
+    assertEquals(4 * (CHUNKS + 1), stored.get(1).size());
+    assertEquals(List.of(key(16, -1), key(20, 0), key(20, -1)), stored.get(2).stream().sorted().toList(),
+        "the extent is the shortest slot of the leaf that slab 20 passed");
+    check(path);
+  }
+
+  /** Among equally short slots the first is stored, here the first of the leaf. */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = "FULL", mode = EnumSource.Mode.EXCLUDE)
+  void theFirstOfTheShortestSlotsIsStored(final VersioningType versioning, @TempDir final Path directory)
+      throws IOException {
+    final Path path = create(versioning, directory);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      commit(writer, log -> {
+        for (int revision = 16; revision < 20; revision++) {
+          slab(log, revision, CHUNKS);
+        }
+        put(log, ChangeLogStorage.slabKey(16, 0), bytes(10));
+        put(log, ChangeLogStorage.slabKey(17, 5), bytes(10));
+      });
+      commit(writer, log -> slab(log, 20, 1));
+    }
+    assertEquals(List.of(key(16, 0), key(20, 0), key(20, -1)), stored(path).get(2).stream().sorted().toList());
     check(path);
   }
 
@@ -117,6 +141,14 @@ final class ChangeLogPassedLeafTest {
       }
     }
     check(path);
+  }
+
+  private static Map<Integer, List<String>> stored(final Path path) throws IOException {
+    return ChangeLogCensusMain.keysByRevision(path.resolve("resources/data/data/sirix.data"));
+  }
+
+  private static String key(final int revision, final int chunk) {
+    return HexFormat.of().formatHex(ChangeLogStorage.slabKey(revision, chunk));
   }
 
   private interface Change {

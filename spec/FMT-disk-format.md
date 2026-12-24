@@ -1126,8 +1126,8 @@ constructor of a slab refuses a violation.
 *Leaves passed on the way.* The search for the place of a new slot can end at a leaf that the slot
 does not join, because a HOT node compares selected bits of a key only. That leaf then joins the commit
 although none of its slots changed. For every slot of the change-log tree, the writer MUST NOT store
-such a leaf as a full image, except under FULL versioning. It MUST store one slot of it, the one with the
-shortest value, as a fragment. The chain of fragments, the number of fragments a reader loads and the
+such a leaf as a full image, except under FULL versioning. It MUST store one slot of it, the first in
+key order of those with the shortest value, as a fragment. The chain of fragments, the number of fragments a reader loads and the
 content it combines are those of a commit that replaced this slot by an equal one. Slots about to leave
 the versioning window are stored again as in every other commit.
 

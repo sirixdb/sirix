@@ -206,7 +206,7 @@ So the cost was there before, for each slab that got a leaf of its own, and it i
 slab of `text` took 43 kB in the old form, and a leaf of 64 kB held one. It takes 26 kB now, and the leaf holds
 two. Smaller slabs made the image that is stored for nothing larger.
 
-**What changed.** After each slot the change log marks one slot, the one with the shortest value, in a leaf
+**What changed.** After each slot the change log marks one slot, the first with the shortest value, in a leaf
 that was copied and not changed. The serializer then writes a fragment of one slot. Nothing about the
 format, the fragment chain or the number of fragments a read loads changes; the fragment is smaller than
 the image it replaces. The bytes stored up to any commit cannot grow: a slot is stored again only when its

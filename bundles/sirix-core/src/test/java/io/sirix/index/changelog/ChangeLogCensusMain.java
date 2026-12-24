@@ -12,7 +12,9 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -35,7 +37,7 @@ public final class ChangeLogCensusMain {
 
   private final TreeMap<String, long[]> lanes = new TreeMap<>();
   private final TreeMap<Integer, Long> revisions = new TreeMap<>();
-  private final TreeMap<Integer, Integer> slotsByRevision = new TreeMap<>();
+  private final TreeMap<Integer, List<String>> keysByRevision = new TreeMap<>();
   private long worstExcess = Long.MIN_VALUE;
   private long fileBytes;
   private long framedBytes;
@@ -79,11 +81,11 @@ public final class ChangeLogCensusMain {
     return census.worstExcess;
   }
 
-  /** The number of change-log slots each revision stored in {@code file}, by revision. */
-  static TreeMap<Integer, Integer> slotsByRevision(final Path file) throws IOException {
+  /** The keys, in hexadecimal, of the change-log slots each revision stored in {@code file}. */
+  static TreeMap<Integer, List<String>> keysByRevision(final Path file) throws IOException {
     final ChangeLogCensusMain census = new ChangeLogCensusMain();
     census.scan(file);
-    return census.slotsByRevision;
+    return census.keysByRevision;
   }
 
   private void add(final String lane, final long bytes, final long count) {
@@ -133,7 +135,7 @@ public final class ChangeLogCensusMain {
     final byte[] prefix = new byte[Short.toUnsignedInt(page.getShort())];
     page.get(prefix);
     final int slots = page.getInt() & Integer.MAX_VALUE;
-    slotsByRevision.merge(revision, slots, Integer::sum);
+    final List<String> stored = keysByRevision.computeIfAbsent(revision, ignored -> new ArrayList<>());
     final int region = page.getInt();
     final int directory = page.position();
     final int start = directory + slots * Short.BYTES;
@@ -152,6 +154,7 @@ public final class ChangeLogCensusMain {
       page.get(at + 2, key, prefix.length, suffix);
       at += 2 + suffix;
       final int value = Short.toUnsignedInt(page.getShort(at));
+      stored.add(HexFormat.of().formatHex(key));
       final String kind = kind(key);
       add(kind + " directory", Short.BYTES, 1);
       add(kind + " lengths", 2L * Short.BYTES, 1);
