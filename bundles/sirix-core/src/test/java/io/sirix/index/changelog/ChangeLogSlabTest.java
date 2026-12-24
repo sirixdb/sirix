@@ -367,7 +367,18 @@ final class ChangeLogSlabTest {
     // The one byte of lane holds eight members, not nine.
     assertEquals(8, members(set + "010000" + "1000" + "000101" + "00"));
     assertRefused(set + "010000" + "1200" + "000101" + "00");
+    // Two sets of 1 and 2^63 - 1 members: their sum is negative.
+    assertRefused(head + "05" + "020001" + "01" + "04" + "10" + "01" + "00" + "010000" + "0201" + "feffffffffffffff7f"
+        + "02" + "000101" + "00");
     assertEquals(0, members(set + "00" + "0000")); // no string, one empty set, nothing behind it
+  }
+
+  @Test
+  void aSlabDoesNotGrowBeyondItsLimit() {
+    final ChangeLogSlabEncoder.Output full = new ChangeLogSlabEncoder.Output(4, 100);
+    assertEquals(0, full.zeros(100));
+    assertThrows(IllegalStateException.class, () -> full.zeros(1));
+    assertThrows(IllegalStateException.class, () -> new ChangeLogSlabEncoder.Output(4, 100).zeros(1L << 32));
   }
 
   private static int members(final String image) {

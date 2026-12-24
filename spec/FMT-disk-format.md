@@ -1157,7 +1157,7 @@ Part 0 holds, in the notation of FMT-227:
 |---:|---|---|---|
 | 1 | records `n` | uvar | 1 to 1,024 |
 | 2 | flag rows `D` | uvar | 1 to n |
-| 3 | base | svar | |
+| 3 | base | svar | -1,023 to 1,023 |
 | 4 | stride | uvar | 0 to 1,023 |
 | 5 | width `w` | u8 | 0 to 10 |
 | 6 | residuals | lane(w, n) | |

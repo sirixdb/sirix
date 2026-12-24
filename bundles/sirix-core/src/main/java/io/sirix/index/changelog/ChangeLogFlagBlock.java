@@ -101,29 +101,24 @@ final class ChangeLogFlagBlock {
       int at = 0;
       try {
         final long storedRecords = VarInt.readUnsigned(part0, at);
+        records = within(storedRecords, 1, RECORDS);
         at += VarInt.sizeOfUnsigned(storedRecords);
         final long storedRows = VarInt.readUnsigned(part0, at);
+        rows = within(storedRows, 1, records);
         at += VarInt.sizeOfUnsigned(storedRows);
         final long storedBase = VarInt.readSigned(part0, at);
+        base = within(storedBase, 1 - RECORDS, RECORDS - 1);
         at += VarInt.sizeOfSigned(storedBase);
         final long storedStride = VarInt.readUnsigned(part0, at);
+        stride = within(storedStride, 0, RECORDS - 1);
         at += VarInt.sizeOfUnsigned(storedStride);
-        if (storedRecords < 1 || storedRecords > RECORDS || storedRows < 1 || storedRows > storedRecords
-            || storedBase <= -RECORDS || storedBase >= RECORDS || storedStride < 0 || storedStride >= RECORDS
-            || at >= size) {
-          throw damaged();
-        }
-        records = (int) storedRecords;
-        rows = (int) storedRows;
-        base = (int) storedBase;
-        stride = (int) storedStride;
       } catch (final IllegalArgumentException malformed) {
         throw new IllegalStateException("Malformed change-log flag block", malformed);
       }
-      width = part0.get(ValueLayout.JAVA_BYTE, at++);
-      if (width < 0 || width > MAX_WIDTH) {
+      if (at == size) {
         throw damaged();
       }
+      width = within(part0.get(ValueLayout.JAVA_BYTE, at++), 0, MAX_WIDTH);
       numberWidth = numberWidth(rows);
       residualsAt = at;
       numbersAt = at + NumberRegion.packedBytes(records, width);
@@ -135,6 +130,13 @@ final class ChangeLogFlagBlock {
           : rowsAt)) {
         throw damaged();
       }
+    }
+
+    private static int within(final long value, final int least, final int most) {
+      if (value < least || value > most) {
+        throw damaged();
+      }
+      return (int) value;
     }
 
     private int offset(final MemorySegment part0, final int record) {

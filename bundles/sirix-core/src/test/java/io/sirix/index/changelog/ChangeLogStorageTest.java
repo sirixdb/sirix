@@ -24,6 +24,7 @@ import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -410,6 +411,17 @@ final class ChangeLogStorageTest {
       for (final int format : new int[] {4, 6}) {
         log.put(new byte[] {0}, ByteBuffer.allocate(20).putInt(format).putInt(1).putInt(1).putLong(0).array());
         assertThrows(IllegalStateException.class, () -> new ChangeLogStorage(writer.getStorageEngineWriter(), 0));
+      }
+    });
+  }
+
+  @Test
+  void flagsBeforeInitializationAreRefused(@TempDir final Path directory) {
+    inStorage(directory, 2, (writer, log) -> {
+      try (ChangeLogStorage other = new ChangeLogStorage(writer.getStorageEngineWriter(), 1)) {
+        assertFalse(other.initialized());
+        assertThrows(IllegalStateException.class, () -> other.provenance(1, flags(2, ChangeLogSlab.NON_DOUBLE)));
+        assertThrows(IllegalStateException.class, () -> other.provenance(1, null));
       }
     });
   }

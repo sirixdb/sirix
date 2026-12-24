@@ -278,11 +278,12 @@ final class ChangeLogSlabDecoder {
     final int[] sizes = new int[sets];
     long members = 0;
     for (int i = 0; i < sets; i++) {
-      if (lane[i] < 0 || lane[i] > limit - members) {
+      members += lane[i];
+      // The sum was at most 2^31 before, so that it overflows into the negative numbers only.
+      if (lane[i] < 0 || members < 0 || members > limit) {
         throw damaged();
       }
       sizes[i] = (int) lane[i];
-      members += sizes[i];
     }
     if (members != 0) {
       numbers((int) members, 1);

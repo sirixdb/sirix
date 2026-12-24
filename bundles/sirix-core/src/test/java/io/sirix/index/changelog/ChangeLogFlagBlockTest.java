@@ -164,6 +164,8 @@ final class ChangeLogFlagBlockTest {
       "030006070004" + "01007000", // no rows
       "030406070004" + "01007000", // more rows than records
       "03020680080004" + "01007000", // stride 1,024
+      "0101" + "06" + "8008" + "00" + "7000", // stride 1,024 with one record
+      "0301" + "ff0f" + "ff07" + "0a" + "00300010" + "7000", // base -1,024
       "030206070b04" + "01007000", // width 11
       "83000206070004" + "01007000", // non-canonical count
       "030206070004" + "010070", // a byte short
@@ -187,9 +189,19 @@ final class ChangeLogFlagBlockTest {
     assertThrows(IllegalStateException.class, () -> load(new byte[][] {bytes}, 2));
   }
 
+  /** A reader takes any stride; the writer always stores the same one. */
+  @Test
+  void residualsOfAnotherStrideReadBack() {
+    final byte[][] stored = {HexFormat.of().parseHex("0302060602" + "2404" + "01007000")};
+    for (final int offset : new int[] {3, 10, 17}) {
+      assertArrayEquals(lookup(new byte[][] {HexFormat.of().parseHex(GOLDEN)}, 2, offset), lookup(stored, 2, offset));
+    }
+    assertEquals(3, load(stored, 2).records());
+  }
+
   /** Damage only a reader of the whole block can see. */
   @ParameterizedTest
-  @ValueSource(strings = {"0302060603" + "2004" + "01007000", // unused bit 5 of the residuals: 0 0 1 in 2 bits
+  @ValueSource(strings = {"0302060602" + "6404" + "01007000", // unused bit 6 of the residuals
       "030206000004" + "01007000", // stride 0: three records at one offset
       "030206070000" + "01007000", // row 1 unused
       "03020607000c" + "01007000", // unused bit 3 of the row numbers

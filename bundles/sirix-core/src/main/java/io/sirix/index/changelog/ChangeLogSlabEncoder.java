@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -25,6 +26,8 @@ final class ChangeLogSlabEncoder {
   private static final int AFTER = 4;
   private static final int CHANGED = 1;
   private static final int DIFFERS = 2;
+  /** The largest array every VM can allocate. */
+  private static final int MAX_BYTES = Integer.MAX_VALUE - 8;
 
   private final ChangeLogSlab slab;
   private final byte[] kinds;
@@ -47,7 +50,7 @@ final class ChangeLogSlabEncoder {
     entries = slab.entries();
     shapeOf = new int[entries.size()];
     lane = new long[Math.max(kinds.length, 2 * entries.size())];
-    out = new Output(64 + entries.size());
+    out = new Output(64 + entries.size(), MAX_BYTES);
     shapeNumbers.defaultReturnValue(-1);
     boolean text = false;
     for (final byte kind : kinds) {
@@ -83,7 +86,7 @@ final class ChangeLogSlabEncoder {
         writeColumns(out);
       } else {
         // The strings come first in the slab but are numbered by the columns behind them.
-        final Output columns = new Output(64 + entries.size());
+        final Output columns = new Output(64 + entries.size(), MAX_BYTES);
         writeColumns(columns);
         writeStrings();
         out.bytes(columns.bytes, columns.size);
@@ -292,18 +295,21 @@ final class ChangeLogSlabEncoder {
   }
 
   /** A growing byte array with the encodings of FMT-227. */
-  private static final class Output {
+  static final class Output {
+    private final int limit;
     private byte[] bytes;
     private int size;
 
-    Output(final int capacity) {
+    /** Refuses to grow beyond {@code limit} bytes. */
+    Output(final int capacity, final int limit) {
       bytes = new byte[capacity];
+      this.limit = limit;
     }
 
     private void reserve(final long count) {
       final long needed = size + count;
-      if (needed > Integer.MAX_VALUE - 8L) {
-        throw new IllegalStateException("Change-log slab exceeds " + (Integer.MAX_VALUE - 8L) + " bytes");
+      if (needed > limit) {
+        throw new IllegalStateException("Change-log slab exceeds " + limit + " bytes");
       }
       bytes = ByteArrays.grow(bytes, (int) needed, size);
     }
@@ -317,10 +323,8 @@ final class ChangeLogSlabEncoder {
     }
 
     void fixed32(final int value) {
-      final int at = zeros(Integer.BYTES);
-      for (int i = 0; i < Integer.BYTES; i++) {
-        bytes[at + i] = (byte) (value >>> (24 - 8 * i));
-      }
+      final int at = zeros(Integer.BYTES); // may replace the array
+      ByteBuffer.wrap(bytes).putInt(at, value);
     }
 
     void unsigned(final long value) {
@@ -344,25 +348,25 @@ final class ChangeLogSlabEncoder {
       for (int i = 0; i < count; i++) {
         base = Math.min(base, values[i]);
       }
-      long largest = 0;
+      long used = 0; // every bit that some value has
       long divisor = 0;
       for (int i = 0; i < count; i++) {
         final long distance = values[i] - base;
         values[i] = distance;
-        if (Long.compareUnsigned(distance, largest) > 0) {
-          largest = distance;
-        }
+        used |= distance;
         if (divisor != 1) {
           divisor = commonDivisor(distance, divisor);
         }
       }
-      if (divisor > 1 || divisor < 0) {
+      if (divisor != 0 && divisor != 1) {
+        used = 0;
         for (int i = 0; i < count; i++) {
-          values[i] = Long.divideUnsigned(values[i], divisor);
+          final long quotient = Long.divideUnsigned(values[i], divisor);
+          values[i] = quotient;
+          used |= quotient;
         }
-        largest = Long.divideUnsigned(largest, divisor);
       }
-      final int width = Math.max(leastWidth, bits(largest));
+      final int width = Math.max(leastWidth, bits(used));
       unsigned(VarInt.zigZagEncode(base));
       final int at = zeros(1);
       bytes[at] = (byte) width;
