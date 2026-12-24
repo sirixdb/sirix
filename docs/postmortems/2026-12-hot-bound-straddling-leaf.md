@@ -57,7 +57,7 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
    its end, take the next leaf when its first key is known to exceed the probe. That step
    positions, so it schedules no sibling read-ahead: a seek that merely passes a spent
    subtree would otherwise hint a window the cursor hints anyway on the first advance it
-   really takes (`HOTBoundSeekAllocationBudgetTest`, specification §4.4.2). Otherwise
+   really takes (`HOTBoundSeekReadAheadWorkBudgetTest`, specification §4.4.2). Otherwise
    the descent followed only last children. Resume step 3 above the exhausted subtree.
    Each such resumption discards a level of the original path. Replacing the child index
    and pushing the new descent leaves the stack at the answer for subsequent advances.
@@ -114,11 +114,13 @@ cursor suffixes; it is tagged `stress` and `heavy`, and the default lane keeps a
 sweep of it. The jqwik TreeMap oracle checks all four versioning modes before commit
 and after reopen in reverse revision order, including splits and deletes.
 
-`./gradlew :sirix-core:test --tests '*HOTBoundSeekAllocationBudgetTest'` keeps the repaired
-seek at the cost of the one it replaced: 24 bytes per call, the answer object alone. Routing
-the step out of a spent preceding subtree through the range cursor's `advanceToNextLeaf`
-instead read 160 bytes per call on `FILE_CHANNEL`, because that step hints a sibling window
-the seek never reads.
+`./gradlew :sirix-core:test --tests '*HOTBoundSeekReadAheadWorkBudgetTest'` keeps the repaired
+seek at the cost of the one it replaced: no advisory batch at all. Routing the step out of a
+spent preceding subtree through the range cursor's `advanceToNextLeaf` instead handed the
+backend one batch per seek, because that step hints a sibling window the seek never reads.
+The same test holds the other side of the contract: the first advance a scan really takes from
+that position still hands over one batch, and it names the siblings past the leaf that step
+delivers.
 
 [Lesson](../LESSONS.md) · [lesson fragment](../lessons.d/hot-bound-straddling-leaf.md).
 Derive shortcuts from validated writer invariants. Test missing keys against sorted order

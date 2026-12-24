@@ -1240,9 +1240,11 @@ leaf plus the popped levels.
   steps to the first entry after that subtree with the window suppressed
   (`hot/reader/HOTTrieReader.java#firstEntryOfNextLeaf`, `#advanceToNextLeaf(boolean)`). The seek
   returns there; a cursor that walks on hints its window from the first advance it really takes, as
-  it did before the §4.3.1 repair. Bounded by `HOTBoundSeekAllocationBudgetTest`: 24 bytes per seek
-  (the answer object), against 160 with the window scheduled. Every other hint stands — the leftmost
-  descent's, and the cursor's own advances.
+  it did before the §4.3.1 repair. Bounded by `HOTBoundSeekReadAheadWorkBudgetTest`, which counts the
+  advisory batches the reader hands the backend: none per warm seek, against one with the window
+  scheduled, while the first advance a scan really takes still hands over exactly one, naming the
+  siblings past the leaf that step delivers. Every other hint stands — the leftmost descent's, and
+  the cursor's own advances.
 - `prefetchLeafPaths(root, keys, keyLen, count)` (`hot/reader/HOTTrieReader.java#prefetchLeafPaths`): for `count ≥ 2` keys on an advisory
   backend, descend all keys level-synchronously; at each level hint all not-yet-resident children of
   the whole frontier in batches of 128, then load them and route each key one level down. Loads use
