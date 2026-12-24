@@ -1,0 +1,5 @@
+# NATIVE-505: the reviewed DT_NEEDED entries of libsirix on Linux x64, one per line.
+# A change here is a dependency change of every embedding process; review it as one.
+libc.so.6
+libm.so.6
+libz.so.1

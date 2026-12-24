@@ -13,7 +13,7 @@ and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/s
 Step-dependent checks stay **Planned** until the step that enables them lands:
 [QrySteps](../bundles/sirix-query/src/test/java/io/sirix/query/scan/QrySteps.java) owns their step
 enablement and forced-execution option, and test-source presence alone establishes no conformance.
-For QRY-101 to QRY-103, the sirix tests check the consumed brackit snapshot; brackit-local tests
+For QRY-101 to QRY-103, the sirix tests check the consumed brackit build; brackit-local tests
 remain planned. QRY-103's negative table, `interpreterObservations` and
 `fixturesHoldTheirLocations` run without waiting for a landing step.
 Tests are derived from this chapter by a separate test author before implementation (CONV-103).
@@ -107,7 +107,7 @@ Code reading of the baseline gives four reasons, and each one shapes a requireme
 
 - **Level:** MUST · **Status:** proposed · **Since:** 1.0
 - **Code:** brackit [VectorizedGroupByDetection.java] `extractPredicate`, `arrayContains`, `tryAnnotate`; brackit [PredicateNode.java]
-- **Verified by:** **Planned:** sirix `NestedArrayMembershipDetectionTest` through the consumed brackit snapshot; brackit-local counterpart: for each claimed form below, the annotated `PREDICATE_TREE`, `VECTORIZED_AGGREGATE`/`AGGREGATE_FIELD` or `VECTORIZED_COUNT` equals the expected value. For each form listed in QRY-103, no claim is made.
+- **Verified by:** **Planned:** sirix `NestedArrayMembershipDetectionTest` through the consumed brackit build; brackit-local counterpart: for each claimed form below, the annotated `PREDICATE_TREE`, `VECTORIZED_AGGREGATE`/`AGGREGATE_FIELD` or `VECTORIZED_COUNT` equals the expected value. For each form listed in QRY-103, no claim is made.
 - **Evidence class:** doc-only
 - **Gap/note:** Today only the `some … satisfies` form over a direct field is claimed.
 
@@ -138,7 +138,7 @@ Claims MUST keep today's strict-anchor rule: a predicated aggregate is claimed o
 
 - **Level:** MUST · **Status:** proposed · **Since:** 1.0
 - **Code:** brackit `PredicateNode` (sealed); sirix `SirixVectorizedExecutor` switches over it
-- **Verified by:** **Planned:** sirix `PredicateNodeMemberPathTest` through the consumed brackit snapshot; brackit-local counterpart: `ArrayContainsPath` keeps its path through `collectFields`, `excludesRecordsMissingField(p1)` is true, `excludesRecordsMissingField(pj)` for j > 1 alone does not make the leaf anchorable, equality and `toString` distinguish `["user","tags"]` from `["user.tags"]`. sirix compile of every exhaustive switch.
+- **Verified by:** **Planned:** sirix `PredicateNodeMemberPathTest` through the consumed brackit build; brackit-local counterpart: `ArrayContainsPath` keeps its path through `collectFields`, `excludesRecordsMissingField(p1)` is true, `excludesRecordsMissingField(pj)` for j > 1 alone does not make the leaf anchorable, equality and `toString` distinguish `["user","tags"]` from `["user.tags"]`. sirix compile of every exhaustive switch.
 - **Evidence class:** doc-only
 - **Gap/note:** Representation and landing order decided 2026-11-28 (D1).
 
@@ -150,7 +150,7 @@ MUST NOT be encoded by joining names with a separator, because field names may c
 `/`. Two leaves are equal only if their paths are equal step by step and their literals are
 equal.
 
-Brackit is consumed by sirix as a moving SNAPSHOT, and `PredicateNode` is sealed. A new
+Between brackit releases sirix consumes it as a moving SNAPSHOT, and `PredicateNode` is sealed. A new
 permitted subtype or a changed record component makes exhaustive sirix switches fail to compile
 when brackit publishes. The brackit change and the sirix change MUST therefore land so that sirix
 `main` compiles at every published brackit snapshot. The landing order MUST be:

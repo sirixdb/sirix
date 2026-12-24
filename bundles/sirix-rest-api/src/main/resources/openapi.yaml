@@ -14,7 +14,8 @@ openapi: 3.1.0
 
 info:
   title: SirixDB REST API
-  version: 1.0.0-alpha22
+  # Replaced with the project version when the build processes this resource (REST-101).
+  version: '@projectVersion@'
   description: |
     Non-blocking REST API for SirixDB, a temporal, versioned document store for
     JSON and XML.
@@ -77,9 +78,11 @@ info:
     ## Errors
     Failures are returned as `{"statusCode": <int>, "message": "<reason>"}`
     with `Content-Type: application/json`. Malformed parameters, invalid query
-    expressions (`err:` codes), stale node-hash update/delete preconditions and
+    expressions (`err:` codes), malformed `If-Match` tokens and
     a result window on a query that changes data or commits map to 400; failed
-    resource PUT existence preconditions map to 412;
+    update/delete preconditions (a stale token) and failed resource PUT
+    existence preconditions map to 412; a missing precondition on a resource
+    that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
     databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
@@ -126,30 +129,38 @@ paths:
       tags: [server]
       summary: List databases, or execute a query
       description: |
-        Without `query`: lists all databases visible to the caller (filtered by
-        the caller's `view`/`{database}-view` roles), optionally with their
-        resources (`withResources=true`).
+        Without `query`, or with an empty one: lists all databases visible to
+        the caller (filtered by the caller's `view`/`{database}-view` roles),
+        optionally with their resources (`withResources=true`).
 
-        With `query` (or a JSON body containing `query`): compiles and executes
-        the JSONiq/XQuery expression against the whole store. The response
-        format follows the `Accept` header.
+        With a non-empty `query`: compiles and
+        executes the JSONiq/XQuery expression against the whole store. The
+        response format follows the `Accept` header. Preconditions are handled
+        as on `POST /`: `If-Match` (and `If-None-Match`) is refused with 400,
+        and a write to a resource that requires preconditions with 428.
       operationId: listDatabasesOrQuery
       parameters:
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/nodeIdentity'
         - name: withResources
           in: query
-          description: Include each database's resource names in the listing (ignored when `query` is given).
+          description: Include each database's resource names in the listing (ignored when a non-empty `query` is given).
           schema:
             type: boolean
             default: false
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
       responses:
         '200':
           description: |
-            Database listing (no `query` given) or query result (`query` given).
+            Database listing (no `query`, or an empty one) or query result (a
+            non-empty `query`).
+            With `plan=true` the JSON result is wrapped as
+            `{"results": …, "plan": …}`, except on a windowed request, which
+            answers the plain result envelope.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -161,6 +172,7 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/DatabaseList'
                   - $ref: '#/components/schemas/QueryResult'
+                  - $ref: '#/components/schemas/QueryResultWithPlan'
             application/xml:
               schema:
                 type: string
@@ -169,6 +181,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [server]
@@ -182,6 +195,13 @@ paths:
         This covers an updating query and a mutating function call such as
         `jn:store` or `sdb:commit`. Responses follow the selected output
         format, as described below.
+
+        Preconditions (REST-212): this route names no resource, so `If-Match`
+        (or `If-None-Match`, or a request `ETag`) is refused with 400; send a
+        conditional query to `/{database}/{resource}`. A query without a precondition may not write
+        to a resource configured with `requirePreconditions`: the write is
+        refused with 428 before it starts, and everything the query had not
+        yet committed is rolled back.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
@@ -234,11 +254,13 @@ paths:
       responses:
         '200':
           description: |
-            Query result. With `plan=true` (JSON output only) the result is
-            wrapped as `{"results": …, "plan": …}`, except on a windowed
-            request: with `startResultSeqIndex` the plan parameters are ignored
-            and the response is the plain result envelope. See the referenced
-            result schemas for empty-result handling.
+            Query result, or the database listing when `query` is empty, as the
+            quirk in the description above says. With `plan=true` (JSON output
+            only) the result is wrapped as `{"results": …, "plan": …}`, except
+            on a windowed request: with `startResultSeqIndex` the plan
+            parameters are ignored and the response is the plain result
+            envelope. See the referenced result schemas for empty-result
+            handling.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -250,6 +272,7 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/QueryResult'
                   - $ref: '#/components/schemas/QueryResultWithPlan'
+                  - $ref: '#/components/schemas/DatabaseList'
             application/xml:
               schema:
                 type: string
@@ -258,6 +281,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [server]
@@ -266,6 +290,11 @@ paths:
         Closes every open database and removes **all** databases under the
         server's storage location. Requires the global `delete` role.
         A `nodeId` query parameter is rejected with 400 and nothing is removed.
+        This request addresses no single resource, so it can carry no
+        conditional-write token: a supplied `If-Match`, `If-None-Match` (or the
+        legacy request `ETag` header) is rejected with 400. A database holding a
+        resource that requires preconditions is refused with 428; every database
+        is judged before the first one is removed.
       operationId: deleteAllDatabases
       responses:
         '204':
@@ -273,6 +302,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /token:
@@ -452,6 +482,10 @@ paths:
         Creating an already-existing database is a no-op that still returns
         201. Requests with any other `Content-Type` match no route and yield
         404.
+        This request addresses no single resource, so it can carry no
+        conditional-write token: a supplied `If-Match`, `If-None-Match` (or the
+        legacy request `ETag` header) is rejected with 400 and no database is
+        created.
       operationId: createDatabase
       requestBody:
         required: false
@@ -463,6 +497,7 @@ paths:
       responses:
         '201':
           description: Database exists (created or already present).
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -480,7 +515,16 @@ paths:
         resource is created.
         A filename that names an existing resource replaces it with a new
         history, as `PUT /{database}/{resource}` does; replacement authorization
-        follows the Authentication section above. Files are imported in order:
+        follows the Authentication section above. An upload states no
+        precondition, so a filename naming a resource that requires one
+        (`requirePreconditions`) is answered 428 before the database or the
+        first file is touched: replace that resource with
+        `PUT /{database}/{resource}` and its `If-Match` token. This request
+        addresses no single resource either, so a *supplied* `If-Match`,
+        `If-None-Match` (or the legacy request `ETag` header) belongs to none of
+        the resources its uploads may replace: it is rejected with 400 before any
+        upload file is staged, rather than read and then ignored.
+        Files are imported in order:
         the request fails on the first file that cannot be imported. A failed
         import removes its half-built resource; files imported before the
         failure remain.
@@ -511,12 +555,18 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [database]
       summary: Delete a database
       description: |
         A `nodeId` query parameter is rejected with 400 and nothing is removed.
+        This request addresses no single resource, so it can carry no
+        conditional-write token: a supplied `If-Match`, `If-None-Match` (or the
+        legacy request `ETag` header) is rejected with 400. A database holding a
+        resource that requires preconditions is refused with 428 before anything
+        is removed; delete that resource with its own `If-Match` first.
       operationId: deleteDatabase
       responses:
         '204':
@@ -525,6 +575,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}:
@@ -533,12 +584,13 @@ paths:
       - $ref: '#/components/parameters/resource'
     head:
       tags: [resource]
-      summary: Fetch a node's hash as an ETag without a body
+      summary: Fetch the conditional-write token as an ETag without a body
       description: |
-        Returns the stable node hash of the document root's first child (or of
-        `nodeId` when given) in the `ETag` response header, for use as an
-        `If-Match` precondition on later updates/deletes. For resources built
-        with `hashType=NONE` the `ETag` is omitted. `Accept` selects the JSON or
+        Returns the conditional-write token of the revision served in the
+        `ETag` response header, for use as an `If-Match` precondition on later
+        updates/deletes. The token names the resource's history and that
+        revision; it is the same for every `nodeId` and independent of
+        `hashType`. `nodeId` is still validated. `Accept` selects the JSON or
         XML pipeline.
       operationId: headResource
       parameters:
@@ -547,7 +599,7 @@ paths:
         - $ref: '#/components/parameters/nodeId'
       responses:
         '200':
-          description: Node exists; ETag is present only when hashes are stored.
+          description: Node exists; the ETag is the token of the revision served.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -560,9 +612,9 @@ paths:
       tags: [resource]
       summary: Serialize a resource (or a subtree / revision range), or query it
       description: |
-        Without `query`: serializes the requested revision(s) of the resource,
-        optionally restricted to a subtree (`nodeId`) and bounded by the
-        pagination/limit parameters. Revision selection (mutually exclusive
+        Without `query`, or with an empty one: serializes the requested
+        revision(s) of the resource, optionally restricted to a subtree
+        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (mutually exclusive
         groups): `revision`, `revision-timestamp`,
         `start-revision`+`end-revision`,
         `start-revision-timestamp`+`end-revision-timestamp`; defaults to the
@@ -572,12 +624,16 @@ paths:
         XML: `<sdb:sirix xmlns:sdb="https://sirix.io/rest">` with
         `<sdb:sirix-item>` children).
 
-        With `query`: evaluates the expression with the resource (at the
-        selected single revision, positioned on `nodeId` if given) as the
+        With a non-empty `query`: evaluates the expression with the resource (at
+        the selected single revision, positioned on `nodeId` if given) as the
         initial context item; pagination via
         `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
         revisions with `snapshot` (see `POST /`; without `revision` or
-        `revision-timestamp` the context item is pinned too).
+        `revision-timestamp` the context item is pinned too). An empty `query`
+        counts as absent and the stored document is serialized as above, except
+        together with `diffAgainst`, which refuses `query` even when it is
+        empty. A query may be sent with `If-Match`; see the query notes of
+        `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
         `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
@@ -639,14 +695,20 @@ paths:
         - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
+        - name: If-Match
+          in: header
+          description: "With `query` only: the conditional-write token from a previous `ETag`, checked against the whole resource when the query first writes to it. Ignored when the resource is only serialized."
+          schema: { type: string }
       responses:
         '200':
           description: |
-            Serialized resource data or query result. The `ETag` header
-            carries the selected context node's hash for queries with `nodeId`,
-            or the serialized node's hash for direct reads (resources with
-            `hashType=NONE`: no `ETag`). Diff-annotated reads never carry an ETag.
+            Serialized resource data or query result. A direct read of one
+            revision carries that revision's conditional-write token in `ETag`.
+            A read of several revisions, a query result and a diff-annotated
+            read carry no ETag.
           headers:
             Sirix-Diff-Source:
               description: Source of a successful diff-annotated read; absent otherwise.
@@ -660,13 +722,21 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
+                description: |
+                  Which alternative a body follows depends on the request, not on
+                  the body: stored JSON has any shape, so it can look like one of
+                  the others. A plain or metadata read of an empty document
+                  reads as `null`; inside the multi-revision envelope the
+                  `revision` member is `null`, and an empty query result is
+                  `{"rest":[]}`.
+                anyOf:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
                   - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
+                  - $ref: '#/components/schemas/QueryResultWithPlan'
             application/xml:
               schema:
                 type: string
@@ -675,7 +745,10 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     put:
       tags: [resource]
@@ -696,7 +769,10 @@ paths:
 
         `If-None-Match: *` makes the request create-only and answers 412 when
         the resource already exists; `If-Match: *` makes it replace-only and
-        answers 412 when it does not. A refused precondition changes nothing.
+        answers 412 when it does not. An `If-Match` token must still describe
+        the resource when the replacement is published, so a revision committed
+        to it while the body was read answers 412 and survives. A refused
+        precondition changes nothing.
 
         JSON bodies are shredded streamingly. For creation, `maxNodes`
         (EXPERIMENTAL) bounds the per-auto-commit node count. Replacement ignores
@@ -745,8 +821,8 @@ paths:
         - name: If-Match
           in: header
           required: false
-          description: "Only `*` is accepted for now: replace-only, answered 412 when the resource does not exist. A conditional-write token is rejected with 400 until the server issues one. The legacy request `ETag` header is not a precondition on this route."
-          schema: { type: string, enum: ['*'] }
+          description: "The conditional-write token from a previous `ETag`, checked against the resource this request would replace. Optional unless the resource requires preconditions, in which case a request without it is answered 428. Same forms as on update: quoted or bare, a comma-separated list succeeding when any member does, `*` succeeding when the resource exists (the deliberate overwrite) and a weak (`W/`) tag never matching. A value without the `.` separator is the retired node-hash form and is rejected with 400. On an absent resource every form is answered 412. A token must still describe the resource when the replacement is published, so a revision committed to it while the body was read answers 412 and is kept; `*` publishes as an unconditional replacement does. The legacy request `ETag` header is not a precondition on this route."
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -785,10 +861,19 @@ paths:
         '412':
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
-            or `If-Match: *` on an absent one. Nothing was written.
+            `If-Match` on an absent one, or an `If-Match` token that no longer
+            describes the resource this request would replace — either when the
+            request arrived or by the time the replacement would be published,
+            so a revision committed while the body was read is kept rather than
+            discarded. Nothing was written. `ETag` carries the resource's
+            current token when the request addressed one that exists.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [resource]
@@ -808,16 +893,37 @@ paths:
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
-          context item. Note `application/json` cannot be used for this — it
-          would match the update route.
+          context item. An empty `query` counts as absent: the stored resource
+          is serialized, exactly as a `GET` without `query`. Note
+          `application/json` cannot be used for this — it would match the
+          update route.
 
-        Updates commit a new revision. Optimistic concurrency: when the
-        resource stores hashes (`hashType` ≠ `NONE`) and the target is not the
-        document root, the request **must** carry the node's current hash in
-        `If-Match` (legacy: a request `ETag` header). Either omission or a
-        stale hash fails with 400 without committing a revision. The error
-        message names `If-Match` and says whether the header is missing or its
-        value does not match the current node hash.
+        Updates commit a new revision. Optimistic concurrency: send the token
+        of the revision you read in `If-Match` (legacy: a request `ETag`
+        header). The update is refused with 412, without committing a
+        revision, when the part of the resource it depends on changed after
+        that revision: the replaced subtree for `replace`, the insertion point
+        for the insert modes, the whole resource when the target is the
+        document root. Changes elsewhere in the resource do not refuse it.
+        `If-Match` is optional unless the resource was configured with
+        `requirePreconditions`, where a request without it is refused with
+        428. A 412 or 428 carries the resource's current token in `ETag`. The
+        check does not depend on `hashType`.
+
+        Queries and preconditions (REST-212): a query sent here with
+        `If-Match` is conditional. The token is checked against this resource
+        as a whole, on the writer the query's first write to it is admitted
+        on: any commit to the resource after the token's revision refuses the
+        query with 412. A query that writes nothing to this resource is
+        answered without evaluating the token. A conditional query may change
+        only the content of this resource: a write to another resource, and
+        creating, replacing or removing any resource or database, is refused
+        with 409 naming the target. A query without `If-Match` may not write
+        to a resource configured with `requirePreconditions` (428; the `ETag`
+        is present only when that resource is this one). A refusal happens
+        before the refused write starts, and everything the query had not yet
+        committed is rolled back. What a function such as `sdb:commit` already
+        committed earlier in the same query stays.
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
@@ -835,7 +941,7 @@ paths:
         - $ref: '#/components/parameters/snapshot'
         - name: If-Match
           in: header
-          description: The target node's hash (from a previous `ETag`); required for non-root node updates when the resource stores hashes.
+          description: "The conditional-write token from a previous `ETag`. Optional unless the resource requires preconditions. Quoted or bare; a comma-separated list succeeds when any member does; `*` succeeds when the target node exists; a weak (`W/`) tag never matches. A value without the `.` separator is the retired node-hash form and is rejected with 400. On a query it is checked against the whole resource, and `*` always succeeds."
           schema: { type: string }
       requestBody:
         required: true
@@ -852,8 +958,9 @@ paths:
         '200':
           description: |
             Update committed (small resources are echoed back serialized,
-            larger ones return an empty body with the new root hash in
-            `ETag`), or query result.
+            larger ones return an empty body), or query result. An update
+            carries the token of the revision it published in `ETag`; a query
+            result carries no ETag.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -870,34 +977,51 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
       tags: [resource]
       summary: Delete the resource, or a subtree of it
       description: |
-        Without `nodeId`: removes the whole resource (history included). With
+        Without `nodeId`: removes the whole resource (history included),
+        subject to the resource-level `If-Match` precondition — the whole
+        resource is the target, so any revision committed after the token's
+        returns 412 and removes nothing. With
         `nodeId`: removes that subtree in a new revision; subject to the same
-        `If-Match` precondition as updates for non-root nodes with stored hashes.
-        In that case a missing or stale hash returns 400 with a message naming
-        `If-Match` and leaves the subtree unchanged.
+        `If-Match` precondition as a `replace` update. A stale token returns
+        412, and a missing one on a resource that requires preconditions
+        returns 428; both leave the resource unchanged. A token whose node no
+        longer exists returns 412, while an unconditional delete of a missing
+        node keeps its 404.
         A `nodeId` that is not a 64-bit integer is a 400 and one that is not a
         node of the most recent revision is a 404; neither removes anything,
         and a malformed `nodeId` never falls back to removing the resource.
+        `nodeId=0` addresses the document root, which cannot be removed: that
+        request reads no precondition and fails with 500.
       operationId: deleteResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
         - name: If-Match
           in: header
-          description: The target node's hash, required for non-root node deletes when the resource stores hashes.
+          description: "The conditional-write token from a previous `ETag`. With `nodeId` it is the subtree check of that node; without one it is the resource-level check, so any revision committed after the token's refuses the delete. Optional unless the resource requires preconditions. Same forms as on update."
           schema: { type: string }
       responses:
         '204':
-          description: Resource or subtree removed.
+          description: |
+            Resource or subtree removed. A subtree delete carries the token of
+            the revision it published in `ETag`; a resource delete carries none.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/revert:
@@ -908,6 +1032,11 @@ paths:
       tags: [versioning]
       summary: Append a revision restoring a whole resource
       operationId: revertResource
+      parameters:
+        - name: If-Match
+          in: header
+          description: "The conditional-write token from a previous `ETag`, evaluated as the resource-level check. Optional unless the resource requires preconditions, which expectedHead does not satisfy. Same forms as on update."
+          schema: { type: string }
       description: |
         Requires modify or {database}-modify. Restores the entire JSON or XML
         resource from targetRevision using revertTo + commit. Existing revisions
@@ -915,6 +1044,12 @@ paths:
         The optional expectedHead is checked while holding the resource writer
         lock, before any restoration. A mismatch returns 409 without a commit.
         Omit expectedHead only when intentionally accepting the current head.
+        A revert addresses no single node, so a supplied `If-Match` (or the
+        legacy request `ETag` header) is the resource-level conditional-write
+        token: a revision committed after the token's returns 412 and restores
+        nothing. expectedHead is a separate expectation about the head and is
+        no precondition: a resource that requires preconditions and a request
+        carrying no `If-Match` returns 428 whether or not it carries one.
         No subtree/nodeId or query parameters are supported. A pruned target
         returns 410 without substituting another revision. On an ambiguous network
         failure, inspect history before retrying: this operation is not idempotent.
@@ -944,6 +1079,9 @@ paths:
       responses:
         '201':
           description: Restoration committed as a new revision.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
           content:
             application/json:
               schema:
@@ -967,6 +1105,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/history:
@@ -1016,8 +1156,8 @@ paths:
       summary: Diff two revisions of a JSON resource
       description: |
         Computes (or serves pre-computed) update operations transforming
-        `first-revision` into `second-revision`. JSON resources only — for an
-        XML resource the response is the literal string `null`.
+        `first-revision` into `second-revision`. JSON resources only: for an
+        XML resource the request is refused with 400 and a message saying so.
         Constraint: `1 ≤ first-revision < second-revision`.
 
         Diffs of consecutive revisions are cached server-side; `include-data=true`
@@ -1132,11 +1272,18 @@ components:
       schema: { type: string }
     ETag:
       description: |
-        The stable hash of the serialized node — pass it back via `If-Match`
-        for optimistic concurrency. Only present when the resource was created
-        with `hashType` ≠ `NONE` (a bare long, not RFC-7232-quoted; quoted
-        forms are accepted on `If-Match`).
-      schema: { type: string }
+        The conditional-write token `<incarnation-hex>.<revision>` as a strong,
+        quoted entity tag: 16 lowercase hexadecimal digits naming the
+        resource's history, a dot, and the decimal revision. Pass it back via
+        `If-Match` for optimistic concurrency. Independent of `hashType`.
+        Present on a HEAD or GET of one revision and on a successful create,
+        replace, update or subtree delete, where it names the revision just
+        published; absent on a read of several revisions, on a query result
+        and on a resource or database delete. On a 412 or 428 it is the
+        resource's current token.
+      schema:
+        type: string
+        pattern: '^"[0-9a-f]{16}\.[0-9]+"$'
 
   parameters:
     database:
@@ -1154,14 +1301,19 @@ components:
     query:
       name: query
       in: query
-      description: JSONiq / XQuery expression to evaluate.
+      description: |
+        JSONiq / XQuery expression to evaluate. An empty value (`?query=`, or a
+        valueless `?query`) counts as absent: the route answers its non-query
+        response instead. A diff-annotated read (`diffAgainst`) is the
+        exception: it refuses the parameter with 400, with or without a value.
       schema: { type: string }
     nodeIdentity:
       name: nodeIdentity
       in: query
       description: |
         Include database, resource and nodeKey in each stored node's JSON query result wrapper,
-        including in paged results. The first URL value takes precedence over the JSON body member.
+        including in paged results. On the `POST` routes, the first URL value takes precedence
+        over the JSON body member.
         Only true enables it (case-insensitive in the URL). XML ignores this option.
       schema: { type: boolean, default: false }
     revision:
@@ -1261,7 +1413,8 @@ components:
         JSON: wrap every node as `{"key": …, "metadata": {…}, "value": …}`.
         `nodeKey` → metadata = `{nodeKey}`; `nodeKeyAndChildCount` → metadata =
         `{nodeKey, childCount}` (childCount on structural nodes); any other
-        value (canonically `true`) → full metadata `{nodeKey, hash?, type,
+        value, `false` and `all` among them (canonically `true`) → full
+        metadata `{nodeKey, hash?, type,
         lastModifiedRevision, previousRevision, descendantCount?, childCount}`. `hash` on a container node — an object,
         an array, a fused named object or array, or the document root — is the
         stored subtree hash, and is present only when the resource stores
@@ -1277,7 +1430,7 @@ components:
         without counts.
       schema:
         type: string
-        enum: ['true', nodeKey, nodeKeyAndChildCount]
+        enum: ['true', 'false', all, nodeKey, nodeKeyAndChildCount]
     prettyPrint:
       name: prettyPrint
       in: query
@@ -1294,10 +1447,30 @@ components:
       in: query
       description: 'Queries: 0-based inclusive index of the last result-sequence item to return. Requires `startResultSeqIndex`, whose window it bounds; sent on its own it is refused with 400 naming both parameters.'
       schema: { type: integer, format: int64, minimum: 0 }
+    plan:
+      name: plan
+      in: query
+      description: |
+        EXPERIMENTAL (queries, JSON output only): wrap the result as
+        `{"results": …, "plan": …}` with the compiled query plan. Only `true`
+        enables it (case-insensitive). Ignored without `query`, where the route
+        answers its ordinary database listing or resource body, and ignored
+        together with `startResultSeqIndex` and on the XML output path, each of
+        which answers the plain result envelope. On the `POST` routes, the first
+        URL value wins over a `plan` body member.
+      schema: { type: boolean, default: false }
+    planStage:
+      name: planStage
+      in: query
+      description: 'EXPERIMENTAL: which plan stage(s) `plan=true` includes (case-insensitive); an unknown value reads as `optimized`.'
+      schema:
+        type: string
+        enum: [parsed, optimized, both, candidates]
+        default: optimized
     snapshot:
       name: snapshot
       in: query
-      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. Wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
+      description: 'Queries: a `Sirix-Snapshot` token from an earlier response (REST-403). Every `jn:doc` / `xn:doc` without a revision, and the context item of a resource query without `revision`/`revision-timestamp`, reads the revision the token records, or for a resource it does not record the revision valid when the snapshot began. On the `POST` routes, it wins over a `snapshot` body field. Must be sent together with `startResultSeqIndex`, the window it continues: on its own it is refused (400), as it is on updating queries. A read without `query` ignores this parameter and is served at the revision it selects normally, from `revision`/`revision-timestamp` or the most recent one; it answers no `Sirix-Snapshot` header.'
       schema: { type: string }
     commitMessage:
       name: commitMessage
@@ -1316,9 +1489,10 @@ components:
       name: hashType
       in: query
       description: |
-        Node-hash kind for the new resource(s). `ROLLING` enables the
-        `ETag`/`If-Match` optimistic-concurrency mechanism and `sdb:hash`
-        subtree change detection; `NONE` (default) disables both. For the
+        Node-hash kind for the new resource(s). `ROLLING` enables `sdb:hash`
+        subtree change detection; `NONE` (default) disables it. The
+        `ETag`/`If-Match` optimistic-concurrency mechanism does not depend on
+        this setting. For the
         privacy implications and remaining erasure limitations, see
         [erasure preparation](https://github.com/sirixdb/sirix/blob/main/docs/ERASURE_PREPARATION.md).
       schema:
@@ -1350,7 +1524,42 @@ components:
     BadRequest:
       description: |
         Malformed parameter, invalid query expression, unparsable body, or a
-        failed `If-Match` precondition.
+        malformed `If-Match` token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PreconditionFailed:
+      description: |
+        The `If-Match` precondition failed: the part of the resource the
+        request depends on changed after the token's revision, the addressed
+        node no longer exists, or the token belongs to another history of the
+        resource (the message then names the incarnation id). Nothing was
+        written. `ETag` carries the resource's current token.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    QueryScopeConflict:
+      description: |
+        A query sent with `If-Match` tried to change something other than the
+        content of the resource its path names: another resource, or the
+        creation, replacement or removal of a resource or a database. The
+        message names the target. The change was refused before it started.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    PreconditionRequired:
+      description: |
+        A resource requires a precondition on every write
+        (`requirePreconditions`) and the request carried no `If-Match`. The
+        write was refused before it started. `ETag` carries the resource's
+        current token when the request path names that resource; a query that
+        reached it from another path gets none.
+      headers:
+        ETag:
+          $ref: '#/components/headers/ETag'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1436,7 +1645,9 @@ components:
       properties:
         query:
           type: string
-          description: The JSONiq / XQuery expression.
+          description: |
+            The JSONiq / XQuery expression. An empty string counts as absent:
+            the route answers its non-query response instead.
         nodeIdentity:
           type: boolean
           default: false
@@ -1551,9 +1762,18 @@ components:
             share one link.
         hash:
           type: string
+          pattern: '^[0-9a-f]{16}$'
           description: |
-            The node's stable hash, serialized as a string — it does not fit
-            in a double. On a container node (an object, an array, a fused
+            The node's stable hash as 16 lowercase hexadecimal digits, a string
+            because it does not fit in a double. The `ETag` response header
+            carries the same 64-bit value as a signed decimal integer, and only
+            that form is accepted where `If-Match` is read as a precondition: an
+            update of a resource that stores hashes whose document has content,
+            or a delete of a non-root node of it. On a resource with
+            `hashType=NONE`, on an update of an empty document root and on a
+            delete addressed at the document root, no `If-Match` value is read,
+            so neither form is a precondition there.
+            On a container node (an object, an array, a fused
             named object or array, or the document root) this is the stored
             subtree hash, and is present only when the resource stores hashes
             (`hashType` ≠ `NONE`). On a leaf value node it is computed from the
@@ -1694,11 +1914,29 @@ components:
         metadata:
           $ref: '#/components/schemas/NodeMetadata'
         value:
-          description: Scalar value, or array of child `MetadataWrappedNode`s.
+          description: |
+            Scalar value, or array of child `MetadataWrappedNode`s. An array
+            without members is `[]` and an object without members is `{}`. In a
+            read with `maxLevel` or `maxChildren`, `[]` and `{}` also stand for
+            members that were cut off.
+
+            A read without either of the two writes the empty object of an
+            object member as `[{}]` rather than `{}`. The alternative below
+            accepts that form because the server emits it today; it is a known
+            serializer quirk, not a designed shape, and a client MUST NOT rely
+            on it ([REST-101](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-101--one-rest-schema-baseline)
+            records it beside the `numberOfNodes` defect).
           oneOf:
             - type: array
               items:
-                $ref: '#/components/schemas/MetadataWrappedNode'
+                oneOf:
+                  - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - title: 'The empty object of an object member (serializer quirk, not a contract)'
+                    type: object
+                    maxProperties: 0
+            - title: The empty or cut-off object
+              type: object
+              maxProperties: 0
             - type: string
             - type: number
             - type: boolean

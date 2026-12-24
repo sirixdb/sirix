@@ -1,0 +1,34 @@
+# NATIVE-502: the reviewed META-INF/native-image/<group>/<artifact> directories the libsirix image
+# consumes, one per line. A dependency change that adds or drops one fails NativeLibraryArtifact
+# until this inventory is reviewed. No REST or CLI directory may appear here.
+# `.:<artifact>` names files an artifact keeps in META-INF/native-image itself.
+
+# Sirix: the module's own target definition, core, and query with its bundled sub-directories.
+io.sirix/sirix-native
+io.sirix/sirix-core
+io.sirix/query
+io.sirix/bench
+io.sirix/derived-cache
+
+# Brackit, the query engine, keeps its six configuration files in META-INF/native-image itself.
+.:brackit
+
+# Third-party artifacts on sirix-query's runtime classpath. The library reaches neither a
+# terminal nor the network; removing JLine and Netty from that classpath is follow-up size work.
+io.netty/netty-buffer
+io.netty/netty-codec-base
+io.netty/netty-codec-compression
+io.netty/netty-codec-dns
+io.netty/netty-codec-http
+io.netty/netty-codec-http2
+io.netty/netty-codec-socks
+io.netty/netty-common
+io.netty/netty-handler
+io.netty/netty-handler-proxy
+io.netty/netty-resolver-dns
+io.netty/netty-transport
+org.jline/jansi-core
+org.jline/jline-native
+org.jline/jline-terminal
+org.jline/jline-terminal-ffm
+org.jline/jline-terminal-jni

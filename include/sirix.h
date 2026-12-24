@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause
- * SirixDB native ABI 1.0 declaration contract. No implementation ships here yet.
+ * SirixDB native ABI 1.0 declaration contract. The library built from it is still an ABI 0
+ * preview that implements no runtime (NATIVE-504).
  * Normative behavior: spec/NATIVE-embedded-c-api.md (NATIVE-101 through 501).
  * 64-bit targets only. Do not change packing. All byte lengths exclude NUL.
  */

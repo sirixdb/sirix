@@ -5,9 +5,9 @@ Code baseline: `bf3e95c7fbb61c2a054d0af90da3c3f20f6bd64c`
 (25 November 2026). [Conventions](CONV-conventions.md) define requirement status, evidence and
 conformance. Step 1 (MEM-101 to MEM-109, MEM-401, MEM-402) is implemented and `partial`: its
 acceptance tests in [the cache test package](../bundles/sirix-core/src/test/java/io/sirix/cache) are
-enabled and pass, and the status stays below `enforced` until the trace tooling of CONV-104 records a
-default-lane result. Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same terms;
-MEM-203, the step's acceptance, is recorded with one verdict that the maintainer accepted on
+enabled and pass, and the status stays below `enforced` until a passing default-lane result is
+attributed to it (CONV-102). Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same
+terms; MEM-203, the step's acceptance, is recorded with one verdict that the maintainer accepted on
 2026-12-09; its note says which and why. Step 3
 (MEM-301, MEM-302) is implemented and `partial` on the same terms.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step

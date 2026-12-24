@@ -9,6 +9,7 @@ import io.sirix.api.NodeCursor
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
+import io.sirix.rest.OpenApiResponses
 import io.sirix.rest.coroutineHandler
 import io.sirix.rest.routerFailureHandler
 import io.sirix.service.json.shredder.JsonShredder
@@ -184,7 +185,7 @@ class DeleteNodeIdValidationTest {
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) {
         val vertx = Vertx.vertx()
-        val client = WebClient.create(vertx)
+        val client = OpenApiResponses.client(vertx)
         try {
             val user = NoneAuth.createUser()
             val scope = CoroutineScope(vertx.dispatcher())
@@ -192,7 +193,7 @@ class DeleteNodeIdValidationTest {
             for (path in listOf("/", "/:database", "/:database/:resource")) {
                 router.delete(path)
                     .handler { ctx -> ctx.put("user", user); ctx.next() }
-                    .coroutineHandler(scope) { DeleteHandler(location, NoneAuth).handle(it) }
+                    .coroutineHandler(scope) { DeleteHandler(location).handle(it) }
             }
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()

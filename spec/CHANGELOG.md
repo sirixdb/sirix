@@ -2,6 +2,18 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  After every write and every commit, every link a path node stores resolves in both directions,
+  every record with a path names a live path node of its kind and name below its parent's, every
+  reference count is the number of records naming the class, and the summary equals the one a fresh
+  import of the same document builds. A rename that splits or merges path classes re-attributes the
+  whole renamed subtree.
+- Add [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary) and
+  [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary). The first writes
+  down what a column's string dictionary promises in every revision. The second bounds what a
+  transaction writes for it: the values added count, the number of flushes does not. No stored byte
+  changes its form.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
   no target class and no test. It is defined by equal token sequences, stays listed in the lane's
@@ -12,6 +24,9 @@
   and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
   the resource open and holds no transaction afterwards.
+- Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
+  equals its source node by node, white space, empty comments and attribute order included. Imports
+  keep trimming character data; the requirement names the calls that do.
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
@@ -48,6 +63,53 @@
   A failed query in a session that outlives it releases the read transactions it opened, waits for
   its own running revision reads first, and leaves cross-query holders and earlier queries'
   transactions alone. The lifetime after a successful query is unchanged.
+- Add [NATIVE-502 to NATIVE-507](NATIVE-embedded-c-api.md#25-shared-library-build-artifact), the
+  build artifact of the native library on Linux x64: an independent target, the pinned toolchain,
+  dependencies and CPU target, the exported-symbol inventory with the ABI 0 preview identity, a
+  binary that carries no host path in any form it could take — UTF-8 or UTF-16 text, raw or inside
+  an embedded gzip member — and no unreviewed dependency, the package manifest, and loadability with
+  the engine probe. The runtime requirements NATIVE-101 to NATIVE-501 are unchanged.
+- Implement the conditional-write token: [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions),
+  [JAPI-111](JAPI-java-api.md#japi-111--conditional-write-precondition),
+  [CONF-109](CONF-configuration.md#conf-109--required-preconditions-setting),
+  [REST-204](REST-api.md#rest-204--conditional-write-token-preconditions),
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output),
+  [REST-211](REST-api.md#rest-211--conditional-write-failure-response) and
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) move to partial with mapped tests.
+  [REST-217](REST-api.md#rest-217--resource-create-or-replace-preconditions) now evaluates the token on
+  `PUT /{database}/{resource}` against the resource the replacement would destroy, requires that state again
+  when the replacement is published so a commit that lands while the body is read is answered 412 and kept
+  ([TXN-405](TXN-transactions-durability.md#txn-405--atomic-resource-replacement)), answers 428 when that
+  resource persists `requirePreconditions` and the request carries none, carries the setting over to the
+  published replacement, and refuses a multipart upload naming such a resource before any file is
+  imported; the contradicting statement that a token-valued `If-Match` is answered 400 is gone.
+  [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
+  updates without a node target and, for queries, at the engine's write boundary; it stays partial for
+  one recorded residual: what a function committed earlier in the same query stays when a later step
+  is refused. REST-212, and with it
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries), are amended to
+  require the refusal on every mutating route that names no single resource — the creation of a
+  database and the multipart bulk creation beside the two deletes and the database-wide query route —
+  and to name `If-None-Match` beside `If-Match` and the legacy request `ETag` there.
+  Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
+
+- Correct the promotion condition of the [MEM](MEM-memory-pool.md) chapter preamble and of the
+  Gap/note of [VER-201](VER-versioning-bitemporal.md#ver-201--timestamp-precision-and-persistence):
+  both now stay below `enforced` until a passing default-lane result is attributed to them
+  (CONV-102), not until the trace tooling of CONV-104 records one. That tool reads sources and
+  configuration, never test results, so the condition it was given could never be met. No
+  requirement text and no status changes.
+
+- Add [CONV-401](CONV-conventions.md#conv-401--requirement-references) to
+  [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection): the forms in which
+  tests and code cite a requirement, the traceability report of `spec_trace.py`, the class of the
+  CI lanes a mapped test runs in, `waivers.yml`, the report-only rollout with its switch, and the
+  requirement-derived tests of the PR mutation lane.
+  [CONV-101](CONV-conventions.md#conv-101--normative-statements-and-stable-identity) and
+  [CONV-104](CONV-conventions.md#conv-104--traceability-rollout) move from `proposed` to `partial`,
+  their evidence now the tool and its tests, without changing requirement text. Record QRY-205 as
+  retired, correct REST-405's status from `implemented` to `partial` and give it the Gap/note its
+  fields lacked.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging
@@ -74,6 +136,16 @@
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.
 - Clarify REST-218. A stale node hash must identify `If-Match` in the 400 response for updates and deletes.
+- Clarify REST-218: `If-Match` takes the decimal node hash of the
+  `ETag` response header and never the hexadecimal `metadata.hash`; every 400 states the accepted form.
+- Correct REST-218 on document-root targets. The sentence that such a
+  target keeps accepting the request without the header held only for deletes: an update re-targets a document root that has a
+  child to that child and is checked against its hash, so only an update of an empty document root skips the check. A delete
+  addressed at the document root reads no precondition and then fails with 500, recorded as an open server defect.
+- Clarify [REST-101](REST-api.md#rest-101--one-rest-schema-baseline): the served `info.version` is the build's, and the REST
+  suites hold every response of a documented operation against the bundled schema.
+- Clarify [REST-208](REST-api.md#rest-208--json-only-diff): the schema documents the 400 for an XML diff that the server
+  already answered, instead of a literal `null`.
 - Require the existing TXN-302 and TXN-303 crash harnesses on each release candidate, weekly and on demand. Missing or skipped evidence blocks publication.
 - Clarify [VER-401](VER-versioning-bitemporal.md#ver-401--transaction-time-and-valid-time-are-distinct).
   Reserve chunk-sized scratch only for operations that need it.
@@ -539,7 +611,7 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
   POSTORDER is removed from `HashType`, its parsers, the hash maintenance, the OpenAPI enum and the
   candidate manifest. Their tests are enabled (descendant-count step 1) and their statuses move
   from proposed to partial. No requirement text changes.
-- Add [REST-218](REST-api.md#rest-218--missing-node-hash-precondition) for the interim node-hash
+- Add REST-218 (retired later in this release, see [RETIRED](RETIRED.md)) for the interim node-hash
   precondition: an update or node delete on a hashed resource without `If-Match` or `ETag` is a 400,
   not a 500. Update the REST-204 and REST-211 gap notes that recorded the 500.
 - Clarify [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence) for JSON
@@ -616,7 +688,6 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
     carries `data` is refused and the computed diff served.
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
-- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
 - Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
   [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
   implemented, moving them from `proposed` to `partial` without changing requirement text: the
