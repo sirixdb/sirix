@@ -132,6 +132,35 @@ final class XmlRootElementQueryTest {
     assertRefused("insert node <t/> " + place.replace("$doc", DOC));
   }
 
+  /**
+   * Adding a document under the name of an existing resource writes into that resource: refused
+   * without a new revision while it has a root element, and accepted when it has none.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aDocumentIsAddedToAnExistingResourceOnlyWithoutARootElement(final boolean bulkImport) {
+    storeWith("<!--c-->", "");
+    final String before = document();
+    final int revision = mostRecentRevision();
+
+    assertThrows(IllegalStateException.class, () -> addToExistingResource(bulkImport));
+    assertEquals(before, document());
+    assertEquals(revision, mostRecentRevision(), "a refused document commits nothing");
+
+    update("delete node " + DOC + "/r");
+    addToExistingResource(bulkImport);
+    assertEquals("<s/><!--c-->", document());
+  }
+
+  private void addToExistingResource(final boolean bulkImport) {
+    final XmlDBCollection collection = store.lookup("db");
+    if (bulkImport) {
+      collection.importResource("r", new DocumentParser("<s/>"), null, null);
+    } else {
+      collection.add("r", new DocumentParser("<s/>")).getTrx().close();
+    }
+  }
+
   /** Clause 5: a query's inserts are applied before its deletes. */
   @Test
   void anInsertBesideARootElementTheSameQueryDeletesIsRefused() {

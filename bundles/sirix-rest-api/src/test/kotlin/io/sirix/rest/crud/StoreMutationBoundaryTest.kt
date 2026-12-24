@@ -104,7 +104,11 @@ class StoreMutationBoundaryTest {
         }
     }
 
-    /** Adding into a resource that already exists under its given name is a modification. */
+    /**
+     * Adding into a resource that already exists under its given name is a modification. The document
+     * takes the added element only while it has no root element (JAPI-304), so the root element goes
+     * before the permitted call.
+     */
     @ParameterizedTest
     @ValueSource(ints = [1, 2])
     fun xmlAddsRequireModifyForExistingTargets(overload: Int) {
@@ -114,9 +118,15 @@ class StoreMutationBoundaryTest {
             val refused = XmlSessionDBStore(context(), delegate, user("view", "create"), authorizations(), resultWindow = false)
             assertEquals(403, assertThrows(HttpException::class.java) { appendXml(refused, overload) }.statusCode)
             assertEquals(before, xmlWitness(delegate, "resource2"))
+            delegate.lookup("auth")!!.database.beginResourceSession("resource2").use { session ->
+                session.beginNodeTrx().use { writer ->
+                    writer.moveToFirstChild()
+                    writer.remove().commit()
+                }
+            }
             val allowed = XmlSessionDBStore(context(), delegate, user("view", "create", "modify"), authorizations(), resultWindow = false)
             appendXml(allowed, overload)
-            assertEquals(before.revisions + 1, xmlWitness(delegate, "resource2").revisions)
+            assertEquals(before.revisions + 2, xmlWitness(delegate, "resource2").revisions)
         }
     }
 
