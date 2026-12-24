@@ -140,6 +140,19 @@ and a sum over few rows more. Decoding allocates nothing in any form
 (`ProjectionIntegerFormsAllocationTest`). The direct scan's per-column stream object, one per scan and
 column, grows by six fields (36 bytes).
 
+## Mutation of the changed lines
+
+534 mutants, 511 detected, none without a test. 18 of the others have an entry in
+[mutation-dispositions.toml](../.github/mutation-dispositions.toml): they give the same result and differ in cost at one
+boundary at most. Five are open. They change no result, only the work, and
+[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) does not call that equivalent:
+
+- Three in `ProjectionIntegerForms.slotOf`: a worse hash, or probing downwards. The dictionary found is the same; writing it
+  can take more probes.
+- Two in `Stream.sumBlock`: the other of two loops for the same sum of divisor codes, chosen by code width.
+
+No budget of this repository counts probes or instructions, so no standing test sees them.
+
 ## Choices a maintainer may decide differently
 
 1. **64-bit lanes keep the plain form.** Recommended: with direct loads they are read by vector code

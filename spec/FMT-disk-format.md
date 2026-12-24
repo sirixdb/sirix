@@ -1091,10 +1091,10 @@ in the lowest bits of the first byte, and the run is filled with zero bits to a 
 codes are unsigned; the sum is taken modulo 2^64. Selector 65 is the decimal form of double
 columns and does not occur in an integer column. 57 to 63 and 68 to 255 are not assigned.
 
-**Limits.** A lane of fewer than 64 rows is plain. The divisor is at least 2. Its codes have 1 to 28
-bits. A dictionary has 2 to 256 entries, and at most one for every four rows, in strictly ascending
-signed order, so its codes have 1 to 8 bits and order as the cells do. A 1.0 writer MUST NOT emit a
-form outside these limits.
+**Limits.** A lane of fewer than 64 rows is plain. The divisor is at least 2. Its codes have 1 to
+28 bits. A dictionary has 2 to 256 entries, and at most one for every four rows, in strictly
+ascending signed order, so its codes have 1 to 8 bits and order as the cells do. A 1.0 writer
+MUST NOT emit a form outside these limits.
 
 **Selection.** The writer MUST choose from the cells alone, so equal cells give equal bytes:
 
@@ -1145,15 +1145,16 @@ its plain form does without. A reader follows the slot's own marker and does not
 An outer codec (FMT-216) stays possible for the segment as a whole and is not part of this
 requirement.
 
-**Acceptance criteria.** Round-trip generated cells against a plain array for all plain widths 0 to
-64 and code widths 1 to 28 and 1 to 8, with extreme values, one row, a full row group and missing
-rows. Pin the bytes of one lane of each form. Pin the selection on both sides of each limit: divisor
-1 and 2, code width 28 and 29, 256 and 257 distinct cells, a quarter of the rows and one more, 63
-and 64 rows, plain width 56 and 64, a saving just at and just below a tenth. Compare every comparison, sum and extreme of the direct scan with the plain
-form. Refuse each damaged head, and each flipped bit through the descriptor. Compare the place of
-each body with that of its plain form. Repeat updates,
-deletes, revert, reopen and an interrupted commit under all four versioning strategies against a
-model. Count allocations, page reads and executed instructions against the plain form.
+**Acceptance criteria.** Round-trip generated cells against a plain array for all plain widths 0
+to 64 and code widths 1 to 28 and 1 to 8, with extreme values, one row, a full row group and
+missing rows. Pin the bytes of one lane of each form. Pin the selection on both sides of each
+limit: divisor 1 and 2, code width 28 and 29, 256 and 257 distinct cells, a quarter of the rows
+and one more, 63 and 64 rows, plain width 56 and 64, a saving just at and just below a tenth.
+Compare every comparison, sum and extreme of the direct scan with the plain form. Refuse each
+damaged head, and each flipped bit through the descriptor. Compare the place of each body with
+that of its plain form. Repeat updates, deletes, revert, reopen and an interrupted commit under
+all four versioning strategies against a model. Count allocations, page reads and executed
+instructions against the plain form.
 
 ### FMT-301 — HOT fanout legality
 

@@ -1531,3 +1531,265 @@ justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. find
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# FMT-231: integer lanes of a projection column body.
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIntegerForms"
+method = "encode"
+descriptor = "(Ljava/io/ByteArrayOutputStream;[JI)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [106]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """FMT-231: a divisor of 1 is no divisor form. With the mutant it is considered with the
+plain code width, or one that the 28-bit limit refuses, so its length is the plain length plus
+nine bytes. That is above nine tenths of the plain length, so encode never writes it, and the
+bound handed to collectEntries stays mostBytes, the smaller of the two. The bytes written and
+the work done are the same for every column."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIntegerForms"
+method = "translate"
+descriptor = "(JLio/sirix/index/projection/ProjectionIntegerForms$Bound;JJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [42]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """FMT-231, filters: the bounds differ only at quotient == BEYOND_EVERY_CODE. That value is above
+every code of at most 28 bits. The mutant then returns the quotient itself, the quotient plus
+one, or -1 for EXACT. Codes compare with the first two exactly as with BEYOND_EVERY_CODE, and
+no code equals -1 or BEYOND_EVERY_CODE. Every filter answers the same; the difference is one
+multiplication at this single input."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionColumnSegmentFoldScan$Stream"
+method = "blockBase"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [8]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """A row group has at most MAX_ROWS = 1024 rows (FMT chapter) and a block is BLOCK_VALUES = 1024
+values, so the only block of a row group starts at value 0. Both arms of the conditional are 0
+for valueStart 0, whatever the width. The byte position, and with it every value read, is the
+same, and each arm is constant arithmetic."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumMapped"
+descriptor = "([BIII[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [35]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
+most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
+finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
+the run's array is read. The difference is one group per call decoded one by one."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumMapped"
+descriptor = "([BIII[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [38]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumMapped"
+descriptor = "([BIII[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [148]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPaired"
+descriptor = "([BIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [48]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "sumPaired"
+descriptor = "([BIII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [101]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[JLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
+most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
+finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
+the run's array is read. The difference is one group per call decoded one by one."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[JLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [34]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[JLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [195]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[J[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at i == count - 8, the last whole group of a run. Eight codes of at
+most eight bits fill at most one 8-byte word and start on a byte boundary, so the tail loop
+finds all of them in the word lastWord loads and yields the same eight entries. No byte outside
+the run's array is read. The difference is one group per call decoded one by one."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[J[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [34]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackMappedInto"
+descriptor = "([BIII[J[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [192]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackScaledInto"
+descriptor = "([BIIIJJLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [44]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackScaledInto"
+descriptor = "([BIIIJJLjava/lang/foreign/MemorySegment;J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [121]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackScaledInto"
+descriptor = "([BIIIJJ[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [44]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The mutant differs only at bytePos == safeBytes, the last position from which eight bytes lie
+inside the array. Everything the run still holds lies in these eight bytes, so the tail loop
+finds all remaining codes in the word lastWord loads from the same position and yields the same
+values. The difference is one word per call, decoded by the tail loop instead of the group loop."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
+method = "unpackScaledInto"
+descriptor = "([BIIIJJ[JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [115]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
+justification = """The loop before leaves i at most count, so the mutant differs only at i == count, a run that
+ends with a whole group. It then loads the last word although no code is left; lastWord reads
+only bytes inside the array and accepts the position behind the run. The loop that would use
+the word does not run. Result and errors are the same; the difference is that one load of at
+most eight bytes per call."""

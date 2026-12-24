@@ -3,11 +3,11 @@
 ## 1.0.0 (unreleased)
 
 - Add [FMT-231](FMT-disk-format.md#fmt-231--integer-lane-of-a-projection-column-body): the integer
-  lane of a projection column body has three forms. Beside the plain form there are a common divisor
-  and a dictionary of at most 256 values, each taken only from 64 rows on and only where the segment
-  shrinks by a tenth.
-  Limits follow from the reads, which may not cost more per value than the plain form. Lanes of 64
-  bits keep the plain form.
+  lane of a projection column body has three forms. Beside the plain form there are a common
+  divisor and a dictionary of at most 256 values, each taken only from 64 rows on and only where
+  the segment shrinks by a tenth. Limits follow from the reads, which may not cost more per value
+  than the plain form. Lanes of 64 bits keep the plain form. A body in a new form lies where its
+  plain form would, in the HOT leaf or in a page of its own.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
