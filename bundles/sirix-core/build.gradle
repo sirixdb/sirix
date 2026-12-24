@@ -423,6 +423,7 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
         includeTestsMatching 'io.sirix.cache.FrameReuseAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
+        includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
     }
 }
@@ -693,6 +694,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/projection/GlobalValueDictionaryReadViewMissPathTest*.class'
     exclude 'io/sirix/budget/InlineSlotCopyAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
+    exclude 'io/sirix/index/projection/ProjectionIntegerFormsAllocationTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
