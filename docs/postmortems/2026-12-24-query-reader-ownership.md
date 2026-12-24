@@ -28,7 +28,7 @@
   readers of the session before and after repeated calls, while a second thread holds a reader of its
   own and a shared one, and then reads through both.
   `./gradlew :sirix-query:test --tests 'io.sirix.query.ReaderOwnership*' --tests 'io.sirix.query.RoutedReaderOwnershipTest'`.
-  On `main` 44 of the 48 cases fail, for example with `open node transactions: the bitemporal opener
+  On `main` 45 of the 49 cases fail, for example with `open node transactions: the bitemporal opener
   ==> expected: <2> but was: <11>` after three calls and `the borrowed session stays open: clearing
   the statistics`. The four that pass are controls: calls that hand their readers out.
 - Fix: one rule, QRY-804. The code that opens a reader closes it unless the value it returns reads
