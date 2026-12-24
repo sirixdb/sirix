@@ -1552,9 +1552,10 @@ keep it so:
    and every reader of the revision see the same classes as the writer did.
 5. Opening the path summary of a revision MUST read every class of it or fail. A path node that a
    stored link names and that cannot be read, because its record is absent or its page fails to
-   load, MUST fail the open with a `SirixIOException` that names the node and the revision. It MUST
-   NOT be answered from the classes read before it, nor leave an incomplete summary in a cache, and
-   the refused open MUST release the reader it started.
+   load, MUST fail the open with a `SirixIOException` that names the node and the revision and
+   carries the failure of the read, if there was one, as its cause. It MUST NOT be answered from the
+   classes read before it, nor leave an incomplete summary in a cache, and the refused open MUST
+   release the reader it started.
 
 ## Conditional write preconditions (TXN-311)
 

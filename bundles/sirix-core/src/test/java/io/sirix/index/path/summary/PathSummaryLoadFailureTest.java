@@ -73,6 +73,9 @@ final class PathSummaryLoadFailureTest {
 
       final SirixIOException refused = assertThrows(SirixIOException.class, () -> damagedSession.openPathSummary(1));
       assertTrue(refused.getMessage().contains(Long.toString(damaged)), refused.getMessage());
+      if (ioFailure) {
+        assertEquals("unreadable", refused.getCause().getMessage());
+      }
       assertTrue(reader.isClosed(), "the refused open leaves its reader, and the revision it pins, open");
 
       try (final PathSummaryReader paths = session.openPathSummary(1)) {

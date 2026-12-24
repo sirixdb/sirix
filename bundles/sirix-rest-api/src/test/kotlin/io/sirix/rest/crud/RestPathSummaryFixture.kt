@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonToken
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.ResourceSession
@@ -98,7 +99,13 @@ internal abstract class RestPathSummaryFixture {
         withResource(db, resource) { it.openPathSummary(revision).use(block) }
 
     fun http(block: suspend Requests.() -> Unit) = runBlocking {
-        OfflineRestServer.withHttp(directory) { client, port -> Requests(client, port).block() }
+        OfflineRestServer.withHttp(directory) { client, port ->
+            Requests(client, port).block()
+            // Before the server stops, which would close what a request left behind (REST-503).
+            val root = directory.toRealPath()
+            assertEquals(emptyList<Path>(), DatabasesInternals.getOpenDatabases().keys.filter { it.startsWith(root) },
+                "databases left open by the requests")
+        }
     }
 
     class Requests(val client: WebClient, val port: Int) {
