@@ -1,5 +1,6 @@
 package io.sirix.access;
 
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -48,7 +49,7 @@ final class BackupPinRegistry {
     return pins.containsKey(name);
   }
 
-  /** Refuses {@code operation}, which would destroy the resource, while a backup pins it. */
+  /** Refuses to drop {@code name} while a backup pins it. */
   void requireNotPinned(final String name) {
     if (isPinned(name)) {
       throw new IllegalStateException(refusal(name));
@@ -60,10 +61,10 @@ final class BackupPinRegistry {
   }
 
   /** Refuses the removal of the whole database while a backup pins any of its resources. */
-  synchronized void requireNoPins(final Object database) {
+  synchronized void requireNoPins(final Path database) {
     if (!pins.isEmpty()) {
       throw new IllegalStateException(
-          "Database " + database + " cannot be removed: backup in progress. " + "Retry once the backup has finished.");
+          "Database " + database + " cannot be removed: backup in progress. Retry once the backup has finished.");
     }
   }
 
@@ -71,7 +72,7 @@ final class BackupPinRegistry {
    * As {@link #requireNoPins}, and from here until {@link #endDatabaseRemoval} no backup can pin
    * anything, so none can start between this check and the removal.
    */
-  synchronized void beginDatabaseRemoval(final Object database) {
+  synchronized void beginDatabaseRemoval(final Path database) {
     requireNoPins(database);
     removingDatabase = true;
   }

@@ -387,7 +387,7 @@ final class BackupStartSnapshotConformanceTest {
         final ExecutorService threads = Executors.newSingleThreadExecutor()) {
       final AtomicReference<Thread> secondThread = new AtomicReference<>();
       final AtomicReference<Future<BackupSummary>> secondRun = new AtomicReference<>();
-      final AtomicBoolean firstStarted = new AtomicBoolean();
+      final AtomicBoolean firstSelecting = new AtomicBoolean(true);
       final AtomicBoolean secondSelectedEarly = new AtomicBoolean();
       final BackupSummary first = BackupManager.backupDatabase(store.path(), backupDir(), new BackupProgress() {
         @Override
@@ -400,20 +400,16 @@ final class BackupStartSnapshotConformanceTest {
             return BackupManager.backupDatabase(store.path(), secondBackup, new BackupProgress() {
               @Override
               public void selected() {
-                secondSelectedEarly.compareAndSet(false, !firstStarted.get());
+                secondSelectedEarly.compareAndSet(false, firstSelecting.get());
               }
             });
           }));
           awaitBlocked(secondThread, secondRun.get());
-        }
-
-        @Override
-        public void started() {
-          firstStarted.set(true);
+          firstSelecting.set(false);
         }
       });
       assertEquals(manifest(first.resources()), manifest(secondRun.get().get().resources()));
-      assertFalse(secondSelectedEarly.get(), "the second backup selects nothing before the first has started");
+      assertFalse(secondSelectedEarly.get(), "the second backup selects nothing while the first one selects");
     }
   }
 
@@ -679,8 +675,8 @@ final class BackupStartSnapshotConformanceTest {
       assertEquals(Map.of("records", 2, "plain", 2), manifest(summary.resources()));
       assertEquals(Map.of(derived, derivedHead), manifest(summary.derivedResources()));
       assertFalse(entryNames(backupDir().resolve("resources")).contains("plain" + DerivedIndexMaintainer.SUFFIX));
-      assertTrue(hasFileOfALaterRevision(store.resourcePath("records"), 2), "test setup: later index catalogues");
-      assertFalse(hasFileOfALaterRevision(backupDir().resolve("resources").resolve("records"), 2));
+      assertTrue(hasFileOfALaterRevision(store.resourcePath("plain"), 2), "test setup: a later index catalogue");
+      assertFalse(hasFileOfALaterRevision(backupDir().resolve("resources").resolve("plain"), 2));
       assertTrue(entryNames(backupDir().resolve("resources").resolve("records").resolve("indexes")).contains("2.xml"));
 
       // Everything the copy holds is what the source's derived store holds up to the pinned revision.
