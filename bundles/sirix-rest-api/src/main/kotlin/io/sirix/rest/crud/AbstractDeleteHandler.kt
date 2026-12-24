@@ -20,14 +20,16 @@ import java.nio.file.Path
 abstract class AbstractDeleteHandler(protected val location: Path) {
     suspend fun handle(ctx: RoutingContext): Route {
         // DeleteHandler resolves the database before it delegates here, from the path parameter or
-        // from the name of the database it is iterating, so a request always names one.
+        // from the name of the database it is iterating, so a request always names one. It also
+        // confines that name (REST-202) before it resolves it, and a name it iterated is a
+        // directory the storage root itself listed, so there is nothing left to confine here.
         val databaseName: String = ctx.pathParam("database") ?: ctx.get("databaseName")!!
         val resource: String? = ctx.pathParam("resource")
         // A nodeId narrows the delete to one subtree. A malformed one must never read as "absent",
         // which would widen the delete to the whole resource.
         val nodeId: Long? = requireSubtreeNodeId(ctx)
 
-        PathValidation.validatePathParam(databaseName, "database")
+        // REST-202: the resource name is the one path parameter no caller has confined yet.
         if (resource != null) {
             PathValidation.validatePathParam(resource, "resource")
         }
