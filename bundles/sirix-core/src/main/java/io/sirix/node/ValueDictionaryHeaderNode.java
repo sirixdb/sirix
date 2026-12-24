@@ -176,11 +176,14 @@ public final class ValueDictionaryHeaderNode implements DataRecord {
     // is already sorted by value. It is now also legal for a DECODE-ONLY dictionary, which answers
     // id -> value and refuses value -> id.
     //
-    // That distinction has to exist because the forward index is what makes an INCREMENTAL
-    // dictionary unaffordable: every bounded append writes a fresh set of radix nodes at new keys
-    // and copy-on-write retains all of them (64.7 B/entry at D = 275K, 173 B/entry at D = 2.62M --
-    // GlobalValueDictionaryRadix.append), so a dictionary sealed per segment pays it again per
-    // segment while nothing ever probes it (SegmentScopedReadDictionaries.idOf returns ID_ABSENT).
+    // That distinction has to exist because a forward index nothing ever probes is paid for nothing:
+    // an append writes a fresh set of radix nodes at new keys and copy-on-write retains all of them,
+    // so a dictionary sealed per segment pays that again per segment while no reader asks it a
+    // value -> id question (SegmentScopedReadDictionaries.idOf returns ID_ABSENT). The figures this
+    // comment used to quote (64.7 B/entry at D = 275K, 173 B/entry at D = 2.62M) measured a load that
+    // rewrote the whole index at EVERY flush, which FMT-308 removed; they overstate the cost of
+    // writing it once and must be re-measured before they justify anything
+    // (docs/postmortems/dictionary-lookup-index-rewritten-per-flush.md).
     //
     // A write transaction stores the same state between its flushes: it holds the lookup entries of
     // new values back and writes them in one pass at its commit (FMT-308). No published revision of a

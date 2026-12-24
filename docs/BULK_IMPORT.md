@@ -174,9 +174,10 @@ is written once, at the end (FMT-308). Measured on one corpus of 147,456 records
 `STRING_GLOBAL` column over 144 row groups, while the post-pass build on the same data dies with
 `append entry 16,385 exceeds the safe per-append limit of 16,384`.
 
-This raises the ceiling from "the whole corpus" to "the first storage epoch after the election"; it
-does not remove it. A column that is ~100% distinct still saturates a generation inside the
-dictionary's own leading sample window, whatever the epoch size.
+This raises the ceiling from "the whole corpus" to "the election's leading sample window"; it does
+not remove it. Generations rotate on fullness rather than on the flush, so no epoch boundary bounds
+the distinct count any more, but a column that is ~100% distinct still saturates a generation while
+the election seeds the writer from that window, whatever the epoch size.
 
 ### Verification guarantees
 
