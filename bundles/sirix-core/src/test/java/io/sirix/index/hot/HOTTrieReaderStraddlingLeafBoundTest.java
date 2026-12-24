@@ -12,6 +12,7 @@ import io.sirix.index.hot.reader.HOTRangeCursor;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.page.PageReference;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -33,6 +34,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * key differs from its routed leaf (§4.3.2). The reference is the sorted key set. Probed are every
  * two-byte search key, every one-byte prefix (the shape of the family-tag bounds of the opaque
  * stores) and every stored key continued by one byte.
+ *
+ * <p>
+ * The default lane holds the pinned 36-put regression and a four-stream sweep of 539,200 probes.
+ * The full forty-stream sweep that found the bug is an order of magnitude more work, so it carries
+ * {@code @Tag("stress")} for what it is and {@code @Tag("heavy")}, the tag the advisory
+ * cross-platform CI lanes exclude ({@code bundles/sirix-core/build.gradle}).
+ * </p>
  */
 final class HOTTrieReaderStraddlingLeafBoundTest {
   private static final HexFormat HEX = HexFormat.of();
@@ -56,39 +64,69 @@ final class HOTTrieReaderStraddlingLeafBoundTest {
     build(directory.resolve("stream"), keys, 2040, counts, true);
   }
 
+  /**
+   * Four streams: two shallow tries and two with more than one level of nodes, so a bound has to be
+   * found inside a sibling node as well as inside a sibling leaf.
+   */
   @Test
   void putStreamsMatchTheSortedReference(@TempDir final Path directory) {
+    final long[] counts = new long[3];
+    int streams = 0;
+    for (final int valueBytes : new int[] {600, 100}) {
+      final Random random = new Random(31L + valueBytes);
+      build(directory.resolve("stream-" + valueBytes), randomKeys(random, 200), valueBytes, counts, false);
+      streams++;
+    }
+    for (int seed = 1; seed <= 2; seed++) {
+      final Random random = new Random(1_000_003L * seed);
+      build(directory.resolve("deep-" + seed), randomKeys(random, 1500), 2040, counts, false);
+      streams++;
+    }
+    assertSweepReachedItsGeometry(streams, counts);
+  }
+
+  /** The sweep the bug was found with: 36 streams over three value sizes plus four deeper ones. */
+  @Tag("stress")
+  @Tag("heavy")
+  @Test
+  void everyPutStreamMatchesTheSortedReference(@TempDir final Path directory) {
     final long[] counts = new long[3];
     int streams = 0;
     for (final int valueBytes : new int[] {2040, 600, 100}) {
       for (int seed = 1; seed <= 12; seed++) {
         final Random random = new Random(seed * 31L + valueBytes);
-        final List<byte[]> keys = new ArrayList<>();
         final int count = 60 + random.nextInt(valueBytes == 100
             ? 3000
             : 400);
-        for (int i = 0; i < count; i++) {
-          keys.add(new byte[] {(byte) (random.nextInt(4) == 0
-              ? random.nextInt(256)
-              : 0x40 + random.nextInt(32)), (byte) random.nextInt(256)});
-        }
-        build(directory.resolve("stream-" + valueBytes + "-" + seed), keys, valueBytes, counts, false);
+        build(directory.resolve("stream-" + valueBytes + "-" + seed), randomKeys(random, count), valueBytes, counts,
+            false);
         streams++;
       }
     }
     // More than 32 leaves: the trie gets a second level, so a bound can lie inside a sibling node.
     for (int seed = 1; seed <= 4; seed++) {
       final Random random = new Random(1_000_003L * seed);
-      final List<byte[]> keys = new ArrayList<>();
-      final int count = 1500 + random.nextInt(2500);
-      for (int i = 0; i < count; i++) {
-        keys.add(new byte[] {(byte) (random.nextInt(4) == 0
-            ? random.nextInt(256)
-            : 0x40 + random.nextInt(32)), (byte) random.nextInt(256)});
-      }
-      build(directory.resolve("deep-" + seed), keys, 2040, counts, false);
+      build(directory.resolve("deep-" + seed), randomKeys(random, 1500 + random.nextInt(2500)), 2040, counts, false);
       streams++;
     }
+    assertSweepReachedItsGeometry(streams, counts);
+  }
+
+  /**
+   * Two-byte keys that cluster in {@code 0x40..0x5f} in their first byte, so the writer splits leaves
+   * on the lower bits and a leaf comes to hold keys on both sides of a more significant bit.
+   */
+  private static List<byte[]> randomKeys(final Random random, final int count) {
+    final List<byte[]> keys = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) {
+      keys.add(new byte[] {(byte) (random.nextInt(4) == 0
+          ? random.nextInt(256)
+          : 0x40 + random.nextInt(32)), (byte) random.nextInt(256)});
+    }
+    return keys;
+  }
+
+  private static void assertSweepReachedItsGeometry(final int streams, final long[] counts) {
     System.out.println("STRADDLE-BOUND streams=" + streams + " probes=" + counts[0] + " endPositionProbes=" + counts[1]
         + " maxNodesOnPath=" + counts[2]);
     assertTrue(counts[1] > 0, "the streams must probe keys that sort outside the routed leaf");

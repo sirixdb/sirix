@@ -107,7 +107,8 @@ Run `./gradlew :sirix-core:test --tests '*HOTTrieReaderStraddlingLeafBoundTest' 
 The 36-put case failed before commit on main. The nested sibling and mirrored cases failed
 with and without first-key memoization. With the repair, the 36-put case also passes after
 commit. The larger oracle checks 40 streams, every two-byte probe, prefixes, extensions and
-cursor suffixes. The jqwik TreeMap oracle checks all four versioning modes before commit
+cursor suffixes; it is tagged `stress` and `heavy`, and the default lane keeps a four-stream
+sweep of it. The jqwik TreeMap oracle checks all four versioning modes before commit
 and after reopen in reverse revision order, including splits and deletes.
 
 [Lesson](../LESSONS.md) · [lesson fragment](../lessons.d/hot-bound-straddling-leaf.md).

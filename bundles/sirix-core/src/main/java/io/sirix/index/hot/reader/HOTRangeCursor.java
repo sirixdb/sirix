@@ -170,8 +170,9 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
    * <p>
    * Reference impl: {@code HOTSingleThreaded::lower_bound} (Binna §4.2). PEXT-routed point-search
    * alone is incorrect for non-existent fromKeys — it lands at a partial-key match which can miss the
-   * lex-position. The proper algorithm walks back up the search stack to the branching depth and
-   * re-positions in the affected-subtree's first child. See
+   * lex-position. The seek therefore places such a key by key order: it walks to the last sibling
+   * subtree whose first key is {@code <= fromKey} and takes the bound inside it, which can be past
+   * that subtree's first key. See
    * {@link HOTTrieReader#lowerBound(io.sirix.page.PageReference, byte[])}.
    * </p>
    */
@@ -181,8 +182,13 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
       currentLeaf = reader.navigateToLeftmostLeaf(rootRef);
       currentIndex = 0;
     } else {
-      currentIndex = reader.seekLowerBound(rootRef, fromKey);
-      currentLeaf = currentIndex < 0 ? null : reader.currentLeafPage();
+      final HOTTrieReader.LowerBoundResult lb = reader.lowerBound(rootRef, fromKey);
+      if (lb.leaf == null) {
+        exhausted = true;
+        return;
+      }
+      currentLeaf = lb.leaf;
+      currentIndex = lb.indexInLeaf;
     }
 
     if (currentLeaf != null) {
@@ -484,13 +490,14 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
     Objects.requireNonNull(compositeKey);
     exhausted = false;
     positionedValid = false;
-    currentIndex = reader.seekLowerBound(rootRef, compositeKey);
-    if (currentIndex < 0) {
+    final HOTTrieReader.LowerBoundResult lb = reader.lowerBound(rootRef, compositeKey);
+    if (lb.leaf == null) {
       exhausted = true;
       currentLeaf = null;
       return;
     }
-    currentLeaf = reader.currentLeafPage();
+    currentLeaf = lb.leaf;
+    currentIndex = lb.indexInLeaf;
     advanceToValid();
   }
 

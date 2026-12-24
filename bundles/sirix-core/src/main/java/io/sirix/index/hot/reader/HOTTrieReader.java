@@ -418,12 +418,14 @@ public final class HOTTrieReader implements AutoCloseable {
 
     /** Sentinel for "seek past end of trie". */
     private static final LowerBoundResult EXHAUSTED = new LowerBoundResult(null, -1);
-  }
 
-  // A successful internal seek returns a slot in currentLeaf. Keep retries and cursor restarts
-  // allocation-free. Only the public snapshot API needs an independently retainable result.
-  private static final int EXHAUSTED = -1;
-  private static final int RETRY = -2;
+    /**
+     * Sentinel for "a stamp validation failed mid-seek" — the leaf whose content fed a positioning
+     * decision was reclaimed while being read. Never escapes to callers: the public entry points
+     * ({@code lowerBound}/{@code upperBound}) re-run the whole seek on freshly reloaded copies.
+     */
+    private static final LowerBoundResult RETRY = new LowerBoundResult(null, -2);
+  }
 
   /**
    * Locate the first entry whose key is {@code >= searchKey}, in lex order.
@@ -512,20 +514,9 @@ public final class HOTTrieReader implements AutoCloseable {
 
   private LowerBoundResult retryingBound(final PageReference rootRef, final byte[] searchKey, final int searchKeyLen,
       final boolean isLowerBound) {
-    final int index = retryingBoundIndex(rootRef, searchKey, searchKeyLen, isLowerBound);
-    return index == EXHAUSTED ? LowerBoundResult.EXHAUSTED : new LowerBoundResult(currentLeaf, index);
-  }
-
-  /** Cursor-only seek. A nonnegative index belongs to {@link #currentLeafPage()} until the next navigation. */
-  int seekLowerBound(final PageReference rootRef, final byte[] searchKey) {
-    return retryingBoundIndex(rootRef, searchKey, searchKey.length, true);
-  }
-
-  private int retryingBoundIndex(final PageReference rootRef, final byte[] searchKey, final int searchKeyLen,
-      final boolean isLowerBound) {
     for (int attempt = 0; attempt < MAX_STAMP_RETRIES; attempt++) {
-      final int result = lowerOrUpperBound(rootRef, searchKey, searchKeyLen, isLowerBound);
-      if (result != RETRY) {
+      final LowerBoundResult result = lowerOrUpperBound(rootRef, searchKey, searchKeyLen, isLowerBound);
+      if (result != LowerBoundResult.RETRY) {
         return result;
       }
     }
@@ -567,10 +558,10 @@ public final class HOTTrieReader implements AutoCloseable {
     return new IllegalStateException("HOT structural corruption: " + detail);
   }
 
-  // Sonar S3776: the range-seek hot path kept as one compiled unit (JMH-measured).
-  // Splitting it changes what the compiler inlines on every lower/upper-bound seek.
+  // Sonar S3776: one batch of unpinned-leaf reads decides every arm below, and the single stamp
+  // validation that covers that batch cannot be split away from the decisions derived from it.
   @SuppressWarnings("java:S3776")
-  private int lowerOrUpperBound(final PageReference rootRef, final byte[] searchKey,
+  private LowerBoundResult lowerOrUpperBound(final PageReference rootRef, final byte[] searchKey,
       final int searchKeyLen, final boolean isLowerBound) {
     // Phase 1: PEXT-routed descent with stack tracking.
     final HOTLeafPage candidateLeaf = navigateToLeafUnchecked(rootRef, searchKey, searchKeyLen);
@@ -588,17 +579,17 @@ public final class HOTTrieReader implements AutoCloseable {
       if (validateCurrentLeaf()) {
         throw e; // stable bytes — genuine corruption, not a torn read
       }
-      return RETRY;
+      return LowerBoundResult.RETRY;
     }
     if (!validateCurrentLeaf()) {
-      return RETRY;
+      return LowerBoundResult.RETRY;
     }
     if (exact >= 0) {
       if (isLowerBound) {
-        return exact;
+        return new LowerBoundResult(candidateLeaf, exact);
       }
       // upper_bound: step past the exact match.
-      return advanceOneFrom(exact, candidateEntryCount);
+      return advanceOneFrom(candidateLeaf, exact, candidateEntryCount);
     }
 
     // Phase 2b: insertion point strictly inside the candidate. Sirix's HOT leaves are multi-entry
@@ -611,11 +602,11 @@ public final class HOTTrieReader implements AutoCloseable {
       if (pathDepth != 0) {
         throw structuralCorruption("route reaches an empty non-root leaf");
       }
-      return EXHAUSTED;
+      return LowerBoundResult.EXHAUSTED;
     }
     final int insertionPoint = -(exact + 1);
     if (insertionPoint > 0 && insertionPoint < candidateEntryCount) {
-      return insertionPoint;
+      return new LowerBoundResult(candidateLeaf, insertionPoint);
     }
 
     // Phase 2c: searchKey sorts below every entry of the candidate (insertionPoint == 0) or above
@@ -626,7 +617,9 @@ public final class HOTTrieReader implements AutoCloseable {
     final boolean belowLeaf = insertionPoint == 0;
     if (pathDepth == 0) {
       // The root is a leaf, hence the only one: the insertion point decides alone.
-      return belowLeaf ? 0 : EXHAUSTED;
+      return belowLeaf
+          ? new LowerBoundResult(candidateLeaf, 0)
+          : LowerBoundResult.EXHAUSTED;
     }
 
     // Phase 3: decide the end position by key order. Children are ascending by first key and their
@@ -644,7 +637,7 @@ public final class HOTTrieReader implements AutoCloseable {
    * first key is still above it, to the last subtree whose first key is {@code <= searchKey}; the
    * bound is inside that subtree or the first entry after it.
    */
-  private int boundBelowRoutedLeaf(final byte[] searchKey, final int searchKeyLen,
+  private LowerBoundResult boundBelowRoutedLeaf(final byte[] searchKey, final int searchKeyLen,
       final boolean isLowerBound) {
     final TraversalPath path = traversalPath();
     for (int depth = pathDepth - 1; depth >= 0; depth--) {
@@ -673,8 +666,7 @@ public final class HOTTrieReader implements AutoCloseable {
     }
     path.childIndices[0] = 0;
     pathDepth = 1;
-    descendToLeftmostLeaf(first);
-    return 0;
+    return new LowerBoundResult(descendToLeftmostLeaf(first), 0);
   }
 
   /**
@@ -682,7 +674,7 @@ public final class HOTTrieReader implements AutoCloseable {
    * next subtree in key order: when it starts above {@code searchKey} its first entry is the bound;
    * otherwise the bound is in, or right after, the last sibling that starts at or below it.
    */
-  private int boundAfterPathPosition(final byte[] searchKey, final int searchKeyLen,
+  private LowerBoundResult boundAfterPathPosition(final byte[] searchKey, final int searchKeyLen,
       final boolean isLowerBound) {
     final TraversalPath path = traversalPath();
     while (pathDepth > 0) {
@@ -700,14 +692,13 @@ public final class HOTTrieReader implements AutoCloseable {
           throw structuralCorruption("lower-bound child " + next + " has no reference");
         }
         path.childIndices[depth] = next;
-        descendToLeftmostLeaf(nextRef);
-        return 0;
+        return new LowerBoundResult(descendToLeftmostLeaf(nextRef), 0);
       }
       final int floor = lastChildStartingAtOrBelow(node, next, lastChild, searchKey, searchKeyLen);
       path.childIndices[depth] = floor;
       return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, floor < lastChild);
     }
-    return EXHAUSTED;
+    return LowerBoundResult.EXHAUSTED;
   }
 
   /**
@@ -718,7 +709,7 @@ public final class HOTTrieReader implements AutoCloseable {
    * @param successorStartsAbove whether the leaf that follows this subtree in key order is known to
    *        start above {@code searchKey}
    */
-  private int boundInFloorSubtree(final byte[] searchKey, final int searchKeyLen,
+  private LowerBoundResult boundInFloorSubtree(final byte[] searchKey, final int searchKeyLen,
       final boolean isLowerBound, boolean successorStartsAbove) {
     final TraversalPath path = traversalPath();
     final int entryDepth = pathDepth;
@@ -738,23 +729,22 @@ public final class HOTTrieReader implements AutoCloseable {
           if (validateCurrentLeaf()) {
             throw e;
           }
-          return RETRY;
+          return LowerBoundResult.RETRY;
         }
         if (!validateCurrentLeaf()) {
-          return RETRY;
+          return LowerBoundResult.RETRY;
         }
         if (found >= 0) {
           return isLowerBound
-              ? found
-              : advanceOneFrom(found, entryCount);
+              ? new LowerBoundResult(leaf, found)
+              : advanceOneFrom(leaf, found, entryCount);
         }
         final int insertionPoint = -(found + 1);
         if (insertionPoint < entryCount) {
-          return insertionPoint;
+          return new LowerBoundResult(leaf, insertionPoint);
         }
         if (successorStartsAbove) {
-          advanceToNextLeaf(); // a later child on the path is known to exist
-          return 0;
+          return firstEntryOfNextLeaf(); // a later child on the path is known to exist
         }
         // searchKey sorts above the whole subtree this descent started in, and that subtree is the
         // last child of its node: continue to the right of it by key order.
@@ -801,13 +791,18 @@ public final class HOTTrieReader implements AutoCloseable {
   /**
    * Entry 0 of the leaf after the path stack's current position, or exhaustion past the last leaf.
    */
-  private int firstEntryOfNextLeaf() {
-    return advanceToNextLeaf() == null ? EXHAUSTED : 0;
+  private LowerBoundResult firstEntryOfNextLeaf() {
+    final HOTLeafPage next = advanceToNextLeaf();
+    return next == null
+        ? LowerBoundResult.EXHAUSTED
+        : new LowerBoundResult(next, 0);
   }
 
   /** Step past an exact match using the count from the same validated leaf read. */
-  private int advanceOneFrom(final int index, final int entryCount) {
-    return index + 1 < entryCount ? index + 1 : firstEntryOfNextLeaf();
+  private LowerBoundResult advanceOneFrom(final HOTLeafPage leaf, final int index, final int entryCount) {
+    return index + 1 < entryCount
+        ? new LowerBoundResult(leaf, index + 1)
+        : firstEntryOfNextLeaf();
   }
 
   /**
