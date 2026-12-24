@@ -2146,14 +2146,26 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     assertAccess(revision);
 
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
-    final Reader pageReader = storage.createReader();
-    final NodeStorageEngineReader storageEngineReader;
+    final NodeStorageEngineReader storageEngineReader =
+        openStorageEngineReader(currentStorageEngineID, revision, storage.createReader());
+    // Remember storage engine reader for debugging and safe close.
+    if (storageEngineReaderMap.put(currentStorageEngineID, storageEngineReader) != null) {
+      throw new SirixThreadedException(ID_GENERATION_EXCEPTION);
+    }
+
+    return storageEngineReader;
+  }
+
+  /**
+   * Takes over {@code pageReader}: the returned reader closes it, or this method when it fails. The
+   * constructor reads the revision root, and the page reader holds a share of the storage's channels
+   * or mappings that nobody else could give back (TXN-205).
+   */
+  private NodeStorageEngineReader openStorageEngineReader(final int id, final int revision, final Reader pageReader) {
     try {
-      storageEngineReader = new NodeStorageEngineReader(currentStorageEngineID, this, lastCommittedUberPage.get(),
-          revision, pageReader, bufferManager, new RevisionRootPageReader(), null);
+      return new NodeStorageEngineReader(id, this, lastCommittedUberPage.get(), revision, pageReader, bufferManager,
+          new RevisionRootPageReader(), null);
     } catch (final RuntimeException | Error failure) {
-      // TXN-205: the constructor reads the revision root. Nobody else knows the page reader yet, and
-      // it holds a share of the storage's channels or mappings.
       try {
         pageReader.close();
       } catch (final RuntimeException | Error cleanupFailure) {
@@ -2161,12 +2173,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       }
       throw failure;
     }
-    // Remember storage engine reader for debugging and safe close.
-    if (storageEngineReaderMap.put(currentStorageEngineID, storageEngineReader) != null) {
-      throw new SirixThreadedException(ID_GENERATION_EXCEPTION);
-    }
-
-    return storageEngineReader;
   }
 
   @Override
