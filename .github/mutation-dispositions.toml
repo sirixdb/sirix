@@ -1531,3 +1531,109 @@ justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. find
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# FMT-601 to FMT-604: aggregate parts in narrow columns, from the lane's complete report of the core module.
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "field"
+descriptor = "(JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-604: a part repeats eight bytes between neighbouring chunks, so a field of at most 64 bits that
+starts at the first bit of byte 2,040 of a chunk lies in that chunk and in the next one with the
+same bits. compareUnsigned(offset, STRIDE_BITS) >= 0 becomes > 0, which differs for offset ==
+STRIDE_BITS only: the field is then read from the current chunk instead of the next one. The value
+is the same. At this single boundary input the two programs differ by one constant-time lookup of an
+already named chunk, which the mutant leaves out, so it never reads more."""
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+method = "decodeAt"
+descriptor = "([BJI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [16]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """The contract of decodeAt is the value of the bits at an offset, whichever way they are loaded.
+firstByte > length - 9 becomes >=, which differs for a value that starts exactly nine bytes before
+the end of the array. Both paths decode every value that lies in the array: the one-load path needs
+those nine bytes, and decodeTail needs only the bytes of the value. The result is the same, and at
+this single boundary input the mutant takes one bounded call of decodeTail, a constant-time step of
+at most nine bytes, instead of one load."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$TreeVectors"
+method = "add"
+descriptor = "(IILit/unimi/dsi/fastutil/longs/Long2LongRBTreeMap;Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [40]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-601: a frequency vector stores values with a net frequency only. Builder.frequency removes a
+value from its map as soon as its count reaches 0, and nothing else writes to these maps, so no
+entry has the count 0. entry < 0 and entry <= 0 therefore take the same branch for every entry: a
+negative frequency of a checkpoint is refused and a positive one is stored. Results, refusals, bytes
+and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$SumRange"
+method = "include"
+descriptor = "(JJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-601: the base of a sum column is its smallest value. compare(value, smallest) < 0 becomes <= 0,
+which differs only when the value equals the smallest one so far; the mutant then assigns the two
+words the fields already hold. Base, width, stored bytes and errors are the same, and at this single
+boundary input the mutant makes one extra constant-time step, the assignment of two equal words."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$SumRange"
+method = "include"
+descriptor = "(JJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-601: the width of a sum column follows from its largest value. compare(value, largest) > 0
+becomes >= 0, which differs only when the value equals the largest one so far; the mutant then
+assigns the two words the fields already hold. Base, width, stored bytes and errors are the same,
+and at this single boundary input the mutant makes one extra constant-time step, the assignment of
+two equal words."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateColumns"
+method = "group"
+descriptor = "(Lio/sirix/index/projection/ProjectionIndexRowGroupPage;ILjava/util/List;)[B"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [126]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-603: a group key starts with its one-byte prefix, so ChangeLogGroupKey.start returns 1 and every
+put function returns either an offset above the one it was given or -1. The offset is therefore
+never 0, and offset < 0 and offset <= 0 take the same branch for every row: a key above 2,048 bytes
+is not servable, every other key is returned. Results, errors and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Range"
+method = "width"
+descriptor = "()I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [8]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
+justification = """FMT-601: a column whose rows all hold one value has the width 0, and so has a column without rows.
+smallest > largest becomes >=, which differs only when both are equal, that is for a column of one
+distinct value. The original then returns bits(largest - smallest) = bits(0) = 0 and the mutant
+returns 0. The stored width, base and bytes are the same, and at this single boundary input the
+mutant leaves out one constant-time step."""
