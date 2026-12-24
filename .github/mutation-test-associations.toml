@@ -938,7 +938,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.scan.RegionOnlyPredicateCountTest", "io.sirix.query.scan.VersioningColumnScanTest", "io.sirix.query.scan.AllDoubleColumnScanTest", "io.sirix.query.scan.DecimalBoundSaturationTest", "io.sirix.query.scan.DecimalDisjunctionSoundnessTest", "io.sirix.query.scan.DecimalDoubleCollisionTest", "io.sirix.query.scan.PredicateTreeRouteTest", "io.sirix.query.scan.TreeRouteRegressionTest", "io.sirix.query.scan.UnsoundDecimalTagScopeTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
