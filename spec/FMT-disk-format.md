@@ -1063,7 +1063,7 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java):`encode`, `decode`; [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
+- **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java); [ChangeLogSlabEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabEncoder.java); [ChangeLogSlabDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabDecoder.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
 - **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash)
 - **Evidence class:** code+test
 - **Gap/note:** Sizes and the choices a maintainer can decide differently: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md). A slab above 2^31 - 9 bytes is refused by construction of the buffer and is not tested. The change log exists for JSON resources only.
@@ -1162,17 +1162,17 @@ Part 0 holds, in the notation of FMT-227:
 | 5 | width `w` | u8 | 0 to 10 |
 | 6 | residuals | lane(w, n) | |
 | 7 | row of each record | lane(bits(D - 1), n) | below D |
-| 8 | flag rows | D rows of `ceil((1 + 3C) / 8)` bytes | only if part 0 stays within 2,048 bytes |
+| 8 | flag rows | D times lane(3, C + 1) | only if part 0 stays within 2,048 bytes |
 
 The offset of record `i` in its block is `base + i * stride + residual[i]`; offsets ascend strictly
 within 0 to 1,023. The writer MUST use `floor((last - first) / (n - 1))` as stride, 0 for one record.
-Bits `3c` to `3c + 2` of a flag row are the flags unrepresentable, non-integral and non-double of
-column `c`, bit `3C` is 1 for a record that is not an object, and the bits above are zero. Rows are
-distinct, each is used, and none is that of an unexceptional record.
+Value `c` of a flag row holds the flags of column `c`: unrepresentable is bit 0, non-integral bit 1,
+non-double bit 2. Value `C` is 0 for an object and 1 for anything else. Rows are distinct, each is
+used, and none is that of an unexceptional record.
 
 If field 8 would exceed part 0, part 0 ends after field 7 and row `d` MUST occupy the parts
 `1 + d * R` to `d * R + R`, `R = ceil(row bytes / 2,048)`, each full except the last. Fields 1 to 7
-fit part 0 for every legal block, and part numbers stay below 13,313.
+fit part 0 for every legal block, and part numbers stay below 12,289.
 
 A block without records has an empty part 0. Parts that a block no longer uses MUST be empty.
 A flag row keeps its number while a record uses it, so that a change of one record writes part 0 and
@@ -1188,8 +1188,8 @@ if its bytes change. Changes MUST be visible to reads of the same maintenance at
 *Damage.* A lookup MUST refuse a part 0 whose fields 1 to 5 leave their limits, whose length is not
 the one these fields determine, or whose offset or row number met on the way leaves its limit, and
 a missing or shortened row part. A writer that changes a block MUST in addition refuse offsets that do
-not ascend, a row that no record uses, a row without a flag and non-zero unused bits. It then
-writes nothing. A lookup leaves those four checks to the page checksum (FMT-202).
+not ascend, a row that no record uses, equal rows, a row without a flag and non-zero unused bits. It
+MUST NOT write a block it refuses. A lookup leaves those checks to the page checksum (FMT-202).
 
 **Acceptance criteria.** Generated sequences of insert, change and delete against a map, with reads
 between them; frozen bytes; every record count; blocks at the 2,048-byte boundary; 1 to 65,535

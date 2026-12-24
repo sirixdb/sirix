@@ -58,26 +58,8 @@ final class ChangeLogVersioningTest {
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(3)
                                                    .build());
-      try (JsonResourceSession session = database.beginResourceSession("data");
-          JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertObjectAsFirstChild();
-        for (int revision = 1; revision <= REVISIONS; revision++) {
-          if (revision == REVISIONS - 2) {
-            writer.revertTo(REVERTED_TO);
-            flags.add(new TreeMap<>(flags.get(REVERTED_TO)));
-          } else {
-            flags.add(new TreeMap<>(flags.getLast()));
-          }
-          change(writer, revision);
-          writer.commit();
-        }
-        // Not committed: the copy is what a crash at this point leaves behind.
-        flags.add(new TreeMap<>(flags.getLast()));
-        change(writer, REVISIONS + 1);
-        flags.removeLast();
-        slabs.removeLast();
-        copy(path, crashed);
-        writer.rollback();
+      try (JsonResourceSession session = database.beginResourceSession("data")) {
+        commitThenCrash(session, path, crashed);
         check(session);
       }
     }
@@ -87,6 +69,30 @@ final class ChangeLogVersioningTest {
           JsonResourceSession session = database.beginResourceSession("data")) {
         check(session);
       }
+    }
+  }
+
+  private void commitThenCrash(final JsonResourceSession session, final Path path, final Path crashed)
+      throws IOException {
+    try (JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      for (int revision = 1; revision <= REVISIONS; revision++) {
+        if (revision == REVISIONS - 2) {
+          writer.revertTo(REVERTED_TO);
+          flags.add(new TreeMap<>(flags.get(REVERTED_TO)));
+        } else {
+          flags.add(new TreeMap<>(flags.getLast()));
+        }
+        change(writer, revision);
+        writer.commit();
+      }
+      // Not committed: the copy is what a crash at this point leaves behind.
+      flags.add(new TreeMap<>(flags.getLast()));
+      change(writer, REVISIONS + 1);
+      flags.removeLast();
+      slabs.removeLast();
+      copy(path, crashed);
+      writer.rollback();
     }
   }
 

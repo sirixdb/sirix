@@ -39,7 +39,7 @@ final class ChangeLogFlagBlockPropertyTest {
     changes(new Random(seed), columns, distinct, size);
   }
 
-  private static void changes(final Random random, final int columns, final int distinct, final int size) {
+  static void changes(final Random random, final int columns, final int distinct, final int size) {
     final List<byte[]> rows = new ArrayList<>(distinct);
     for (int i = 0; i < distinct; i++) {
       rows.add(row(random, columns));
@@ -112,7 +112,7 @@ final class ChangeLogFlagBlockPropertyTest {
     if (stored.length == 0) {
       return null;
     }
-    final long at = ChangeLogFlagBlock.locate(ChangeLogTestData.nativeCopy(stored[0]), columns, offset);
+    final long at = new ChangeLogFlagBlock.Index(columns).locate(ChangeLogTestData.nativeCopy(stored[0]), offset);
     if (at == ChangeLogFlagBlock.ABSENT) {
       return null;
     }
@@ -120,13 +120,11 @@ final class ChangeLogFlagBlockPropertyTest {
     if (at >= 0) {
       System.arraycopy(stored[0], (int) at, packed, 0, packed.length);
     } else {
-      final int first = ChangeLogFlagBlock.firstPart(at, columns);
-      for (int part = 0; part < ChangeLogFlagBlock.rowParts(columns); part++) {
-        final byte[] bytes = stored[first + part];
-        System.arraycopy(bytes, 0, packed, part * SLOT, bytes.length);
-      }
+      ChangeLogFlagBlock.copyRow(part -> part < stored.length
+          ? stored[part]
+          : null, ChangeLogFlagBlock.firstPart(at, columns), packed);
     }
-    return ChangeLogFlagBlock.decodeRow(packed, 0, columns);
+    return ChangeLogFlagBlock.decodeRow(packed, 0, columns, new long[columns + 1]);
   }
 
   static ChangeLogFlagBlock load(final byte[][] stored, final int columns) {

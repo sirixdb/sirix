@@ -211,7 +211,7 @@ final class ChangeLogStorageTest {
             assertNull(found);
           } else {
             assertEquals(record == 7
-                ? 0
+                ? ChangeLogSlab.NON_DOUBLE
                 : ChangeLogSlab.UNREPRESENTABLE, Objects.requireNonNull(found)[record + 1]);
           }
         }
@@ -226,9 +226,9 @@ final class ChangeLogStorageTest {
       log.close();
       try (ChangeLogStorage damaged = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
         final byte[] key = HexFormat.of().parseHex("01" + "00000000000000" + "0000");
-        damaged.put(key, new byte[] {1, 1, 6, 0, 0, 1, 0});
+        damaged.put(key, new byte[] {1, 1, 6, 0, 0, 1, 0, 0});
         assertThrows(IllegalStateException.class, () -> damaged.provenance(3));
-        damaged.put(key, new byte[] {1, 1, 6, 0, 0, 0});
+        damaged.put(key, new byte[] {1, 1, 6, 0, 0, 0, 0});
         final long before = damaged.slotsWritten();
         damaged.provenance(4, flags(2, ChangeLogSlab.UNREPRESENTABLE));
         assertThrows(IllegalStateException.class, damaged::close);

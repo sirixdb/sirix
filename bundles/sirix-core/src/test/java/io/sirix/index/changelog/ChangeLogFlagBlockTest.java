@@ -8,7 +8,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.Random;
 
+import static io.sirix.index.changelog.ChangeLogFlagBlockPropertyTest.changes;
 import static io.sirix.index.changelog.ChangeLogFlagBlockPropertyTest.load;
 import static io.sirix.index.changelog.ChangeLogFlagBlockPropertyTest.lookup;
 import static io.sirix.index.changelog.ChangeLogFlagBlockPropertyTest.parts;
@@ -26,7 +28,7 @@ final class ChangeLogFlagBlockTest {
   /**
    * Written out from the table in FMT-228: 3 records, 2 rows, base 3, stride 7, width 0, rows 0 0 1.
    */
-  private static final String GOLDEN = "03020607000401" + "70";
+  private static final String GOLDEN = "030206070004" + "0100" + "7000";
 
   @Test
   void bytesAreFrozen() {
@@ -61,7 +63,7 @@ final class ChangeLogFlagBlockTest {
     block.set(1023, row);
     // stride 511, residuals 0 -510 1 over base -510: 510 0 511 in 9 bits, one row, no row numbers.
     assertArrayEquals(HexFormat.of().parseHex("0301fb07ff0309fe01fc07"), block.part(0));
-    assertEquals(3, block.parts(), "18,001 bits take 2,251 bytes and two parts");
+    assertEquals(3, block.parts(), "18,003 bits take 2,251 bytes and two parts");
     final byte[] first = new byte[2048];
     first[0] = 1;
     assertArrayEquals(first, block.part(1));
@@ -106,7 +108,7 @@ final class ChangeLogFlagBlockTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"1,1,1", "2,1,1", "5461,2048,1", "5462,2049,2", "65535,24576,12"})
+  @CsvSource({"1,1,1", "2,2,1", "5460,2048,1", "5461,2049,2", "65535,24576,12"})
   void rowSizesFollowTheColumns(final int columns, final int bytes, final int parts) {
     assertEquals(bytes, ChangeLogFlagBlock.rowBytes(columns));
     assertEquals(parts, ChangeLogFlagBlock.rowParts(columns));
@@ -114,7 +116,7 @@ final class ChangeLogFlagBlockTest {
 
   @Test
   void rowsStayInsideUntilTheSlotIsFull() {
-    // One record: 5 bytes of fields 1 to 5, then its row. 5,448 columns make 2,044 bytes.
+    // One record: 5 bytes of fields 1 to 5, then its row. The boundary lies at 5,447 columns.
     for (int columns = 5440; columns < 5456; columns++) {
       final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
       final byte[] row = new byte[columns + 1];
@@ -129,6 +131,13 @@ final class ChangeLogFlagBlockTest {
           : 5, block.part(0).length);
       assertArrayEquals(row, lookup(parts(block), columns, 5));
     }
+  }
+
+  /** Fixed seeds of the property, for runs that must repeat exactly. */
+  @ParameterizedTest
+  @CsvSource({"1,1,3,40", "2,8,12,300", "3,8,60,1024", "4,33,2,700", "5,17,60,512", "6,2500,6,12", "7,9000,4,12"})
+  void fixedSequencesOfChangesReadBack(final int seed, final int columns, final int distinct, final int size) {
+    changes(new Random(seed), columns, distinct, size);
   }
 
   @Test
@@ -147,17 +156,19 @@ final class ChangeLogFlagBlockTest {
 
   /** Damage a lookup of record 17 refuses. Each image is the golden block with one field changed. */
   @ParameterizedTest
-  @ValueSource(strings = {"", "00020607000401" + "70", // no records
-      "81080206070004" + "0170", // 1,025 records
-      "03000607000401" + "70", // no rows
-      "03040607000401" + "70", // more rows than records
-      "0302068008000401" + "70", // stride 1,024
-      "030206070b0401" + "70", // width 11
-      "8300020607000401" + "70", // non-canonical count
-      "03020607000401", // a byte short
-      "0302060700040170" + "00", // a byte long
-      "0301060700" + "04" + "01", // one row needs no row numbers
-      "03030607" + "00" + "3f" + "017002"}) // row number 3 of 3
+  @ValueSource(strings = {"", "000206070004" + "01007000", // no records
+      "8108020607000400" + "01007000", // 1,025 records
+      "030006070004" + "01007000", // no rows
+      "030406070004" + "01007000", // more rows than records
+      "03020680080004" + "01007000", // stride 1,024
+      "030206070b04" + "01007000", // width 11
+      "83000206070004" + "01007000", // non-canonical count
+      "030206070004" + "010070", // a byte short
+      "030206070004" + "0100700000", // a byte long
+      "0302060700", // ends behind the header
+      "03020607", // ends inside the header
+      "030106070004" + "0100", // one row needs no row numbers
+      "03030607003f" + "010070000200"}) // row number 3 of 3
   void lookupsRefuseDamagedIndexes(final String image) {
     final byte[] bytes = HexFormat.of().parseHex(image);
     assertThrows(IllegalStateException.class, () -> lookup(new byte[][] {bytes}, 2, 17));
@@ -166,7 +177,7 @@ final class ChangeLogFlagBlockTest {
 
   /** Offsets outside the block: base -1 for the first record, base 1,010 for the last. */
   @ParameterizedTest
-  @CsvSource({"03020107000401" + "70,0", "0302e40f07000401" + "70,1023"})
+  @CsvSource({"030201070004" + "01007000,0", "0302e40f070004" + "01007000,1023"})
   void lookupsRefuseOffsetsOutsideTheBlock(final String image, final int offset) {
     final byte[] bytes = HexFormat.of().parseHex(image);
     assertThrows(IllegalStateException.class, () -> lookup(new byte[][] {bytes}, 2, offset));
@@ -175,12 +186,13 @@ final class ChangeLogFlagBlockTest {
 
   /** Damage only a reader of the whole block can see. */
   @ParameterizedTest
-  @ValueSource(strings = {"03020600000401" + "70", // stride 0: three records at one offset
-      "03020607000001" + "70", // row 1 unused
-      "03020607000c01" + "70", // unused bit 3 of the row numbers
-      "03020607000401" + "f0", // unused bit 7 of row 1
-      "03020607000400" + "70", // row 0 has no flag
-      "03020607000401" + "01"}) // both rows equal
+  @ValueSource(strings = {"030206000004" + "01007000", // stride 0: three records at one offset
+      "030206070000" + "01007000", // row 1 unused
+      "03020607000c" + "01007000", // unused bit 3 of the row numbers
+      "030206070004" + "01007002", // unused bit 9 of row 1
+      "030206070004" + "0100b000", // kind 2 of row 1
+      "030206070004" + "00007000", // row 0 has no flag
+      "030206070004" + "01000100"}) // both rows equal
   void writersRefuseDamagedBlocks(final String image) {
     final byte[] bytes = HexFormat.of().parseHex(image);
     assertThrows(IllegalStateException.class, () -> load(new byte[][] {bytes}, 2));

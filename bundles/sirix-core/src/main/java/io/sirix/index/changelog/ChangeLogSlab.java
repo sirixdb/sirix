@@ -2,22 +2,13 @@ package io.sirix.index.changelog;
 
 import org.jspecify.annotations.Nullable;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
-/** Format-4 record changes. Slabs are self-contained; dictionary IDs refer only to this slab. */
+/** The record changes of one revision (FMT-227). A slab is self-contained. */
 public final class ChangeLogSlab {
   public static final int MAGIC = 0x53434c47;
-  public static final int FORMAT = 4;
+  public static final int FORMAT = 5;
   public static final byte LONG = 1;
   public static final byte STRING = 2;
   public static final byte BOOLEAN = 3;
@@ -140,206 +131,22 @@ public final class ChangeLogSlab {
     return entries;
   }
 
+  /** The bytes of FMT-227. Equal content gives equal bytes. */
   public byte[] encode() {
-    final Map<String, Integer> dictionary = new LinkedHashMap<>();
-    for (final Entry entry : entries) {
-      collect(dictionary, entry.before);
-      collect(dictionary, entry.after);
-    }
-    try {
-      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-      final DataOutputStream out = new DataOutputStream(bytes);
-      out.writeInt(MAGIC);
-      out.writeInt(FORMAT);
-      out.writeInt(projection);
-      out.writeInt(revision);
-      out.writeInt(baseRevision);
-      out.writeInt(entries.size());
-      out.writeShort(kinds.length);
-      out.write(kinds);
-      out.writeInt(dictionary.size());
-      for (final String value : dictionary.keySet()) {
-        final byte[] utf8 = value.getBytes(StandardCharsets.UTF_8);
-        unsigned(out, utf8.length);
-        out.write(utf8);
-      }
-      long previous = 0;
-      for (final Entry entry : entries) {
-        unsigned(out, entry.record - previous);
-        for (final long word : entry.changed) {
-          out.writeLong(word);
-        }
-        writeRow(out, entry.before, dictionary);
-        writeRow(out, entry.after, dictionary);
-        previous = entry.record;
-      }
-      return bytes.toByteArray();
-    } catch (final IOException impossible) {
-      throw new AssertionError(impossible);
-    }
+    return new ChangeLogSlabEncoder(this).encode();
   }
 
-  private void collect(final Map<String, Integer> dictionary, final @Nullable Row row) {
-    if (row == null) {
-      return;
-    }
-    for (int column = 0; column < kinds.length; column++) {
-      if (!row.present(column) || (row.flags[column] & UNREPRESENTABLE) != 0) {
-        continue;
-      }
-      if (kinds[column] == STRING) {
-        dictionary.computeIfAbsent((String) row.text[column], ignored -> dictionary.size());
-      } else if (kinds[column] == STRING_SET) {
-        for (final String value : (String[]) row.text[column]) {
-          dictionary.computeIfAbsent(value, ignored -> dictionary.size());
-        }
-      }
-    }
-  }
-
-  private void writeRow(final DataOutputStream out, final @Nullable Row row, final Map<String, Integer> dictionary)
-      throws IOException {
-    out.writeByte(row == null
-        ? 0
-        : row.object
-            ? 1
-            : 2);
-    if (row == null) {
-      return;
-    }
-    for (int column = 0; column < kinds.length; column++) {
-      final byte flag = row.flags[column];
-      if ((flag & ~15) != 0) {
-        throw new IllegalArgumentException("Unknown change-log cell flags");
-      }
-      out.writeByte(flag);
-      if ((flag & PRESENT) == 0 || ((flag & UNREPRESENTABLE) != 0 && kinds[column] != TIMESTAMP)) {
-        continue;
-      }
-      switch (kinds[column]) {
-        case STRING -> unsigned(out, Objects.requireNonNull(dictionary.get((String) row.text[column])));
-        case STRING_SET -> {
-          final String[] values = (String[]) row.text[column];
-          unsigned(out, values.length);
-          for (final String value : values) {
-            unsigned(out, Objects.requireNonNull(dictionary.get(value)));
-          }
-        }
-        default -> {
-          final long value = row.numbers[column];
-          unsigned(out, (value << 1) ^ (value >> 63));
-        }
-      }
-    }
-  }
-
+  /**
+   * Read a slab back.
+   *
+   * @throws IllegalStateException if the bytes are not those of a slab
+   */
   public static ChangeLogSlab decode(final byte[] bytes) {
-    try {
-      final DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
-      if (in.readInt() != MAGIC || in.readInt() != FORMAT) {
-        throw new IllegalStateException("Unsupported change-log slab format");
-      }
-      final int projection = in.readInt();
-      final int revision = in.readInt();
-      final int base = in.readInt();
-      final int count = bounded(in.readInt(), in.available());
-      final int columns = in.readUnsignedShort();
-      final byte[] kinds = in.readNBytes(columns);
-      if (kinds.length != columns) {
-        throw new IllegalStateException("Truncated change-log schema");
-      }
-      final int dictionarySize = bounded(in.readInt(), in.available());
-      final String[] dictionary = new String[dictionarySize];
-      for (int i = 0; i < dictionary.length; i++) {
-        final int length = bounded(readUnsigned(in), in.available());
-        dictionary[i] = new String(in.readNBytes(length), StandardCharsets.UTF_8);
-      }
-      final List<Entry> entries = new ArrayList<>(count);
-      long record = 0;
-      for (int i = 0; i < count; i++) {
-        record = Math.addExact(record, readUnsigned(in));
-        final long[] changed = new long[(columns + 63) / 64];
-        for (int word = 0; word < changed.length; word++) {
-          changed[word] = in.readLong();
-        }
-        entries.add(new Entry(record, changed, readRow(in, kinds, dictionary), readRow(in, kinds, dictionary)));
-      }
-      if (in.available() != 0) {
-        throw new IllegalStateException("Trailing change-log bytes");
-      }
-      return new ChangeLogSlab(projection, revision, base, kinds, entries);
-    } catch (final IOException | IllegalArgumentException | ArithmeticException malformed) {
-      throw new IllegalStateException("Malformed change-log slab", malformed);
-    }
+    return new ChangeLogSlabDecoder(bytes).decode();
   }
 
-  private static @Nullable Row readRow(final DataInputStream in, final byte[] kinds, final String[] dictionary)
-      throws IOException {
-    final int kind = in.readUnsignedByte();
-    if (kind == 0) {
-      return null;
-    }
-    if (kind > 2) {
-      throw new IllegalStateException("Unknown change-log record kind");
-    }
-    final Row row = new Row(kind == 1, kinds.length);
-    for (int column = 0; column < kinds.length; column++) {
-      final byte flags = in.readByte();
-      if ((flags & ~15) != 0) {
-        throw new IllegalStateException("Unknown change-log cell flags");
-      }
-      row.flags[column] = flags;
-      if ((flags & PRESENT) == 0 || ((flags & UNREPRESENTABLE) != 0 && kinds[column] != TIMESTAMP)) {
-        continue;
-      }
-      switch (kinds[column]) {
-        case STRING -> row.text[column] = dictionary[bounded(readUnsigned(in), dictionary.length - 1)];
-        case STRING_SET -> {
-          final String[] values = new String[bounded(readUnsigned(in), in.available())];
-          for (int i = 0; i < values.length; i++) {
-            values[i] = dictionary[bounded(readUnsigned(in), dictionary.length - 1)];
-          }
-          row.text[column] = values;
-        }
-        default -> {
-          final long value = readUnsigned(in);
-          row.numbers[column] = (value >>> 1) ^ -(value & 1);
-        }
-      }
-    }
-    return row;
-  }
-
-  private static int bounded(final long value, final int limit) {
-    if (value < 0 || value > limit) {
-      throw new IllegalStateException("Invalid change-log length or reference");
-    }
-    return (int) value;
-  }
-
-  private static void unsigned(final DataOutputStream out, long value) throws IOException {
-    while ((value & ~127L) != 0) {
-      out.writeByte(((int) value & 127) | 128);
-      value >>>= 7;
-    }
-    out.writeByte((int) value);
-  }
-
-  private static long readUnsigned(final DataInputStream in) throws IOException {
-    long value = 0;
-    for (int shift = 0; shift < 64; shift += 7) {
-      final int next = in.readUnsignedByte();
-      if (shift == 63 && (next & ~1) != 0) {
-        throw new IllegalStateException("Change-log varint overflow");
-      }
-      value |= (long) (next & 127) << shift;
-      if ((next & 128) == 0) {
-        if (shift != 0 && next == 0) {
-          throw new IllegalStateException("Noncanonical change-log varint");
-        }
-        return value;
-      }
-    }
-    throw new IllegalStateException("Truncated change-log varint");
+  /** Whether a cell with these flags has a value in its column. */
+  static boolean carries(final int flags, final byte kind) {
+    return (flags & PRESENT) != 0 && ((flags & UNREPRESENTABLE) == 0 || kind == TIMESTAMP);
   }
 }

@@ -91,7 +91,7 @@ final class ChangeLogSlabPropertyTest {
     assertThrows(IllegalStateException.class, () -> ChangeLogSlab.decode(cut));
   }
 
-  private static byte[] roundTrip(final ChangeLogSlab slab) {
+  static byte[] roundTrip(final ChangeLogSlab slab) {
     final byte[] bytes = slab.encode();
     final ChangeLogSlab decoded = ChangeLogSlab.decode(bytes);
     ChangeLogTestData.assertSameContent(slab, decoded);

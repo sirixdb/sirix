@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -216,6 +217,19 @@ final class ChangeLogSlabTest {
                                        + "0100"); // the timestamp keeps its value, the date does not
     assertArrayEquals(golden, slab.encode());
     ChangeLogTestData.assertSameContent(slab, ChangeLogSlab.decode(golden));
+  }
+
+  /** Fixed seeds of the property, for runs that must repeat exactly. */
+  @Test
+  void fixedSlabsReadBack() {
+    for (int seed = 0; seed < 120; seed++) {
+      final Random random = new Random(seed);
+      final int columns = seed % 10 == 0
+          ? 63 + seed / 10
+          : 1 + seed % 10;
+      ChangeLogSlabPropertyTest.roundTrip(
+          ChangeLogTestData.slab(random, seed, 1 + seed, ChangeLogTestData.kinds(random, columns), seed));
+    }
   }
 
   @Test

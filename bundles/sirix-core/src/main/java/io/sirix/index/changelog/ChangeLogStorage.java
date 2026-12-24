@@ -7,6 +7,9 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.AbstractHOTIndexWriter;
 import io.sirix.page.PageReference;
+import it.unimi.dsi.fastutil.bytes.ByteArrays;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
@@ -32,6 +35,13 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   }
 
   private static final byte[] HEADER = {0};
+  private static final byte FLAG_BLOCKS = 1;
+  private static final int FLAG_KEY_BYTES = 10;
+  /** Changed records held before their blocks are written (FMT-228). */
+  private static final int FLAG_BUFFER = 4096;
+  private static final int STABLE_READ_ATTEMPTS = 16;
+  private static final int UNCHANGED = -2;
+  private static final int REMOVED = -1;
   private static final byte[] NEXT_AGGREGATE_ID = {5, -1, -1, -1, -1};
   private byte[] keyBuffer = new byte[16];
   private final HOTTrieReader reader;
@@ -40,6 +50,17 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   private byte @Nullable [] header;
   private long exceptionalRows;
   private boolean headerDirty;
+  private boolean closed;
+  private long slotsRead;
+  // Flag changes of this maintenance, by record, as numbers of the distinct flag rows seen so far.
+  private @Nullable Long2IntOpenHashMap flagChanges;
+  private final List<byte[]> flagRows = new ArrayList<>();
+  private @Nullable Object2IntOpenCustomHashMap<byte[]> flagRowNumbers;
+  private byte @Nullable [] flagScratch;
+  private ChangeLogFlagBlock.@Nullable Index flagIndex;
+  private @Nullable ChangeLogFlagBlock flagBlock;
+  private byte[] packedRow = {};
+  private long[] rowLane = {};
   private static volatile WriteWork lastWrite = new WriteWork(0, 0, 0);
 
   public record WriteWork(int records, int bytes, long slots) {
@@ -74,7 +95,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   }
 
   long slotsRead() {
-    throw new UnsupportedOperationException("FMT-228");
+    return slotsRead;
   }
 
   public void initialize(final int firstRevision, final byte[] kinds) {
@@ -96,24 +117,26 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     return header != null;
   }
 
-  /** Reset sparse row flags before resuming capture after an interval without consumers. */
+  /** Remove every flag block before resuming capture after an interval without consumers. */
   public void clearProvenance() {
+    if (flagChanges != null) {
+      flagChanges.clear();
+    }
     if (exceptionalRows == 0) {
       return;
     }
     // Collect before mutating: a cursor must not walk a tree it is simultaneously rewriting.
-    final List<byte[]> extents = new ArrayList<>();
-    try (HOTRangeCursor cursor = reader.range(rootReference, new byte[] {1}, new byte[] {2})) {
+    final List<byte[]> parts = new ArrayList<>();
+    try (HOTRangeCursor cursor = reader.range(rootReference, new byte[] {FLAG_BLOCKS}, new byte[] {FLAG_BLOCKS + 1})) {
       while (cursor.hasNext()) {
         final HOTRangeCursor.Entry entry = cursor.next();
-        final byte[] key = entry.keyBytes();
-        if (key.length == 13 && key[0] == 1 && ByteBuffer.wrap(key).getInt(9) == -1 && entry.value().byteSize() != 0) {
-          extents.add(key);
+        if (entry.value().byteSize() != 0) {
+          parts.add(entry.keyBytes());
         }
       }
     }
-    for (final byte[] extent : extents) {
-      put(extent, new byte[0]);
+    for (final byte[] part : parts) {
+      put(part, new byte[0]);
     }
     exceptionalRows = 0;
     headerDirty = true;
@@ -138,64 +161,211 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     lastWrite = new WriteWork(slab.entries().size(), bytes.length, slotsWritten - before);
   }
 
-  /** Sparse flags for rows whose leaf-wide provenance cannot identify the exceptional cells. */
+  /**
+   * Record the flags of {@code record} after a change, or that it is gone. Only a row that is not an
+   * object or has a flag besides presence is kept. The change is visible to {@link #provenance(long)}
+   * at once and is written with its block, at the latest by {@link #close()}.
+   */
   public void provenance(final long record, final ChangeLogSlab.@Nullable Row row) {
-    final byte[] key = provenanceKey(record, -1);
-    if (row != null && row.flags.length != ByteBuffer.wrap(Objects.requireNonNull(header)).getInt(8)) {
+    final int columns = columns();
+    if (row != null && row.flags.length != columns) {
       throw new IllegalArgumentException("Change-log provenance schema mismatch");
     }
+    Long2IntOpenHashMap changes = flagChanges;
     if (row != null && row.exceptional()) {
-      final byte[] value = new byte[1 + row.flags.length];
-      value[0] = (byte) (row.object
-          ? 1
-          : 2);
-      for (int column = 0; column < row.flags.length; column++) {
-        value[column + 1] = (byte) (row.flags[column] & ~ChangeLogSlab.PRESENT);
-      }
-      final byte[] previous = provenance(record);
-      if (!Arrays.equals(value, previous)) {
-        for (int offset = 0, chunk = 0; offset < value.length; offset += CHUNK_BYTES, chunk++) {
-          put(provenanceKey(record, chunk),
-              Arrays.copyOfRange(value, offset, Math.min(value.length, offset + CHUNK_BYTES)));
-        }
-        put(key, ByteBuffer.allocate(4).putInt(value.length).array());
-        if (previous == null) {
-          exceptionalRows = Math.incrementExact(exceptionalRows);
-          headerDirty = true;
-        }
-      }
-    } else if (exceptionalRows != 0 && get(key) != null) {
-      put(key, new byte[0]);
-      exceptionalRows--;
-      headerDirty = true;
+      final int number = flagRowNumber(row);
+      changes = flagChanges();
+      changes.put(record, number);
+    } else if (exceptionalRows != 0) {
+      changes = flagChanges();
+      changes.put(record, REMOVED);
+    } else if (changes != null) {
+      changes.remove(record);
+    }
+    if (changes != null && changes.size() >= FLAG_BUFFER) {
+      writeFlagBlocks();
     }
   }
 
+  private Long2IntOpenHashMap flagChanges() {
+    if (flagChanges == null) {
+      flagChanges = new Long2IntOpenHashMap();
+      flagChanges.defaultReturnValue(UNCHANGED);
+    }
+    return flagChanges;
+  }
+
+  /** The number of a row's flags among {@link #flagRows}; only new flags are copied. */
+  private int flagRowNumber(final ChangeLogSlab.Row row) {
+    byte[] flags = flagScratch;
+    Object2IntOpenCustomHashMap<byte[]> numbers = flagRowNumbers;
+    if (flags == null || numbers == null) {
+      flags = new byte[row.flags.length + 1];
+      flagScratch = flags;
+      numbers = new Object2IntOpenCustomHashMap<>(ByteArrays.HASH_STRATEGY);
+      numbers.defaultReturnValue(UNCHANGED);
+      flagRowNumbers = numbers;
+    }
+    flags[0] = row.object
+        ? ChangeLogFlagBlock.OBJECT
+        : ChangeLogFlagBlock.NOT_AN_OBJECT;
+    for (int column = 0; column < row.flags.length; column++) {
+      final int flag = row.flags[column];
+      if ((flag & ~15) != 0) {
+        throw new IllegalArgumentException("Unknown change-log cell flags");
+      }
+      flags[column + 1] = (byte) (flag & ~ChangeLogSlab.PRESENT);
+    }
+    int number = numbers.getInt(flags);
+    if (number == UNCHANGED) {
+      number = flagRows.size();
+      final byte[] kept = flags.clone();
+      flagRows.add(kept);
+      numbers.put(kept, number);
+    }
+    return number;
+  }
+
+  /**
+   * The flags of an exceptional record: a kind byte, 1 for an object and 2 for anything else, then
+   * the flags of each column without presence. Null for every other record.
+   */
   public byte @Nullable [] provenance(final long record) {
+    if (flagChanges != null) {
+      final int change = flagChanges.get(record);
+      if (change != UNCHANGED) {
+        return change == REMOVED
+            ? null
+            : flagRows.get(change).clone();
+      }
+    }
     if (exceptionalRows == 0) {
       return null;
     }
-    final byte[] extent = get(provenanceKey(record, -1));
-    if (extent == null) {
+    final int columns = columns();
+    if (flagIndex == null) {
+      flagIndex = new ChangeLogFlagBlock.Index(columns);
+      packedRow = new byte[ChangeLogFlagBlock.rowBytes(columns)];
+      rowLane = new long[columns + 1];
+    }
+    final long block = record >>> ChangeLogFlagBlock.SHIFT;
+    final long location = locateFlags(flagIndex, block, (int) record & ChangeLogFlagBlock.RECORDS - 1);
+    if (location == ChangeLogFlagBlock.ABSENT) {
       return null;
     }
-    final int columns = ByteBuffer.wrap(Objects.requireNonNull(header)).getInt(8);
-    if (extent.length != 4 || ByteBuffer.wrap(extent).getInt() != columns + 1) {
-      throw new IllegalStateException("Invalid change-log provenance extent");
+    if (location < 0) {
+      ChangeLogFlagBlock.copyRow(part -> get(flagKey(block, part)), ChangeLogFlagBlock.firstPart(location, columns),
+          packedRow);
     }
-    final byte[] value = new byte[columns + 1];
-    for (int offset = 0, chunk = 0; offset < value.length; offset += CHUNK_BYTES, chunk++) {
-      final byte[] part = Objects.requireNonNull(get(provenanceKey(record, chunk)), "Missing change-log provenance");
-      if (part.length != Math.min(CHUNK_BYTES, value.length - offset)) {
-        throw new IllegalStateException("Invalid change-log provenance chunk");
-      }
-      System.arraycopy(part, 0, value, offset, part.length);
-    }
-    return value;
+    return ChangeLogFlagBlock.decodeRow(packedRow, 0, columns, rowLane);
   }
 
-  private static byte[] provenanceKey(final long record, final int chunk) {
-    return ByteBuffer.allocate(13).put((byte) 1).putLong(record).putInt(chunk).array();
+  /** Search part 0 of a block in place. A row found inside it is copied to {@link #packedRow}. */
+  private long locateFlags(final ChangeLogFlagBlock.Index index, final long block, final int offset) {
+    final byte[] key = flagKey(block, 0);
+    for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
+      slotsRead++;
+      final MemorySegment part = reader.get(rootReference, key);
+      if (part == null) {
+        return ChangeLogFlagBlock.ABSENT;
+      }
+      try {
+        long location = ChangeLogFlagBlock.ABSENT;
+        if (part.byteSize() != 0) {
+          location = index.locate(part, offset);
+          if (location >= 0) {
+            MemorySegment.copy(part, ValueLayout.JAVA_BYTE, location, packedRow, 0, packedRow.length);
+          }
+        }
+        if (reader.validateCurrentLeaf()) {
+          return location;
+        }
+      } catch (final RuntimeException failure) {
+        if (reader.validateCurrentLeaf()) {
+          throw failure;
+        }
+      }
+    }
+    throw new IllegalStateException("Change-log leaf did not stabilize");
+  }
+
+  /** Apply the held changes block by block, in key order. */
+  private void writeFlagBlocks() {
+    final Long2IntOpenHashMap changes = flagChanges;
+    if (changes == null || changes.isEmpty()) {
+      return;
+    }
+    final long[] records = changes.keySet().toLongArray();
+    Arrays.sort(records);
+    if (flagBlock == null) {
+      flagBlock = new ChangeLogFlagBlock(columns());
+    }
+    final ChangeLogFlagBlock flags = flagBlock;
+    for (int from = 0; from < records.length;) {
+      final long block = records[from] >>> ChangeLogFlagBlock.SHIFT;
+      loadFlagBlock(flags, block);
+      final int before = flags.records();
+      for (; from < records.length && records[from] >>> ChangeLogFlagBlock.SHIFT == block; from++) {
+        final int change = changes.get(records[from]);
+        flags.set((int) records[from] & ChangeLogFlagBlock.RECORDS - 1, change == REMOVED
+            ? null
+            : flagRows.get(change));
+      }
+      final int parts = flags.parts();
+      for (int part = 0; part < parts; part++) {
+        if (flags.changed(part)) {
+          put(flagKey(block, part), flags.part(part));
+        }
+      }
+      for (int part = parts; part < flags.storedParts(); part++) {
+        put(flagKey(block, part), new byte[0]);
+      }
+      if (flags.records() != before) {
+        exceptionalRows = Math.addExact(exceptionalRows, flags.records() - before);
+        headerDirty = true;
+      }
+    }
+    changes.clear();
+  }
+
+  private void loadFlagBlock(final ChangeLogFlagBlock flags, final long block) {
+    flags.clear();
+    if (exceptionalRows == 0) {
+      return;
+    }
+    final byte[] key = flagKey(block, 0);
+    for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
+      slotsRead++;
+      final MemorySegment part = reader.get(rootReference, key);
+      if (part == null) {
+        return;
+      }
+      try {
+        final boolean present = part.byteSize() != 0;
+        if (present) {
+          flags.loadIndex(part);
+        }
+        if (reader.validateCurrentLeaf()) {
+          if (present) {
+            flags.loadRows(number -> get(flagKey(block, number)));
+          }
+          return;
+        }
+      } catch (final RuntimeException failure) {
+        if (reader.validateCurrentLeaf()) {
+          throw failure;
+        }
+      }
+    }
+    throw new IllegalStateException("Change-log leaf did not stabilize");
+  }
+
+  private int columns() {
+    return ByteBuffer.wrap(Objects.requireNonNull(header)).getInt(8);
+  }
+
+  private static byte[] flagKey(final long block, final int part) {
+    return ByteBuffer.allocate(FLAG_KEY_BYTES).putLong((long) FLAG_BLOCKS << 56 | block).putShort((short) part).array();
   }
 
   static byte[] slabKey(final int revision, final int chunk) {
@@ -216,7 +386,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       final ByteBuffer buffer = ByteBuffer.wrap(header);
       final int length = buffer.getInt();
       final int chunks = buffer.getInt();
-      if (length < 31 || chunks != (length + (long) CHUNK_BYTES - 1) / CHUNK_BYTES) {
+      if (length < 1 || chunks != (length + (long) CHUNK_BYTES - 1) / CHUNK_BYTES) {
         throw new IllegalStateException("Invalid change-log chunk count");
       }
       final byte[] bytes = new byte[length];
@@ -302,11 +472,12 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   }
 
   private byte @Nullable [] get(final byte[] key) {
+    slotsRead++;
     return read(reader, rootReference, key);
   }
 
   static byte @Nullable [] read(final HOTTrieReader reader, final PageReference root, final byte[] key) {
-    for (int attempt = 0; attempt < 16; attempt++) {
+    for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
       final MemorySegment value = reader.get(root, key);
       if (value == null) {
         return null;
@@ -357,7 +528,12 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
 
   @Override
   public void close() {
+    if (closed) {
+      return;
+    }
+    closed = true;
     try {
+      writeFlagBlocks();
       if (headerDirty) {
         ByteBuffer.wrap(Objects.requireNonNull(header)).putLong(12, exceptionalRows);
         put(HEADER, header);
