@@ -22,7 +22,6 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.projection.ProjectionIndexCatalog;
-import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.SuperblockValidator;
 import io.sirix.io.RevisionRecordDurability;
@@ -517,7 +516,6 @@ public final class Databases {
       }
       SuperblockValidator.invalidateUnder(path);
       ProjectionIndexCatalog.invalidateUnder(path.toString());
-      DurabilityFence.discardUnder(path);
 
       removeDatabaseFiles(path);
     } catch (final IOException e) {

@@ -701,9 +701,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // Drain any pending async flush of THIS writer before serializing.
         storageEngineWriter.awaitPendingAsyncFlush();
       } catch (final RuntimeException | Error e) {
-        if (!terminalIfCommitOutcomeUnknown()) {
-          state = State.RUNNING;
-        }
+        state = State.RUNNING;
+        // spec: TXN-705 -- unless a durability barrier failed: then the writer is terminal.
+        terminalIfCommitOutcomeUnknown();
         throw e;
       }
 
@@ -720,11 +720,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         pendingUberPage = committingWriter.commitWritePages(commitMessage, null, true);
       } catch (final RuntimeException | Error e) {
         asyncCommitPermit.release();
-        // spec: TXN-705 -- a durability barrier that failed in phase 1 is not a failure to retry.
-        // Otherwise nothing is durable yet: keep the transaction usable, mirroring commitInternal.
-        if (!terminalIfCommitOutcomeUnknown()) {
-          state = State.RUNNING;
-        }
+        // Nothing is durable yet — keep the transaction usable, mirroring commitInternal.
+        state = State.RUNNING;
+        // spec: TXN-705 -- unless a durability barrier failed in phase 1: that is not a failure to
+        // retry, and the writer is terminal.
+        terminalIfCommitOutcomeUnknown();
         throw e;
       }
 

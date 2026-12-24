@@ -1304,20 +1304,35 @@ public final class BasicJsonDBStore implements JsonDBStore {
     // spec: TXN-705 -- the close commits what the queries left open. A commit whose outcome is
     // unknown is not a failure to log and forget: everything is still released, and then the caller
     // learns it.
-    CommitOutcomeUnknownException unknown = null;
+    final CommitOutcomeUnknownException[] unknown = new CommitOutcomeUnknownException[1];
     try {
       // First, commit and close any open write transactions on tracked sessions
       // These are sessions where getReadWriteTrx() was called
       for (final var session : sessionsWithWriteTrx) {
         try {
           if (!session.isClosed()) {
-            final JsonNodeTrx wtx = session.getNodeTrx().orElse(null);
-            if (wtx != null) {
-              final CommitOutcomeUnknownException report = commitAndClose(wtx);
-              if (unknown == null) {
-                unknown = report;
+            session.getNodeTrx().ifPresent(wtx -> {
+              try {
+                wtx.commit();
+              } catch (Exception e) {
+                LOGGER.warn("Failed to commit write transaction during store close", e);
+                if (unknown[0] == null) {
+                  unknown[0] = CommitOutcomeUnknownException.findIn(e);
+                }
+                try {
+                  // After an unknown outcome the engine refuses the rollback: nothing is written.
+                  wtx.rollback();
+                } catch (Exception rollbackEx) {
+                  LOGGER.warn("Failed to rollback write transaction during store close", rollbackEx);
+                }
+              } finally {
+                try {
+                  wtx.close();
+                } catch (Exception closeEx) {
+                  LOGGER.warn("Failed to close write transaction during store close", closeEx);
+                }
               }
-            }
+            });
           }
         } catch (Exception e) {
           LOGGER.warn("Failed to close session during store close", e);
@@ -1340,43 +1355,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     } finally {
       discardClosedDatabases();
     }
-    if (unknown != null) {
-      throw unknown;
+    if (unknown[0] != null) {
+      throw unknown[0];
     }
-  }
-
-  /**
-   * Commits and closes a writer the store still holds at its close.
-   *
-   * @return the report of an unknown commit outcome, or {@code null} if the outcome is known
-   */
-  private static @Nullable CommitOutcomeUnknownException commitAndClose(final JsonNodeTrx wtx) {
-    CommitOutcomeUnknownException unknown = null;
-    try {
-      wtx.commit();
-    } catch (Exception e) {
-      LOGGER.warn("Failed to commit write transaction during store close", e);
-      unknown = CommitOutcomeUnknownException.findIn(e);
-      if (unknown == null) {
-        // A known failure committed nothing: roll back. After an unknown outcome a rollback would
-        // write to files whose state is in doubt, and the engine refuses it.
-        try {
-          wtx.rollback();
-        } catch (Exception rollbackEx) {
-          LOGGER.warn("Failed to rollback write transaction during store close", rollbackEx);
-        }
-      }
-    } finally {
-      try {
-        wtx.close();
-      } catch (Exception closeEx) {
-        LOGGER.warn("Failed to close write transaction during store close", closeEx);
-        if (unknown == null) {
-          // A close can be the first to learn that a pipelined commit failed.
-          unknown = CommitOutcomeUnknownException.findIn(closeEx);
-        }
-      }
-    }
-    return unknown;
   }
 }

@@ -109,10 +109,7 @@ internal class UnknownCommitOutcomeCliTest {
 
     @Test
     fun theProgramEndsWithTheUnknownOutcomeStatusAndWithNoStatusAfterASuccess() {
-        val args = arrayOf(
-            "-l", databaseFile, "update", "-r", CliCommandTestConstants.TEST_RESOURCE,
-            "-im", "as-first-child", "-nid", "1", CliCommandTestConstants.TEST_JSON_DATA_MODIFIED
-        )
+        val args = updateArguments()
         val exits = ArrayList<Int>()
         val head = newestRevision()
 
@@ -131,6 +128,41 @@ internal class UnknownCommitOutcomeCliTest {
         assertTrue(err.toString().contains("revision ${head + 2} "), err.toString())
     }
 
+    /**
+     * The program itself, in its own process: `main` runs the command, and the process ends with the
+     * exit status of the unknown outcome and the report on standard error.
+     */
+    @Test
+    fun theProcessEndsWithTheUnknownOutcomeStatus() {
+        faults.close()
+        val head = newestRevision()
+        val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
+        val process = ProcessBuilder(
+            java, "-Xmx256m", "--enable-preview", "--enable-native-access=ALL-UNNAMED",
+            "--add-modules=jdk.incubator.vector", "-Dsirix.allocator.maxSize=256M",
+            "-cp", System.getProperty("java.class.path"), ProgramWithAFailingForce::class.java.name, *updateArguments()
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
+
+        assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, process.waitFor(), output)
+        assertTrue(output.contains("revision ${head + 1} ") && output.contains("is unknown"), output)
+    }
+
+    /** After a command that succeeded, `main` returns and sets no exit status. */
+    @Test
+    fun theProgramReturnsAfterACommandThatSucceeded() {
+        val head = newestRevision()
+
+        main(updateArguments())
+
+        assertEquals(head + 1, newestRevision())
+    }
+
+    private fun updateArguments(): Array<String> = arrayOf(
+        "-l", databaseFile, "update", "-r", CliCommandTestConstants.TEST_RESOURCE,
+        "-im", "as-first-child", "-nid", "1", CliCommandTestConstants.TEST_JSON_DATA_MODIFIED
+    )
+
     private fun failing(failure: RuntimeException): CliCommand = object : CliCommand(CliOptions(databaseFile, false)) {
         override fun execute() {
             throw failure
@@ -148,5 +180,14 @@ internal class UnknownCommitOutcomeCliTest {
 
     private fun newestRevision(): Int = Databases.openJsonDatabase(Paths.get(databaseFile)).use { database ->
         database.beginResourceSession(CliCommandTestConstants.TEST_RESOURCE).use { it.mostRecentRevisionNumber }
+    }
+}
+
+/** The program with the first durability barrier of its database failing; run in its own process. */
+internal object ProgramWithAFailingForce {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        ForceFaults.install(Paths.get(args[1]).toRealPath()).arm(1, Loss.LOST)
+        io.sirix.cli.main(args)
     }
 }

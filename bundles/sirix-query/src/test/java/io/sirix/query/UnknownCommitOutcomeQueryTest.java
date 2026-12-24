@@ -6,6 +6,7 @@ import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
@@ -15,6 +16,7 @@ import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,10 +24,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -120,6 +124,62 @@ final class UnknownCommitOutcomeQueryTest {
         final JsonResourceSession session = database.beginResourceSession("data")) {
       assertEquals(resolved + 1, session.getMostRecentRevisionNumber());
     }
+  }
+
+  /**
+   * Clause 7: the store commits at its close what the queries left open. If that commit is the one
+   * whose outcome is unknown, the close releases everything and then throws the report; it neither
+   * logs it away nor rolls back. The reopened resource then knows the outcome.
+   */
+  @Test
+  void theCloseThatCommitsWhatQueriesLeftOpenThrowsTheReport() {
+    final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
+    final BasicXmlDBStore xmlStore = BasicXmlDBStore.newBuilder().location(directory).build();
+    final CommitOutcomeUnknownException unknown;
+    try (final SirixCompileChain chain = SirixCompileChain.createWithNodeAndJsonStore(xmlStore, store);
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(xmlStore,
+            store, CommitStrategy.EXPLICIT)) {
+      final JsonDBCollection collection = store.create("json", "data", "{\"a\":1}");
+      context.setContextItem(collection.getDocument("data"));
+      // An explicit-commit update that nobody commits stays open in the store's writer.
+      new Query(chain, "insert json {'b':2} into $$").execute(context);
+      faults.arm(1, Loss.LOST);
+
+      unknown = assertThrows(CommitOutcomeUnknownException.class, store::close);
+
+      assertTrue(faults.fired(), "the armed barrier was never reached");
+      assertEquals(2, unknown.getRevision());
+      assertEquals(0, faults.barriersAfterFailure(), () -> "barriers: " + faults.trace());
+    } finally {
+      xmlStore.close();
+    }
+
+    // The close released the database although it threw: it can be opened and knows the outcome.
+    faults.arm(0, Loss.KEPT);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("json"));
+        final JsonResourceSession session = database.beginResourceSession("data")) {
+      final CommitOutcome outcome = session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
+      assertNotEquals(CommitOutcome.UNKNOWN, outcome, "a reopened resource knows the outcome");
+      assertEquals(outcome == CommitOutcome.COMMITTED
+          ? 2
+          : 1, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  /**
+   * Clause 7: a store failure reaches the query runtime by its cause, but the report of an unknown
+   * outcome is itself what the caller must find, so it stays the cause of the query error.
+   */
+  @Test
+  void aStoreFailureKeepsTheReportAsTheCauseOfTheDocumentError() {
+    final IOException device = new IOException("EIO");
+    final CommitOutcomeUnknownException unknown = new CommitOutcomeUnknownException(3, Instant.EPOCH, device);
+
+    assertSame(unknown, DocumentFailures.of(unknown).getCause());
+    assertSame(unknown, CommitOutcomeUnknownException.findIn(DocumentFailures.of(unknown)));
+    // An ordinary store failure is reported by its cause, as before.
+    assertSame(device, DocumentFailures.of(new SirixIOException(device)).getCause());
+    assertNull(CommitOutcomeUnknownException.findIn(DocumentFailures.of(new SirixIOException(device))));
   }
 
   private static void update(final SirixCompileChain chain, final SirixQueryContext context,
