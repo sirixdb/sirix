@@ -1048,7 +1048,7 @@ class BuildScript:
 
 
 def property_default(arguments):
-    """`(name, value or None)` of a `systemProperty` call; None when the build computes it."""
+    """`(name, value)` of a `systemProperty` call; either is None when the build computes it."""
     literals = quoted(arguments)
     if not literals or not LITERAL_FIRST.match(arguments):
         return None, None

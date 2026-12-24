@@ -225,7 +225,10 @@ That change was then measured: a scoped mutmut 3.8.1 run against `spec_trace.py`
 `bd3b618fb33b0a89c7a047c7728aeeff3509fa42`), restricted by mutant name to `property_default` and
 `BuildScript.apply`, made **111 mutants, 110 killed, 0 timeouts, 1 survived**. The survivor is
 `xǁBuildScriptǁapply__mutmut_6`, the entry listed below, whose line, number and reason this change
-leaves alone; `property_default` has no survivor of its own.
+leaves alone; `property_default` has no survivor of its own. Only the docstring of
+`property_default` changed after that measurement, and mutmut makes no mutant of a triple-quoted
+string (3.8.1, `mutmut/mutation/mutators.py`, `operator_string` returns without one for a string
+that starts with three quotes), so the blob above stays the measured revision and the result stands.
 
 Reproduce: copy `spec_trace.py` and `tests/` into a scratch project whose `setup.cfg` reads
 
