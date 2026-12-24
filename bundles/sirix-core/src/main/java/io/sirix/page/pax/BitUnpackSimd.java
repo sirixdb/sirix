@@ -327,11 +327,13 @@ public final class BitUnpackSimd {
    * @throws IndexOutOfBoundsException if the value does not lie inside the array
    */
   public static long decodeAt(final byte[] packed, final long bitOffset, final int bitWidth) {
-    final int at = (int) (bitOffset >>> 3);
-    final int shift = (int) (bitOffset & 7L);
-    if (at > packed.length - 9) {
+    // Compared as a long: a negative or a huge offset must not wrap into the array.
+    final long firstByte = bitOffset >>> 3;
+    if (firstByte > packed.length - 9) {
       return decodeTail(packed, bitOffset, bitWidth);
     }
+    final int at = (int) firstByte;
+    final int shift = (int) (bitOffset & 7L);
     long value = (long) HEAP_LONG.get(packed, at) >>> shift;
     if (bitWidth > 64 - shift) {
       value |= (packed[at + 8] & 0xFFL) << (64 - shift);

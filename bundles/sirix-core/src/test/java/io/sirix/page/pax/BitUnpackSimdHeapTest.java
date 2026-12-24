@@ -112,6 +112,11 @@ final class BitUnpackSimdHeapTest {
     assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.encodeAt(packed, -1, 1, 1));
     assertThrows(IllegalArgumentException.class, () -> BitUnpackSimd.encodeAt(packed, 0, 65, 1));
     assertThrows(IllegalArgumentException.class, () -> BitUnpackSimd.encodeAt(packed, 0, -1, 1));
+    // Offsets whose byte number needs more than 32 bits: an array index of 32 bits would wrap to 0.
+    for (final long wrapping : new long[] {1L << 35, 1L << 36, Long.MAX_VALUE - 63, Long.MIN_VALUE}) {
+      assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.decodeAt(packed, wrapping, 8));
+      assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.encodeAt(packed, wrapping, 8, 1));
+    }
     assertArrayEquals(new byte[16], packed);
     assertEquals(0, BitUnpackSimd.decodeAt(packed, 128, 0));
     assertEquals(0, BitUnpackSimd.decodeAt(packed, 64, 64));
