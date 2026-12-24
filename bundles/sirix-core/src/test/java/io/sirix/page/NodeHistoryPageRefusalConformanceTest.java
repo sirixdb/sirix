@@ -183,6 +183,32 @@ final class NodeHistoryPageRefusalConformanceTest {
   }
 
   @Test
+  void refusalsNameTheValueThatIsWrong() {
+    assertSaysOfDamage("a lane has width 32", image -> image.firstWidth = 32);
+    assertSaysOfDamage("a lane has width 32", image -> image.deltaWidth = 32);
+    assertSaysOfDamage("long lists do not ascend", image -> image.longEnds[0] = 0);
+
+    final Object[] entries = new Object[SLOTS];
+    entries[0] = ascending(1, 4);
+    entries[1] = ascending(2, 10);
+    final NodeHistoryImage image = NodeHistoryImage.of(PAGE_KEY, 1, 0, entries, new TreeMap<>());
+    assertEquals(3, image.ends[1]);
+    image.ends[1] = 2;
+    assertSaysOfDamage("a short list has 11 revisions", image);
+  }
+
+  private static void assertSaysOfDamage(final String reason, final Consumer<NodeHistoryImage> damage) {
+    final NodeHistoryImage image = image();
+    damage.accept(image);
+    assertSaysOfDamage(reason, image);
+  }
+
+  private static void assertSaysOfDamage(final String reason, final NodeHistoryImage image) {
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
+    assertTrue(refusal.getMessage().contains(reason), refusal.getMessage());
+  }
+
+  @Test
   void aRepeatedLastStartIsRefused() {
     // Without its last run the page would be sound.
     final Object[] entries = new Object[SLOTS];
@@ -206,7 +232,7 @@ final class NodeHistoryPageRefusalConformanceTest {
     final List<int[]> content = new ArrayList<>();
     for (int list = 0, left = words; list < lists; list++) {
       final int size = Math.min(254, left - 2 * (lists - 1 - list));
-      content.add(Arrays.copyOf(new int[] {11}, size));
+      content.add(Arrays.copyOf(new int[] {11, list}, size));
       left -= size;
     }
     image.setLongLists(content);

@@ -176,3 +176,28 @@ because the general-purpose compression of the slotted page recognises the perio
 | Record XML node history | Not in this change | It is missing today (VER-207) and changes what an XML commit writes |
 
 An outer encoding for whole pages is left out as asked; an unassigned flag bit can carry it later.
+
+## Pull request 1610 in this layout
+
+Pull request 1610 (branch `codex/covering-long-history`, read and not changed) keeps the integer values
+of a JSON number beside its revisions, in the same record kind 35 of the same index: a negative
+count, a flags byte and at most 256 pairs of revision and value. Both changes fit together, but its
+record form has no place in this page and must become lanes:
+
+- The values become one more lane behind the long lists, announced by an unassigned flag bit. A page
+  without values stays as it is, and a lookup that wants no value reads nothing of that lane.
+- Its events may repeat a revision, which a list of this page cannot: a gap of 0 is not stored. The
+  events need a lane of their own, or the last value of each revision only.
+- Its `PageKind.readHistory`, which decodes one record out of a page body of kind 1, becomes the
+  in-place lookup of FMT-243.
+- The revisions of such nodes still form runs; their values differ from node to node and do not. How
+  large the values become as a lane was not counted.
+
+Whichever of the two is merged second has to regenerate the checked-in fixtures.
+
+## Files other changes may touch too
+
+The bytes of `compat-1-0-store.zip` and `readers-1-0-format.zip` were generated again, because both hold node history.
+Any other change of the format that lands beside this one has to generate them once more.
+The packer is `BitUnpackSimd.pack`, and one value is read with `BitUnpackSimd.decodeOneLoad`; the
+change adds no other packing code.

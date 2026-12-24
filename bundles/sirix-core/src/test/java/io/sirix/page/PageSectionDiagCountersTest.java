@@ -138,6 +138,20 @@ final class PageSectionDiagCountersTest {
   }
 
   @Test
+  @DisplayName("a document page is a full encode on the write path")
+  void documentPageIsCountedAsOneFullEncode() {
+    final ResourceConfiguration config = newConfig();
+    final KeyValueLeafPage page = newPage(config, 0);
+    writeNumber(page, 0, 100, 4_000_000_000_000_000_000L);
+    final long encodes = PageSectionDiag.fullEncodesForIndexType(IndexType.DOCUMENT.getID());
+    final long writes = PageSectionDiag.fullEncodesForPath(PageSectionDiag.SER_PATH_WRITE);
+    serialize(config, page);
+    page.close();
+    assertEquals(1, PageSectionDiag.fullEncodesForIndexType(IndexType.DOCUMENT.getID()) - encodes);
+    assertEquals(1, PageSectionDiag.fullEncodesForPath(PageSectionDiag.SER_PATH_WRITE) - writes);
+  }
+
+  @Test
   @DisplayName("a node-history page is a full encode of its index type on the write path, once")
   void nodeHistoryPageIsCountedAsOneFullEncode() {
     final int indexType = IndexType.RECORD_TO_REVISIONS.getID();

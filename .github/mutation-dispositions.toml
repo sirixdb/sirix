@@ -1562,3 +1562,66 @@ computeNext that yields no transaction. AbstractComputingIterator.endOfData() is
 iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
 returned value with null, the value it already is. State, result, the transactions closed before
 the statement and the work done are identical for every input."""
+
+# FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeStarts"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
+justification = """FMT-241: the loop that lists the starts runs at most 128 times, because more
+runs take the start map. One more pass writes the byte at startsAt + runs, the first byte behind the
+starts. With long lists it is the first byte of their ends, which encodeLanes assigns afterwards;
+without them it lies at the end of the lanes and is not written out. The buffer has at least 16 KB
+and lanes without long lists stay below 6 KB (128 codes, 127 lists of nine gaps), so the byte always
+exists. The image is the same, and the cost is one constant-time step at the end of the loop."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "intern"
+descriptor = "(IZI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [75]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
+justification = """The table of lists is probed one place at a time. The mutant probes downwards
+instead of upwards, for insertion and search alike. Either way the search meets every list of the
+same hash before the first empty place, and there always is one, because the table has twice as many
+places as a page has lists. equalsList alone decides which list is found, so the numbers given to
+lists and the page image are the same. The expected length of a probe does not depend on its
+direction, and one step costs the same arithmetic operation."""
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+method = "pack"
+descriptor = "([BI[JIIJI)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [67]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
+justification = """At the single width 56 the mutant writes the low 32 bits of a value first, as it
+is done for every wider one, and the remaining 24 bits with the ordinary path. At most seven bits
+wait in the buffer, so 32 + 7 bits fit, and the bytes written are the same seven per value in the
+same order. BitUnpackSimdPackTest compares width 56 with an image built bit by bit. The difference
+is one constant step per value at one boundary width and allocates nothing."""
+
+[[mutant]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+method = "pack"
+descriptor = "([BI[JIIJI)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [136]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
+justification = """The mutant leaves a full last byte in the 64-bit buffer until the next value or
+the end. Then at most 8 bits wait instead of 7: a value of at most 56 bits still fits, a wider one
+adds 32 bits first, and the byte that waits at the end is written by the statement behind the loop,
+which runs for any waiting bit. Every byte of the lane is written once, in the same order and with
+the same content, so only the moment of one byte store differs."""

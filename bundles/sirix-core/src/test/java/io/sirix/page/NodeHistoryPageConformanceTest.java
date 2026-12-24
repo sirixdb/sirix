@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
 import static io.sirix.page.NodeHistoryImage.REMOVED;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
@@ -456,6 +458,7 @@ final class NodeHistoryPageConformanceTest {
     final Object[] older = new Object[SLOTS];
     older[3] = list(1);
     older[4] = older[900] = list(1, 2);
+    older[1023] = list(2);
     final Object[] newer = new Object[SLOTS];
     newer[4] = REMOVED;
     newer[5] = list(3);
@@ -533,6 +536,46 @@ final class NodeHistoryPageConformanceTest {
     } finally {
       page.close();
     }
+  }
+
+  /** A mark that asks for a slot of an older page is no entry of this one. */
+  @Test
+  void aSlotMarkedForPreservationIsNotWrittenAsAnEntry() {
+    final Object[] entries = entriesOf(list(1, 2));
+    final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
+    try {
+      page.markSlotForPreservation(7);
+      assertArrayEquals(NodeHistoryImage.of(1, 7, 0, entries, NO_OVERFLOW).bytes(), write(UNSALTED, page));
+    } finally {
+      page.close();
+    }
+  }
+
+  /** The first page that a thread writes or merges may be a large one. */
+  @Test
+  void aThreadWritesAndMergesALargePageFirst() throws Exception {
+    final Object[] entries = largeLists(100, 200);
+    final byte[] expected = NodeHistoryImage.of(1, 7, 0, entries, NO_OVERFLOW).bytes();
+    final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
+    final KeyValueLeafPage newer = read(UNSALTED, NodeHistoryImage.of(1, 8, 0, new Object[SLOTS], NO_OVERFLOW).bytes());
+    final KeyValueLeafPage older = read(UNSALTED, expected);
+    try {
+      assertArrayEquals(expected, inNewThread(() -> write(UNSALTED, page)));
+      final KeyValueLeafPage merged = inNewThread(() -> KeyValueLeafPage.mergeNodeHistory(List.of(newer, older), 8));
+      try {
+        assertSays(entries, merged);
+      } finally {
+        merged.close();
+      }
+    } finally {
+      List.of(page, newer, older).forEach(KeyValueLeafPage::close);
+    }
+  }
+
+  private static <T> T inNewThread(final Callable<T> work) throws Exception {
+    final FutureTask<T> task = new FutureTask<>(work);
+    Thread.ofPlatform().start(task);
+    return task.get();
   }
 
   /** Lists of about 1,000 bytes, no two alike. */
