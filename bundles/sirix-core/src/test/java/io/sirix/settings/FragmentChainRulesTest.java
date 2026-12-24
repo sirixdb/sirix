@@ -81,14 +81,14 @@ final class FragmentChainRulesTest {
     for (final StoredPage page : ParentPageStores.pages(databasePath)) {
       for (final PageReference child : ParentPageStores.children(configuration, page)) {
         final List<PageFragmentKey> fragments = child.getPageFragments();
-        final String where = page.kind() + " at " + page.offset() + " of commit " + page.commit();
+        final String where = page.kind() + " at " + page.offset() + " of revision " + page.revision();
         assertTrue(fragments.size() <= allowed,
             where + " lists " + fragments.size() + " fragments, the window allows " + allowed);
         int previous = Integer.MAX_VALUE;
         for (final PageFragmentKey fragment : fragments) {
           assertTrue(fragment.revision() <= previous,
               where + ": revision " + fragment.revision() + " behind " + previous);
-          assertTrue(fragment.revision() < page.commit(), where + ": a fragment of revision " + fragment.revision());
+          assertTrue(fragment.revision() < page.revision(), where + ": a fragment of revision " + fragment.revision());
           previous = fragment.revision();
         }
         if (page.kind() == PageKind.HOT_INDIRECT_PAGE) {

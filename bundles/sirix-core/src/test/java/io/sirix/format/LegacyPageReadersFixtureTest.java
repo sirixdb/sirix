@@ -2,20 +2,39 @@ package io.sirix.format;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ValidTimeConfig;
+import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.service.json.shredder.JsonShredder;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -45,15 +64,10 @@ public final class LegacyPageReadersFixtureTest {
         }
       }
     }
-    // This pre-freeze archive is a page-reader oracle, not an old settings-schema contract.
-    // Supply FMT-209's required metadata only in the extracted copy; retain every frozen page byte.
+    // The archive is a whole store of its writer, settings included; nothing is added to the copy.
     final Path settingsFile = directory.resolve("resources/fixture/ressetting.obj");
     final JsonObject settings = JsonParser.parseString(Files.readString(settingsFile)).getAsJsonObject();
-    settings.addProperty("incarnationId", "0123456789abcdef");
-    // The archive predates CONF-110's required member too. Its resource has hashKind NONE, which
-    // under the earlier rule meant that no counts were maintained: descendantCounts false.
-    settings.addProperty("descendantCounts", false);
-    Files.writeString(settingsFile, settings.toString());
+    final long incarnationId = Long.parseUnsignedLong(settings.get("incarnationId").getAsString(), 16);
     final Path data = directory.resolve("resources/fixture/data/sirix.data");
     final byte[] before = Files.readAllBytes(data);
     int usedEnd = before.length;
@@ -63,7 +77,7 @@ public final class LegacyPageReadersFixtureTest {
     try (final var database = Databases.openJsonDatabase(directory);
         final var session = database.beginResourceSession("fixture")) {
       assertTrue(session.getResourceConfig().verifyChecksumsOnRead);
-      assertEquals(0x0123456789abcdefL, session.getResourceConfig().getIncarnationId());
+      assertEquals(incarnationId, session.getResourceConfig().getIncarnationId());
       assertEquals(3, session.getMostRecentRevisionNumber());
       final String[] expected = {"first", "revised", "third"};
       for (int revision = 1; revision <= 3; revision++) {
@@ -93,7 +107,77 @@ public final class LegacyPageReadersFixtureTest {
         final var original = session.beginNodeReadOnlyTrx(1)) {
       assertEquals("fourth", firstString(current));
       assertEquals("first", firstString(original));
-      assertEquals(0x0123456789abcdefL, session.getResourceConfig().getIncarnationId());
+      assertEquals(incarnationId, session.getResourceConfig().getIncarnationId());
+    }
+  }
+
+  /**
+   * Writes the archive to the directory named by {@code -Dsirix.format.writeReadersFixture}. Run it
+   * only together with a deliberate format change before the 1.0 release: the archive is the store a
+   * previous writer left, and the test above is about reading it.
+   */
+  @Test
+  public void writeFixture() throws IOException {
+    final String target = System.getProperty("sirix.format.writeReadersFixture");
+    Assume.assumeTrue("only run to produce the archive", target != null && !target.isEmpty());
+    final Path directory = temporary.getRoot().toPath().resolve("generated");
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
+      database.createResource(ResourceConfiguration.newBuilder("fixture")
+                                                   .useDeweyIDs(true)
+                                                   .buildPathStatistics(true)
+                                                   .validTimeConfig(new ValidTimeConfig("/[]/from", "/[]/to"))
+                                                   .build());
+      try (final JsonResourceSession session = database.beginResourceSession("fixture");
+          final JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader(
+                "[{\"name\":\"first\",\"from\":1,\"to\":100},{\"name\":\"second\",\"from\":2,\"to\":200}]"),
+            JsonNodeTrx.Commit.NO);
+        final var name = parse("/[]/name", PathParser.Type.JSON);
+        final var from = parse("/[]/from", PathParser.Type.JSON);
+        final var to = parse("/[]/to", PathParser.Type.JSON);
+        session.getWtxIndexController(trx.getRevisionNumber())
+               .createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
+                   IndexDefs.createPathIdxDef(Set.of(name), 0, IndexDef.DbType.JSON),
+                   IndexDefs.createCASIdxDef(false, Type.STR, Set.of(name), 0, IndexDef.DbType.JSON),
+                   IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON), List.of(name, from, to),
+                       List.of(Type.STR, Type.LON, Type.LON), 0, IndexDef.DbType.JSON),
+                   IndexDefs.createValidTimeIdxDef(Set.of(from, to), 0, IndexDef.DbType.JSON)), trx);
+        trx.commit();
+        trx.moveToDocumentRoot();
+        final DescendantAxis axis = new DescendantAxis(trx);
+        while (axis.hasNext()) {
+          axis.nextLong();
+          if (trx.isStringValue()) {
+            break;
+          }
+        }
+        trx.setStringValue("revised");
+        trx.commit();
+        trx.setStringValue("third");
+        trx.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    final Path archivePath = Path.of(target).resolve("readers-1-0-format.zip");
+    Files.createDirectories(archivePath.getParent());
+    try (final OutputStream file = Files.newOutputStream(archivePath);
+        final ZipOutputStream archive = new ZipOutputStream(file);
+        final Stream<Path> files = Files.walk(directory)) {
+      for (final Path path : files.sorted().toList()) {
+        final String entry = directory.relativize(path).toString().replace('\\', '/');
+        if (entry.isEmpty() || entry.endsWith(".lock")) {
+          continue;
+        }
+        if (Files.isDirectory(path)) {
+          archive.putNextEntry(new ZipEntry(entry + "/"));
+        } else {
+          archive.putNextEntry(new ZipEntry(entry));
+          Files.copy(path, archive);
+        }
+        archive.closeEntry();
+      }
     }
   }
 

@@ -5936,23 +5936,19 @@ public enum PageKind {
         }
       }
 
-      // Read child references with embedded pageFragments — mirrors
-      // SerializationType.readPageFragments so HOT leaf fragment chains survive parent round-trip.
-      // Database/resource ids on PageFragmentKeyImpl are placeholders and patched by
-      // Reader.fixupPageReferenceIds on the parent's references after this returns.
+      // Read the child references: one reference block (FMT-228), without hashes. Database and
+      // resource ids of the fragment entries are placeholders, patched by
+      // PageUtils.fixupPageReferenceIds on the parent's references after this returns.
       final PageReference[] children = new PageReference[numChildren];
+      final long referenceBase = ReferenceBlock.readBase(source);
+      final int hashForm = ReferenceBlock.readHashForm(source, false);
+      int seen = 0;
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = new PageReference();
-        final long childKey = source.readLong();
-        ref.setKey(childKey);
-        final int fragmentCount = source.readByte() & 0xff;
-        for (int f = 0; f < fragmentCount; f++) {
-          final int fragRevision = source.readInt();
-          final long fragKey = source.readLong();
-          ref.addPageFragment(new PageFragmentKeyImpl(fragRevision, fragKey, 0L, 0L));
-        }
+        seen |= ReferenceBlock.readReference(source, referenceBase, hashForm, ref);
         children[i] = ref;
       }
+      ReferenceBlock.finish(referenceBase, hashForm, seen);
 
       requireFullyConsumed(source);
       // Create appropriate node type and layout
@@ -6010,32 +6006,26 @@ public enum PageKind {
       // Write partial keys (width determined by total number of discriminative bits)
       hotIndirect.writePartialKeys(sink);
 
-      // Write child references — embed pageFragments so the leaf fragment chain
-      // (built by VersioningType.bumpHOTPageFragmentChain at CoW time) survives
-      // round-trip through the parent indirect page on disk.
+      // Write the child references as one reference block (FMT-228). It embeds the fragment lists,
+      // so the leaf fragment chain (built by VersioningType.bumpHOTPageFragmentChain at CoW time)
+      // survives the round trip through the parent. A HOT child reference stores no hash.
       final int numChildren = hotIndirect.getNumChildren();
+      long summary = 0;
+      for (int i = 0; i < numChildren; i++) {
+        final PageReference ref = hotIndirect.getChildReference(i);
+        if (ref != null) {
+          summary = ReferenceBlock.summarize(summary, ref);
+        }
+      }
+      ReferenceBlock.writeHeader(sink, summary, false);
       for (int i = 0; i < numChildren; i++) {
         final PageReference ref = hotIndirect.getChildReference(i);
         if (ref == null) {
-          sink.writeLong(Constants.NULL_ID_LONG);
-          sink.writeByte((byte) 0);
-          continue;
-        }
-        sink.writeLong(ref.getKey());
-        final var fragments = ref.getPageFragments();
-        final int fragmentCount = fragments.size();
-        if (fragmentCount > 255) {
-          // One byte on the wire — a silent (byte) wrap would mis-frame everything after.
-          throw new IllegalStateException("Too many page fragments to serialize: " + fragmentCount + " (max 255)");
-        }
-        sink.writeByte((byte) fragmentCount);
-        for (int f = 0; f < fragmentCount; f++) {
-          final var fragKey = fragments.get(f);
-          sink.writeInt(fragKey.revision());
-          sink.writeLong(fragKey.key());
+          ReferenceBlock.writeAbsent(sink);
+        } else {
+          ReferenceBlock.writeReference(sink, summary, ref, false);
         }
       }
-
     }
   },
 

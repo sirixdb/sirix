@@ -250,11 +250,11 @@ Revert MUST stage retained historical state for a new commit and preserve interv
 ### VER-305 — Fragment chain rules
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** No existing test mapped. **Planned:** FragmentChainRulesTest: the stored fragment lists of record pages and HOT leaves after series of commits, for the four versioning types and restore windows 1, 2, 3, 8 and 32 (I3, I4), with every revision read back against a FULL-versioned store (I5).
-- **Evidence class:** doc-only (designed; test pending on this branch)
+- **Verified by:** [FragmentChainRulesTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java) (count and order of every stored fragment list of record pages and HOT leaves for the four versioning types and restore windows 1, 2, 3, 8 and 32, and every revision against a FULL-versioned store: I3, I4, I5; window 1 for FULL and DIFFERENTIAL only)
+- **Evidence class:** code+test (local execution)
 - **Gap/note:** Written down for issue 1395: the stored size of a parent page (FMT-230) and the heap of a cached one depend on the length of these lists, and FMT-229 leaves their order to the writer. Not a new rule; it states what the four types do. Known and not changed here: under INCREMENTAL a full dump of a record page does not shorten the list, so entries behind it are stored although no read needs them. Found while writing the test and not changed here: with a restore window of 1, INCREMENTAL and SLIDING_SNAPSHOT list one fragment, one more than this rule allows, and a reader that runs with assertions stops at `combineRecordPages`; the test leaves these two combinations out.
 
 The older fragments a stored child reference lists (FMT-228) MUST be fragments of the same page,
@@ -369,6 +369,6 @@ verification flags.
 | VER-302 | [VersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/VersioningTest.java); [HOTMultiRevisionFragmentChainTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTMultiRevisionFragmentChainTest.java) **Planned:** RestoreWindowConformance: windows 1, 3 and larger; compare revisions before/at/after multiple window boundaries and reject zero/negative window. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | VER-304 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevertTruncateDifferentialConformance: identical JSON/XML fixtures, intervening history preserved by revert; protected reader prevents truncate without changing state; closing it permits truncate while older readers remain usable. | partial |
-| VER-305 | **Planned:** FragmentChainRulesTest: count and order of every stored fragment list for the four versioning types and five restore windows; every revision against a FULL-versioned store. | designed |
+| VER-305 | [FragmentChainRulesTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java) | partial |
 | VER-306 | **Planned:** OwnerLinkLifecyclePropertyTest. | open |
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |

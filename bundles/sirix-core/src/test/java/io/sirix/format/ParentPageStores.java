@@ -60,9 +60,9 @@ public final class ParentPageStores {
    * @param offset the offset of its frame, which is the key a reference stores for it
    * @param kind its page kind
    * @param image the page image, without the length prefix of the frame
-   * @param commit the number of the commit that wrote it, counted from 1
+   * @param revision the revision whose commit wrote it; 0 is the empty revision of a new resource
    */
-  public record StoredPage(long offset, PageKind kind, byte[] image, int commit) {
+  public record StoredPage(long offset, PageKind kind, byte[] image, int revision) {
   }
 
   /** Whether a commit of the series opens a new write transaction. */
@@ -146,6 +146,38 @@ public final class ParentPageStores {
     }
   }
 
+  /**
+   * Commit revisions 2 to {@code lastRevision}, each of which changes the string of every
+   * {@code stride}-th object. With a stride below the number of objects a leaf page holds, every leaf
+   * page of the document changes in every revision.
+   */
+  public static void runDense(final Path databasePath, final int lastRevision, final int stride) {
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
+      for (int revision = 2; revision <= lastRevision; revision++) {
+        moveToArray(wtx);
+        boolean more = wtx.moveToFirstChild();
+        for (int position = 0; more; position++) {
+          if (position % stride == 0) {
+            final long object = wtx.getNodeKey();
+            assertTrue(wtx.moveToFirstChild());
+            while (!"q".equals(wtx.getName().getLocalName())) {
+              assertTrue(wtx.moveToRightSibling());
+            }
+            if (!wtx.isStringValue()) {
+              assertTrue(wtx.moveToFirstChild());
+            }
+            wtx.setStringValue("dense " + revision);
+            wtx.moveTo(object);
+          }
+          more = wtx.moveToRightSibling();
+        }
+        wtx.commit();
+      }
+    }
+  }
+
   private static void change(final JsonNodeTrx wtx, final int objects, final int revision) {
     // Removals never take the array below this many objects.
     final int stable = objects / 2;
@@ -220,7 +252,7 @@ public final class ParentPageStores {
         Files.readAllBytes(databasePath.resolve("resources").resolve(RESOURCE).resolve("data").resolve("sirix.data"));
     final ByteBuffer buffer = ByteBuffer.wrap(file).order(ByteOrder.nativeOrder());
     final List<StoredPage> pages = new ArrayList<>();
-    int commit = 1;
+    int revision = 0;
     long position = IOStorage.DATA_REGION_START;
     while (position + Integer.BYTES <= file.length) {
       final int length = buffer.getInt((int) position);
@@ -232,9 +264,9 @@ public final class ParentPageStores {
       final byte[] image =
           Arrays.copyOfRange(file, (int) position + Integer.BYTES, (int) position + Integer.BYTES + length);
       final PageKind kind = PageKind.getKind(image[0]);
-      pages.add(new StoredPage(position, kind, image, commit));
+      pages.add(new StoredPage(position, kind, image, revision));
       if (kind == PageKind.REVISIONROOTPAGE) {
-        commit++;
+        revision++;
       }
       position = (position + Integer.BYTES + length + 7) & ~7L;
     }

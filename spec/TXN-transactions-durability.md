@@ -886,11 +886,11 @@ An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Tr
 ### TXN-617 — Stored references point backward
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`commit`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java)
-- **Verified by:** No existing test mapped. **Planned:** BackwardReferenceFileWalkTest: decode every indirect page and HOT indirect page of stores written under each versioning type and compare every stored key with the offset of the page that stores it (I3).
-- **Evidence class:** doc-only (designed; test pending on this branch)
+- **Verified by:** [BackwardReferenceFileWalkTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/BackwardReferenceFileWalkTest.java) (every key and fragment key of every page with child references, in stores of the four versioning types with a HOT index, one transaction per commit, a revert and a reopen: I3)
+- **Evidence class:** code+test (local execution)
 - **Gap/note:** Written down for issue 1395. Recovery, truncation and a copy of a store up to a durable frontier rely on it, and the compact block of FMT-228 stores every key as a difference to another key of the same page. Not a new rule: a commit writes children before parents and the revision root last. Not enforced on read (FMT-229).
 
 Every key that a committed page stores for a child, and every key of an older fragment it lists,
@@ -1725,7 +1725,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-614 | [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java) **Planned:** BackupStartSnapshotConformance: barrier at start, concurrent create/commit/drop, assert exact resource/head manifest; pinned drop names backup in progress and preserves all state; later-created resource excluded; two overlapping backups and failed-copy cleanup; restore and compare every pinned revision plus hidden derived state. | designed |
 | TXN-615 | [RAMStorageCommittedRevisionTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/ram/RAMStorageCommittedRevisionTest.java) (AC1); [LocalDatabaseInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/LocalDatabaseInMemoryLifetimeTest.java) (AC2-AC5, AC8, AC9, AC11); [DatabasesInMemoryLifetimeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabasesInMemoryLifetimeTest.java) (AC6, AC7, AC12, AC15); [InMemoryLifetimeForkedJvmTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/InMemoryLifetimeForkedJvmTest.java) (AC10, AC13); [BackupManagerInMemoryResourcesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupManagerInMemoryResourcesTest.java) (AC14) **Planned:** AC4 token bullet behind FMT-209/TXN-311/JAPI-111. | partial |
 | TXN-616 | [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java); [DurableFilesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/DurableFilesTest.java); [PosixDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/PosixDirectoryBarriersTest.java); [WindowsDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/WindowsDirectoryBarriersTest.java) | partial |
-| TXN-617 | **Planned:** BackwardReferenceFileWalkTest: every stored key of every page with child references against the offset of that page. | designed |
+| TXN-617 | [BackwardReferenceFileWalkTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/BackwardReferenceFileWalkTest.java) | partial |
 | TXN-701 | [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java) | partial |
 | TXN-702 | See [requirement mapping](#txn-702--abandoned-prewrites). | partial |
 | TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |

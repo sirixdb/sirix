@@ -12,12 +12,12 @@ import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.page.delegates.FullReferencesPage;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 
@@ -201,22 +201,12 @@ final class StructuralPageNativeWireTest {
         }
       }
 
+      // The children as one reference block without hashes (FMT-228), from the second encoder.
+      final List<PageReference> children = new ArrayList<>(page.getNumChildren());
       for (int index = 0; index < page.getNumChildren(); index++) {
-        final PageReference reference = page.getChildReference(index);
-        if (reference == null) {
-          sink.writeLong(Constants.NULL_ID_LONG);
-          sink.writeByte((byte) 0);
-        } else {
-          sink.writeLong(reference.getKey());
-          final List<PageFragmentKey> fragments = reference.getPageFragments();
-          sink.writeByte((byte) fragments.size());
-          for (int fragmentIndex = 0; fragmentIndex < fragments.size(); fragmentIndex++) {
-            final PageFragmentKey fragment = fragments.get(fragmentIndex);
-            sink.writeInt(fragment.revision());
-            sink.writeLong(fragment.key());
-          }
-        }
+        children.add(page.getChildReference(index));
       }
+      sink.write(ReferenceBlockImages.block(children, false));
 
       if (page.getLayoutType() == HOTIndirectPage.LayoutType.SINGLE_MASK
           && page.getNodeType() == HOTIndirectPage.NodeType.MULTI_NODE) {
@@ -234,18 +224,14 @@ final class StructuralPageNativeWireTest {
       if (delegate instanceof ReferencesPage4 referencesPage) {
         sink.writeByte((byte) 0);
         sink.writeByte((byte) referencesPage.getReferences().size());
-        for (int index = 0; index < referencesPage.getReferences().size(); index++) {
-          writeLegacyReference(sink, referencesPage.getReferences().get(index));
-        }
+        sink.write(ReferenceBlockImages.block(new ArrayList<>(referencesPage.getReferences()), true));
         for (int index = 0; index < referencesPage.getOffsets().size(); index++) {
           sink.writeShort(referencesPage.getOffsets().getShort(index));
         }
       } else if (delegate instanceof BitmapReferencesPage bitmapPage) {
         sink.writeByte((byte) 1);
         writeLegacyBitmap(sink, bitmapPage.getBitmap());
-        for (int index = 0; index < bitmapPage.getReferences().size(); index++) {
-          writeLegacyReference(sink, bitmapPage.getReferences().get(index));
-        }
+        sink.write(ReferenceBlockImages.block(new ArrayList<>(bitmapPage.getReferences()), true));
       } else if (delegate instanceof FullReferencesPage fullPage) {
         sink.writeByte((byte) 2);
         final List<PageReference> references = fullPage.getReferences();
@@ -256,12 +242,13 @@ final class StructuralPageNativeWireTest {
           }
         }
         writeLegacyBitmap(sink, bitmap);
+        final List<PageReference> present = new ArrayList<>();
         for (int index = 0; index < references.size(); index++) {
-          final PageReference reference = references.get(index);
-          if (reference != null) {
-            writeLegacyReference(sink, reference);
+          if (references.get(index) != null) {
+            present.add(references.get(index));
           }
         }
+        sink.write(ReferenceBlockImages.block(present, true));
       } else {
         throw new AssertionError("unexpected delegate " + delegate.getClass());
       }
@@ -273,23 +260,6 @@ final class StructuralPageNativeWireTest {
     final byte[] bitmapBytes = bitmap.toByteArray();
     sink.writeShort((short) bitmapBytes.length);
     sink.write(bitmapBytes);
-  }
-
-  private static void writeLegacyReference(final MemorySegmentBytesOut sink, final PageReference reference) {
-    final List<PageFragmentKey> fragments = reference.getPageFragments();
-    sink.writeByte((byte) fragments.size());
-    for (int index = 0; index < fragments.size(); index++) {
-      final PageFragmentKey fragment = fragments.get(index);
-      sink.writeInt(fragment.revision());
-      sink.writeLong(fragment.key());
-    }
-    sink.writeLong(reference.getKey());
-    if (!reference.hasHash()) {
-      sink.writeByte((byte) 0);
-    } else {
-      sink.writeByte((byte) 1);
-      sink.writeLong(Long.reverseBytes(reference.getHashAsLong()));
-    }
   }
 
   private static HOTIndirectPage multiMaskPage() {

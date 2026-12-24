@@ -43,7 +43,7 @@ final class ParentPageBytesBudgetTest {
   private static final int SMALL = 600;
 
   /** About forty leaf pages of the document under one parent. */
-  private static final int WIDE = 8_000;
+  private static final int WIDE = 14_000;
 
   @TempDir
   Path directory;
@@ -83,22 +83,22 @@ final class ParentPageBytesBudgetTest {
     int mostChildren = 0;
     int longestList = 0;
     for (final StoredPage page : pages) {
-      assertTrue(page.commit() <= lastRevision, "a frame behind the last revision root");
+      assertTrue(page.revision() <= lastRevision, "a frame behind the last revision root");
       if (!ParentPageStores.holdsChildReferences(page.kind())) {
         continue;
       }
       final List<@Nullable PageReference> children = new ArrayList<>(ParentPageStores.children(configuration, page));
-      if (referencedInCommit[page.commit()] == null) {
-        referencedInCommit[page.commit()] = new LongOpenHashSet();
+      if (referencedInCommit[page.revision()] == null) {
+        referencedInCommit[page.revision()] = new LongOpenHashSet();
       }
       for (final PageReference child : children) {
-        referencedInCommit[page.commit()].add(child.getKey());
+        referencedInCommit[page.revision()].add(child.getKey());
       }
       final boolean hot = page.kind() == PageKind.HOT_INDIRECT_PAGE;
       if (page.kind() != PageKind.INDIRECTPAGE && !hot) {
         continue;
       }
-      final String where = page.kind() + " at " + page.offset() + " of commit " + page.commit();
+      final String where = page.kind() + " at " + page.offset() + " of revision " + page.revision();
       final byte[] block = ReferenceBlockImages.block(children, !hot);
       final byte[] stored = hot
           ? Arrays.copyOfRange(page.image(), Math.max(0, page.image().length - block.length), page.image().length)
@@ -115,15 +115,15 @@ final class ParentPageBytesBudgetTest {
       assertTrue(block.length <= bound, where + ": " + block.length + " bytes, bound " + bound);
       assertTrue(block.length <= fixedWidth, where + ": " + block.length + " bytes, fixed width " + fixedWidth);
       mostChildren = Math.max(mostChildren, children.size());
-      blockBytesOfCommit[page.commit()] += block.length;
-      fixedWidthBytesOfCommit[page.commit()] += fixedWidth;
+      blockBytesOfCommit[page.revision()] += block.length;
+      fixedWidthBytesOfCommit[page.revision()] += fixedWidth;
     }
 
     // A commit writes an indirect page once: every one it wrote is named by a page of the same commit.
     for (final StoredPage page : pages) {
       if (page.kind() == PageKind.INDIRECTPAGE || page.kind() == PageKind.HOT_INDIRECT_PAGE) {
-        assertTrue(referencedInCommit[page.commit()].contains(page.offset()), page.kind() + " at " + page.offset()
-            + " of commit " + page.commit() + " is named by no page of its commit");
+        assertTrue(referencedInCommit[page.revision()].contains(page.offset()), page.kind() + " at " + page.offset()
+            + " of revision " + page.revision() + " is named by no page of its commit");
       }
     }
 

@@ -66,7 +66,7 @@ final class BackwardReferenceFileWalkTest {
         sawHotParent |= page.kind() == PageKind.HOT_INDIRECT_PAGE;
       }
       for (final PageReference child : children) {
-        final String where = page.kind() + " at " + page.offset() + " of commit " + page.commit();
+        final String where = page.kind() + " at " + page.offset() + " of revision " + page.revision();
         final long head = child.getKey();
         if (head == Constants.NULL_ID_LONG) {
           assertTrue(child.getPageFragments().isEmpty(), where + ": fragments without a head");
