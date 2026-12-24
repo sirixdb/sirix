@@ -1,6 +1,9 @@
 package io.sirix.rest
 
 import io.sirix.rest.crud.OfflineRestServer
+import io.sirix.service.json.serialize.JsonReadArbitraries
+import io.sirix.service.json.serialize.JsonReadArbitraries.Case
+import io.sirix.service.json.serialize.JsonReadModel
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
@@ -10,9 +13,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import net.jqwik.api.Arbitraries
 import net.jqwik.api.Arbitrary
-import net.jqwik.api.Combinators
 import net.jqwik.api.ForAll
 import net.jqwik.api.Property
 import net.jqwik.api.Provide
@@ -24,56 +25,35 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * REST-101 over small random JSON documents, rich in empty containers: the response of a metadata
- * read has the form `openapi.yaml` gives it, whatever limits the read. [OpenApiResponses] validates
- * each body; the property only has to ask.
- *
- * `numberOfNodes` is left out: a cap that falls inside an object still yields malformed JSON with
- * metadata (REST-101, gap note), a serializer defect of its own.
+ * REST-101 and REST-224 over random JSON documents, rich in empty containers, and random reads of
+ * them: the response has the form `openapi.yaml` gives it, which [OpenApiResponses] checks on every
+ * body, and holds the stored document as far as the limits of the read let it.
  */
 @Tag("offline")
 class OpenApiReadProperty {
 
-    @Property(tries = 150)
-    fun aMetadataReadHasItsDocumentedForm(
-        @ForAll("documents") document: String, @ForAll("reads") read: String, @ForAll hashed: Boolean
-    ) = runBlocking {
+    @Property(tries = 60)
+    fun everyReadHasItsDocumentedFormAndTheStoredValue(@ForAll("cases") case: Case, @ForAll hashed: Boolean) = runBlocking {
         val (client, port) = endpoint.await()
         val stored = client.put(port, "127.0.0.1", "/db/res?hashType=${if (hashed) "ROLLING" else "NONE"}")
-            .putHeader("Content-Type", "application/json").sendBuffer(Buffer.buffer(document)).coAwait()
+            .putHeader("Content-Type", "application/json").sendBuffer(Buffer.buffer(case.document)).coAwait()
         assertEquals(2, stored.statusCode() / 100, stored.bodyAsString())
-        val response = client.get(port, "127.0.0.1", "/db/res?$read").send().coAwait()
-        assertEquals(200, response.statusCode(), response.bodyAsString())
+        val model = JsonReadModel(case.document)
+        for (read in case.reads) {
+            val response = client.get(port, "127.0.0.1", "/db/res?${read.queryString()}").send().coAwait()
+            assertEquals(200, response.statusCode(), response.bodyAsString())
+            model.check(read, response.bodyAsString())
+        }
     }
 
     @Provide
-    fun reads(): Arbitrary<String> = Combinators.combine(
-        Arbitraries.of("nodeKey", "nodeKeyAndChildCount", "true"),
-        Arbitraries.of("maxLevel", "maxChildren").injectNull(0.3),
-        Arbitraries.integers().between(1, 8)
-    ).`as` { metaData, limit, value -> "withMetaData=$metaData" + if (limit == null) "" else "&$limit=$value" }
-
-    /** The root is a container: the statement is about containers and their members. */
-    @Provide
-    fun documents(): Arbitrary<String> = container(3)
-
-    private fun value(depth: Int): Arbitrary<String> {
-        val scalars = Arbitraries.of("1", "-2.5", "true", "null", "\"text\"", "\"\"", "\"\\\"{\"")
-        return if (depth == 0) Arbitraries.oneOf(scalars, Arbitraries.of("{}", "[]"))
-        else Arbitraries.oneOf(scalars, Arbitraries.lazy { container(depth - 1) })
-    }
-
-    private fun container(depth: Int): Arbitrary<String> {
-        val values = value(depth).list().ofMaxSize(3)
-        return Arbitraries.oneOf(
-            values.map { it.joinToString(",", "[", "]") },
-            values.map { members -> members.withIndex().joinToString(",", "{", "}") { (i, member) -> "\"k$i\":$member" } }
-        )
-    }
+    fun cases(): Arbitrary<Case> = JsonReadArbitraries.cases()
 
     private companion object {
-        val endpoint = CompletableDeferred<Pair<WebClient, Int>>()
-        val finished = CompletableDeferred<Unit>()
+        // Set in startServer: the mutation lane runs the class again in the same JVM, and a
+        // server of an earlier run is stopped.
+        lateinit var endpoint: CompletableDeferred<Pair<WebClient, Int>>
+        lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
         lateinit var server: Deferred<Unit>
 
@@ -81,6 +61,8 @@ class OpenApiReadProperty {
         @JvmStatic
         @BeforeContainer
         fun startServer() {
+            endpoint = CompletableDeferred()
+            finished = CompletableDeferred()
             directory = Files.createTempDirectory("openapi-read")
             server = CoroutineScope(Dispatchers.IO).async {
                 OfflineRestServer.withHttp(directory) { client, port ->

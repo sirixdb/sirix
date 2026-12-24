@@ -81,6 +81,14 @@ class OpenApiContractTest {
 
     /** A range covering more than one revision answers the envelope; one revision stays unwrapped. */
     @Test
+    fun onlyThePageBehindTheSubtreeRootCarriesNoMetadata() {
+        val page = "/db/res?withMetaData=nodeKey&nextTopLevelNodes=2&nodeId=5&startNodeKey="
+        check("GET", page + "5", 200, """{"value":[]}""")
+        rejected("metadata") { check("GET", page + "6", 200, """{"value":[]}""") }
+        rejected("violates") { check("GET", page + "5", 200, """{"value":[1]}""") }
+    }
+
+    @Test
     fun aMultiRevisionReadIsHeldAgainstTheEnvelope() {
         val envelope = """{"sirix":[{"revisionNumber":1,"revision":{"a":1}},{"revisionNumber":2,"revision":null}]}"""
         check("GET", "/db/res?nodeId=0&start-revision=1&end-revision=2", 200, envelope)

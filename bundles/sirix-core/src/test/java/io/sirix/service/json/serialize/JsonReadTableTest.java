@@ -1,0 +1,95 @@
+package io.sirix.service.json.serialize;
+
+import io.sirix.service.json.serialize.JsonReadModel.Metadata;
+import io.sirix.service.json.serialize.JsonReadModel.Read;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** REST-224: every combination of the read parameters over every node of a small document. */
+final class JsonReadTableTest {
+  private static final List<String> DOCUMENTS = JsonReadModel.DOCUMENTS;
+  private static final Long[] LEVELS = {null, 0L, 1L, 2L, 3L};
+  private static final Long[] CHILDREN = {null, 1L, 2L};
+  private static final Long[] NODES = {null, 0L, 1L, 2L, 3L, 4L, 5L, 6L};
+
+  @TempDir
+  Path directory;
+
+  @ParameterizedTest
+  @FieldSource("DOCUMENTS")
+  void everyReadAnswersTheStoredDocument(final String document) {
+    final var model = new JsonReadModel(document);
+    final var wrong = new ArrayList<String>();
+    int reads = 0;
+    try (final var stored = new JsonReadFixture(directory.resolve("db"), document)) {
+      for (long nodeId = 0; nodeId <= model.size(); nodeId++) {
+        for (final Read whole : combinations(nodeId)) {
+          for (final Read read : withPages(model, whole)) {
+            reads++;
+            try {
+              model.check(read, stored.answer(read, reads % 2 == 0, 1));
+            } catch (final AssertionError e) {
+              wrong.add(e.getMessage());
+            }
+          }
+        }
+      }
+    }
+    assertEquals(List.of(), wrong.subList(0, Math.min(5, wrong.size())),
+        wrong.size() + " of " + reads + " answers are wrong");
+  }
+
+  /** A read of several revisions holds the answer of each one in the documented envelope. */
+  @ParameterizedTest
+  @FieldSource("DOCUMENTS")
+  void everyRevisionOfAnEnvelopeHoldsItsAnswer(final String document) {
+    final var model = new JsonReadModel(document);
+    try (final var stored = new JsonReadFixture(directory.resolve("db"), document)) {
+      for (final Metadata metadata : Metadata.values()) {
+        for (final Long nodes : NODES) {
+          final Read whole = Read.of(metadata, 0, null, null, nodes, false);
+          for (final Read read : List.of(whole, whole.page(1, null))) {
+            final String answer = stored.answer(read, true, 1, 2);
+            final String first = "{\"sirix\":[{\"revisionNumber\":1,\"revision\":";
+            final String second = "},{\"revisionNumber\":2,\"revision\":";
+            final int split = answer.indexOf(second);
+            assertEquals(first, answer.substring(0, first.length()));
+            model.check(read, answer.substring(first.length(), split));
+            model.check(read, answer.substring(split + second.length(), answer.length() - "}]}".length()));
+          }
+        }
+      }
+    }
+  }
+
+  private static List<Read> combinations(final long nodeId) {
+    final var reads = new ArrayList<Read>();
+    for (final Metadata metadata : Metadata.values()) {
+      for (final Long level : LEVELS) {
+        for (final Long children : CHILDREN) {
+          for (final Long nodes : NODES) {
+            reads.add(Read.of(metadata, nodeId, level, children, nodes, false));
+            reads.add(Read.of(metadata, nodeId, level, children, nodes, true));
+          }
+        }
+      }
+    }
+    return reads;
+  }
+
+  /** The read itself, its first page of one record and the pages behind each child. */
+  private static List<Read> withPages(final JsonReadModel model, final Read read) {
+    final var reads = new ArrayList<>(List.of(read, read.page(1, null)));
+    for (final long child : model.childrenOf(read.nodeId())) {
+      reads.add(read.page(2, child));
+    }
+    return reads;
+  }
+}

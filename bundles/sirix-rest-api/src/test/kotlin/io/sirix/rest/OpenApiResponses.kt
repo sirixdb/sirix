@@ -119,6 +119,8 @@ internal object OpenApiResponses {
             "diffagainst" in parameters -> "DiffReadRecord"
             revisions == null -> return null
             revisions > 1 -> "MultiRevisionEnvelope"
+            "nexttoplevelnodes" in parameters && parameters["nodeid"].let { it != null && it != "0" }
+                && parameters["startnodekey"] == parameters["nodeid"] -> "ExhaustedRecordPage"
             "withmetadata" in parameters -> "MetadataWrappedNode"
             else -> return null
         }
