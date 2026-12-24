@@ -3,14 +3,17 @@
  */
 package io.sirix.budget;
 
+import com.github.benmanes.caffeine.cache.Cache;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.RevisionInfo;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.IOStorage;
@@ -193,21 +196,14 @@ final class ReaderOpenWorkBudgetTest {
   @Test
   void aHistoryEntryIsKeptBeforeItsReaderCloses() {
     Databases.clearGlobalCaches();
-    final List<Integer> revisions = Collections.synchronizedList(new ArrayList<>());
+    final List<Integer> kept = Collections.synchronizedList(new ArrayList<>());
+    // Looks at the cache only: a second load of the same revision could wait for the first one.
     onReaderClose = () -> {
       onReaderClose = null;
-      final int before = createdStorageReaders();
-      revisions.add(session.getHistory(2, 2).getFirst().getRevision());
-      assertEquals(before, createdStorageReaders(), "the closing reader's entry was not kept yet");
+      keptHistoryEntries().forEach(entry -> kept.add(entry.getRevision()));
     };
     assertEquals(2, session.getHistory(2, 2).getFirst().getRevision());
-    assertEquals(List.of(2), revisions);
-  }
-
-  private int createdStorageReaders() {
-    synchronized (reads) {
-      return reads.getOrDefault("createReader", 0);
-    }
+    assertEquals(List.of(2), kept, "the closing reader's entry was not kept yet");
   }
 
   private void assertReads(final Map<String, Integer> cold, final Map<String, Integer> warm, final Runnable open) {
@@ -298,6 +294,17 @@ final class ReaderOpenWorkBudgetTest {
           }
           return observer.observe(method.getName(), result);
         }));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<RevisionInfo> keptHistoryEntries() {
+    try {
+      final Field field = AbstractResourceSession.class.getDeclaredField("REVISION_INFO_CACHE");
+      field.setAccessible(true);
+      return List.copyOf(((Cache<?, RevisionInfo>) field.get(null)).asMap().values());
+    } catch (final ReflectiveOperationException failure) {
+      throw new IllegalStateException("Cannot access the history cache", failure);
+    }
   }
 
   @SuppressWarnings("unchecked")
