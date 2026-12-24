@@ -57,6 +57,15 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
   }
 
+  /** The injected failure of a buffered write, which is no durability barrier. */
+  public static final class InjectedWriteFailure extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    InjectedWriteFailure(final String message) {
+      super(message);
+    }
+  }
+
   /** A fatal error injected in place of a durability barrier. */
   public static final class InjectedFatalError extends Error {
     private static final long serialVersionUID = 1L;
@@ -90,6 +99,12 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   private String failedBarrier;
 
   private int barriersAfterFailure;
+
+  private int bufferedWrites;
+
+  private int failWriteAt;
+
+  private int modifications;
 
   private ForceFaults(final Path root) {
     this.root = root;
@@ -134,8 +149,31 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     failedDirectory = null;
     failedBarrier = null;
     barriersAfterFailure = 0;
+    bufferedWrites = 0;
+    failWriteAt = 0;
     trace.clear();
     closeBarriers.clear();
+  }
+
+  /**
+   * Restarts the numbering and arms one buffered write, which is a write through a channel that is
+   * not write-through, to fail. Such a write is no durability barrier: no barrier is armed.
+   *
+   * @param ordinal the buffered write to fail, counted from 1
+   */
+  public synchronized void armWrite(final int ordinal) {
+    arm(0, Loss.KEPT);
+    failWriteAt = ordinal;
+  }
+
+  /**
+   * The writes and truncations that went through the decorated channels so far. Two equal readings
+   * mean that the files were not changed in between.
+   *
+   * @return the number of writes and truncations since the decoration was installed
+   */
+  public synchronized int modifications() {
+    return modifications;
   }
 
   /**
@@ -286,6 +324,19 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     unforced.remove(file);
   }
 
+  private synchronized void modified() {
+    modifications++;
+  }
+
+  private synchronized void bufferedWrite(final Path file) throws InjectedWriteFailure {
+    bufferedWrites++;
+    if (bufferedWrites == failWriteAt) {
+      trace.add("buffered write " + bufferedWrites + " to " + file.getFileName() + " FAILED");
+      throw new InjectedWriteFailure(
+          "injected failure of buffered write " + bufferedWrites + " to " + file.getFileName());
+    }
+  }
+
   private final class FaultChannel extends FileChannel {
     private final Path file;
 
@@ -308,6 +359,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
 
     @Override
     public int write(final ByteBuffer src, final long position) throws IOException {
+      modified();
       if (writeThrough) {
         try {
           barrier(file, "write-through", delegate);
@@ -319,6 +371,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
         }
         return delegate.write(src, position);
       }
+      bufferedWrite(file);
       rememberBeforeWrite(file, delegate, position, src.remaining());
       return delegate.write(src, position);
     }
@@ -342,6 +395,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
 
     @Override
     public FileChannel truncate(final long size) throws IOException {
+      modified();
       delegate.truncate(size);
       return this;
     }

@@ -619,7 +619,6 @@ public final class FileChannelStorage implements IOStorage {
    */
   private void closeSharedWriterChannels() {
     final FileChannel[] channels = {sharedWriterDataChannel, sharedWriterRevisionsChannel, sharedWriterBeaconChannel};
-    final DurabilityFence fence = DurabilityFence.of(getRevisionFilePath().toAbsolutePath().normalize().getParent());
     sharedWriterDataChannel = null;
     sharedWriterRevisionsChannel = null;
     sharedWriterBeaconChannel = null;
@@ -629,16 +628,15 @@ public final class FileChannelStorage implements IOStorage {
         continue;
       }
       try {
-        if (fence.failedBarrier() != null) {
-          // spec: TXN-705 -- a barrier of this resource failed: the pool shutdown forces nothing.
-          continue;
-        }
         if (index == 0) {
           // Allocation metadata that never reached a barrier upgrades this force to force(true).
-          sharedWriterDataAllocationDurability.force(fence, channel, false);
+          sharedWriterDataAllocationDurability.force(channel, false);
         } else {
-          fence.force(channel, false);
+          channel.force(false);
         }
+      } catch (final DurabilityFence.BarrierRefusedException _) {
+        // spec: TXN-705 -- a barrier of this resource failed before: the pool shutdown forces
+        // nothing more, and a failed force is not issued again as if it had not failed.
       } catch (final IOException e) {
         LOGGER.warn("Could not force a pooled writer channel before closing it", e);
       }

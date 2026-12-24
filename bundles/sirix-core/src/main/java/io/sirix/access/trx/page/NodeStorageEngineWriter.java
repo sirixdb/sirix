@@ -4392,7 +4392,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     storageEngineReader.resourceSession.assertNotInCommitCallback();
     storageEngineReader.assertNotClosed();
     assertTransactionWritable();
-    requireKnownCommitOutcome();
 
     storageEngineReader.resourceSession.getCommitLock().lock();
 

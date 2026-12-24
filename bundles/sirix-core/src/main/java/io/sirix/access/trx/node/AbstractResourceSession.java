@@ -1080,21 +1080,14 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
-  // The marker is recovery responsibility; its failure must not replace the first cause.
-  @SuppressWarnings("java:S1181")
   public final @Nullable CommitOutcomeUnknownException commitOutcomeUnknown(final int revision,
       final long commitTimestampMicros, final Throwable cause) {
+    // The commit marker of the failed commit is on disk since its first phase began and nothing
+    // removes it before the commit point, so recovery after the reopen needs no further obligation.
     final DurabilityFence fence = durabilityFence();
-    if (fence == null) {
-      return null;
-    }
-    final CommitOutcomeUnknownException unknown = fence.commitOutcomeUnknown(revision, commitTimestampMicros, cause);
-    try {
-      requireCommitRecovery();
-    } catch (final RuntimeException | Error markerFailure) {
-      unknown.addSuppressed(markerFailure);
-    }
-    return unknown;
+    return fence == null
+        ? null
+        : fence.commitOutcomeUnknown(revision, commitTimestampMicros, cause);
   }
 
   @Override
@@ -1247,17 +1240,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     if (revision > getMostRecentRevisionNumber()) {
       return CommitOutcome.NOT_COMMITTED;
     }
-    final RevisionIndexHolder holder = storage.getRevisionIndexHolder();
-    RevisionIndex index = holder.get();
-    if (index.size() <= revision) {
-      storage.loadRevisionIndex(holder);
-      index = holder.get();
-    }
-    if (index.size() <= revision) {
-      throw new IllegalStateException(
-          "Revision index holds " + index.size() + " entries but revision " + revision + " was requested.");
-    }
-    return index.getTimestampMicros(revision) == CommitTimestamps.toEpochMicros(commitTimestamp)
+    return historyTimestampsNewestFirst(revision, revision)[0] == CommitTimestamps.toEpochMicros(commitTimestamp)
         ? CommitOutcome.COMMITTED
         : CommitOutcome.NOT_COMMITTED;
   }

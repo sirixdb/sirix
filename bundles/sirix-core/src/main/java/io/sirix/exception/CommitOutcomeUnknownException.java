@@ -7,6 +7,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.Serial;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
 
@@ -32,8 +35,6 @@ public final class CommitOutcomeUnknownException extends SirixRuntimeException {
 
   @Serial
   private static final long serialVersionUID = 1L;
-
-  private static final int MAX_CAUSE_DEPTH = 64;
 
   private final int revision;
 
@@ -72,13 +73,13 @@ public final class CommitOutcomeUnknownException extends SirixRuntimeException {
    * @return the first report in the cause chain of {@code failure}, or {@code null} if there is none
    */
   public static @Nullable CommitOutcomeUnknownException findIn(final @Nullable Throwable failure) {
-    Throwable current = failure;
-    // Bounded: a faulty exception may close its cause chain into a cycle.
-    for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+    // A faulty exception may close its cause chain into a cycle: stop at the first one seen twice.
+    // This runs when a failure is handled, never on a read or write path.
+    final Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Throwable current = failure; current != null && seen.add(current); current = current.getCause()) {
       if (current instanceof final CommitOutcomeUnknownException unknown) {
         return unknown;
       }
-      current = current.getCause();
     }
     return null;
   }

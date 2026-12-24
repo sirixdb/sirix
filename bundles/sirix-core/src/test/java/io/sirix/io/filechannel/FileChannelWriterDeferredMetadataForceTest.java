@@ -17,6 +17,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.RevisionIndexHolder;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.RevisionFileData;
 import io.sirix.io.RevisionRecordDurability;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
@@ -476,7 +477,12 @@ final class FileChannelWriterDeferredMetadataForceTest {
       final FileChannel beacon, final FileChannelReader reader, final Path revisionsFilePath,
       final FileChannelWriter.DataAllocationDurability dataAllocationDurability, final Runnable releaseAction)
       throws IOException {
-    return new FileChannelWriter(data, revisions, beacon, SerializationType.DATA, new PagePersister(),
+    // As a storage hands them out: guarded by the fence of the resource whose directory holds the
+    // files.
+    final Path dataFilePath = revisionsFilePath.resolveSibling("sirix.data");
+    return new FileChannelWriter(StorageChannels.writerChannel(dataFilePath, data, false),
+        StorageChannels.writerChannel(revisionsFilePath, revisions, false),
+        StorageChannels.writerChannel(dataFilePath, beacon, true), SerializationType.DATA, new PagePersister(),
         Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder(), reader, true, true, revisionsFilePath, 0L, 0L,
         dataAllocationDurability, releaseAction);
   }

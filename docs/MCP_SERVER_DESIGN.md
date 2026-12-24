@@ -236,8 +236,9 @@ A write tool whose commit has an unknown outcome
 does not answer "Operation failed". It returns an MCP error with structured
 `code: "commit_outcome_unknown"`, the candidate `revision`, its commit `timestamp` and a message
 that says not to repeat the call before reading `sirix_history`: the commit happened only if the
-history lists that revision with that timestamp. Each tool call opens and closes the database, so
-the next call sees the resolved history.
+history lists that revision with that timestamp. The audit log records the call with status
+`unknown`, not `error`. Each tool call opens and closes the database, so the next call sees the
+resolved history.
 
 These guards prevent an outdated revert decision from silently overwriting an
 intervening commit. They do not implement branching, conflict resolution, or a

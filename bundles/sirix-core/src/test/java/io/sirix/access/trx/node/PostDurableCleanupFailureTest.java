@@ -29,6 +29,7 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultInjectingStorage;
 import io.sirix.io.fault.FaultInjectingWriter;
+import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.FaultInjectingWriter.Point;
 import io.sirix.io.fault.FaultInjectingWriter.SimulatedCrashException;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -178,8 +179,10 @@ final class PostDurableCleanupFailureTest {
   void failureInsideHardeningBeforeTheBeaconIsAnUnknownOutcomeThatResolvesToNotCommitted() {
     final Path databasePath = createDatabase();
     final CommitOutcomeUnknownException unknown;
+    final int barriersAtTheReport;
 
-    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+    try (final ForceFaults barriers = ForceFaults.install(workRoot);
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
       final int bootstrapRevision = session.getMostRecentRevisionNumber();
 
@@ -190,6 +193,7 @@ final class PostDurableCleanupFailureTest {
       injector.injectAt(Point.BEFORE_UBER_PAGE_REFERENCE_WRITE, 1);
 
       unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+      barriersAtTheReport = barriers.barriers();
 
       assertFalse(injector.isArmedFor(Point.BEFORE_UBER_PAGE_REFERENCE_WRITE),
           "the pre-beacon injection never fired, so this run proves nothing");
@@ -205,6 +209,12 @@ final class PostDurableCleanupFailureTest {
       assertDoesNotThrow(wtx::close);
 
       assertEquals(bootstrapRevision, session.getMostRecentRevisionNumber());
+
+      // No barrier failed here, yet the outcome is unknown all the same: neither the refused
+      // operations nor any close may force the files of this resource.
+      session.close();
+      database.close();
+      assertEquals(barriersAtTheReport, barriers.barriers(), () -> "a force followed the report: " + barriers.trace());
     }
 
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);

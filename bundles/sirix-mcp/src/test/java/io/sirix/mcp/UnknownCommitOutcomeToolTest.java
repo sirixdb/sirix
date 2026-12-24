@@ -19,8 +19,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,6 +43,11 @@ final class UnknownCommitOutcomeToolTest {
   @TempDir
   Path directory;
 
+  @TempDir
+  Path auditDirectory;
+
+  private Path audit;
+
   private ForceFaults faults;
 
   private ToolHandlers tools;
@@ -55,7 +62,12 @@ final class UnknownCommitOutcomeToolTest {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"name\":\"Alice\",\"tags\":[1,2]}"));
       }
     }
-    final McpServerConfig config = McpServerConfig.defaults(directory).withReadOnly(false);
+    audit = auditDirectory.resolve("audit.jsonl");
+    final McpServerConfig defaults = McpServerConfig.defaults(directory);
+    final McpServerConfig config = new McpServerConfig(defaults.name(), defaults.version(), defaults.transport(),
+        defaults.databasePath(), false, defaults.allowDatabases(), defaults.denyDatabases(), defaults.allowResources(),
+        defaults.maxResultSize(), defaults.maxStringValueLength(), defaults.sanitizeOutput(),
+        defaults.confirmDestructive(), true, audit.toString());
     final AccessControl accessControl = new AccessControl(config);
     tools = new ToolHandlers(config, accessControl, new OutputSanitizer(config), new SnapshotRegistry(accessControl),
         AuditLog.create(config));
@@ -69,7 +81,7 @@ final class UnknownCommitOutcomeToolTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"update", "delete", "revert"})
-  void aWriteToolReportsTheUnknownOutcomeAndTheHistoryResolvesIt(final String tool) {
+  void aWriteToolReportsTheUnknownOutcomeAndTheHistoryResolvesIt(final String tool) throws IOException {
     if (tool.equals("revert")) {
       assertThat(call("update").isError()).isFalse();
     }
@@ -86,6 +98,9 @@ final class UnknownCommitOutcomeToolTest {
     assertThat(report.get("revision")).isEqualTo(head + 1);
     assertThat(report.get("message")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN_MESSAGE);
     assertThat(faults.barriersAfterFailure()).as("barriers: %s", faults.trace()).isZero();
+    // The audit trail records the call as neither a success nor an error.
+    final List<String> entries = Files.readAllLines(audit);
+    assertThat(entries.getLast()).contains("\"status\":\"unknown\"").contains("revision " + (head + 1) + " ");
 
     // The tool call closed the database, so the history is what a reopened store shows.
     faults.arm(0, Loss.KEPT);

@@ -17,14 +17,20 @@ import kotlin.system.exitProcess
  */
 const val EXIT_COMMIT_OUTCOME_UNKNOWN = 3
 
-fun main(args: Array<String>) {
+fun main(args: Array<String>) = main(args, System.err, ::exitProcess)
+
+/**
+ * The program, with the stream it reports on and the way it ends the process passed in: [exit] is
+ * called with the exit status of a command that did not succeed, and not at all after a success.
+ */
+internal fun main(args: Array<String>, err: PrintStream, exit: (Int) -> Unit) {
     silenceEmbeddedLoggingSetup()
     val cliCommand: CliCommand? = parseArgs(args)
 
     if (cliCommand != null) {
-        val status = run(cliCommand, System.err)
+        val status = run(cliCommand, err)
         if (status != 0) {
-            exitProcess(status)
+            exit(status)
         }
     } else {
         println("No Command provided!")

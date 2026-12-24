@@ -11,10 +11,12 @@ import java.nio.file.Path;
 import static java.util.Objects.requireNonNull;
 
 /**
- * The channels a storage writer writes and forces through. Production code gets the channel it
- * opened; a test installs a {@link Decorator} to put its own channel in front, because a failing
- * {@code fsync} cannot be produced on a real file system on demand and no in-process observer can
- * see one otherwise. The decorator is consulted once per channel that is opened, never per write.
+ * The channels a storage writer writes and forces through. Each is guarded by the
+ * {@link DurabilityFence} of its resource, so that no durability barrier is issued once one failed
+ * ({@code spec: TXN-705}). A test installs a {@link Decorator} to put its own channel behind the
+ * guard, because a failing {@code fsync} cannot be produced on a real file system on demand and no
+ * in-process observer can see one otherwise. Guard and decorator are set up once per channel that
+ * is opened, never per write.
  */
 public final class StorageChannels {
 
@@ -54,14 +56,16 @@ public final class StorageChannels {
    * @param file the file the channel belongs to
    * @param channel the opened channel
    * @param writeThrough whether each write through this channel is durable when it returns
-   * @return {@code channel}, or what the installed decorator put in front of it
+   * @return {@code channel}, or what the installed decorator put in its place, guarded by the fence
+   *         of the resource whose directory holds {@code file}
    */
   public static FileChannel writerChannel(final Path file, final FileChannel channel, final boolean writeThrough) {
-    requireNonNull(file, "file");
     requireNonNull(channel, "channel");
+    final Path directory = requireNonNull(file, "file").toAbsolutePath().normalize().getParent();
     final Decorator current = decorator;
-    return current == null
+    final FileChannel opened = current == null
         ? channel
         : requireNonNull(current.decorate(file, channel, writeThrough), "decorated channel");
+    return DurabilityFence.of(directory).guard(opened, writeThrough);
   }
 }

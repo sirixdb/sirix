@@ -38,9 +38,10 @@
   a failure. After the fix all pass. The four tests of `FileChannelWriterDeferredMetadataForceTest`
   that pinned the retry now assert its absence, and `PostDurableCleanupFailureTest` asserts the
   unknown outcome for a failure inside hardening.
-- Fix: a per-resource `DurabilityFence` records the first failed barrier; every force and
-  write-through write of the writer goes through it and is refused afterwards, also at close and
-  at pool shutdown. The commit throws `CommitOutcomeUnknownException` with the candidate revision
+- Fix: a per-resource `DurabilityFence` records the first failed barrier. The storages hand a
+  writer only channels guarded by that fence (`StorageChannels.writerChannel`), so every force
+  and write-through write is refused afterwards, also at close and at pool shutdown, and no call
+  site can go around it. The commit throws `CommitOutcomeUnknownException` with the candidate revision
   and its commit timestamp, the writer becomes terminal, and every writer admission of the
   resource is refused with the same report until the open database closes.
   `ResourceSession.resolveCommitOutcome` tells the outcome after the reopen. The callers report

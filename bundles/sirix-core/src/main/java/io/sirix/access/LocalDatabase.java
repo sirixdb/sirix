@@ -1707,6 +1707,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       }
       throw teardownFailure;
     }
+    // spec: TXN-705 clause 5 -- every session and writer of this open instance has ended, and with
+    // them every fence of an unknown commit outcome: the next open takes the outcome from the files.
+    DurabilityFence.discardUnder(
+        dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()));
     notifications.close();
 
     // TXN-615 clauses 3 and 7: no session is live any more. Discard every IN_MEMORY resource and its
@@ -1726,10 +1730,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         }
         RAMStorage.discardUnder(dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()));
       } finally {
-        // spec: TXN-705 clause 5 -- the open database instance ends here, and with it every fence
-        // of an unknown commit outcome: the next open takes the outcome from the files.
-        DurabilityFence.discardUnder(
-            dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()));
         isClosed = true;
         Databases.freeAllocatedMemory();
       }

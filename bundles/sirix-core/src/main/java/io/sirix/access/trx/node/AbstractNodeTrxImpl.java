@@ -642,9 +642,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
             return;
           }
           commitOutcomeUnknownReported = true;
-          throw failure instanceof final CommitOutcomeUnknownException unknown
-              ? unknown
-              : requireNonNull(resourceSession.unknownCommitOutcome());
+          throw requireNonNull(resourceSession.unknownCommitOutcome());
         }
         throw new SirixIOException("Async commit hardening failed", failure);
       }
@@ -703,10 +701,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // Drain any pending async flush of THIS writer before serializing.
         storageEngineWriter.awaitPendingAsyncFlush();
       } catch (final RuntimeException | Error e) {
-        if (terminalIfCommitOutcomeUnknown()) {
-          throw e;
+        if (!terminalIfCommitOutcomeUnknown()) {
+          state = State.RUNNING;
         }
-        state = State.RUNNING;
         throw e;
       }
 
@@ -723,13 +720,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         pendingUberPage = committingWriter.commitWritePages(commitMessage, null, true);
       } catch (final RuntimeException | Error e) {
         asyncCommitPermit.release();
-        if (terminalIfCommitOutcomeUnknown()) {
-          // spec: TXN-705 -- a durability barrier failed in phase 1: not a failure to retry.
-          commitOutcomeUnknownReported = true;
-          throw e;
+        // spec: TXN-705 -- a durability barrier that failed in phase 1 is not a failure to retry.
+        // Otherwise nothing is durable yet: keep the transaction usable, mirroring commitInternal.
+        if (!terminalIfCommitOutcomeUnknown()) {
+          state = State.RUNNING;
         }
-        // Nothing is durable yet — keep the transaction usable, mirroring commitInternal.
-        state = State.RUNNING;
         throw e;
       }
 
@@ -788,10 +783,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       if (terminalIfCommitOutcomeUnknown()) {
         // spec: TXN-705 -- the unknown outcome is what the caller must learn; the foreground
         // failure that led here rides along and must not be reported in its place.
-        if (hardeningFailure != failure) {
-          hardeningFailure.addSuppressed(failure);
-        }
-        commitOutcomeUnknownReported = true;
+        hardeningFailure.addSuppressed(failure);
         throw hardeningFailure;
       }
       ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
@@ -950,7 +942,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         if (terminalIfCommitOutcomeUnknown()) {
           // spec: TXN-705 -- the outcome is unknown: this writer is terminal instead of RUNNING, so
           // the commit cannot be retried and a rollback cannot truncate or force the files.
-          commitOutcomeUnknownReported = true;
           throw e;
         }
         // A known failure before the commit point (TXN-305). Preserve dirty accounting so close

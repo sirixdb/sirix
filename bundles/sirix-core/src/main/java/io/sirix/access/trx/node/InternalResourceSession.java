@@ -79,8 +79,8 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   void requireCommitRecovery();
 
   /**
-   * Fences this resource after a commit whose durability cannot be determined, and requires recovery.
-   * The first call decides the report; later calls return that first report. {@code spec: TXN-705}
+   * Fences this resource after a commit whose durability cannot be determined. The first call decides
+   * the report; later calls return that first report. {@code spec: TXN-705}
    *
    * @param revision the candidate revision
    * @param commitTimestampMicros the candidate's commit timestamp in epoch microseconds

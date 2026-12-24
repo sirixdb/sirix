@@ -72,6 +72,7 @@ internal class UnknownCommitOutcomeCliTest {
         assertTrue(report.contains("revision ${head + 1} "), report)
         assertTrue(report.contains("is unknown"), report)
         assertTrue(report.contains("resource-history"), report)
+        assertTrue(report.contains("Cause: ") && report.contains("injected failure of durability barrier 1"), report)
         assertEquals(0, faults.barriersAfterFailure(), "a barrier followed the failed one: ${faults.trace()}")
 
         // The command closed the database, so the resource now knows the outcome it reported.
@@ -98,11 +99,36 @@ internal class UnknownCommitOutcomeCliTest {
 
         assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, run(failing(IllegalStateException("wrapped", unknown)), PrintStream(err)))
         assertTrue(err.toString().contains("revision 7 (commit timestamp 2026-12-24T08:00:00.123456Z)"), err.toString())
+        assertTrue(err.toString().contains("Cause: java.io.IOException: fsync"), err.toString())
 
         val plain = IllegalStateException("resource is missing")
         val quiet = ByteArrayOutputStream()
         assertSame(plain, assertThrows(IllegalStateException::class.java) { run(failing(plain), PrintStream(quiet)) })
         assertEquals("", quiet.toString(), "an ordinary failure is not reported as an unknown outcome")
+    }
+
+    @Test
+    fun theProgramEndsWithTheUnknownOutcomeStatusAndWithNoStatusAfterASuccess() {
+        val args = arrayOf(
+            "-l", databaseFile, "update", "-r", CliCommandTestConstants.TEST_RESOURCE,
+            "-im", "as-first-child", "-nid", "1", CliCommandTestConstants.TEST_JSON_DATA_MODIFIED
+        )
+        val exits = ArrayList<Int>()
+        val head = newestRevision()
+
+        main(args, PrintStream(ByteArrayOutputStream())) { exits.add(it) }
+
+        assertEquals(emptyList<Int>(), exits, "a command that succeeded sets no exit status")
+        assertEquals(head + 1, newestRevision())
+
+        faults.arm(1, Loss.LOST)
+        val err = ByteArrayOutputStream()
+
+        main(args, PrintStream(err, true)) { exits.add(it) }
+
+        assertTrue(faults.fired(), "the armed barrier was never reached")
+        assertEquals(listOf(EXIT_COMMIT_OUTCOME_UNKNOWN), exits)
+        assertTrue(err.toString().contains("revision ${head + 2} "), err.toString())
     }
 
     private fun failing(failure: RuntimeException): CliCommand = object : CliCommand(CliOptions(databaseFile, false)) {

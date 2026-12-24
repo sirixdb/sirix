@@ -11,6 +11,7 @@ import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.Transaction;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.exception.CommitOutcomeUnknownException;
@@ -22,6 +23,7 @@ import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.InjectedFatalError;
+import io.sirix.io.fault.ForceFaults.InjectedWriteFailure;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -46,6 +48,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -234,6 +237,8 @@ final class UnknownCommitOutcomeConformanceTest {
         timestamp = unknown.getCommitTimestamp();
         final int published = session.getMostRecentRevisionNumber();
         assertEquals(published + 1, candidate, "the candidate is the revision after the published head");
+        // Clause 3: from the report on, a refused operation leaves the files as they are.
+        final int written = faults.modifications();
 
         // Clause 3: every write through the failed writer is refused with the same report.
         assertRefused(unknown, () -> FaultedStore.mutateInPlace(wtx));
@@ -255,12 +260,18 @@ final class UnknownCommitOutcomeConformanceTest {
         assertDoesNotThrow(wtx::close);
         assertTrue(wtx.isClosed());
         assertRefused(unknown, session::beginNodeTrx);
-        try (final Database<? extends ResourceSession<?, ?>> other = FaultedStore.open(database, flavor);
-            final ResourceSession<?, ?> otherSession = other.beginResourceSession(FaultedStore.RESOURCE)) {
+        assertRefused(unknown, session::beginStorageEngineWriter);
+        try (final Database<? extends ResourceSession<?, ?>> other = FaultedStore.open(database, flavor)) {
+          final ResourceSession<?, ?> otherSession = other.beginResourceSession(FaultedStore.RESOURCE);
           assertRefused(unknown, otherSession::beginNodeTrx);
+          assertRefused(unknown, otherSession::beginStorageEngineWriter);
           assertEquals(CommitOutcome.UNKNOWN, otherSession.resolveCommitOutcome(candidate, timestamp));
+          // Clause 6: a closed session answers nothing, fenced or not.
+          otherSession.close();
+          assertThrows(IllegalStateException.class, () -> otherSession.resolveCommitOutcome(candidate, timestamp));
         }
         assertEquals(published, session.getMostRecentRevisionNumber());
+        assertEquals(written, faults.modifications(), () -> "a refused operation changed the files: " + describe());
       }
 
       // Clauses 3 and 4: nothing forced the resource again, and the recovery marker is still there.
@@ -402,6 +413,168 @@ final class UnknownCommitOutcomeConformanceTest {
     }
   }
 
+  /**
+   * Clause 3: no writer is admitted while the failed writer is still open, and a request that was
+   * already waiting for that writer is refused when its turn comes. Neither runs recovery nor changes
+   * the files.
+   */
+  @Test
+  void aWriterRequestIsRefusedWhileTheFailedWriterIsOpenAndAfterWaitingForIt() throws Exception {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final NodeTrx wtx = session.beginNodeTrx();
+      FaultedStore.insert(wtx, 1);
+
+      // This request arrives before the failure and waits for the open writer.
+      final CompletableFuture<Throwable> waited = new CompletableFuture<>();
+      final Thread requester = new Thread(() -> {
+        try (NodeTrx admitted = session.beginNodeTrx()) {
+          waited.complete(null);
+        } catch (final Throwable refusal) {
+          waited.complete(refusal);
+        }
+      }, "waiting-writer-request");
+      requester.start();
+      while (requester.getState() != Thread.State.TIMED_WAITING) {
+        assertTrue(requester.isAlive(), "the request ended before the writer it waits for: " + waited.getNow(null));
+        Thread.onSpinWait();
+      }
+
+      faults.arm(1, Loss.LOST);
+      final CommitOutcomeUnknownException unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+      final int written = faults.modifications();
+
+      assertRefused(unknown, session::beginNodeTrx);
+      assertRefused(unknown, session::beginStorageEngineWriter);
+      assertDoesNotThrow(wtx::close);
+
+      final Throwable refusal = waited.get();
+      requester.join();
+      assertInstanceOf(CommitOutcomeUnknownException.class, refusal, "the waiting request was admitted");
+      assertRefused(unknown, () -> {
+        throw refusal;
+      });
+      assertEquals(written, faults.modifications(), () -> "a refused request changed the files: " + describe());
+    } finally {
+      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
+   * Clauses 2 and 3 for the storage-level writer, which has no node transaction in front of it: its
+   * commit reports the unknown outcome, and its commit, rollback and truncation are refused with the
+   * same report without touching the files.
+   */
+  @Test
+  void theStorageLevelWriterReportsAndIsFenced() {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      final StorageEngineWriter writer = session.beginStorageEngineWriter();
+      faults.arm(1, Loss.LOST);
+
+      final CommitOutcomeUnknownException unknown = assertThrows(CommitOutcomeUnknownException.class, writer::commit);
+      assertTrue(faults.fired(), "the armed barrier was never reached");
+      assertInstanceOf(InjectedBarrierFailure.class, rootCause(unknown));
+      assertEquals(published + 1, unknown.getRevision());
+      final int written = faults.modifications();
+
+      assertRefused(unknown, writer::commit);
+      assertRefused(unknown, writer::rollback);
+      assertRefused(unknown, () -> writer.truncateTo(1));
+      assertEquals(written, faults.modifications(), () -> "a refused operation changed the files: " + describe());
+      assertDoesNotThrow(writer::close);
+      assertRefused(unknown, session::beginStorageEngineWriter);
+      assertEquals(published, session.getMostRecentRevisionNumber());
+      assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(published + 1, unknown.getCommitTimestamp()));
+    } finally {
+      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
+   * Clause 2: a pipelined commit whose committing thread fails after the page writes hardens in that
+   * thread. If that hardening fails, the caller learns the unknown outcome; the earlier failure of
+   * the thread is attached to the report and does not take its place.
+   */
+  @Test
+  void anEarlierFailureOfTheCommittingThreadDoesNotReplaceTheReport() {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      final NodeTrx wtx = session.beginNodeTrx(NODE_LIMIT, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+      final IllegalStateException foreground = new IllegalStateException("the commit could not be handed over");
+      AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
+        if ("before-submission".equals(stage)) {
+          throw foreground;
+        }
+      };
+      faults.arm(1, Loss.KEPT);
+
+      final CommitOutcomeUnknownException unknown =
+          assertThrows(CommitOutcomeUnknownException.class, () -> FaultedStore.bulkInsert(wtx, BULK_NODES));
+
+      assertTrue(faults.fired(), "the armed barrier was never reached");
+      assertInstanceOf(InjectedBarrierFailure.class, rootCause(unknown));
+      assertEquals(List.of(foreground), List.of(unknown.getSuppressed()));
+      assertEquals(published + 1, unknown.getRevision());
+      assertRefused(unknown, wtx::commit);
+      assertRefused(unknown, wtx::rollback);
+      assertDoesNotThrow(wtx::close);
+      assertRefused(unknown, session::beginNodeTrx);
+      assertEquals(published, session.getMostRecentRevisionNumber());
+    } finally {
+      AbstractNodeTrxImpl.asyncCommitTestHook = null;
+      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
+   * Clause 1, the contrast: a write that fails before hardening starts and is no durability barrier
+   * is known to precede the commit point (TXN-305). It is an ordinary failure, nothing is fenced, the
+   * writer accepts the rollback, and the next writer commits in the same database instance.
+   */
+  @TestFactory
+  Stream<DynamicTest> aFailedWriteBeforeHardeningIsAKnownFailure() {
+    return Stream.of(CommitPath.values())
+                 .map(path -> DynamicTest.dynamicTest(path.toString(), () -> failedBufferedWrite(path)));
+  }
+
+  private void failedBufferedWrite(final CommitPath path) {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      try (final NodeTrx wtx = begin(session, path)) {
+        faults.armWrite(1);
+
+        final RuntimeException failure = assertThrows(RuntimeException.class, () -> work(wtx, path));
+
+        assertInstanceOf(InjectedWriteFailure.class, rootCause(failure), "the injected write failure is the cause");
+        assertNull(CommitOutcomeUnknownException.findIn(failure), "a known failure was reported as unknown");
+        assertEquals(0, faults.barriers(), () -> "the write failed after a barrier: " + describe());
+        assertEquals(published, session.getMostRecentRevisionNumber());
+        assertEquals(CommitOutcome.NOT_COMMITTED, session.resolveCommitOutcome(published + 1, Instant.now()));
+        faults.arm(0, Loss.KEPT);
+        assertDoesNotThrow(wtx::rollback);
+      }
+
+      try (final NodeTrx wtx = session.beginNodeTrx()) {
+        FaultedStore.insert(wtx, 7);
+        wtx.commit();
+      }
+      assertEquals(published + 1, session.getMostRecentRevisionNumber());
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
   /** A fatal error in a barrier propagates as itself and fences the resource all the same. */
   @Test
   void aFatalErrorPropagatesUnwrappedAndFencesTheResource() {
@@ -481,6 +654,10 @@ final class UnknownCommitOutcomeConformanceTest {
           assertNull(CommitOutcomeUnknownException.findIn(failure),
               "the creation was removed, so its outcome is known: " + failure);
           assertInstanceOf(InjectedBarrierFailure.class, rootCause(failure), "the first failure is the cause");
+          // A barrier of the commit made its outcome unknown until the removal: that report stays
+          // attached. A barrier of the close that follows the commit point never made it unknown.
+          assertEquals(!faults.closeBarriers().contains(barrier), carriesTheReportForDiagnosis(failure),
+              "the report of the removed commit, attached to " + failure + "; " + describe());
           assertFalse(db.existsResource("created"), "the failed creation left a resource behind");
 
           // The name is free and the fence went with the resource: creating it again works at once.
@@ -542,6 +719,7 @@ final class UnknownCommitOutcomeConformanceTest {
         rolledBack++;
         assertNull(CommitOutcomeUnknownException.findIn(failure), "the import was removed: " + failure);
         assertInstanceOf(InjectedBarrierFailure.class, rootCause(failure));
+        assertTrue(carriesTheReportForDiagnosis(failure), "the report of the removed commit is lost: " + failure);
         assertFalse(db.existsResource(name), "the failed import left its resource behind");
         importInParallel(db, name);
         assertTrue(db.existsResource(name));
@@ -646,6 +824,16 @@ final class UnknownCommitOutcomeConformanceTest {
     assertEquals(first.getRevision(), refusal.getRevision());
     assertEquals(first.getCommitTimestamp(), refusal.getCommitTimestamp());
     assertSame(first.getCause(), refusal.getCause(), "a refusal names the first cause");
+  }
+
+  /** Whether a suppressed exception of the failure holds the report that the removal made moot. */
+  private static boolean carriesTheReportForDiagnosis(final Throwable failure) {
+    for (final Throwable suppressed : failure.getSuppressed()) {
+      if (CommitOutcomeUnknownException.findIn(suppressed) != null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static void awaitUninterruptibly(final CountDownLatch latch) {
