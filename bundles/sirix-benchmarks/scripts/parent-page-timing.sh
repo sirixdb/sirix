@@ -5,8 +5,9 @@
 #
 #   parent-page-timing.sh <baseline commit> <candidate commit> <output directory>
 #
-# Both commits are full SHAs. Each arm is built from `git archive` of its commit; the two benchmark
-# sources are taken from the candidate, so both arms run the same benchmark code. Each arm builds
+# Both commits are full SHAs. Each arm is built in a git work tree of its commit under the output
+# directory (remove them afterwards with `git worktree remove`); the two benchmark sources are taken
+# from the candidate, so both arms run the same benchmark code. Each arm builds
 # its own stores, because the two forms cannot read each other's files. The output directory must
 # be on the device whose cold reads are of interest and holds the stores, the JMH results and two
 # ledger runs, `cold` and `warm`.
@@ -15,15 +16,20 @@
 # on a quiet machine. A pair whose machine was busy before either of its processes is recorded as
 # rejected and replaced.
 #
+# Results go into the ledger named by SIRIX_BENCH_LEDGER, and the machine needs an entry in
+# docs/bench/CONDITIONS.md (CONV-303); RUNNER, when set, is passed to the ledger as `--runner`.
+#
 # Environment: OBJECTS (default 360000), WINDOWS (default "3 32"), HEAP (default 4g, both arms),
 # MAX_BUSY_PERCENT (default 5), MAX_ATTEMPTS (default 40 pairs per campaign), CAMPAIGNS (default
-# "cold warm"), GRADLE_ARGS (extra arguments of the two builds).
+# "cold warm"), GRADLE_ARGS (extra arguments of the two builds). JAVA_HOME, when set, has to be the
+# JDK the build targets: the benchmark processes run on it.
 set -euo pipefail
 
 if (($# != 3)); then
-  sed -n '2,21p' "$0"
+  sed -n '2,25p' "$0"
   exit 2
 fi
+: "${SIRIX_BENCH_LEDGER:?name the results ledger (bundles/sirix-query/bench/common/README.md)}"
 old=$1
 new=$2
 out=$(mkdir -p "$3" && cd "$3" && pwd)
@@ -44,10 +50,11 @@ flags=(--enable-preview --add-modules=jdk.incubator.vector --enable-native-acces
 build() { # <arm> <commit>
   local tree=$out/src-$1
   if [[ ! -f $out/$1.jar ]]; then
-    rm -rf "$tree" && mkdir -p "$tree"
-    git -C "$root" archive "$2" | tar -x -C "$tree"
-    git -C "$root" archive "$new" "$sources/ParentPageReadBenchmark.java" "$sources/IndirectPageReadBenchmark.java" \
-      | tar -x -C "$tree"
+    # A work tree, not an archive: the build asks git for the commit it is built from.
+    [[ -d $tree ]] && git -C "$root" worktree remove --force "$tree"
+    git -C "$root" worktree add --quiet --detach "$tree" "$2"
+    git -C "$tree" checkout --quiet "$new" -- "$sources/ParentPageReadBenchmark.java" \
+      "$sources/IndirectPageReadBenchmark.java" "$sources/IndirectPageDecodeAllocationMain.java"
     # shellcheck disable=SC2086
     "$tree/gradlew" -p "$tree" --no-daemon --quiet ${GRADLE_ARGS:-} :sirix-benchmarks:jmhJar
     local jars=("$tree"/bundles/sirix-benchmarks/build/libs/*-jmh.jar)
@@ -113,7 +120,8 @@ measure() { # <campaign> <arm> <pair>: one arm's processes of one pair, into $ru
 campaign() { # <cold|warm>
   local name=$1 pair first second load rejected
   run=$out/$name
-  "${ledger[@]}" begin --out "$run" --tier gate --kit jmh \
+  mkdir "$run"
+  "${ledger[@]}" begin --out "$run" --tier gate --kit jmh ${RUNNER:+--runner "$RUNNER"} \
     --arm "baseline,commit=$old,binary=jvm,java=$java" --arm "candidate,commit=$new,binary=jvm,java=$java"
   for ((pair = 1; pair <= max_attempts; pair++)); do
     if ((pair % 2)); then first=baseline second=candidate; else first=candidate second=baseline; fi
@@ -132,8 +140,7 @@ campaign() { # <cold|warm>
   done
   if [[ $name == warm ]]; then
     # The allocation legs: one fresh process per arm and benchmark with the allocation profiler and no
-    # timing, for the two paths that allocate nothing per operation. Decoding allocates the decoded
-    # page; its bytes per operation are recorded beside the run and not judged.
+    # timing, for the two paths that allocate nothing per operation.
     local arm
     for arm in baseline candidate; do
       allocation "$arm" "$run/alloc-$arm-store.json" 'ParentPageReadBenchmark.warmPointRead$' \
@@ -142,18 +149,7 @@ campaign() { # <cold|warm>
         -p references=1024 -p fragments=2,31
       merge "$run/alloc-$arm.json" "$run/alloc-$arm-store.json" "$run/alloc-$arm-page.json"
       "${ledger[@]}" import-jmh --run "$run" --json "$run/alloc-$arm.json" --arm "$arm" --process 1 --allocation-leg
-      jmh "$arm" "$out/decode-allocation-$arm.json" 'IndirectPageReadBenchmark.decode$' \
-        -p references=1024 -p fragments=2,31 -wi 2 -i 3 -prof gc
     done
-    python3 - "$out" <<'PY'
-import json
-import sys
-from pathlib import Path
-for arm in ('baseline', 'candidate'):
-    for row in json.loads((Path(sys.argv[1]) / f'decode-allocation-{arm}.json').read_text()):
-        print(f"decode, {row['params']['fragments']} fragments, {arm}: "
-              f"{row['secondaryMetrics']['gc.alloc.rate.norm']['score']:.0f} bytes allocated per operation")
-PY
   fi
   # A regression, or a run the ledger refuses to judge, fails the script after both campaigns ran.
   "${ledger[@]}" judge --run "$run" || status=$?
@@ -161,15 +157,39 @@ PY
 
 build baseline "$old"
 build candidate "$new"
-# Build each arm's stores once, outside every measurement, and record their sizes.
+# Build each arm's stores once, outside every measurement.
 for arm in baseline candidate; do
   for window in "${windows[@]}"; do
     jmh "$arm" "$out/build-$arm-w$window.json" 'ParentPageReadBenchmark.coldOpenPointRead$' \
       -p objects="$objects" -p window="$window"
   done
-  du -sb "$out/stores-$arm"/* > "$out/stores-$arm.bytes"
 done
 status=0
+# Decoding allocates the decoded page, so it has no allocation leg. Its bytes per decode are counted
+# exactly, outside the ledger; the candidate must not allocate more than the baseline.
+for arm in baseline candidate; do
+  "$java" "${flags[@]}" -XX:TieredStopAtLevel=1 -cp "$out/$arm.jar" \
+    io.sirix.benchmark.IndirectPageDecodeAllocationMain 2> /dev/null | grep '^decode ' > "$out/decode-allocation-$arm.txt"
+done
+python3 - "$out" <<'PY' || status=$?
+import sys
+from pathlib import Path
+figures = {}
+for arm in ('baseline', 'candidate'):
+    for line in (Path(sys.argv[1]) / f'decode-allocation-{arm}.txt').read_text().splitlines():
+        fields = dict(field.split('=') for field in line.split()[1:])
+        figures.setdefault((int(fields['references']), int(fields['fragments'])), {})[arm] = (
+            int(fields['allocated']), int(fields['image']))
+more = False
+for (references, fragments), arms in sorted(figures.items()):
+    (old, old_image), (new, new_image) = arms['baseline'], arms['candidate']
+    print(f'decode of {references} references with {fragments} fragments: image {old_image} -> {new_image} bytes, '
+          f'allocated {old} -> {new} bytes')
+    more |= new > old
+if more:
+    print('FAIL: the candidate allocates more per decode than the baseline')
+sys.exit(1 if more else 0)
+PY
 for name in ${CAMPAIGNS:-cold warm}; do
   campaign "$name"
 done
