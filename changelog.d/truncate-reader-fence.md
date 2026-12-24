@@ -7,6 +7,8 @@ section: Changed
   and the writer's pending changes stay as they are. Close the named readers and repeat the call.
   Readers of every session and database handle of the process count, as do path summaries, a
   session's per-thread shared readers and the view of a running post-commit hook; until now a
-  truncation waited for that hook. Readers at or below the target do not block it. A reader opened
+  truncation waited for that hook. Documents that
+  queries opened count too; they stay open until they or their store are closed. Readers at or below
+  the target do not block it. A reader opened
   during a truncation either blocks it or fails like one of an unknown revision
   ([TXN-404](spec/TXN-transactions-durability.md#txn-404--explicit-truncate)).

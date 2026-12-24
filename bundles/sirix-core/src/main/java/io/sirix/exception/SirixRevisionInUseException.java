@@ -36,7 +36,8 @@ public final class SirixRevisionInUseException extends SirixRuntimeException {
    *
    * @param kind what the reader is
    * @param id the ID of the node transaction or of the storage engine reader, unique among the open
-   *        readers of the resource
+   *        readers of the resource; the session that opened a node transaction returns it by this ID
+   *        ({@code getNodeReadTrxByTrxId})
    * @param revision the revision the reader holds
    */
   public record OpenReader(ReaderKind kind, int id, int revision) implements Serializable {
