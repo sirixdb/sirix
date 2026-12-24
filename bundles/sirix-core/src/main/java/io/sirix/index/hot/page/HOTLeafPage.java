@@ -533,7 +533,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   // same arraycopy direction/length as slotOffsets so bits track entries by INDEX within the
   // leaf's lifetime; cross-revision merge happens by KEY in combineHOTLeafPages, not by index.
   private static final int DIRTY_BITMAP_WORDS = MAX_ENTRIES >>> 6;
-  private final long[] dirtyBitmap = new long[DIRTY_BITMAP_WORDS];
+  /** Empty for a stored leaf: it is never changed, so none of its entries can be marked. */
+  private final long[] dirtyBitmap;
+  private static final long[] NO_DIRTY_WORDS = new long[0];
 
   // Reference to the complete page from which non-dirty entries can be lazily materialized at
   // serialize-time when SLIDING_SNAPSHOT (or other strategies) require a full-fragment emit.
@@ -584,6 +586,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       @Nullable MemorySegmentAllocator allocatorForTesting, @Nullable Runnable afterFrameAcquireForTesting) {
     this.binarySearchOnly = false;
     this.packedBody = null;
+    this.dirtyBitmap = new long[DIRTY_BITMAP_WORDS];
     this.recordPageKey = recordPageKey;
     this.revision = revision;
     this.indexType = Objects.requireNonNull(indexType);
@@ -649,6 +652,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       int commonPrefixLen, boolean binarySearchOnly, @Nullable HOTLeafBody packedBody) {
     this.binarySearchOnly = binarySearchOnly;
     this.packedBody = packedBody;
+    this.dirtyBitmap = packedBody == null
+        ? new long[DIRTY_BITMAP_WORDS]
+        : NO_DIRTY_WORDS;
     this.recordPageKey = recordPageKey;
     this.revision = revision;
     this.indexType = Objects.requireNonNull(indexType);
@@ -4274,7 +4280,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public int getDirtyEntriesUsedSize() {
     int total = 0;
-    for (int w = 0; w < DIRTY_BITMAP_WORDS; w++) {
+    for (int w = 0; w < dirtyBitmap.length; w++) {
       long word = dirtyBitmap[w];
       while (word != 0L) {
         final int bit = Long.numberOfTrailingZeros(word);
@@ -4296,7 +4302,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public int getDirtyEntryCount() {
     int count = 0;
-    for (int w = 0; w < DIRTY_BITMAP_WORDS; w++) {
+    for (int w = 0; w < dirtyBitmap.length; w++) {
       long word = dirtyBitmap[w];
       // Mask off bits beyond entryCount in the highest word that overlaps it.
       final int wordEntryStart = w << 6;
@@ -4331,7 +4337,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public int packDirtyEntries(final byte[] dst, final int[] newOffsets) {
     int writeOff = 0;
     int outIdx = 0;
-    for (int w = 0; w < DIRTY_BITMAP_WORDS; w++) {
+    for (int w = 0; w < dirtyBitmap.length; w++) {
       long word = dirtyBitmap[w];
       while (word != 0L) {
         final int bit = Long.numberOfTrailingZeros(word);
@@ -5607,7 +5613,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * Check if an entry index has been mutated since copy().
    */
   public boolean isEntryDirty(final int index) {
-    return (dirtyBitmap[index >>> 6] & (1L << (index & 63))) != 0;
+    return index >>> 6 < dirtyBitmap.length && (dirtyBitmap[index >>> 6] & (1L << (index & 63))) != 0;
   }
 
   /**
@@ -5615,7 +5621,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * cross-package callers (versioning combine) can reset dirty marks on a freshly-merged leaf.
    */
   public void clearDirtyBitmap() {
-    for (int i = 0; i < DIRTY_BITMAP_WORDS; i++) {
+    for (int i = 0; i < dirtyBitmap.length; i++) {
       dirtyBitmap[i] = 0L;
     }
   }
@@ -5629,7 +5635,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public int dirtyEntryCount() {
     int count = 0;
-    for (int i = 0; i < DIRTY_BITMAP_WORDS; i++) {
+    for (int i = 0; i < dirtyBitmap.length; i++) {
       count += Long.bitCount(dirtyBitmap[i]);
     }
     return count;
@@ -5639,7 +5645,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * @return {@code true} if at least one entry has been marked dirty.
    */
   public boolean hasDirty() {
-    for (int i = 0; i < DIRTY_BITMAP_WORDS; i++) {
+    for (int i = 0; i < dirtyBitmap.length; i++) {
       if (dirtyBitmap[i] != 0L) {
         return true;
       }
@@ -5651,7 +5657,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * Read a raw word from the dirty bitmap. Exposed for serialization and tests.
    */
   public long getDirtyBitmapWord(final int wordIndex) {
-    return dirtyBitmap[wordIndex];
+    return dirtyBitmap.length == 0
+        ? 0L
+        : dirtyBitmap[wordIndex];
   }
 
   /**
@@ -5683,7 +5691,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * Zero-allocation; uses {@link Long#numberOfTrailingZeros} for branchless bit iteration.
    */
   public void iterateDirtyEntries(final IntConsumer consumer) {
-    for (int w = 0; w < DIRTY_BITMAP_WORDS; w++) {
+    for (int w = 0; w < dirtyBitmap.length; w++) {
       long word = dirtyBitmap[w];
       while (word != 0L) {
         final int bit = Long.numberOfTrailingZeros(word);

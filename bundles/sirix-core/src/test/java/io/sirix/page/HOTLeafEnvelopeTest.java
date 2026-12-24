@@ -251,6 +251,7 @@ final class HOTLeafEnvelopeTest {
       final Throwable refusal = assertThrows(Throwable.class, () -> stored.put(bytes(10), bytes(1)));
       assertTrue(refusal instanceof IllegalStateException || refusal instanceof AssertionError, refusal.toString());
       try (HOTLeafPage copy = stored.copy()) {
+        assertUnchanged(copy);
         for (int i = copy.getEntryCount(); i < HOTLeafPage.MAX_ENTRIES; i++) {
           assertTrue(copy.put(bytes(10, i >>> 8, i), bytes(1)), "insert " + i);
         }
@@ -258,6 +259,18 @@ final class HOTLeafEnvelopeTest {
         assertArrayEquals(bytes(0x2a), copy.getValue(copy.findEntry(bytes(7))));
       }
       HOTLeafFrames.assertReads(stored, PROJECTION_ENTRIES, "after the copy changed");
+      assertUnchanged(stored);
+    }
+  }
+
+  /** No entry differs from the stored image, whichever way the leaf is asked. */
+  private static void assertUnchanged(final HOTLeafPage leaf) {
+    assertFalse(leaf.hasDirty());
+    assertEquals(0, leaf.dirtyEntryCount());
+    assertEquals(0, leaf.getDirtyEntryCount());
+    for (int entry = 0; entry < leaf.getEntryCount(); entry++) {
+      assertFalse(leaf.isEntryDirty(entry));
+      assertEquals(0L, leaf.getDirtyBitmapWord(entry >>> 6));
     }
   }
 
