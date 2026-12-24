@@ -638,7 +638,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
    * @return a new instance with copied values
    */
   public XmlDocumentRootNode toSnapshot() {
-    loadDeweyID();
     if (page != null) {
       // Bound mode: read all fields from page
       final long nk = this.nodeKey;
@@ -647,9 +646,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
               readDeltaField(NodeFieldLayout.XDOCROOT_LAST_CHILD_KEY, nk),
               readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT), readDescendantCountField(), hashFunction);
       snapshot.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
-      if (deweyIDBytes != null) {
-        snapshot.deweyIDBytes = deweyIDBytes.clone();
-      }
+      snapshot.deweyIDBytes = getDeweyIDAsBytes().clone();
       if (sirixDeweyID != null) {
         snapshot.sirixDeweyID = sirixDeweyID;
       }
@@ -658,9 +655,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     final XmlDocumentRootNode snapshot =
         new XmlDocumentRootNode(nodeKey, firstChildKey, lastChildKey, childCount, descendantCount, hashFunction);
     snapshot.hash = this.hash;
-    if (deweyIDBytes != null) {
-      snapshot.deweyIDBytes = deweyIDBytes.clone();
-    }
+    snapshot.deweyIDBytes = getDeweyIDAsBytes().clone();
     if (sirixDeweyID != null) {
       snapshot.sirixDeweyID = sirixDeweyID;
     }

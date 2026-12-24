@@ -763,7 +763,7 @@ final class JsonNodeFactoryImpl implements JsonNodeFactory {
       }
       case 31 -> { // JSON_DOCUMENT
         reusableJsonDocumentRootNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableJsonDocumentRootNode.leaveDeweyIDOnPage();
+        // The DeweyID of a document node is always the root ID, which the singleton has.
         reusableJsonDocumentRootNode.setOwnerPage(page);
         yield reusableJsonDocumentRootNode;
       }

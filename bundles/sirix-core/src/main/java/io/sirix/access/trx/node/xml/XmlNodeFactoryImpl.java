@@ -457,7 +457,7 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
       }
       case 9 -> { // XML_DOCUMENT
         reusableXmlDocumentRootNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableXmlDocumentRootNode.leaveDeweyIDOnPage();
+        // The DeweyID of a document node is always the root ID, which the singleton has.
         reusableXmlDocumentRootNode.setOwnerPage(page);
         yield reusableXmlDocumentRootNode;
       }

@@ -17,6 +17,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.settings.Constants;
@@ -41,6 +42,7 @@ import static io.sirix.access.trx.node.DeweyIdDocuments.beginWriter;
 import static io.sirix.access.trx.node.DeweyIdDocuments.createResource;
 import static io.sirix.access.trx.node.DeweyIdDocuments.cursor;
 import static io.sirix.access.trx.node.DeweyIdDocuments.storedDeweyId;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -239,6 +241,9 @@ final class CursorDeweyIdTest {
         assertEquals(stored, record.getDeweyID(), "node " + key);
         assertEquals(stored, new SirixDeweyID(record.getDeweyIDAsBytes()), "node " + key);
 
+        final DataRecord bytesFirst = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        assertArrayEquals(stored.toBytes(), bytesFirst.getDeweyIDAsBytes(), "node " + key);
+
         // A field that needs more bytes rewrites the record behind the DeweyID that was not read.
         final DataRecord grown = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
         if (grown instanceof StructNode node && grown.getKind() != NodeKind.XML_DOCUMENT
@@ -255,6 +260,29 @@ final class CursorDeweyIdTest {
         ((FlyweightNode) unbound).unbind();
         assertEquals(stored, unbound.getDeweyID(), "node " + key + " after it left its page");
         assertEquals(stored, storedDeweyId(writer, key), "node " + key);
+      }
+      writer.rollback();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DeweyIdDocuments.class)
+  void aNewDeweyIdOfAPreparedRecordIsStoredAtOnce(final DeweyIdDocuments document) {
+    try (final Database<?> database = document.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true);
+        final NodeTrx writer = beginWriter(session)) {
+      document.insert(writer, FEW_GROUPS);
+      final NodeCursor cursor = cursor(writer);
+      final StorageEngineWriter engine = writer.getStorageEngineWriter();
+      // The document node is left out: its DeweyID is always the root ID.
+      for (long key = 1; key <= writer.getMaxNodeKey(); key++) {
+        final SirixDeweyID longer = storedDeweyId(writer, key).getNewChildID().getNewChildID();
+        final Node record = engine.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+        record.setDeweyID(longer);
+        assertEquals(longer, record.getDeweyID(), "node " + key);
+        assertEquals(longer, storedDeweyId(writer, key), "node " + key);
+        assertTrue(cursor.moveTo(key));
+        assertEquals(longer, writer.getDeweyID(), "node " + key);
       }
       writer.rollback();
     }

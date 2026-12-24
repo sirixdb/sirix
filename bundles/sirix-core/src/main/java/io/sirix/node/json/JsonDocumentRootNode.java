@@ -614,7 +614,6 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
    * @return a new instance with copied values
    */
   public JsonDocumentRootNode toSnapshot() {
-    loadDeweyID();
     if (page != null) {
       // Bound mode: read all fields from page
       final long nk = this.nodeKey;
@@ -623,9 +622,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
               readDeltaField(NodeFieldLayout.JDOCROOT_LAST_CHILD_KEY, nk),
               readSignedLongField(NodeFieldLayout.JDOCROOT_CHILD_COUNT), readDescendantCountField(), hashFunction);
       snapshot.hash = readLongField(NodeFieldLayout.JDOCROOT_HASH);
-      if (deweyIDBytes != null) {
-        snapshot.deweyIDBytes = deweyIDBytes.clone();
-      }
+      snapshot.deweyIDBytes = getDeweyIDAsBytes().clone();
       if (sirixDeweyID != null) {
         snapshot.sirixDeweyID = sirixDeweyID;
       }
@@ -634,9 +631,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
     final JsonDocumentRootNode snapshot =
         new JsonDocumentRootNode(nodeKey, firstChildKey, lastChildKey, childCount, descendantCount, hashFunction);
     snapshot.hash = this.hash;
-    if (deweyIDBytes != null) {
-      snapshot.deweyIDBytes = deweyIDBytes.clone();
-    }
+    snapshot.deweyIDBytes = getDeweyIDAsBytes().clone();
     if (sirixDeweyID != null) {
       snapshot.sirixDeweyID = sirixDeweyID;
     }
