@@ -1064,7 +1064,7 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java); [ChangeLogSlabEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabEncoder.java); [ChangeLogSlabDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabDecoder.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
-- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash)
+- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (leaves passed on the way)
 - **Evidence class:** code+test
 - **Gap/note:** Sizes and the choices a maintainer can decide differently: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md). The size limit is tested on the output buffer with a small limit, not with a slab of 2^31 bytes. The change log exists for JSON resources only.
 
@@ -1123,6 +1123,14 @@ content: equal content gives equal bytes.
 of its slots is written. Every other limit of the table is one the capture cannot exceed; the
 constructor of a slab refuses a violation.
 
+*Leaves passed on the way.* The search for the place of a new slot can end at a leaf that the slot
+does not join, because a HOT node compares selected bits of a key only. That leaf then joins the commit
+although none of its slots changed. For every slot of the change-log tree, the writer MUST NOT store
+such a leaf as a full image, except under FULL versioning. It MUST store one slot of it, the one with the
+shortest value, as a fragment. The chain of fragments, the number of fragments a reader loads and the
+content it combines are those of a commit that replaced this slot by an equal one. Slots about to leave
+the versioning window are stored again as in every other commit.
+
 *Damage.* The reader MUST refuse, with an error and without returning any entry, a slab that has
 another magic or format, a number outside its limits, a non-canonical stop-bit integer, a non-zero
 unused bit, a shape or string that no entry uses or that is out of order, a value whose
@@ -1133,7 +1141,9 @@ count that the remaining bytes cannot hold.
 **Acceptance criteria.** Round trips of generated slabs against the entries they were built from;
 frozen bytes of an empty slab and of one slab with every kind; each width from 0 to 64; the extreme
 values of every kind; refusal of every truncation, of a trailing byte and of each rule under
-*Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy.
+*Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy; the slots
+stored by a commit whose keys pass a full leaf, and reads of every revision after such commits have
+filled the window several times.
 
 ### FMT-238 — Change-log flag blocks
 
