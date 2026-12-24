@@ -1142,7 +1142,8 @@ versioning strategy, after deletes, reverts, a crash and a cold reopen. Require 
 - **Gap/note:** Written on 2026-12-24 with FMT-241. The page checksum (FMT-202) finds accidental damage first; these rules hold when the checksum is off or matches.
 
 A reader MUST check a node-history page before it exposes any entry, and MUST refuse the page with
-an error that names the page key when one of the following does not hold. It MUST check a count
+an error that names the page key and what is wrong when one of the following does not hold. A
+refused page keeps no memory frame. It MUST check a count
 against its limit and against the bytes that remain before it allocates for the count or reads the
 field it describes, and it MUST NOT return an empty or shortened history for a refused page.
 

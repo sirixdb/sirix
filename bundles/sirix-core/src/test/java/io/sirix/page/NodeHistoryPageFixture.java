@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeletedNode;
@@ -14,15 +15,14 @@ import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.node.interfaces.DataRecord;
-
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
-
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Pages of node history written, read and compared through the page persister. */
 final class NodeHistoryPageFixture {
@@ -76,6 +76,31 @@ final class NodeHistoryPageFixture {
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /** {@link #read} from a heap array instead of a memory segment. */
+  static KeyValueLeafPage readFromArray(final ResourceConfiguration config, final byte[] image) {
+    try {
+      return (KeyValueLeafPage) new PagePersister().deserializePage(config, new ByteArrayBytesIn(image),
+          SerializationType.DATA);
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** The header in front of the lanes is the one every record page has. */
+  static void assertHeader(final ResourceConfiguration config, final int revision, final KeyValueLeafPage page) {
+    final MemorySegment frame = page.getSlottedPage();
+    assertEquals(page.getPageKey(), PageLayout.getRecordPageKey(frame));
+    assertEquals(revision, page.getRevision());
+    assertEquals(revision, PageLayout.getRevision(frame));
+    assertEquals(IndexType.RECORD_TO_REVISIONS, page.getIndexType());
+    assertEquals(IndexType.RECORD_TO_REVISIONS.getID(), PageLayout.getIndexType(frame));
+    assertEquals(config.areDeweyIDsStored, PageLayout.areDeweyIDsStored(frame));
+    assertEquals(page.populatedSlotCount(), PageLayout.getPopulatedCount(frame));
+    assertEquals(PageLayout.getHeapEnd(frame), PageLayout.getHeapUsed(frame), "the lanes have no holes");
+    assertTrue(PageLayout.getHeapUsed(frame) > 0);
+    assertEquals(NodeHistoryFrame.LANES + PageLayout.getHeapEnd(frame), page.getSlotMemoryByteSize());
   }
 
   /** Compare what {@code page} says of each of its keys with {@code entries}. */

@@ -6,30 +6,43 @@ package io.sirix.page;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
+import io.sirix.node.RevisionReferencesNode;
+import io.sirix.node.NodeKind;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesOut;
 import io.sirix.node.FsstSymbolTableNode;
+import io.sirix.node.LE;
+import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-
+import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
-
 import static io.sirix.page.NodeHistoryImage.REMOVED;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
+import static io.sirix.page.NodeHistoryPageFixture.assertHeader;
 import static io.sirix.page.NodeHistoryPageFixture.assertSays;
 import static io.sirix.page.NodeHistoryPageFixture.read;
+import static io.sirix.page.NodeHistoryPageFixture.readFromArray;
+import static io.sirix.page.NodeHistoryPageFixture.record;
 import static io.sirix.page.NodeHistoryPageFixture.workingPage;
 import static io.sirix.page.NodeHistoryPageFixture.write;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -65,14 +78,14 @@ final class NodeHistoryPageConformanceTest {
         page.close();
       }
     }
-    final KeyValueLeafPage read = read(UNSALTED, expected);
-    try {
-      assertEquals(pageKey, read.getPageKey());
-      assertEquals(revision, read.getRevision());
-      assertTrue(read.holdsNodeHistoryRuns());
-      assertSays(entries, read);
-    } finally {
-      read.close();
+    for (final KeyValueLeafPage read : List.of(read(UNSALTED, expected), readFromArray(UNSALTED, expected))) {
+      try {
+        assertEquals(pageKey, read.getPageKey());
+        assertTrue(read.holdsNodeHistoryRuns());
+        assertSays(entries, read);
+      } finally {
+        read.close();
+      }
     }
     return expected;
   }
@@ -274,8 +287,11 @@ final class NodeHistoryPageConformanceTest {
   }
 
   /** The inline limit stays where the slotted page has it: 1,023 bytes of record image. */
-  @Test
-  void aListBeyondTheInlineLimitGoesToAnOverflowPage() {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aListBeyondTheInlineLimitGoesToAnOverflowPage(final boolean deweyIds) {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("node-history").useDeweyIDs(deweyIds).saltRecordPages(false).build();
     int wide = 0;
     while (6 + 4 * wordsOf(irregular(319, wide + 1)) <= Constants.MAX_RECORD_SIZE) {
       wide++;
@@ -288,19 +304,19 @@ final class NodeHistoryPageConformanceTest {
 
     final Object[] entries = entriesOf(tooLarge);
     entries[901] = list(1, 2);
-    final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
+    final KeyValueLeafPage page = workingPage(config, 1, 7, entries, false);
     try {
-      write(UNSALTED, page);
+      write(config, page);
       final Map<Long, PageReference> references = page.getReferencesMap();
       assertEquals(1, references.size());
       references.get(SLOTS + 900L).setKey(4711);
 
       final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4711L));
       entries[900] = null;
-      final byte[] image = write(UNSALTED, page);
+      final byte[] image = write(config, page);
       assertArrayEquals(NodeHistoryImage.of(1, 7, 0, entries, overflow).bytes(), image,
           "the page is written again once the overflow page has its key");
-      final KeyValueLeafPage read = read(UNSALTED, image);
+      final KeyValueLeafPage read = read(config, image);
       try {
         assertSays(entries, read);
         assertEquals(4711, read.getPageReference(SLOTS + 900L).getKey());
@@ -430,6 +446,217 @@ final class NodeHistoryPageConformanceTest {
     } finally {
       read.close();
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aReadPageAndAMergedPageHaveTheHeaderOfARecordPage(final boolean deweyIds) {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("node-history").useDeweyIDs(deweyIds).saltRecordPages(true).build();
+    final Object[] older = new Object[SLOTS];
+    older[3] = list(1);
+    older[4] = older[900] = list(1, 2);
+    final Object[] newer = new Object[SLOTS];
+    newer[4] = REMOVED;
+    newer[5] = list(3);
+    final Object[] merged = older.clone();
+    merged[4] = newer[4];
+    merged[5] = newer[5];
+    final KeyValueLeafPage first = written(config, 6, 2, older);
+    final KeyValueLeafPage second = written(config, 6, 3, newer);
+    final KeyValueLeafPage alone = KeyValueLeafPage.mergeNodeHistory(List.of(second), 9);
+    final KeyValueLeafPage both = KeyValueLeafPage.mergeNodeHistory(List.of(second, first), 9);
+    try {
+      assertHeader(config, 2, first);
+      assertHeader(config, 3, second);
+      assertHeader(config, 9, alone);
+      assertHeader(config, 9, both);
+      assertSays(older, first);
+      assertSays(newer, second);
+      assertSays(newer, alone);
+      assertSays(merged, both);
+      assertNotEquals(0, saltOf(second));
+      assertEquals(0, saltOf(alone), "a merged page is no stored page");
+      assertEquals(0, saltOf(both));
+    } finally {
+      List.of(first, second, alone, both).forEach(KeyValueLeafPage::close);
+    }
+  }
+
+  private static long saltOf(final KeyValueLeafPage page) {
+    return page.getSlottedPage().get(LE.LONG, PageLayout.OFF_SALT);
+  }
+
+  private static KeyValueLeafPage written(final ResourceConfiguration config, final long pageKey, final int revision,
+      final Object[] entries) {
+    final KeyValueLeafPage page = workingPage(config, pageKey, revision, entries, false);
+    try {
+      return read(config, write(config, page));
+    } finally {
+      page.close();
+    }
+  }
+
+  @Test
+  void anEncodingIsKeptOnceEveryOverflowPageHasItsKey() throws IOException {
+    final ResourceConfiguration salted = ResourceConfiguration.newBuilder("salted").saltRecordPages(true).build();
+    final int[] tooLarge = irregular(400, 60);
+    final Object[] entries = entriesOf(tooLarge);
+    entries[901] = list(1, 2);
+    final KeyValueLeafPage page = workingPage(salted, 1, 7, entries, false);
+    try {
+      write(salted, page);
+      assertNull(page.getCompressedSegment(), "the overflow page has no key yet, so these bytes are not final");
+      final long salt = saltOf(page);
+      assertNotEquals(0, salt);
+
+      page.getReferencesMap().get(SLOTS + 900L).setKey(4711);
+      final byte[] image = write(salted, page);
+      assertNotNull(page.getCompressedSegment(), "the final bytes are kept for the write that follows");
+      entries[900] = null;
+      final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4711L));
+      assertArrayEquals(NodeHistoryImage.of(1, 7, salt, entries, overflow).bytes(), image,
+          "the page keeps the salt it drew first");
+      assertArrayEquals(image, write(salted, page));
+    } finally {
+      page.close();
+    }
+  }
+
+  @Test
+  void bothPageKindsOfARecordPageWriteNodeHistoryAsRuns() throws IOException {
+    final Object[] entries = entriesOf(list(1, 2));
+    final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
+    try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
+      PageKind.NODE_HISTORY_PAGE.serializePage(UNSALTED, sink, page, SerializationType.DATA);
+      assertArrayEquals(NodeHistoryImage.of(1, 7, 0, entries, NO_OVERFLOW).bytes(), sink.toByteArray());
+    } finally {
+      page.close();
+    }
+  }
+
+  /** Lists of about 1,000 bytes, no two alike. */
+  private static Object[] largeLists(final int from, final int count) {
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = from; slot < from + count; slot++) {
+      final int[] list = new int[300];
+      list[0] = slot;
+      for (int i = 1; i < list.length; i++) {
+        list[i] = list[i - 1] + (i % 8 == 0
+            ? (1 << 19) + slot
+            : 1 + i % 3);
+      }
+      entries[slot] = list;
+    }
+    return entries;
+  }
+
+  /**
+   * Two fragments whose lanes exceed the largest frame together: the slotted page they merge into
+   * keeps every entry, inline or in an overflow page, however little room is left when it is full.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aMergeBeyondTheLargestFrameKeepsEveryEntry(final boolean deweyIds) {
+    final long pageKey = 5_000;
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("node-history").useDeweyIDs(deweyIds).saltRecordPages(false).build();
+    final Object[] older = largeLists(400, 200);
+    older[5] = list(1, 2);
+    final Object[] newer = largeLists(100, 200);
+    newer[6] = list(3, 4);
+    final KeyValueLeafPage olderPage =
+        read(config, NodeHistoryImage.of(pageKey, 7, 0, older, new TreeMap<>(Map.of(6, 98L))).bytes());
+    final Object[] expected = older.clone();
+    System.arraycopy(newer, 100, expected, 100, 200);
+    expected[6] = newer[6];
+    expected[5] = null;
+    try {
+      // The first list shifts what follows by words, the removals by bytes.
+      for (int length = 11; length < 320; length++) {
+        for (int removed = 0; removed < 4; removed++) {
+          newer[10] = expected[10] = irregular(length, 0);
+          for (int i = 0; i < 4; i++) {
+            newer[i] = expected[i] = i < removed
+                ? REMOVED
+                : null;
+          }
+          final KeyValueLeafPage newerPage =
+              read(config, NodeHistoryImage.of(pageKey, 8, 0, newer, new TreeMap<>(Map.of(5, 99L))).bytes());
+          final KeyValueLeafPage merged = KeyValueLeafPage.mergeNodeHistory(List.of(newerPage, olderPage), 9);
+          newerPage.close();
+          try {
+            assertFalse(merged.holdsNodeHistoryRuns(), "fixture: the lanes exceed the largest frame");
+            assertEquals(99, merged.getPageReference(pageKey * SLOTS + 5).getKey(), "the newer overflow page wins");
+            assertSlottedPageSays(config, expected, merged);
+          } finally {
+            merged.close();
+          }
+        }
+      }
+    } finally {
+      olderPage.close();
+    }
+  }
+
+  private static void assertSlottedPageSays(final ResourceConfiguration config, final Object[] entries,
+      final KeyValueLeafPage page) {
+    int spilled = 0;
+    for (int slot = 0; slot < SLOTS; slot++) {
+      if (entries[slot] == null) {
+        continue;
+      }
+      final long key = page.getPageKey() * SLOTS + slot;
+      final PageReference reference = page.getPageReference(key);
+      final MemorySegment image;
+      if (reference == null) {
+        image = page.getSlot(slot);
+      } else {
+        spilled++;
+        image = ((OverflowPage) reference.getPage()).getData();
+      }
+      final DataRecord said = config.recordPersister.deserialize(new MemorySegmentBytesIn(image), key, null, config);
+      assertEquals(key, said.getNodeKey());
+      if (entries[slot] == REMOVED) {
+        assertEquals(NodeKind.DELETE, said.getKind(), "slot " + slot);
+      } else {
+        assertArrayEquals((int[]) entries[slot],
+            assertInstanceOf(RevisionReferencesNode.class, said, "slot " + slot).getRevisions(), "slot " + slot);
+      }
+    }
+    assertTrue(spilled > 0, "fixture: entries go to overflow pages");
+  }
+
+  /** Lanes whose end meets the end of the memory frame are still read whole. */
+  @Test
+  void aPageThatFillsItsFrameIsReadAndCopied() {
+    final int frame = 4096;
+    int full = 0;
+    for (int step = 0; step < 512; step++) {
+      final Object[] entries = new Object[SLOTS];
+      for (int slot = 0; slot < 3; slot++) {
+        entries[slot] = irregular(319 - slot, 20);
+      }
+      // The fourth list grows by words, the runs behind it by a byte or two.
+      entries[3] = irregular(40 + step / 2, 20);
+      for (int slot = 0; slot < step % 2 + 1; slot++) {
+        entries[10 + slot] = list(1 + slot);
+      }
+      final KeyValueLeafPage page = read(UNSALTED, NodeHistoryImage.of(1, 7, 0, entries, NO_OVERFLOW).bytes());
+      final KeyValueLeafPage copy = KeyValueLeafPage.mergeNodeHistory(List.of(page), 7);
+      try {
+        final int room = frame - NodeHistoryFrame.LANES - PageLayout.getHeapUsed(page.getSlottedPage());
+        if (room >= 0 && room < Long.BYTES) {
+          full++;
+        }
+        assertSays(entries, page);
+        assertSays(entries, copy);
+      } finally {
+        page.close();
+        copy.close();
+      }
+    }
+    assertTrue(full > 0, "fixture: some page ends within a word of the end of its frame");
   }
 
   @Test

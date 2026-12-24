@@ -3,14 +3,16 @@
  */
 package io.sirix.page;
 
+import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.spec.Verifies;
 import me.lemire.integercompression.differential.IntegratedIntCompressor;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -18,14 +20,15 @@ import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 import java.util.function.Consumer;
-
 import static io.sirix.page.NodeHistoryImage.REMOVED;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
 import static io.sirix.page.NodeHistoryPageFixture.assertSays;
 import static io.sirix.page.NodeHistoryPageFixture.read;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -111,7 +114,7 @@ final class NodeHistoryPageRefusalConformanceTest {
       image.codes[first + 1] = 4;
     }));
     breaches.add(new Breach("4: a short list is not used", image -> image.codes[codeAt(image, 3)] = 1));
-    breaches.add(new Breach("4: a long list is not used", image -> image.codes[codeAt(image, 5)] = 0));
+    breaches.add(new Breach("4: a long list is not used", image -> image.codes[codeAt(image, 5)] = 1));
     breaches.add(new Breach("4: a flag for removed runs without one", image -> image.codes[codeAt(image, 6)] = 1));
     // Rule 5.
     breaches.add(new Breach("5: a base below the smallest first revision", image -> {
@@ -159,9 +162,89 @@ final class NodeHistoryPageRefusalConformanceTest {
     throw new AssertionError("fixture: no run has code " + code);
   }
 
+  /** Words of which a refusal has one, by the rule that the image breaks. */
+  private static final Map<Character, List<String>> REASONS =
+      Map.of('1', List.of("limit", "varint", "width", "announce", "remain", "bytes follow", "without a page key"), '2',
+          List.of("starts", "start map"), '3', List.of("neighbouring runs", "has code"), '4',
+          List.of("order of their use", "no run uses"), '5', List.of("smallest", "a bit behind"), '6',
+          List.of("a short list has", "short lists", "reaches revision"), '7', List.of("long list"), '8',
+          List.of("overflow page"));
+
+  /**
+   * @param what the number of the broken rule and a description
+   */
   private static void assertRefused(final byte[] image, final String what) {
-    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image).close(), what);
-    assertTrue(refusal.getMessage().contains("node-history page"), what + ": " + refusal.getMessage());
+    final String message = assertThrows(SirixIOException.class, () -> read(UNSALTED, image).close(), what).getMessage();
+    assertTrue(message.contains("node-history page"), what + ": " + message);
+    final List<String> reasons = REASONS.get(what.charAt(0));
+    if (reasons != null) {
+      assertTrue(reasons.stream().anyMatch(message::contains), what + " is refused with: " + message);
+    }
+  }
+
+  @Test
+  void aRepeatedLastStartIsRefused() {
+    // Without its last run the page would be sound.
+    final Object[] entries = new Object[SLOTS];
+    Arrays.fill(entries, new int[] {1});
+    entries[1] = new int[] {2};
+    final NodeHistoryImage image = NodeHistoryImage.of(PAGE_KEY, 2, 0, entries, new TreeMap<>());
+    assertArrayEquals(new int[] {0, 1, 2}, image.starts);
+    image.starts[2] = 1;
+    assertRefused(image.bytes(), "2: the last start repeats");
+  }
+
+  /** Lanes of {@code words} words in 259 lists: 292 bytes of codes, a start map and the ends. */
+  private static NodeHistoryImage imageOfLongLists(final int words) {
+    final int lists = 259;
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = 0; slot < lists; slot++) {
+      entries[slot] = ascending(slot, 11);
+    }
+    Arrays.fill(entries, lists, SLOTS, entries[lists - 1]);
+    final NodeHistoryImage image = NodeHistoryImage.of(PAGE_KEY, 300, 0, entries, new TreeMap<>());
+    final List<int[]> content = new ArrayList<>();
+    for (int list = 0, left = words; list < lists; list++) {
+      final int size = Math.min(254, left - 2 * (lists - 1 - list));
+      content.add(Arrays.copyOf(new int[] {11}, size));
+      left -= size;
+    }
+    image.setLongLists(content);
+    return image;
+  }
+
+  @Test
+  void lanesUpToTheLargestFrameAreReadAndNoMore() {
+    final int lanes = 256 * 1024 - NodeHistoryFrame.LANES - Long.BYTES;
+    final int words = (lanes - 292 - 128 - 4 * 259) / 4;
+    assertEquals(lanes, 292 + 128 + 4 * 259 + 4 * words, "fixture: the lanes fill the frame to the byte");
+    final KeyValueLeafPage page = read(UNSALTED, imageOfLongLists(words).bytes());
+    try {
+      assertEquals(SLOTS, page.populatedSlotCount());
+      final KeyValueLeafPage empty =
+          read(UNSALTED, NodeHistoryImage.of(PAGE_KEY, 299, 0, new Object[SLOTS], new TreeMap<>()).bytes());
+      final KeyValueLeafPage merged = KeyValueLeafPage.mergeNodeHistory(List.of(page, empty), 300);
+      empty.close();
+      assertTrue(merged.holdsNodeHistoryRuns(), "a merge stays encoded up to the same limit");
+      merged.close();
+    } finally {
+      page.close();
+    }
+    assertRefused(imageOfLongLists(words + 1).bytes(), "lanes beyond the largest frame");
+  }
+
+  @Test
+  void aRefusedPageKeepsNoFrame() {
+    read(UNSALTED, image().bytes()).close();
+    final FrameSlotAllocator allocator = assertInstanceOf(FrameSlotAllocator.class, Allocators.getInstance());
+    final int frameClass = FrameSlotAllocator.indexForSize(NodeHistoryFrame.LANES);
+    final int live = allocator.liveSlotCount(frameClass);
+    for (final Breach breach : breaches()) {
+      final NodeHistoryImage image = image();
+      breach.change().accept(image);
+      assertRefused(image.bytes(), breach.rule());
+      assertEquals(live, allocator.liveSlotCount(frameClass), breach.rule());
+    }
   }
 
   @Test
@@ -219,6 +302,11 @@ final class NodeHistoryPageRefusalConformanceTest {
     image.firstWidth = 32;
     final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()));
     assertTrue(refusal.getMessage().contains("page " + PAGE_KEY), refusal.getMessage());
+
+    final NodeHistoryImage first = NodeHistoryImage.of(0, 1, 0, new Object[SLOTS], new TreeMap<>());
+    first.runCounts[0] = 257;
+    final SirixIOException ofFirst = assertThrows(SirixIOException.class, () -> read(UNSALTED, first.bytes()));
+    assertTrue(ofFirst.getMessage().contains("page 0"), ofFirst.getMessage());
   }
 
   @Test
@@ -232,6 +320,8 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertEquals(9, image.ends[1]);
     image.ends[1] = 10;
     assertRefused(image.bytes(), "6: ten deltas in one list");
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()));
+    assertTrue(refusal.getMessage().contains("11 revisions"), refusal.getMessage());
   }
 
   @Test
@@ -285,12 +375,41 @@ final class NodeHistoryPageRefusalConformanceTest {
       image.setLongLists(List.of(codec.compress(damaged), codec.compress(ascending(2, 40))));
       final KeyValueLeafPage page = read(UNSALTED, image.bytes());
       try {
-        assertThrows(SirixIOException.class, () -> page.readNodeHistory(PAGE_KEY * SLOTS + 301));
+        final SirixIOException refusal =
+            assertThrows(SirixIOException.class, () -> page.readNodeHistory(PAGE_KEY * SLOTS + 301));
+        assertTrue(refusal.getMessage().contains("page " + PAGE_KEY + ":"), refusal.getMessage());
         assertDoesNotThrow(() -> page.readNodeHistory(PAGE_KEY * SLOTS + 302));
       } finally {
         page.close();
       }
     }
+  }
+
+  /** Rule 7 bounds a long list by its words; what they decode to is for the lookup to judge. */
+  @Test
+  void aLongListAtTheBoundsOfRuleSevenIsLeftToItsLookup() {
+    final int[] sound = new IntegratedIntCompressor().compress(ascending(2, 40));
+    for (final int[] words : new int[][] {{11}, {128}, {256, 0}}) {
+      final NodeHistoryImage image = image();
+      image.setLongLists(List.of(sound, words));
+      final KeyValueLeafPage page = read(UNSALTED, image.bytes());
+      try {
+        assertArrayEquals(ascending(2, 40),
+            ((RevisionReferencesNode) page.readNodeHistory(PAGE_KEY * SLOTS + 301)).getRevisions());
+        assertThrows(SirixIOException.class, () -> page.readNodeHistory(PAGE_KEY * SLOTS + 302));
+      } finally {
+        page.close();
+      }
+    }
+    final NodeHistoryImage alone = NodeHistoryImage.of(PAGE_KEY, 11, 0, oneLongList(), new TreeMap<>());
+    alone.setLongLists(List.of(new int[] {11}));
+    read(UNSALTED, alone.bytes()).close();
+  }
+
+  private static Object[] oneLongList() {
+    final Object[] entries = new Object[SLOTS];
+    entries[0] = ascending(1, 11);
+    return entries;
   }
 
   @Test

@@ -117,6 +117,17 @@ final class BitUnpackSimdPackTest {
     }
   }
 
+  @ParameterizedTest
+  @MethodSource("everyWidth")
+  void bitsBeyondTheWidthDoNotReachTheNeighbours(final int width) {
+    assertEquals(mask(width), BitUnpackSimd.maskFor(width));
+    final long[] wide = {-1L, 0L, -1L, 0L, 0L};
+    final long[] cut = {mask(width), 0L, mask(width), 0L, 0L};
+    final byte[] target = new byte[bitByBit(cut, width).length];
+    BitUnpackSimd.pack(target, 0, wide, 0, wide.length, 0, width);
+    assertArrayEquals(bitByBit(cut, width), target);
+  }
+
   @Test
   void widthsOutsideZeroToSixtyFourAreRefused() {
     for (final int width : new int[] {-1, 65}) {

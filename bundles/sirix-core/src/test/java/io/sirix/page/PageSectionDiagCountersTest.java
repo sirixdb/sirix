@@ -137,6 +137,27 @@ final class PageSectionDiagCountersTest {
     assertRegionTableAccounting(before, after, 1);
   }
 
+  @Test
+  @DisplayName("a node-history page is a full encode of its index type on the write path, once")
+  void nodeHistoryPageIsCountedAsOneFullEncode() {
+    final int indexType = IndexType.RECORD_TO_REVISIONS.getID();
+    final Object[] entries = new Object[NodeHistoryPageFixture.SLOTS];
+    entries[3] = new int[] {1, 2};
+    final KeyValueLeafPage page =
+        NodeHistoryPageFixture.workingPage(NodeHistoryPageFixture.UNSALTED, 1, 2, entries, false);
+    try {
+      final long encodes = PageSectionDiag.fullEncodesForIndexType(indexType);
+      final long writes = PageSectionDiag.fullEncodesForPath(PageSectionDiag.SER_PATH_WRITE);
+      NodeHistoryPageFixture.write(NodeHistoryPageFixture.UNSALTED, page);
+      NodeHistoryPageFixture.write(NodeHistoryPageFixture.UNSALTED, page);
+      assertEquals(1, PageSectionDiag.fullEncodesForIndexType(indexType) - encodes,
+          "the second write serves the kept encoding");
+      assertEquals(1, PageSectionDiag.fullEncodesForPath(PageSectionDiag.SER_PATH_WRITE) - writes);
+    } finally {
+      page.close();
+    }
+  }
+
   /**
    * Re-recorded for per-tag string-region completeness.
    *

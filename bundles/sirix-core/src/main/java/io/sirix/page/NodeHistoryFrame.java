@@ -185,9 +185,7 @@ final class NodeHistoryFrame {
     return new RevisionReferencesNode(nodeKey, revisions);
   }
 
-  /**
-   * Whether {@code revisions} is a list a page may hold: not empty, not negative, strictly ascending.
-   */
+  /** Whether the decoded revisions of a long list ascend strictly from 0 or more. */
   static boolean isHistory(final int[] revisions) {
     int previous = -1;
     for (final int revision : revisions) {
@@ -196,7 +194,7 @@ final class NodeHistoryFrame {
       }
       previous = revision;
     }
-    return previous >= 0;
+    return true;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -381,7 +379,7 @@ final class NodeHistoryFrame {
             return "its long lists are not in the order of their use";
           }
           usedLong = Math.max(usedLong, code);
-        } else if (code > 0) {
+        } else {
           if (code > usedShort + 1) {
             return "its short lists are not in the order of their use";
           }

@@ -98,7 +98,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEnc
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.access.trx.page.FinalCommitEmptyPipelineTest"]
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
@@ -1185,3 +1185,12 @@ tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
 tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
+
+# FMT-241 packs its lanes with the shared bit packer; the kernels read what it writes.
+[[association]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+tests = ["io.sirix.page.pax.BitUnpackSimdPackTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest"]
+
+[[association]]
+class = "io.sirix.page.pax.NumberRegionCompact"
+tests = ["io.sirix.page.pax.NumberRegionTest", "io.sirix.page.pax.NumberRegionPerTagForTest"]

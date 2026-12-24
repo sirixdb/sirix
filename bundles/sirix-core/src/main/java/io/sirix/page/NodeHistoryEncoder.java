@@ -11,6 +11,9 @@ import io.sirix.node.Utils;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.settings.Constants;
 
+import it.unimi.dsi.fastutil.bytes.ByteArrays;
+import it.unimi.dsi.fastutil.ints.IntArrays;
+import net.openhft.hashing.LongHashFunction;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
@@ -30,9 +33,13 @@ final class NodeHistoryEncoder {
   private static final int REMOVED = -1;
   private static final int OVERFLOW = -2;
 
-  /** Scratch above these sizes is dropped after use; ordinary pages stay far below. */
-  private static final int RETAINED_INTEGERS = 4 * 1024;
-  private static final int RETAINED_LANE_BYTES = 16 * 1024;
+  private static final int INITIAL_INTEGERS = 4 * 1024;
+  private static final int INITIAL_LANE_BYTES = 16 * 1024;
+
+  /** The deltas of 1,024 short lists. */
+  private static final int MAX_DELTAS = PageLayout.SLOT_COUNT * (NodeHistoryLanes.MAX_SHORT_REVISIONS - 1);
+
+  private static final LongHashFunction LIST_HASH = LongHashFunction.xx3();
 
   /** Twice the largest number of lists, a power of two. */
   private static final int TABLE_SIZE = 2 * PageLayout.SLOT_COUNT;
@@ -43,7 +50,7 @@ final class NodeHistoryEncoder {
   private final int[] says = new int[PageLayout.SLOT_COUNT];
 
   /** The integers of all lists: revisions of the short ones, words of the long ones. */
-  private int[] integers = new int[RETAINED_INTEGERS];
+  private int[] integers = new int[INITIAL_INTEGERS];
   private int lists;
   /** List i, from 1, has the integers from end i - 1 to end i. */
   private final int[] listEnds = new int[PageLayout.SLOT_COUNT + 2];
@@ -63,9 +70,9 @@ final class NodeHistoryEncoder {
   private final long[] codes = new long[PageLayout.SLOT_COUNT];
   private final long[] firsts = new long[PageLayout.SLOT_COUNT];
   private final long[] ends = new long[PageLayout.SLOT_COUNT + 1];
-  private long[] deltas = new long[RETAINED_INTEGERS];
+  private final long[] deltas = new long[MAX_DELTAS];
   private final int[] starts = new int[PageLayout.SLOT_COUNT];
-  private byte[] encoded = new byte[RETAINED_LANE_BYTES];
+  private byte[] encoded = new byte[INITIAL_LANE_BYTES];
 
   private NodeHistoryEncoder() {}
 
@@ -147,8 +154,7 @@ final class NodeHistoryEncoder {
         final int slot = (wordIndex << 6) + Long.numberOfTrailingZeros(word);
         word &= word - 1;
         final int length = PageLayout.getRecordOnlyLength(frame, slot);
-        // A slot of length 0 holds the DeweyID of a record in an overflow page.
-        if (length > 0 && says[slot] == NOTHING) {
+        if (says[slot] == NOTHING) {
           final long at = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(frame, slot));
           previous = addRecordImage(page, frame, at, length, slot, previous);
           says[slot] = previous;
@@ -164,7 +170,7 @@ final class NodeHistoryEncoder {
     if (kind == REMOVED_KIND && length == 1) {
       return REMOVED;
     }
-    if (kind != REVISIONS_KIND || length < NodeHistoryFrame.REVISIONS_IMAGE_HEADER) {
+    if (kind != REVISIONS_KIND) {
       throw new IllegalStateException("Slot " + slot + " of page " + page.getPageKey() + " holds a record of kind "
           + kind + " and " + length + " bytes; a node-history page holds revision lists");
     }
@@ -175,10 +181,7 @@ final class NodeHistoryEncoder {
   }
 
   private void reserve(final int count) {
-    final int needed = listEnds[lists] + count;
-    if (needed > integers.length) {
-      integers = Arrays.copyOf(integers, Math.max(needed, 2 * integers.length));
-    }
+    integers = IntArrays.grow(integers, listEnds[lists] + count, listEnds[lists]);
   }
 
   /**
@@ -192,11 +195,7 @@ final class NodeHistoryEncoder {
     if (guess > 0 && equalsList(guess, from, to, longList)) {
       return guess;
     }
-    int hash = count;
-    for (int i = from; i < to; i++) {
-      hash = 31 * hash + integers[i];
-    }
-    int place = (hash * 0x9E3779B9 >>> 16) & TABLE_SIZE - 1;
+    int place = (int) LIST_HASH.hashInts(integers, from, count) & TABLE_SIZE - 1;
     while (table[place] != 0) {
       if (equalsList(table[place], from, to, longList)) {
         return table[place];
@@ -274,7 +273,6 @@ final class NodeHistoryEncoder {
         }
       }
     }
-    dropOversizedScratch();
   }
 
   /** Whether slot {@code slot} was taken from an overflow page. */
@@ -292,7 +290,6 @@ final class NodeHistoryEncoder {
   void setLanes(final MemorySegment frame) {
     encodeLanes();
     NodeHistoryFrame.setLanes(frame, encoded, lanes.length);
-    dropOversizedScratch();
   }
 
   /** Find the runs, number the lists in the order of their first use, and take their widths. */
@@ -348,9 +345,6 @@ final class NodeHistoryEncoder {
   }
 
   private void encodeShortLists() {
-    if (deltas.length < listEnds[lists]) {
-      deltas = new long[integers.length];
-    }
     int base = Integer.MAX_VALUE;
     int largestFirst = 0;
     int largestDelta = 0;
@@ -379,9 +373,7 @@ final class NodeHistoryEncoder {
   }
 
   private void encodeLanes() {
-    if (encoded.length < lanes.length) {
-      encoded = new byte[lanes.length];
-    }
+    encoded = ByteArrays.ensureCapacity(encoded, lanes.length, 0);
     BitUnpackSimd.pack(encoded, 0, codes, 0, lanes.runs, 0, lanes.codeWidth);
     BitUnpackSimd.pack(encoded, lanes.firstsAt, firsts, 0, lanes.shortLists, lanes.base, lanes.firstWidth);
     BitUnpackSimd.pack(encoded, lanes.endsAt, ends, 0, lanes.shortLists + 1, 0, lanes.endWidth);
@@ -410,16 +402,6 @@ final class NodeHistoryEncoder {
     Arrays.fill(encoded, at, at + NodeHistoryLanes.MAX_LISTED_STARTS, (byte) 0);
     for (int run = 0; run < lanes.runs; run++) {
       encoded[at + (starts[run] >>> 3)] |= (byte) (1 << (starts[run] & 7));
-    }
-  }
-
-  private void dropOversizedScratch() {
-    if (integers.length > RETAINED_INTEGERS) {
-      integers = new int[RETAINED_INTEGERS];
-      deltas = new long[RETAINED_INTEGERS];
-    }
-    if (encoded.length > RETAINED_LANE_BYTES) {
-      encoded = new byte[RETAINED_LANE_BYTES];
     }
   }
 }

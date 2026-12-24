@@ -7,15 +7,18 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -24,14 +27,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -241,10 +242,71 @@ final class NodeHistoryRunsStoreConformanceTest {
     }
   }
 
+  /**
+   * A large insert writes history pages out before its commit. The writer reads them back out of the
+   * file, changes some of them again, and both the writer and later readers see every entry.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void pagesWrittenOutBeforeTheCommitAreReadAndChangedAgain(final VersioningType versioning) {
+    final Path path = directory.resolve("epochs-" + versioning.name());
+    final List<Map<Long, int[]>> published = new ArrayList<>();
+    published.add(new HashMap<>());
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                              .storageType(StorageType.FILE_CHANNEL)
+                                                              .versioningApproach(versioning)
+                                                              .storeNodeHistory(true)
+                                                              .build()));
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx(512, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final Script script = new Script(writer, published);
+        writer.insertObjectAsFirstChild();
+        script.histories.put(OBJECT, new int[] {1});
+        script.insert(4 * Constants.NDP_NODE_COUNT - 100);
+        assertTrue(StorageEpochTestSupport.rotatedEpochs(writer) >= 4, "fixture: pages were written out");
+        assertHistories(script.histories, writer.getStorageEngineWriter(), "the writer during the insert");
+        script.store(1_100, listForAnOverflowPage(3));
+        script.store(2_100, new int[] {0, 1});
+        script.commit(); // 1
+        script.touch(1_020, 1_030, 1);
+        script.commit(); // 2
+        for (int revision = 1; revision <= 2; revision++) {
+          assertRevision(published, session, revision, "open");
+        }
+      }
+    }
+    for (int revision = 1; revision <= 2; revision++) {
+      Databases.clearGlobalCaches();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+          final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        assertRevision(published, session, revision, "reopened");
+      }
+    }
+  }
+
+  /** A caller that holds the page reads the same entries out of it. */
+  private static void assertPageSaysTheSame(final Map<Long, int[]> expected, final StorageEngineReader reader,
+      final int revision) {
+    final KeyValuePage<?> page =
+        (KeyValuePage<?>) reader.getRecordPage(new IndexLogKey(IndexType.RECORD_TO_REVISIONS, 0, 0, revision)).page();
+    for (long key = 1; key < Constants.NDP_NODE_COUNT; key++) {
+      final int[] list = expected.get(key);
+      final DataRecord said = reader.getValue(page, key);
+      if (list == null || list == REMOVED_ENTRY) {
+        assertTrue(said == null || said.getKind() == NodeKind.DELETE, "key " + key);
+      } else {
+        assertArrayEquals(list, assertInstanceOf(RevisionReferencesNode.class, said, "key " + key).getRevisions());
+      }
+    }
+  }
+
   private static void assertRevision(final List<Map<Long, int[]>> published, final JsonResourceSession session,
       final int revision, final String where) {
     try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
       assertHistories(published.get(revision), reader, where + " resource, revision " + revision);
+      assertPageSaysTheSame(published.get(revision), reader, revision);
     }
   }
 }
