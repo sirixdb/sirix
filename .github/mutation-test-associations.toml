@@ -410,7 +410,7 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageSelectBoundsTest", "io.sirix
 
 [[association]]
 class = "io.sirix.access.Databases"
-tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
+tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.access.DatabaseOwnershipTest"]
 
 [[association]]
 class = "io.sirix.io.DurableFiles"
