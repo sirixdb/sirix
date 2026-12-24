@@ -10,6 +10,8 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.nio.ByteBuffer;
@@ -23,6 +25,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class DerivedRevisionMappingTest {
   @TempDir
   File directory;
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void floorInAPrecedingLeaf(final boolean xml) throws Exception {
+    final var path = directory.toPath().resolve("mapping-gap");
+    if (xml) {
+      Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    } else {
+      Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    }
+    try (var database = xml ? Databases.openXmlDatabase(path) : Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("index").build());
+      try (var session = database.beginResourceSession("index"); var writer = session.beginNodeTrx()) {
+        final var storage = writer.getStorageEngineWriter();
+        mapping(0x6139).write(storage);
+        mapping(0x76c4).write(storage);
+        for (int i = 0; i < 513; i++) {
+          mapping(0x5000 + (i * 977 % 4096)).write(storage);
+        }
+        mapping(0x787f).write(storage);
+        writer.commit();
+        try (StorageEngineReader reader = session.beginStorageEngineReader()) {
+          assertEquals(mapping(0x76c4), DerivedRevisionMapping.floor(reader, 0x7700, 0xf00));
+        }
+      }
+    }
+  }
 
   @Test
   void windowsBoundHistoricalReadsPreserveGapsAndExcludeTheFrontier() {
