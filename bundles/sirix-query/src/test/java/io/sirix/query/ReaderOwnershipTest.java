@@ -7,7 +7,10 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.module.StaticContext;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.query.function.jn.temporal.OpenBitemporal;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
+import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -89,6 +92,47 @@ final class ReaderOwnershipTest {
             () -> OpenBitemporal.forSlice().execute((StaticContext) null, context, arguments));
       }
       readers.assertUnchanged("a slice with an unknown comparison mode");
+    }
+  }
+
+  @Test
+  @Verifies("QRY-804")
+  void anXmlItemHistoryHandsOutOneReaderForEachRevisionOfTheNode() throws Exception {
+    try (final var store = BasicXmlDBStore.newBuilder().location(directory).storeNodeHistory(false).build();
+        final var context = SirixQueryContext.createWithNodeStore(store);
+        final var chain = SirixCompileChain.createWithNodeStore(store)) {
+      TemporalReaderFixture.run(chain, context, "xn:store('x','r',<a><b/></a>)");
+      TemporalReaderFixture.run(chain, context, "insert nodes <c/> into xn:doc('x','r')/a");
+      final String history = "for $a in sdb:item-history(xn:doc('x','r')/a) return count($a/*)";
+      assertEquals("1 2", TemporalReaderFixture.run(chain, context, history));
+      try (final var readers = new OpenReaders(store.lookup("x").getDatabase().beginResourceSession("r"), 2)) {
+        for (int i = 0; i < CALLS; i++) {
+          assertEquals("1 2", TemporalReaderFixture.run(chain, context, history));
+        }
+        // The document, and the node in each of its two revisions.
+        readers.assertOnlyHandedOut(3 * CALLS, history);
+      }
+    }
+  }
+
+  /**
+   * A document's cursor is a proxy when a lookup made it and may be a plain transaction otherwise.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @Verifies("QRY-804")
+  void releasingADocumentClosesItsReaderAndNoOther(final boolean proxied) throws Exception {
+    TemporalReaderFixture.create(directory);
+    try (final var store = TemporalReaderFixture.store(directory)) {
+      final var session = store.lookup("t").getDatabase().beginResourceSession("rows");
+      try (final var readers = new OpenReaders(session, 1)) {
+        final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1);
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(proxied
+            ? new ThreadSafeJsonReadOnlyTrx(reader)
+            : reader);
+        assertTrue(reader.isClosed());
+        readers.assertUnchanged("releaseOwner");
+      }
     }
   }
 

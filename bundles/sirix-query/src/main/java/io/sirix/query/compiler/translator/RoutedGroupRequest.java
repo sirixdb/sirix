@@ -126,15 +126,12 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
         return null;
       }
       final JsonDBItem document = collection.getDocument(routed.resource(), txInstant);
-      if (document == null) {
-        diag("no document");
+      if (document == null || document.getResourceSession().getResourceConfig().getValidTimeConfig() == null) {
+        diag("no document or no valid-time configuration");
+        SirixValidTimeScanExpr.releaseDocument(document);
         return null;
       }
       try {
-        if (document.getResourceSession().getResourceConfig().getValidTimeConfig() == null) {
-          diag("no valid-time configuration");
-          return null;
-        }
         return new RoutedRows(ValidTimeIntervalIndex.keys(document, validInstant, true),
             document.getTrx().getRevisionNumber());
       } finally {

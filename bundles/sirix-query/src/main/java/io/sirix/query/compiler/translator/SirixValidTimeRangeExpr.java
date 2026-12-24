@@ -117,12 +117,7 @@ final class SirixValidTimeRangeExpr implements Expr {
   }
 
   private @Nullable RoutedKeys baseKeys(final QueryContext ctx, final Tuple tuple) {
-    if (baseSource instanceof SirixValidTimeScanExpr scan) {
-      return scan.routedKeys(ctx, tuple);
-    }
-    if (baseSource instanceof SirixValidTimeRangeExpr range) {
-      return range.routedKeys(ctx, tuple);
-    }
+    // The folding step admits the bitemporal opener alone as the base of a range.
     return ValidTimeIntervalIndex.takeRoutedKeys(Objects.requireNonNull(baseSource).evaluate(ctx, tuple));
   }
 
