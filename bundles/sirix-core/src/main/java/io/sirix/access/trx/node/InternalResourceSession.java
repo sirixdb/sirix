@@ -89,6 +89,13 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   DatabaseNotifications.Retirement retireHistory(int revision);
 
+  /** The scope in which revisions are removed. Not used yet. */
+  @FunctionalInterface
+  interface RevisionRemoval extends AutoCloseable {
+    @Override
+    void close();
+  }
+
   @Nullable
   InternalNodeTrx<?> enterHistoryRetirement(InternalNodeTrx<?> owner);
 

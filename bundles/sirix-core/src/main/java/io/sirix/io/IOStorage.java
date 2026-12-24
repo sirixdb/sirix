@@ -487,6 +487,11 @@ public interface IOStorage {
    */
   RevisionIndexHolder getRevisionIndexHolder();
 
+  /** Whether the platform may refuse to shorten the files of this storage while it is open. Not used yet. */
+  default boolean mayRefuseToShortenFiles() {
+    return false;
+  }
+
   /** Whether opening this storage keeps the validated root hashes in the revision index. */
   default boolean retainRootHashes() {
     return false;

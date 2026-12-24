@@ -508,7 +508,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       return advance(true, maxRevisions);
     }
 
-    private boolean advance(final boolean manual) {
+    boolean advance(final boolean manual) {
       return advance(manual, 8);
     }
 

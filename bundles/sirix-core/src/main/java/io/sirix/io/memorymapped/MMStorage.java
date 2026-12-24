@@ -43,6 +43,7 @@ import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.SharedArenas;
 import io.sirix.io.Writer;
 import io.sirix.io.filechannel.FileChannelReader;
+import io.sirix.utils.OS;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -71,6 +72,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @author Johannes Lichtenberger
  */
 public final class MMStorage implements IOStorage {
+
+  /** Whether the platform refuses to shorten a file as long as a part of it is mapped. Not used yet. */
+  static volatile boolean mappedFilesCannotShrink = OS.isWindows();
 
   private final UberPage openingUberPage;
 

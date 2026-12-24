@@ -1,5 +1,6 @@
 package io.sirix.access.trx.node;
 
+import io.sirix.access.trx.node.InternalResourceSession.RevisionRemoval;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.exception.SirixRevisionInUseException;
@@ -145,7 +146,7 @@ final class TruncationFence {
    * @throws SirixRevisionInUseException if a reader above {@code target} is open; the fence is then
    *         open again
    */
-  Removal beginRemoval(final int target) {
+  RevisionRemoval beginRemoval(final int target) {
     checking.lock();
     boolean decided = false;
     try {
@@ -171,7 +172,7 @@ final class TruncationFence {
   }
 
   /** The time in which revisions are removed; closing it admits readers of every revision again. */
-  final class Removal implements AutoCloseable {
+  final class Removal implements RevisionRemoval {
     private Removal() {}
 
     @Override
