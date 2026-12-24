@@ -1538,10 +1538,10 @@ class = "io.sirix.rest.crud.json.JsonUpdate"
 method = "update$lambda$0"
 descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/json/JsonUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [226, 242]
+indexes = [231, 247]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "dbdd8e9c44ac052b59d7c79d85fc2f31d0775cb4"
+checked_at = "9a2cbe7cffb70a633be80f5d9e7625cba8bc1532"
 justification = """The removed call closes the write transaction at the end of `wtx.use`, on the normal
 and on the exceptional exit. The block sits inside `manager.use`, and closing the resource session
 rolls back and closes every transaction still open on it (AbstractResourceSession.closeQuiescent),
@@ -1558,10 +1558,10 @@ class = "io.sirix.rest.crud.xml.XmlUpdate"
 method = "update$lambda$0"
 descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/xml/XmlUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [202, 218]
+indexes = [233, 249]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "dbdd8e9c44ac052b59d7c79d85fc2f31d0775cb4"
+checked_at = "9a2cbe7cffb70a633be80f5d9e7625cba8bc1532"
 justification = """The same writer scope as JsonUpdate, for XML: the removed call closes the write
 transaction at the end of `wtx.use`, and the enclosing `manager.use` closes the resource session,
 which rolls back and closes every transaction still open on it before the handler answers. Every
@@ -1569,4 +1569,4 @@ XML insertion mode, replace included, has committed on the normal exit, so nothi
 an exceptional exit the pending change is discarded either way and the same exception reaches the
 failure handler. No status, body, header, revision or persisted byte differs; only the moment the
 write permit is released moves to the end of the enclosing block, within the same request. The
-completed report measured SURVIVED over 33 tests."""
+completed report measured SURVIVED over 40 tests."""
