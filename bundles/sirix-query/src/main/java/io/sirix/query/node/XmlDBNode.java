@@ -17,6 +17,7 @@ import io.sirix.axis.temporal.LastAxis;
 import io.sirix.axis.temporal.NextAxis;
 import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.stream.node.SirixNodeStream;
 import io.sirix.query.stream.node.TemporalSirixNodeStream;
 import io.sirix.node.NodeKind;
@@ -1279,7 +1280,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
           wtx.remove();
           return true;
         } catch (final SirixException e) {
-          throw new DocumentException(e.getCause());
+          throw DocumentFailures.of(e);
         }
       }
       throw new DocumentException("No attribute with name " + name + " exists!");
@@ -1332,7 +1333,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         rtx.moveTo(other.getNodeKey());
         wtx.replaceNode(rtx);
       } catch (final SirixException e) {
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       }
       return new XmlDBNode(wtx, collection);
     } else {
@@ -1341,7 +1342,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       try {
         return replace(builder.getStartNodeKey(), wtx);
       } catch (final SirixException e) {
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       }
     }
   }

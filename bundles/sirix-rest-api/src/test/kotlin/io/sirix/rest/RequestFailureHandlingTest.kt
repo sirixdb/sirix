@@ -2,6 +2,7 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.brackit.query.atomic.QNm
+import io.sirix.exception.CommitOutcomeUnknownException
 import io.sirix.rest.crud.MissingPreconditionException
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Tag
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /**
@@ -156,6 +159,56 @@ class RequestFailureHandlingTest {
                         "database names must not contain path separators",
                         response.bodyAsJsonObject()!!.getString("message")
                     )
+                    testContext.completeNow()
+                }
+            } catch (t: Throwable) {
+                testContext.failNow(t)
+            }
+        }
+    }
+
+    /**
+     * TXN-705 / REST-209: a commit whose durability is unknown is not a client error and not a plain
+     * failure. It answers 500 with the candidate revision and its commit timestamp, whether it is
+     * thrown as itself, wrapped in the query error a store function raises (which alone maps to 400)
+     * or under an explicit client status.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = ["raw", "query", "http"])
+    @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
+    @DisplayName("An unknown commit outcome answers 500 with the revision, however it is wrapped")
+    fun unknownCommitOutcomeIsNeverAClientErrorOrAPlainFailure(
+        wrapping: String,
+        vertx: Vertx,
+        testContext: VertxTestContext
+    ) {
+        val timestamp = Instant.parse("2026-12-24T08:00:00.123456Z")
+        val unknown = CommitOutcomeUnknownException(7, timestamp, IOException("fsync failed"))
+        val router = Router.router(vertx)
+        val scope = CoroutineScope(vertx.dispatcher())
+        router.get("/commit").coroutineHandler(scope) {
+            throw when (wrapping) {
+                "query" -> QueryException(unknown, QNm("store failed"))
+                "http" -> HttpException(400, unknown)
+                else -> unknown
+            }
+        }
+        router.route().failureHandler(routerFailureHandler())
+
+        GlobalScope.launch(vertx.dispatcher()) {
+            try {
+                val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
+                val client = WebClient.create(vertx)
+
+                val response = client.get(server.actualPort(), "localhost", "/commit").send().coAwait()
+                testContext.verify {
+                    assertEquals(500, response.statusCode())
+                    val body = response.bodyAsJsonObject()!!
+                    assertEquals(500, body.getInteger("statusCode"))
+                    assertEquals(COMMIT_OUTCOME_UNKNOWN_MESSAGE, body.getString("message"))
+                    assertEquals("unknown", body.getString("commitOutcome"))
+                    assertEquals(7, body.getInteger("revision"))
+                    assertEquals(timestamp.toString(), body.getString("commitTimestamp"))
                     testContext.completeNow()
                 }
             } catch (t: Throwable) {

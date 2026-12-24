@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import io.sirix.exception.CommitOutcomeUnknownException
 import io.sirix.access.MutationGate
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.ResourceConfiguration
@@ -135,20 +136,46 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
                             database.removeResource(resPathName)
                         } catch (cleanup: Exception) {
                             failure.addSuppressed(cleanup)
+                            throw failure
                         }
-                        throw failure
+                        throw knownAfterRollback(failure, resPathName)
                     }
                 }
-                database.beginResourceReplacement(resPathName).use { replacement ->
-                    val staged = replacement.stagedResourceName()
-                    check(database.createResource(resConfig(staged))) {
-                        "Could not stage the replacement of resource '$resPathName'"
+                var imported = false
+                try {
+                    database.beginResourceReplacement(resPathName).use { replacement ->
+                        val staged = replacement.stagedResourceName()
+                        check(database.createResource(resConfig(staged))) {
+                            "Could not stage the replacement of resource '$resPathName'"
+                        }
+                        val result = runBlocking { block(staged) }
+                        imported = true
+                        replacement.publish()
+                        return result
                     }
-                    val result = runBlocking { block(staged) }
-                    replacement.publish()
-                    return result
+                } catch (failure: Exception) {
+                    // Closing the replacement discarded the staging resource; a failure of the
+                    // publication itself is not an import failure and passes unchanged.
+                    throw if (imported) failure else knownAfterRollback(failure, resPathName)
                 }
             }
+        }
+
+        /**
+         * TXN-705: a commit whose outcome is unknown stops being unknown once the resource it
+         * wrote to has been removed: nothing of the request exists, and the target is as it was.
+         * The client is then told a plain failure, which it may repeat, instead of an outcome to
+         * resolve. Any other failure passes unchanged.
+         */
+        internal fun knownAfterRollback(failure: Exception, resource: String): Exception {
+            val unknown = CommitOutcomeUnknownException.findIn(failure) ?: return failure
+            val known = IllegalStateException(
+                "Could not write resource '$resource': a commit could not be made durable. " +
+                    "What the request wrote was removed.",
+                unknown.cause
+            )
+            known.addSuppressed(failure)
+            return known
         }
     }
 

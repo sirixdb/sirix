@@ -12,6 +12,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceAccessScope;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.api.Database;
 import io.sirix.api.RevisionInfo;
@@ -741,6 +742,18 @@ public final class ToolHandlers {
     return new CallToolResult(List.of(new TextContent(MAPPER.writeValueAsString(result))), error, result, null);
   }
 
+  /** The result code of a tool call whose commit has an unknown outcome ({@code spec: TXN-705}). */
+  static final String COMMIT_OUTCOME_UNKNOWN = "commit_outcome_unknown";
+
+  /**
+   * What the caller of a tool is told then. Each tool call opens and closes the database, so the next
+   * call sees the outcome that occurred.
+   */
+  static final String COMMIT_OUTCOME_UNKNOWN_MESSAGE =
+      "The outcome of the commit is unknown: the revision may or may not exist. Do not repeat the call before "
+          + "reading the history of the resource (sirix_history): the commit happened only if the history lists "
+          + "this revision with this timestamp.";
+
   @FunctionalInterface
   private interface ToolAction {
     CallToolResult execute() throws Exception;
@@ -757,7 +770,21 @@ public final class ToolHandlers {
       } else if (resource != null) {
         throw new IllegalArgumentException("A database is required with a resource");
       }
-      final var result = action.execute();
+      final CallToolResult result;
+      try {
+        result = action.execute();
+      } catch (final Exception e) {
+        // spec: TXN-705 -- found under any wrapper (a query error, a failed task) and reported before
+        // every other mapping: the commit may have happened, so this is not an "operation failed".
+        final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(e);
+        if (unknown == null) {
+          throw e;
+        }
+        auditLog.log(toolName, params, "unknown", unknown.getMessage());
+        LOG.error("Tool {}: the outcome of the commit of revision {} is unknown", toolName, unknown.getRevision(), e);
+        return structuredResult(Map.of("code", COMMIT_OUTCOME_UNKNOWN, "revision", unknown.getRevision(), "timestamp",
+            unknown.getCommitTimestamp().toString(), "message", COMMIT_OUTCOME_UNKNOWN_MESSAGE), true);
+      }
       auditLog.log(toolName, params, Boolean.TRUE.equals(result.isError())
           ? "error"
           : "success", null);

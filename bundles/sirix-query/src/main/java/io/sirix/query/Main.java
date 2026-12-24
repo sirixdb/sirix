@@ -28,6 +28,7 @@
 
 package io.sirix.query;
 
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
@@ -322,6 +323,11 @@ public final class Main {
 
   /** A non-query failure is reported under Brackit's internal dynamic error code. */
   static QueryException asQueryException(final RuntimeException failure) {
+    // spec: TXN-705 -- under whatever wrapper it arrives, an unknown commit outcome is reported in
+    // its own words: the user must not read it as a failed query to run again.
+    final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(failure);
+    if (unknown != null)
+      return new QueryException(failure, ErrorCode.BIT_DYN_INT_ERROR, "%s", unknown.getMessage());
     if (failure instanceof QueryException queryException)
       return queryException;
     final String message = failure.getMessage();

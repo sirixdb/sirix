@@ -1,0 +1,146 @@
+package io.sirix.mcp;
+
+import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.Loss;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * A write tool whose commit has an unknown outcome ({@code TXN-705}) does not answer "Operation
+ * failed": the result names the revision and its commit timestamp, the failed force is not issued
+ * again, and the history then shows which outcome occurred.
+ */
+@Isolated
+@Verifies("TXN-705")
+final class UnknownCommitOutcomeToolTest {
+
+  private static final String DATABASE = "db";
+
+  private static final String RESOURCE = "resource";
+
+  @TempDir
+  Path directory;
+
+  private ForceFaults faults;
+
+  private ToolHandlers tools;
+
+  @BeforeEach
+  void setUp() throws IOException {
+    final Path database = directory.resolve(DATABASE);
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    try (final var db = Databases.openJsonDatabase(database)) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+      try (final var session = db.beginResourceSession(RESOURCE); final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"name\":\"Alice\",\"tags\":[1,2]}"));
+      }
+    }
+    final McpServerConfig config = McpServerConfig.defaults(directory).withReadOnly(false);
+    final AccessControl accessControl = new AccessControl(config);
+    tools = new ToolHandlers(config, accessControl, new OutputSanitizer(config), new SnapshotRegistry(accessControl),
+        AuditLog.create(config));
+    faults = ForceFaults.install(directory.toRealPath());
+  }
+
+  @AfterEach
+  void tearDown() {
+    faults.close();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"update", "delete", "revert"})
+  void aWriteToolReportsTheUnknownOutcomeAndTheHistoryResolvesIt(final String tool) {
+    if (tool.equals("revert")) {
+      assertThat(call("update").isError()).isFalse();
+    }
+    final int head = newestRevision();
+    faults.arm(1, Loss.LOST);
+
+    final CallToolResult result = call(tool);
+
+    assertThat(faults.fired()).as("the armed barrier was never reached").isTrue();
+    assertThat(result.isError()).isTrue();
+    assertThat(text(result)).doesNotContain("Operation failed");
+    final Map<?, ?> report = (Map<?, ?>) result.structuredContent();
+    assertThat(report.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+    assertThat(report.get("revision")).isEqualTo(head + 1);
+    assertThat(report.get("message")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN_MESSAGE);
+    assertThat(faults.barriersAfterFailure()).as("barriers: %s", faults.trace()).isZero();
+
+    // The tool call closed the database, so the history is what a reopened store shows.
+    faults.arm(0, Loss.KEPT);
+    final String history = text(tools.history(null, request(Map.of("database", DATABASE, "resource", RESOURCE))));
+    final int resolved = newestRevision();
+    assertThat(resolved).isBetween(head, head + 1);
+    if (resolved == head + 1) {
+      assertThat(history).contains("\"timestamp\":\"" + report.get("timestamp") + "\"");
+    } else {
+      assertThat(history).doesNotContain("\"timestamp\":\"" + report.get("timestamp") + "\"");
+    }
+
+    // The resource accepts writes again, on top of the resolved history: the same call if it did
+    // not happen, and otherwise one that undoes it.
+    final CallToolResult next = call(resolved == head
+        ? tool
+        : "revert");
+    assertThat(next.isError()).as(text(next)).isFalse();
+    assertThat(newestRevision()).isEqualTo(resolved + 1);
+  }
+
+  private CallToolResult call(final String tool) {
+    final Map<String, Object> arguments = new HashMap<>();
+    arguments.put("database", DATABASE);
+    arguments.put("resource", RESOURCE);
+    return switch (tool) {
+      case "update" -> {
+        arguments.put("nodeKey", 2);
+        arguments.put("value", "Bob");
+        yield tools.update(null, request(arguments));
+      }
+      case "delete" -> {
+        arguments.put("nodeKey", 2);
+        yield tools.delete(null, request(arguments));
+      }
+      case "revert" -> {
+        arguments.put("revision", 1);
+        yield tools.revert(null, request(arguments));
+      }
+      default -> throw new IllegalArgumentException(tool);
+    };
+  }
+
+  private int newestRevision() {
+    try (final var db = Databases.openJsonDatabase(directory.resolve(DATABASE));
+        final var session = db.beginResourceSession(RESOURCE)) {
+      return session.getMostRecentRevisionNumber();
+    }
+  }
+
+  private static CallToolRequest request(final Map<String, Object> arguments) {
+    return new CallToolRequest("test", arguments);
+  }
+
+  private static String text(final CallToolResult result) {
+    return ((TextContent) result.content().getFirst()).text();
+  }
+}

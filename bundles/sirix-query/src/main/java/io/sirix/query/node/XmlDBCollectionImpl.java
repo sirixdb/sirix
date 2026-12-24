@@ -9,6 +9,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.Databases;
@@ -150,7 +151,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final var resourceName = resources.get(0).getFileName().toString();
       return getDocumentInternal(resourceName, pointInTime);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -215,7 +216,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       database.close();
       Databases.removeDatabase(databaseFile);
     } catch (final SirixIOException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -252,7 +253,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final var resourceName = resources.get(0).getFileName().toString();
       return getDocumentInternal(resourceName, revision);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -449,7 +450,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         documents.add(new XmlDBNode(resource.beginNodeReadOnlyTrx(resolved), this));
       } catch (final SirixException e) {
         closeResourceSession(resource);
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       } catch (final Exception e) {
         closeResourceSession(resource);
         throw e;

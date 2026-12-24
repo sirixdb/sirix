@@ -1,0 +1,126 @@
+package io.sirix.cli
+
+import io.sirix.access.Databases
+import io.sirix.api.CommitOutcome
+import io.sirix.cli.commands.CliCommand
+import io.sirix.cli.commands.CliCommandTestConstants
+import io.sirix.cli.commands.JsonInsertionMode
+import io.sirix.cli.commands.Update
+import io.sirix.cli.commands.createJsonDatabase
+import io.sirix.cli.commands.createSirixTestFileName
+import io.sirix.cli.commands.setupTestDbJsonFromString
+import io.sirix.exception.CommitOutcomeUnknownException
+import io.sirix.io.fault.ForceFaults
+import io.sirix.io.fault.ForceFaults.Loss
+import io.sirix.spec.Verifies
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.Isolated
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.PrintStream
+import java.nio.file.Paths
+import java.time.Instant
+import java.util.Locale
+
+/**
+ * TXN-705 at the command line: a command whose commit has an unknown outcome does not end like a
+ * failed command. It names the revision and the commit timestamp on standard error and ends with
+ * its own exit status; every other failure still propagates unchanged.
+ */
+@Isolated
+@Verifies("TXN-705")
+internal class UnknownCommitOutcomeCliTest {
+
+    private lateinit var databaseFile: String
+
+    private lateinit var faults: ForceFaults
+
+    @BeforeEach
+    fun setUp() {
+        databaseFile = createSirixTestFileName()
+        createJsonDatabase(databaseFile)
+        setupTestDbJsonFromString(databaseFile, CliCommandTestConstants.TEST_JSON_DATA)
+        faults = ForceFaults.install(Paths.get(databaseFile).toRealPath())
+    }
+
+    @AfterEach
+    fun tearDown() {
+        faults.close()
+        File(databaseFile).deleteRecursively()
+    }
+
+    @Test
+    fun anUpdateWhoseForceFailsEndsWithTheUnknownOutcomeStatusAndNamesTheRevision() {
+        val head = newestRevision()
+        faults.arm(1, Loss.LOST)
+        val err = ByteArrayOutputStream()
+
+        val status = run(update(), PrintStream(err, true))
+
+        assertTrue(faults.fired(), "the armed barrier was never reached")
+        assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, status)
+        assertNotEquals(1, EXIT_COMMIT_OUTCOME_UNKNOWN, "a failed command ends with 1")
+        val report = err.toString()
+        assertTrue(report.contains("revision ${head + 1} "), report)
+        assertTrue(report.contains("is unknown"), report)
+        assertTrue(report.contains("resource-history"), report)
+        assertEquals(0, faults.barriersAfterFailure(), "a barrier followed the failed one: ${faults.trace()}")
+
+        // The command closed the database, so the resource now knows the outcome it reported.
+        faults.arm(0, Loss.KEPT)
+        val timestamp = Instant.parse(report.substringAfter("commit timestamp ").substringBefore(")"))
+        val resolved = Databases.openJsonDatabase(Paths.get(databaseFile)).use { database ->
+            database.beginResourceSession(CliCommandTestConstants.TEST_RESOURCE).use { session ->
+                val outcome = session.resolveCommitOutcome(head + 1, timestamp)
+                assertNotEquals(CommitOutcome.UNKNOWN, outcome)
+                assertEquals(if (outcome == CommitOutcome.COMMITTED) head + 1 else head, session.mostRecentRevisionNumber)
+                session.mostRecentRevisionNumber
+            }
+        }
+
+        // The command can then be run again, on top of the resolved history.
+        assertEquals(0, run(update(), PrintStream(ByteArrayOutputStream())))
+        assertEquals(resolved + 1, newestRevision())
+    }
+
+    @Test
+    fun aWrappedUnknownOutcomeIsFoundAndEveryOtherFailurePropagatesUnchanged() {
+        val unknown = CommitOutcomeUnknownException(7, Instant.parse("2026-12-24T08:00:00.123456Z"), IOException("fsync"))
+        val err = ByteArrayOutputStream()
+
+        assertEquals(EXIT_COMMIT_OUTCOME_UNKNOWN, run(failing(IllegalStateException("wrapped", unknown)), PrintStream(err)))
+        assertTrue(err.toString().contains("revision 7 (commit timestamp 2026-12-24T08:00:00.123456Z)"), err.toString())
+
+        val plain = IllegalStateException("resource is missing")
+        val quiet = ByteArrayOutputStream()
+        assertSame(plain, assertThrows(IllegalStateException::class.java) { run(failing(plain), PrintStream(quiet)) })
+        assertEquals("", quiet.toString(), "an ordinary failure is not reported as an unknown outcome")
+    }
+
+    private fun failing(failure: RuntimeException): CliCommand = object : CliCommand(CliOptions(databaseFile, false)) {
+        override fun execute() {
+            throw failure
+        }
+    }
+
+    private fun update(): Update = Update(
+        CliOptions(databaseFile, false),
+        CliCommandTestConstants.TEST_JSON_DATA_MODIFIED,
+        CliCommandTestConstants.TEST_RESOURCE,
+        JsonInsertionMode.AS_FIRST_CHILD.name.replace('_', '-').lowercase(Locale.getDefault()),
+        1,
+        CliCommandTestConstants.TEST_USER
+    )
+
+    private fun newestRevision(): Int = Databases.openJsonDatabase(Paths.get(databaseFile)).use { database ->
+        database.beginResourceSession(CliCommandTestConstants.TEST_RESOURCE).use { it.mostRecentRevisionNumber }
+    }
+}
