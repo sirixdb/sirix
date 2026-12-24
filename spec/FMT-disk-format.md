@@ -1749,7 +1749,7 @@ damaged image is refused. A value one above the range of a column widens it and 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
-- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`, `aFoldLooksUpAChunkOncePerRowAndVector`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come.
 
@@ -1760,7 +1760,9 @@ strategy, after a revert and after a cold reopen.
 
 A point read MUST decode in place: it MUST NOT unpack a column or a table before it reads it. Over the
 histories of the acceptance criteria, point reads MUST NOT read more chunks than they did in the
-eight-byte form (format 5), and MUST NOT allocate more bytes. The rules for lag, admission and refusal (TXN-612) do not depend on the form.
+eight-byte form (format 5), and MUST NOT allocate more bytes. A fold MUST NOT look up a chunk for every
+field: at most twice for each endpoint, once and once more for each extrema lane for each node, and twice
+for each chunk. The rules for lag, admission and refusal (TXN-612) do not depend on the form.
 
 **Acceptance criteria.** Compare every answer with a plain list of records over random histories. Count
 chunk reads and allocated bytes of point reads over the same parts in both forms.

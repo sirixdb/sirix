@@ -458,6 +458,7 @@ public final class TemporalAggregateParts {
     private @Nullable List<IntervalChange> raw = new ArrayList<>();
     private long endpointsRead;
     private long endpointsWritten;
+    private long chunkTurns;
     private long summaryNodesRead;
     private long summaryNodesWritten;
     private long weight;
@@ -477,6 +478,11 @@ public final class TemporalAggregateParts {
 
     public long endpointsWritten() {
       return endpointsWritten;
+    }
+
+    /** How often the merged parts looked up a chunk because a field was not in the current one. */
+    long chunkTurns() {
+      return chunkTurns;
     }
 
     public long summaryNodesRead() {
@@ -601,6 +607,7 @@ public final class TemporalAggregateParts {
       } else {
         mergeNodes(part);
       }
+      chunkTurns += part.turns;
     }
 
     private void mergeCandidates(final Part part) {
@@ -1238,6 +1245,8 @@ public final class TemporalAggregateParts {
     /** The chunk of the last field, and the positions at which a field may start in it. */
     private byte[] window = NO_BYTES;
     private long windowStart;
+    /** Counted beside a lookup only, never for a field in the current chunk. */
+    private long turns;
     /** Next byte of the header and the descriptors in the first chunk. */
     private int cursor;
     private boolean raw;
@@ -1452,6 +1461,7 @@ public final class TemporalAggregateParts {
     }
 
     private void turnTo(final int chunk) {
+      turns++;
       if (chunk == 0) {
         select(0, Objects.requireNonNull(first));
         return;

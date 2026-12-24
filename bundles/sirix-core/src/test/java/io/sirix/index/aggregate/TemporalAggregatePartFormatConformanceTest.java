@@ -382,6 +382,25 @@ final class TemporalAggregatePartFormatConformanceTest {
     assertTrue(chunks.contains(1) && chunks.size() > 1, "One part of one chunk and longer ones: " + chunks);
   }
 
+  /** Rows lie in one place, so a fold looks up a chunk per row and per vector and not per field. */
+  @Test
+  @Verifies("FMT-605")
+  void aFoldLooksUpAChunkOncePerRowAndVector() {
+    final TemporalAggregateParts parts = parts(14, List.of(ALL));
+    final List<Change> changes = new ArrayList<>();
+    for (int row = 0; row < 600; row++) {
+      changes.add(new Change(row * 3L, 16_000 - row, List.of(row * 0x0123_4567_89ABL), 1));
+    }
+    final TemporalAggregatePartImage image = TemporalAggregatePartImage.of(14, List.of(ALL), changes, true);
+    final byte[] stored = image.encode();
+    final int chunks = TemporalAggregateParts.chunkCount(stored.length);
+    assertTrue(chunks > 8, "The tables must lie in different chunks");
+    final TemporalAggregateParts.Builder folded = parts.builder();
+    folded.merge(store(stored), 1);
+    final long limit = 2L * image.endpoints.size() + 2L * image.nodes.size() + 2L * chunks;
+    assertTrue(folded.chunkTurns() > 0 && folded.chunkTurns() <= limit, folded.chunkTurns() + " of " + limit);
+  }
+
   @Test
   @Verifies("FMT-604")
   void aPartLongerThanTheLargestArrayIsRefused() {
