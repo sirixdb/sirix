@@ -1531,3 +1531,44 @@ justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. find
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+[[mutant]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+method = "aggregateOffsets"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJIIJJ[J[J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [141]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "83f5ca38e971be2f14af6c1e21a8c0b930d55919"
+justification = """QRY-905: the vector loop's i <= lastGroup becomes i < lastGroup. Only when a group starts
+exactly at lastGroup do the two differ: that one group of at most LANES values is then taken by the scalar
+loop below, which applies the same range test, liveness test, sum and extremes to every value from i to
+end. The result is the same for every input. The cost differs at that single boundary by one group, a
+constant number of values whatever the page holds."""
+
+[[mutant]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+method = "aggregateOffsets"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJIIJJ[J[J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [333]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "83f5ca38e971be2f14af6c1e21a8c0b930d55919"
+justification = """QRY-905: offset < minOffset becomes offset <= minOffset, both unsigned. They differ only when the
+offset equals the minimum held so far, and the branch then assigns that same value again: the minimum is
+unchanged for every input, and the only extra work is one register assignment at that boundary."""
+
+[[mutant]]
+class = "io.sirix.page.pax.NumberRegionSimd"
+method = "aggregateOffsets"
+descriptor = "(Ljava/lang/foreign/MemorySegment;IIJIIJJ[J[J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [344]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "83f5ca38e971be2f14af6c1e21a8c0b930d55919"
+justification = """QRY-905: offset > maxOffset becomes offset >= maxOffset, both unsigned. They differ only when the
+offset equals the maximum held so far, and the branch then assigns that same value again: the maximum is
+unchanged for every input, and the only extra work is one register assignment at that boundary."""
