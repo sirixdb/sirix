@@ -41,6 +41,32 @@ final class FMSERootElementTest {
           "<r/>|<a a=\"1\" b=\"2\"><b b=\"3\" c=\"4\"/></a>",
           "<r xmlns:p=\"u\"/>|<s xmlns:p=\"u\" xmlns:q=\"v\"><p:t xmlns:p=\"w\"/><q:t/></s>"})
   void theImportedDocumentReplacesTheStoredOne(final String before, final String after) {
+    assertImported(before, after);
+  }
+
+  /** The new root element is taken for an element that stands inside the old root element. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"<a><b>t</b></a>|<b>t</b>", "<a><x/><b/></a>|<b/>", "<r><a/>text</r>|<r/>",
+          "<a><b><c>t</c><d>u</d></b><q/></a>|<b><c>t</c><d>u</d></b>",
+          "<!--c--><a><q/><b><c>t</c><d>u</d></b></a>|<b><c>t</c><d>u</d></b>"})
+  void anElementOfTheStoredDocumentBecomesTheRootElement(final String before, final String after) {
+    assertImported(before, after);
+  }
+
+  /**
+   * The root element stays and its content moves; texts that come to stand side by side are merged.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {"<r/>|<r xmlns:q=\"v\"/>", "<r k=\"1\"/>|<r k=\"2\"/>",
+      "<r><a/>one<d>four</d>two</r>|<r>one<b/>two<d>four</d></r>", "<r>one<a/><c/>two</r>|<r><c/><a/>one</r>",
+      "<r><a/>three<d>four</d>one</r>|<r>one<d>four</d>three<b/></r>", "<r><a/>one<b/>two</r>|<r><b/>one<a/>two</r>",
+      "<r><b k=\"0\">one<a k=\"1\"/>two<c/></b><a>x</a></r>|<r><a>x</a><b k=\"0\">one<a k=\"1\"/>two<c/></b></r>"})
+  void theContentOfAKeptRootElementIsImported(final String before, final String after) {
+    assertImported(before, after);
+  }
+
+  private void assertImported(final String before, final String after) {
     Databases.createXmlDatabase(new DatabaseConfiguration(directory));
     try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(directory)) {
       store(database, OLD, before);

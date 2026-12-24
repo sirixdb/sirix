@@ -283,6 +283,10 @@ public final class FMSE implements ImportDiff, AutoCloseable {
           totalMatching.remove(w);
           wtx.remove();
           w = emitInsert(x, z, -1, wtx, rtx);
+        } else if (rtx.isElement() && wtx.moveTo(z) && wtx.getKind() == NodeKind.XML_DOCUMENT) {
+          // The new root element matches an element inside the old one. Moving that one up would give
+          // the document two root elements, so the new root element replaces the old one instead.
+          w = emitInsert(x, z, 0, wtx, rtx);
         } else {
           final int k = findPos(x, wtx, rtx);
           assert k > -1;
@@ -453,32 +457,26 @@ public final class FMSE implements ImportDiff, AutoCloseable {
 
     if (pos == 0) {
       assert wtx.getKind() == NodeKind.ELEMENT || wtx.getKind() == NodeKind.XML_DOCUMENT;
-      if (wtx.getFirstChildKey() == child) {
-        logger.error("Something went wrong: First child and child may never be the same!");
-      } else {
-        if (wtx.moveTo(child)) {
-          boolean isTextKind = wtx.getKind() == NodeKind.TEXT;
+      assert wtx.getFirstChildKey() != child : "First child and child may never be the same!";
+      wtx.moveTo(child);
+      final boolean isTextKind = wtx.getKind() == NodeKind.TEXT;
 
-          checkFromNodeForTextRemoval(wtx, child);
-          wtx.moveTo(parent);
-          if (isTextKind && wtx.getFirstChildKey() != child) {
-            if (wtx.hasFirstChild()) {
-              wtx.moveToFirstChild();
-              if (wtx.getKind() == NodeKind.TEXT) {
-                totalMatching.remove(wtx.getNodeKey());
-                wtx.remove();
-              }
-              wtx.moveTo(parent);
-            }
-          }
-
-          if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
-            rtx.moveTo(child);
-            wtx.moveTo(wtx.copySubtreeAsFirstChild(rtx).getNodeKey());
-          } else {
-            wtx.moveTo(wtx.moveSubtreeToFirstChild(child).getNodeKey());
-          }
+      checkFromNodeForTextRemoval(wtx, child);
+      wtx.moveTo(parent);
+      if (isTextKind && wtx.hasFirstChild()) {
+        wtx.moveToFirstChild();
+        if (wtx.getKind() == NodeKind.TEXT) {
+          totalMatching.remove(wtx.getNodeKey());
+          wtx.remove();
         }
+        wtx.moveTo(parent);
+      }
+
+      if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
+        rtx.moveTo(child);
+        wtx.moveTo(wtx.copySubtreeAsFirstChild(rtx).getNodeKey());
+      } else {
+        wtx.moveTo(wtx.moveSubtreeToFirstChild(child).getNodeKey());
       }
     } else {
       assert wtx.hasFirstChild();
@@ -610,13 +608,8 @@ public final class FMSE implements ImportDiff, AutoCloseable {
 
     switch (rtx.getKind()) {
       case ATTRIBUTE -> {
-        try {
-          wtx.insertAttribute(rtx.getName(), rtx.getValue());
-        } catch (final SirixUsageException e) {
-          totalMatching.remove(wtx.getNodeKey());
-          if (!rtx.getValue().isEmpty())
-            wtx.setValue(rtx.getValue());
-        }
+        // Sets the value of an attribute of that name if the element has one.
+        wtx.insertAttribute(rtx.getName(), rtx.getValue());
         process(wtx.getNodeKey(), rtx.getNodeKey());
       }
       case NAMESPACE -> {
