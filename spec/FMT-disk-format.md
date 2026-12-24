@@ -1724,6 +1724,7 @@ need more than 2^31 - 1 bytes is refused by the writer in the same way.
 - a descriptor that ends outside chunk 0, a number not in the shortest `uv` form, or a width above its
   limit: 62 for `shift`, 63 for coordinates and identities, 31 for vector sizes, 128 for sums and 64 for
   every other column;
+- an endpoint count or a node count above 2^31 - 1;
 - a candidate count above 64, or a candidate part with fewer than two endpoints;
 - a chunk that is missing, or whose length differs from the one the header gives;
 - a child outside the node table, a node that lies outside the domain, or a descent of more than

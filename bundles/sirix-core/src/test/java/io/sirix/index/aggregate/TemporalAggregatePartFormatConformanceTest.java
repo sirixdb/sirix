@@ -53,8 +53,14 @@ final class TemporalAggregatePartFormatConformanceTest {
     return new TemporalAggregateParts(new TemporalAggregateSpec(0, List.of(0), declared), height);
   }
 
-  private static TemporalAggregateParts.Store store(final byte[]... stored) {
-    return (part, chunk) -> TemporalAggregateParts.chunk(stored[(int) part - 1], chunk);
+  /** Holds the chunks of the parts 1, 2 and so on, and no others, as the page store does. */
+  static TemporalAggregateParts.Store store(final byte[]... stored) {
+    return (part, chunk) -> {
+      final byte[] bytes = stored[(int) part - 1];
+      return chunk < TemporalAggregateParts.chunkCount(bytes.length)
+          ? TemporalAggregateParts.chunk(bytes, chunk)
+          : null;
+    };
   }
 
   private static AggregateSummary point(final TemporalAggregateParts parts, final long point, final byte[]... stored) {
@@ -481,6 +487,10 @@ final class TemporalAggregatePartFormatConformanceTest {
   void numbersAndWidthsOutsideTheirLimitsAreRefused() {
     // kind, height, lanes, endpoints, nodes: then the damaged field.
     refused(hex("0108018200"));
+    // 2^31 - 1 endpoints of no bit each, which the header can say in a few bytes, and one more.
+    final String endpoints = "00" + "000000" + "0002" + "0002" + "000000";
+    assertEquals(1, point(parts(8, List.of(ALL)), 15, hex("010801" + "ffffffff07" + endpoints)).count());
+    refused(hex("010801" + "8080808008" + endpoints));
     refused(hex("01080180808080808080808002"));
     refused(hex("010801018000"));
     final String head = "0108010100";

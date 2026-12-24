@@ -187,6 +187,34 @@ final class TemporalAggregateKeyFormatConformanceTest {
     assertNull(ChangeLogGroupKey.encode(full, string, List.of(0)));
   }
 
+  /** An array with room for exactly the item takes it, and one byte less refuses it. */
+  @Test
+  @Verifies("FMT-603")
+  void anItemThatDoesNotFitIsRefused() {
+    assertEquals(3, ChangeLogGroupKey.putMissing(new byte[3], 2));
+    assertEquals(-1, ChangeLogGroupKey.putMissing(new byte[2], 2));
+    assertEquals(3, ChangeLogGroupKey.putBoolean(new byte[3], 2, true));
+    assertEquals(-1, ChangeLogGroupKey.putBoolean(new byte[2], 2, true));
+    assertEquals(11, ChangeLogGroupKey.putLong(new byte[11], 2, Long.MIN_VALUE));
+    assertEquals(-1, ChangeLogGroupKey.putLong(new byte[10], 2, Long.MIN_VALUE));
+    assertEquals(304, ChangeLogGroupKey.putString(new byte[304], 1, new byte[300]));
+    assertEquals(-1, ChangeLogGroupKey.putString(new byte[303], 1, new byte[300]));
+    assertEquals(-1, ChangeLogGroupKey.putString(new byte[4], 4, new byte[0]));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void aRowWithAValueThatNoItemHoldsHasNoKey() {
+    final Row row = new Row(true, 1);
+    row.flags[0] = ChangeLogSlab.PRESENT;
+    row.numbers[0] = 1;
+    for (final byte kind : new byte[] {ChangeLogSlab.DOUBLE, ChangeLogSlab.TIMESTAMP, ChangeLogSlab.DATE}) {
+      assertNull(ChangeLogGroupKey.encode(row, new byte[] {kind}, List.of(0)));
+    }
+    row.flags[0] = ChangeLogSlab.PRESENT | ChangeLogSlab.UNREPRESENTABLE;
+    assertNull(ChangeLogGroupKey.encode(row, new byte[] {ChangeLogSlab.LONG}, List.of(0)));
+  }
+
   @Test
   @Verifies("FMT-603")
   void aGroupKeyStartsWithItsPrefix() {

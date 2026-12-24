@@ -66,7 +66,7 @@ final class TemporalAggregatePartPropertyTest {
         final List<byte[]> folding = List.copyOf(stored);
         final TemporalAggregateParts.Builder folded = parts.builder();
         for (int id = 1; id <= folding.size(); id++) {
-          folded.merge((which, chunk) -> TemporalAggregateParts.chunk(folding.get((int) which - 1), chunk), id);
+          folded.merge(TemporalAggregatePartFormatConformanceTest.store(folding.toArray(byte[][]::new)), id);
         }
         final byte[] checkpoint = folded.encode(true);
         assertBytes(TemporalAggregatePartImage.of(HEIGHT, lanes, live, true), checkpoint);
@@ -95,9 +95,8 @@ final class TemporalAggregatePartPropertyTest {
     final long[] ids = new long[stored.size()];
     Arrays.setAll(ids, index -> index + 1L);
     for (final long point : points(live, changes)) {
-      final AggregateSummary answer =
-          parts.point((part, chunk) -> TemporalAggregateParts.chunk(stored.get((int) part - 1), chunk), ids, point,
-              tail.snapshot());
+      final AggregateSummary answer = parts.point(
+          TemporalAggregatePartFormatConformanceTest.store(stored.toArray(byte[][]::new)), ids, point, tail.snapshot());
       TemporalAggregatePartFormatConformanceTest.assertAnswer(answer, live, lanes, point);
     }
   }

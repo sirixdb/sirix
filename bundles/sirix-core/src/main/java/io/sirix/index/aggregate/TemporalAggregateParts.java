@@ -856,9 +856,7 @@ public final class TemporalAggregateParts {
             out.packed(totals.rank(change.from), rankWidth)
                .packed(totals.rank(change.to), rankWidth)
                .packed(change.values[lane] - values[lane].base(), values[lane].width())
-               .packed(change.sign < 0
-                   ? 1
-                   : 0, 1);
+               .packed(change.sign >>> Integer.SIZE - 1, 1);
           }
         }
       }
@@ -943,10 +941,8 @@ public final class TemporalAggregateParts {
     }
 
     private void write(final Output out, final long high, final long low, final int width) {
-      out.packed(low - smallestLow, Math.min(width, Long.SIZE));
-      if (width > Long.SIZE) {
-        out.packed(highDifference(high, low), width - Long.SIZE);
-      }
+      out.packed(low - smallestLow, Math.min(width, Long.SIZE))
+         .packed(highDifference(high, low), Math.max(0, width - Long.SIZE));
     }
   }
 
@@ -1446,11 +1442,13 @@ public final class TemporalAggregateParts {
       if (width == 0) {
         return 0;
       }
+      long offset = position - windowStart;
       // Only the last chunk has fields that start in its last eight bytes; turning to it again is cheap.
-      if (position < windowStart || position - windowStart >= STRIDE_BITS) {
+      if (Long.compareUnsigned(offset, STRIDE_BITS) >= 0) {
         turnTo((int) Math.min((position >>> 3) / CHUNK_STRIDE, lastChunk));
+        offset = position - windowStart;
       }
-      return BitUnpackSimd.decodeAt(window, position - windowStart, width);
+      return BitUnpackSimd.decodeAt(window, offset, width);
     }
 
     private void turnTo(final int chunk) {
@@ -1510,12 +1508,10 @@ public final class TemporalAggregateParts {
         if (hasSum(lane)) {
           final int width = column.sumWidth;
           final long low = column.sumLow + field(position, Math.min(width, Long.SIZE));
-          long high = column.sumHigh + (Long.compareUnsigned(low, column.sumLow) < 0
+          final long carry = Long.compareUnsigned(low, column.sumLow) < 0
               ? 1
-              : 0);
-          if (width > Long.SIZE) {
-            high += field(position + Long.SIZE, width - Long.SIZE);
-          }
+              : 0;
+          final long high = column.sumHigh + carry + field(position + Long.SIZE, Math.max(0, width - Long.SIZE));
           position += width;
           target.addWide(offset + 1, low, high);
         }

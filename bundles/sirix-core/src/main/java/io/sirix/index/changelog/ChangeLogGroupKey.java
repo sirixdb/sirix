@@ -32,6 +32,9 @@ public final class ChangeLogGroupKey {
   /** The code of the empty string. Any other string adds the number of bytes of its length. */
   private static final int STRING_CODE = 0x80;
 
+  /** The size of no key: the row has a value that no group key can hold, or too many bytes. */
+  private static final int NO_KEY = 0;
+
   private ChangeLogGroupKey() {}
 
   public static byte @Nullable [] encode(final ChangeLogSlab.Row row, final byte[] kinds, final List<Integer> columns) {
@@ -45,7 +48,7 @@ public final class ChangeLogGroupKey {
       return null;
     }
     final int size = size(row, kinds, columns);
-    if (size < 0) {
+    if (size == NO_KEY) {
       return null;
     }
     final byte[] key = new byte[size];
@@ -64,7 +67,7 @@ public final class ChangeLogGroupKey {
     return key;
   }
 
-  /** The exact size of the key, so that it needs one array and no copy, or -1 if the row has none. */
+  /** The exact size of the key, so that it needs one array and no copy, or {@link #NO_KEY}. */
   private static int size(final ChangeLogSlab.Row row, final byte[] kinds, final List<Integer> columns) {
     long size = 1;
     for (final int column : columns) {
@@ -72,7 +75,7 @@ public final class ChangeLogGroupKey {
         throw new IllegalArgumentException("Invalid group column");
       }
       if (!row.supported(column)) {
-        return -1;
+        return NO_KEY;
       }
       size++;
       if (!row.present(column)) {
@@ -84,11 +87,11 @@ public final class ChangeLogGroupKey {
         final long utf8 = utf8Length((String) row.text[column]);
         size += significantBytes(utf8) + utf8;
       } else if (kinds[column] != ChangeLogSlab.BOOLEAN) {
-        return -1;
+        return NO_KEY;
       }
     }
     return size > MAX_BYTES
-        ? -1
+        ? NO_KEY
         : (int) size;
   }
 
