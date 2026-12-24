@@ -128,6 +128,48 @@ class NotBuiltTest(unittest.TestCase):
                 repository.select(base)
             self.assertFalse((repository.root.parent / 'selected' / 'selection.json').exists())
 
+    # Gradle itself reports bundles/new-module as a project directory for each of these.
+    SPELLINGS = (
+        "include ':new-module'; project(':new-module').projectDir = file 'bundles/new-module'",
+        "include(':n'); project(':n').projectDir = new File(settingsDir, 'bundles/new-module')",
+        "include(':n'); project(':n').projectDir = new File(rootDir, \"bundles/new-module\")",
+        "include(':n'); project(':n').projectDir = file(\"$rootDir/bundles/new-module\")",
+        "include(':n'); project(':n').projectDir = file('./bundles/new-module/')",
+        "include(':n'); project(':n').setProjectDir(file('bundles/new-module'))",
+        "include(':n'); project(':n').with { projectDir = file('bundles/new-module') }",
+        "['new-module'].each { include it; project(\":$it\").projectDir = file(\"bundles/$it\") }",
+        "include(':bundles:new-module')",
+        "include 'bundles:new-module'")
+
+    def test_a_built_bundle_still_fails_in_every_spelling_of_its_directory(self):
+        settings = SETTINGS.partition("include(':new-module')")[0] + (
+            "project(':sirix-core').projectDir = file('bundles/sirix-core')\n"
+            "project(':sirix-query').projectDir = file('bundles/sirix-query')\n")
+        for spelling in self.SPELLINGS:
+            with self.subTest(settings=spelling), history() as repository:
+                base = self.base(repository, settings + spelling + '\n')
+                repository.commit({NEW: 'package a;\nclass Added {}\n'})
+                with self.assertRaisesRegex(ValueError, f'Unknown module for changed source: {NEW}'):
+                    repository.select(base)
+
+    def test_a_bundle_whose_name_is_only_part_of_a_built_name_is_not_built(self):
+        for name in ('sirix-gui-next', 'old-sirix-gui', 'sirix-gui2', 'xsirix-gui', 'sirix-gui_b'):
+            with self.subTest(built=name):
+                manifest, code, _, _, _ = self.analysed(
+                    {GUI: 'package org.sirix.gui;\nclass View {}\n'},
+                    SETTINGS + f"include(':x'); project(':x').projectDir = file('bundles/{name}')\n")
+                self.assertEqual((code, manifest['not_built']), (0, [GUI]))
+
+    def test_a_settings_file_that_names_its_bundles_in_another_spelling_can_be_read(self):
+        manifest, code, _, _, _ = self.analysed(
+            self.UNBUILT_EDIT, "include 'bundles:sirix-core', 'bundles:sirix-query'\n")
+        self.assertEqual((code, manifest['not_built']), (0, [DISTRIBUTED, GUI]))
+
+    def test_the_summary_that_lists_a_changed_main_source_does_not_deny_the_change(self):
+        _, _, _, _, summary = self.analysed(self.UNBUILT_EDIT)
+        self.assertIn(f'- {GUI}\n', plain(summary))
+        self.assertNotRegex(summary, 'No changed main Java/Kotlin code(?! to mutate)')
+
     def test_a_settings_file_that_cannot_be_read_fails_selection(self):
         cases = {'missing': None, 'not UTF-8': b"project(':a').projectDir = file('bundles/\xe4')\n",
                  'no bundle': "include(':sirix-core')\nproject(':tool').projectDir = file('tools/x')\n",
