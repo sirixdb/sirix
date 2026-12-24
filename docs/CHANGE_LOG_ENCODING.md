@@ -202,7 +202,7 @@ Of the 51,542 bytes of the slab leaf, 51,207 are values, 140 keys, 168 directory
    commit with no changed slot.
 3. The serializer writes a copy without a changed slot as a full image.
 
-So the cost was there before, once for each new slab, and it is the size of the neighbouring leaf. A
+So the cost was there before, for each slab that got a leaf of its own, and it is the size of the leaf beside it. A
 slab of `text` took 43 kB in the old form, and a leaf of 64 kB held one. It takes 26 kB now, and the leaf holds
 two. Smaller slabs made the image that is stored for nothing larger.
 
