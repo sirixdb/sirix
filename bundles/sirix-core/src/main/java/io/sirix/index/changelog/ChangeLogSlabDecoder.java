@@ -12,7 +12,7 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Reads a slab back into its entries and refuses every damage FMT-227 names. Used once per slab. No
+ * Reads a slab back into its entries and refuses every damage FMT-237 names. Used once per slab. No
  * count is trusted for an allocation before the bytes that must follow it are known to be there.
  */
 final class ChangeLogSlabDecoder {

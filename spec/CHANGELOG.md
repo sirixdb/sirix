@@ -2,9 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [FMT-227](FMT-disk-format.md#fmt-227--change-log-slab-columns),
-  [FMT-228](FMT-disk-format.md#fmt-228--change-log-flag-blocks) and
-  [FMT-229](FMT-disk-format.md#fmt-229--change-log-leaves-as-integer-lanes). A change-log slab stores
+- Add [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns),
+  [FMT-238](FMT-disk-format.md#fmt-238--change-log-flag-blocks) and
+  [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). A change-log slab stores
   its entries as columns and an unchanged cell once. The flags of exceptional records are kept in blocks of
   1,024 record keys with a dictionary of flag rows. Both replace the forms of change-log format 4,
   which is no longer read (FMT-404). The third is proposed: it needs HOT leaves stored as lanes.

@@ -5,7 +5,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.Objects;
 
-/** The record changes of one revision (FMT-227). A slab is self-contained. */
+/** The record changes of one revision (FMT-237). A slab is self-contained. */
 public final class ChangeLogSlab {
   public static final int MAGIC = 0x53434c47;
   public static final int FORMAT = 5;
@@ -142,7 +142,7 @@ public final class ChangeLogSlab {
     return entries;
   }
 
-  /** The bytes of FMT-227. Equal content gives equal bytes. */
+  /** The bytes of FMT-237. Equal content gives equal bytes. */
   public byte[] encode() {
     return new ChangeLogSlabEncoder(this).encode();
   }

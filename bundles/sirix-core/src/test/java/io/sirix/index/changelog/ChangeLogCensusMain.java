@@ -66,7 +66,7 @@ public final class ChangeLogCensusMain {
   }
 
   /**
-   * By how many bytes the change-log leaf of {@code file} that misses the bound of FMT-229 most
+   * By how many bytes the change-log leaf of {@code file} that misses the bound of FMT-239 most
    * exceeds it; zero or less if every leaf meets it.
    */
   static long worstExcess(final Path file) throws IOException {

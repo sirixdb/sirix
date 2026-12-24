@@ -40,7 +40,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   private static final int FLAG_KEY_BYTES = 10;
   private static final VarHandle KEY_LONG =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();
-  /** Changed records, and bytes of their flags, held before their blocks are written (FMT-228). */
+  /** Changed records, and bytes of their flags, held before their blocks are written (FMT-238). */
   private static final int FLAG_BUFFER = 4096;
   private static final int FLAG_BUFFER_BYTES = 1 << 20;
   private static final int STABLE_READ_ATTEMPTS = 16;

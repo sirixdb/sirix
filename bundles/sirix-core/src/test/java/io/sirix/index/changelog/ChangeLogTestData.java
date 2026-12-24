@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-/** Generated change-log content and the comparison FMT-227 defines for it. */
+/** Generated change-log content and the comparison FMT-237 defines for it. */
 final class ChangeLogTestData {
   private static final byte ALL_KINDS = ChangeLogSlab.DATE;
 
@@ -125,7 +125,7 @@ final class ChangeLogTestData {
     };
   }
 
-  /** The definition of <em>carries a value</em> in FMT-227. */
+  /** The definition of <em>carries a value</em> in FMT-237. */
   static boolean carries(final Row row, final int column, final byte kind) {
     return (row.flags[column] & ChangeLogSlab.PRESENT) != 0
         && ((row.flags[column] & ChangeLogSlab.UNREPRESENTABLE) == 0 || kind == ChangeLogSlab.TIMESTAMP);

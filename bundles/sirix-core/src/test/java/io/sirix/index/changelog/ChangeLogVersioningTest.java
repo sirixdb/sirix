@@ -29,11 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * FMT-227 and FMT-228 through real revisions: random slabs and flag changes, a revert, a reopen and
+ * FMT-237 and FMT-238 through real revisions: random slabs and flag changes, a revert, a reopen and
  * a crash with an unfinished commit, each compared with a map per revision.
  */
-@Verifies("FMT-227")
-@Verifies("FMT-228")
+@Verifies("FMT-237")
+@Verifies("FMT-238")
 final class ChangeLogVersioningTest {
   private static final int COLUMNS = 5;
   private static final int RECORDS = 9000;

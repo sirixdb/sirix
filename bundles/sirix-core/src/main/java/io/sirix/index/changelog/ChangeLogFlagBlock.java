@@ -14,7 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * The flags of the exceptional records of one range of record keys (FMT-228).
+ * The flags of the exceptional records of one range of record keys (FMT-238).
  *
  * <p>
  * {@link Index} answers a lookup from the stored bytes in place. The block itself is the writer's

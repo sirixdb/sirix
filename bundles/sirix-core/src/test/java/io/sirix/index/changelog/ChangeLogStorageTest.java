@@ -29,9 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Slots of the change-log tree: flag blocks (FMT-228) and slab chunks (FMT-227). */
-@Verifies("FMT-227")
-@Verifies("FMT-228")
+/** Slots of the change-log tree: flag blocks (FMT-238) and slab chunks (FMT-237). */
+@Verifies("FMT-237")
+@Verifies("FMT-238")
 final class ChangeLogStorageTest {
   @Test
   void wideProvenanceIsChunkedAndVersioned(@TempDir final Path directory) {
@@ -155,7 +155,7 @@ final class ChangeLogStorageTest {
     });
   }
 
-  /** FMT-228: one slot for flags inside part 0, at most one more per 2,048 columns otherwise. */
+  /** FMT-238: one slot for flags inside part 0, at most one more per 2,048 columns otherwise. */
   @ParameterizedTest
   @ValueSource(ints = {1, 8, 2000, 4096, 12_000})
   void aLookupReadsNoMoreSlotsThanTheRowForm(final int columns, @TempDir final Path directory) {
@@ -246,7 +246,7 @@ final class ChangeLogStorageTest {
     });
   }
 
-  /** FMT-228: at most 4,096 records are held, then their blocks are written. */
+  /** FMT-238: at most 4,096 records are held, then their blocks are written. */
   @Test
   void heldRecordsAreBounded(@TempDir final Path directory) {
     inStorage(directory, 3, (writer, log) -> {
@@ -262,7 +262,7 @@ final class ChangeLogStorageTest {
     });
   }
 
-  /** FMT-228: at most 1 MiB of flags is held; equal flags of neighbouring changes count once. */
+  /** FMT-238: at most 1 MiB of flags is held; equal flags of neighbouring changes count once. */
   @Test
   void heldFlagsAreBounded(@TempDir final Path directory) {
     final int columns = 4095; // 4,096 bytes of flags with the kind

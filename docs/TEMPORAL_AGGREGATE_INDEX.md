@@ -88,8 +88,8 @@ old cells from the decoded leaves or column slices before replacement, and new c
 extractor already maintaining the projection. A `CHANGE_LOG` slab persists the first old
 and final new projected cells, changed masks and represented base revision. A slab-local string
 dictionary avoids repeated endpoint text, and an unchanged cell is stored once
-([FMT-227](../spec/FMT-disk-format.md#fmt-227--change-log-slab-columns)). Flag blocks by record key
-([FMT-228](../spec/FMT-disk-format.md#fmt-228--change-log-flag-blocks)) disambiguate conservative
+([FMT-237](../spec/FMT-disk-format.md#fmt-237--change-log-slab-columns)). Flag blocks by record key
+([FMT-238](../spec/FMT-disk-format.md#fmt-238--change-log-flag-blocks)) disambiguate conservative
 leaf flags without reopening historical document readers. The aggregate kernel consumes the same
 decoded slab for every declaration, caching repeated endpoints while applying it; it performs no projection reads or
 represented-revision reader opens. Unchanged maintenance barriers reuse the already-published batch;

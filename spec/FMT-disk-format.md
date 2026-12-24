@@ -1058,7 +1058,7 @@ and for zero a superblock that validates; for every nonzero value of the tail-lo
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 
-### FMT-227 — Change-log slab columns
+### FMT-237 — Change-log slab columns
 
 - **Level:** MUST
 - **Status:** partial
@@ -1135,7 +1135,7 @@ frozen bytes of an empty slab and of one slab with every kind; each width from 0
 values of every kind; refusal of every truncation, of a trailing byte and of each rule under
 *Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy.
 
-### FMT-228 — Change-log flag blocks
+### FMT-238 — Change-log flag blocks
 
 - **Level:** MUST
 - **Status:** partial
@@ -1151,7 +1151,7 @@ about any other. The exceptional records of one range of 1,024 record keys, `blo
 MUST share one flag block. Its slots have the 10-byte key
 `01 | block u56 big-endian | part u16 big-endian`. Exactly this form exists.
 
-Part 0 holds, in the notation of FMT-227:
+Part 0 holds, in the notation of FMT-237:
 
 | # | Field | Encoding | Limits |
 |---:|---|---|---|
@@ -1197,7 +1197,7 @@ between them; frozen bytes; every record count; blocks at the 2,048-byte boundar
 columns; each rule under *Damage*; counts of slots written and looked up; commit, reopen, revert and
 an unfinished commit under every versioning strategy.
 
-### FMT-229 — Change-log leaves as integer lanes
+### FMT-239 — Change-log leaves as integer lanes
 
 - **Level:** MUST
 - **Status:** proposed
@@ -1205,7 +1205,7 @@ an unfinished commit under every versioning strategy.
 - **Code:** None. It needs the leaf mode that stores a HOT leaf as lanes.
 - **Verified by:** No existing test mapped. **Planned:** [ChangeLogLeafLaneTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogLeafLaneTest.java), disabled until that mode exists.
 - **Evidence class:** none
-- **Gap/note:** After FMT-227 and FMT-228 this concerns few bytes: 0.18 MB of the 55.6 MB counted in [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md) are keys, directory entries and length fields of other slots than flags, plus those of the flag blocks themselves.
+- **Gap/note:** After FMT-237 and FMT-238 this concerns few bytes: 0.18 MB of the 55.6 MB counted in [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md) are keys, directory entries and length fields of other slots than flags, plus those of the flag blocks themselves.
 
 A leaf of index type 13 MUST store its slot directory, its key-suffix lengths, its value lengths and
 its key suffixes as integer lanes in a leaf mode of FMT-210. Let `n` be the number of slots. The bytes
@@ -1775,9 +1775,9 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
-| FMT-227 | See [FMT-227 evidence and remaining gaps](#fmt-227--change-log-slab-columns). | partial |
-| FMT-228 | See [FMT-228 evidence and remaining gaps](#fmt-228--change-log-flag-blocks). | partial |
-| FMT-229 | No existing test mapped. **Planned:** ChangeLogLeafLaneTest, disabled until HOT leaves can be stored as lanes. | proposed |
+| FMT-237 | See [FMT-237 evidence and remaining gaps](#fmt-237--change-log-slab-columns). | partial |
+| FMT-238 | See [FMT-238 evidence and remaining gaps](#fmt-238--change-log-flag-blocks). | partial |
+| FMT-239 | No existing test mapped. **Planned:** ChangeLogLeafLaneTest, disabled until HOT leaves can be stored as lanes. | proposed |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

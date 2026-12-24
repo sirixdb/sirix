@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-228: sequences of changes to one flag block against a sorted map. */
-@Verifies("FMT-228")
+/** FMT-238: sequences of changes to one flag block against a sorted map. */
+@Verifies("FMT-238")
 final class ChangeLogFlagBlockPropertyTest {
   private static final int SLOT = ChangeLogStorage.CHUNK_BYTES;
 

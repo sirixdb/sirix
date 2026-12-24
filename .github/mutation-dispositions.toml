@@ -1532,7 +1532,7 @@ justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. find
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
 
-# FMT-227/FMT-228: change-log slabs and flag blocks, and the packed runs they are made of.
+# FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
 [[mutant]]
 class = "io.sirix.page.pax.BitUnpackSimd"
 method = "heapWord"
@@ -1556,7 +1556,7 @@ indexes = [59]
 description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
-justification = """FMT-227: the mutant also refuses a string that ends exactly where the slab ends. Every string must be
+justification = """FMT-237: the mutant also refuses a string that ends exactly where the slab ends. Every string must be
 used by a column, and columns follow the strings, so a slab whose string bytes reach its end is refused in either
 case: the original finds no byte for the first number lane, or a string no column used. Both throw the same
 IllegalStateException with the same message, before any row value is set."""
@@ -1570,7 +1570,7 @@ indexes = [9]
 description = "Replaced long subtraction with addition"
 kind = "equivalent"
 checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
-justification = """FMT-227: the limit only bounds the member count before arrays are sized by it. The mutant raises it by
+justification = """FMT-237: the limit only bounds the member count before arrays are sized by it. The mutant raises it by
 48 members. A count between the two limits needs more lane bytes than remain, so the number lane read next refuses
 it with the same exception, before an array of that size is allocated: lane() checks the bytes first. No accepted
 slab changes, and the bound on allocations by remaining bytes stays."""
@@ -1586,7 +1586,7 @@ kind = "equivalent"
 checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
 justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
 17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
-answer. FMT-228 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
 reported with the same exception one attempt later."""
 
 [[mutant]]
@@ -1600,7 +1600,7 @@ kind = "equivalent"
 checked_at = "3fd5403bd9a81313eb5e55efef7b76758944ee29"
 justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
 17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
-answer. FMT-228 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
+answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
 reported with the same exception one attempt later."""
 
 [[mutant]]

@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** FMT-227: generated slabs against the entries they were built from. */
-@Verifies("FMT-227")
+/** FMT-237: generated slabs against the entries they were built from. */
+@Verifies("FMT-237")
 final class ChangeLogSlabPropertyTest {
   @Property(tries = 1500)
   void everySlabReadsBackAndEncodesTheSameAgain(@ForAll final long seed,

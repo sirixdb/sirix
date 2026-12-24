@@ -26,10 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Planned tests of FMT-229. They need the leaf mode that stores a HOT leaf as integer lanes. The
+ * Planned tests of FMT-239. They need the leaf mode that stores a HOT leaf as integer lanes. The
  * census has to learn that mode before {@link #leavesMeetTheBound} can pass.
  */
-@Disabled("FMT-229 is planned: HOT leaves cannot be stored as integer lanes yet")
+@Disabled("FMT-239 is planned: HOT leaves cannot be stored as integer lanes yet")
 final class ChangeLogLeafLaneTest {
   private static final int BLOCKS = 700;
   private static final int REVISIONS = 6;

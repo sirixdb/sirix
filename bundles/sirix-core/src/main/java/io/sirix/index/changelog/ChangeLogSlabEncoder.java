@@ -19,7 +19,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
-/** Writes the entries of one slab as columns (FMT-227). Used once per slab. */
+/** Writes the entries of one slab as columns (FMT-237). Used once per slab. */
 final class ChangeLogSlabEncoder {
   /**
    * Cell flags in the low half of a shape cell are those before the change, in the high half after
@@ -296,7 +296,7 @@ final class ChangeLogSlabEncoder {
     return Long.SIZE - Long.numberOfLeadingZeros(value);
   }
 
-  /** A growing byte array with the encodings of FMT-227. */
+  /** A growing byte array with the encodings of FMT-237. */
   static final class Output {
     private static final VarHandle BIG_ENDIAN_INT =
         MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();

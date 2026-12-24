@@ -20,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** FMT-227: frozen bytes, limits and damaged bytes of a slab. */
-@Verifies("FMT-227")
+/** FMT-237: frozen bytes, limits and damaged bytes of a slab. */
+@Verifies("FMT-237")
 final class ChangeLogSlabTest {
   @Test
   void goldenSlabPreservesBaseAndBothCells() {
@@ -34,7 +34,7 @@ final class ChangeLogSlabTest {
     after.numbers[0] = 42;
     final ChangeLogSlab slab = new ChangeLogSlab(3, 9, 2, new byte[] {ChangeLogSlab.LONG, ChangeLogSlab.STRING},
         List.of(new Entry(11, new long[] {1}, before, after), new Entry(15, new long[] {3}, after, null)));
-    // Written out by hand from the table in FMT-227.
+    // Written out by hand from the table in FMT-237.
     final byte[] golden = HexFormat.of()
                                    .parseHex("53434c47" + "0503090202" + "11" // format to columns, kinds 1 2
                                        + "020b04" // two entries, record 11, gap 4

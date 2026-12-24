@@ -21,13 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-228: frozen bytes, limits and damaged bytes of a flag block. */
-@Verifies("FMT-228")
+/** FMT-238: frozen bytes, limits and damaged bytes of a flag block. */
+@Verifies("FMT-238")
 final class ChangeLogFlagBlockTest {
   private static final byte OBJECT = 1;
   private static final byte OTHER = 2;
   /**
-   * Written out from the table in FMT-228: 3 records, 2 rows, base 3, stride 7, width 0, rows 0 0 1.
+   * Written out from the table in FMT-238: 3 records, 2 rows, base 3, stride 7, width 0, rows 0 0 1.
    */
   private static final String GOLDEN = "030206070004" + "0100" + "7000";
 

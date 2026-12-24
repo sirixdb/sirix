@@ -460,8 +460,8 @@ fail-fast lookups, never ordinals.
   and `(5, aggregate id i32)` with value `1 u8` for each reserved declaration;
   this keeps declarations from allocating aggregate pages in the source. All roots are revision owned.
   The bytes of a slab and of a flag block, their limits and what a reader refuses are specified in
-  [FMT-227](../spec/FMT-disk-format.md#fmt-227--change-log-slab-columns) and
-  [FMT-228](../spec/FMT-disk-format.md#fmt-228--change-log-flag-blocks). In short: a slab begins with
+  [FMT-237](../spec/FMT-disk-format.md#fmt-237--change-log-slab-columns) and
+  [FMT-238](../spec/FMT-disk-format.md#fmt-238--change-log-flag-blocks). In short: a slab begins with
   the `SCLG` magic and format 5, then the entries as columns. Record kinds, flags and changed cells
   form a dictionary of shapes; each projection column is one bit-packed lane relative to its smallest value;
   a cell that a change left alone is stored once. Kinds 1..7 are long, string, boolean, double

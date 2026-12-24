@@ -1,6 +1,6 @@
 # Change-log encoding: counts and choices
 
-This report belongs to the requirements [FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-227--change-log-slab-columns).
+This report belongs to the requirements [FMT-237 to FMT-239](../spec/FMT-disk-format.md#fmt-237--change-log-slab-columns).
 It counts the bytes of the projection change log (index type 13) lane by lane, before and after the
 log was stored as columns and flag blocks. It contains counts only, no timings.
 
@@ -124,7 +124,7 @@ SH1 25k: 15,005,882 to 4,508,547 bytes of change-log leaves; the store from 132,
 * The own store is the one with real times of day. Its log shrinks by 57 % (`typed`) and 47 %
   (`text`), SH1 by 70 %: days share a divisor, times of day do not.
 * Keys, directory entries and lengths of all slots are now 0.23 MB of the SH1 100k log. That is what
-  FMT-229 can still save.
+  FMT-239 can still save.
 
 ### A small commit
 
@@ -184,7 +184,7 @@ specification says and the code does.
 |---:|---|---|---|
 | 1 | Record keys per flag block | 1,024 | 256: 10 % more bytes on SH1, less rewritten by a one-record change. 4,096: 15 % more on SH1, 25 % less on the own store, and a one-record change rewrites up to four times as much |
 | 2 | Offsets inside a block | stride and packed residual | Plain 10-bit offsets: 0.9 MB more on SH1. A bitmap: 2.2 MB more, but a lookup needs no search |
-| 3 | Scope of the flag dictionary | one per block | One per leaf, as the study proposed, needs the lane mode of the leaf (FMT-229), and still a key per record: 0.7 million keys on SH1 100k |
+| 3 | Scope of the flag dictionary | one per block | One per leaf, as the study proposed, needs the lane mode of the leaf (FMT-239), and still a key per record: 0.7 million keys on SH1 100k |
 | 4 | A default flag row for the whole log | none | Would remove most flag blocks of SH1, where every record carries flags and few different rows occur; not counted. Then the unexceptional records are the ones that must be stored, and the choice of the default row must be kept right as data changes |
 | 5 | Common divisor in number lanes | yes | Without it 1.55 MB more on SH1. With it one byte per lane where it does not help, and one 64-bit division per stored value on write |
 | 6 | Value dictionary in number lanes | no | 0.8 % less on SH1, nothing on the own store, for a second form of every lane |

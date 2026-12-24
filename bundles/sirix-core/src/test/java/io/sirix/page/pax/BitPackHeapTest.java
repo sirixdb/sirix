@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-/** The packed layout FMT-227 names {@code lane(w, n)}, written and read on heap arrays. */
+/** The packed layout FMT-237 names {@code lane(w, n)}, written and read on heap arrays. */
 final class BitPackHeapTest {
   private static final byte FILL = (byte) 0xA5;
 
