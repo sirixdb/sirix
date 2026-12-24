@@ -94,25 +94,25 @@ class CreatePreconditions private constructor(
         resourceName: String,
         strict: Boolean
     ): ReplacedResourceState? {
-        if (ifMatch == null) {
-            if (strict) {
-                throw database.beginResourceSession(resourceName).use { session ->
-                    missingPreconditionFailure(session.resourceConfig, session.mostRecentRevisionNumber)
-                }
-            }
+        if (ifMatch != null && ifMatch.acceptsAnyExistingTarget()) {
             return null
         }
-        if (ifMatch.acceptsAnyExistingTarget()) {
+        if (ifMatch == null && !strict) {
             return null
         }
+        // One session decides both refusals, and it is the only thing either of them opens.
         database.beginResourceSession(resourceName).use { session ->
-            session.beginNodeTrx().use { writer ->
-                checkWritePrecondition(ifMatch, writer, writer as NodeCursor, WriteTarget.RESOURCE)
-                return ReplacedResourceState(
-                    writer.resourceSession.resourceConfig.incarnationId,
-                    writer.revisionNumber - 1
-                )
+            if (ifMatch == null) {
+                throw missingPreconditionFailure(session.resourceConfig, session.mostRecentRevisionNumber)
             }
+            // The writer carries the engine's check (JAPI-111); closing the session rolls it back
+            // and frees the write permit, so it needs no close of its own.
+            val writer = session.beginNodeTrx()
+            checkWritePrecondition(ifMatch, writer, writer as NodeCursor, WriteTarget.RESOURCE)
+            return ReplacedResourceState(
+                writer.resourceSession.resourceConfig.incarnationId,
+                writer.revisionNumber - 1
+            )
         }
     }
 }

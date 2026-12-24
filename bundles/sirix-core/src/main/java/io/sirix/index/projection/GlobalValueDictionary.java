@@ -286,8 +286,12 @@ public final class GlobalValueDictionary {
 
   public static @Nullable ReadView readView(final long headerNodeKey, final StorageEngineReader reader) {
     Objects.requireNonNull(reader, "reader must not be null");
+    return readView(header(headerNodeKey, reader), reader);
+  }
+
+  private static @Nullable ReadView readView(final @Nullable ValueDictionaryHeaderNode header,
+      final StorageEngineReader reader) {
     final int revision = reader.getRevisionNumber();
-    final ValueDictionaryHeaderNode header = header(headerNodeKey, reader);
     if (header == null || !header.isDirectoryComplete()) {
       return null;
     }
@@ -296,7 +300,7 @@ public final class GlobalValueDictionary {
     if (reader.getRevisionNumber() != revision) {
       return null;
     }
-    return new ReadView(headerNodeKey, header, revision, namePage, databaseType, reader);
+    return new ReadView(header.getNodeKey(), header, revision, namePage, databaseType, reader);
   }
 
   /** Ids per separator-array entry; one reverse bucket, so the partition needs no spill handling. */
@@ -2366,8 +2370,16 @@ public final class GlobalValueDictionary {
 
   static int probe(final long headerNodeKey, final byte[] utf8, final int offset, final int length,
       final StorageEngineReader reader) {
+    return probe(header(headerNodeKey, reader), utf8, offset, length, reader);
+  }
+
+  /**
+   * Resolve a value against the dictionary as {@code header} describes it. A writer that holds lookup
+   * entries back keeps the header of the last complete index and asks it for the older values.
+   */
+  static int probe(final @Nullable ValueDictionaryHeaderNode header, final byte[] utf8, final int offset,
+      final int length, final StorageEngineReader reader) {
     Objects.checkFromIndexSize(offset, length, utf8.length);
-    final ValueDictionaryHeaderNode header = header(headerNodeKey, reader);
     if (header == null || !header.isDirectoryComplete()) {
       return ID_UNKNOWN;
     }
@@ -2382,7 +2394,7 @@ public final class GlobalValueDictionary {
       // make the ~18 steps cost far less than 18 independent reads, and they are useless if a view is
       // built per step. The view is still built PER CALL here, which is the one-shot price of this
       // form; a caller that interns many values holds a view and calls ReadView#probe across them.
-      final ReadView view = readView(headerNodeKey, reader);
+      final ReadView view = readView(header, reader);
       if (view == null) {
         return ID_UNKNOWN;
       }

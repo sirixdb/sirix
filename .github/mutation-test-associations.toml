@@ -119,7 +119,7 @@ tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.seriali
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonLimitedSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
+tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonRecordSerializer"
@@ -660,7 +660,7 @@ tests = ["io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.XmlRolli
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
-tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.XmlImportFailureRollbackTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.OverallTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.AttributeAndNamespaceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.XmlHashedDiffReorderTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest", "io.sirix.budget.XmlHashRefreshWorkBudgetTest", "io.sirix.access.trx.node.MoveHashFullRehashPropertyTest", "io.sirix.access.trx.node.xml.XmlSiblingRevisionTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest"]
+tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.XmlImportFailureRollbackTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.access.node.xml.XmlSubtreeCopyTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.OverallTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.AttributeAndNamespaceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.XmlHashedDiffReorderTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest", "io.sirix.budget.XmlHashRefreshWorkBudgetTest", "io.sirix.access.trx.node.MoveHashFullRehashPropertyTest", "io.sirix.access.trx.node.xml.XmlSiblingRevisionTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest"]
 
 [[association]]
 class = "io.sirix.api.NodeReadOnlyTrx"
@@ -1102,6 +1102,40 @@ tests = ["io.sirix.query.FailedQueryReaderReleaseTest"]
 class = "io.sirix.axis.temporal.RevisionPrefetcher"
 tests = ["io.sirix.access.ReadTransactionScopeTest"]
 
+# FMT-307/FMT-308: contents and write cost of a global value dictionary are tested through loads and
+# transactions, so these tests carry the name of the behaviour and not of the class.
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.index.projection.GlobalValueDictionaryTailCowTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryWriter"
+tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.index.projection.GlobalValueDictionaryHistoryTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionary"
+tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryHeldIndex"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryProbeFront"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexBuilder"
+tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionBulkLoad"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
 # TXN-311 / JAPI-111 / REST-204: the conditional-write check is specified by conformance suites
 # named after the contract, not after the classes that carry it.
 [[association]]
@@ -1114,7 +1148,7 @@ tests = ["io.sirix.access.trx.node.json.JsonConditionalWriteConformanceTest", "i
 
 [[association]]
 class = "io.sirix.rest.crud.ConditionalWriteKt"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.PutConditionalReplaceTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.PutConditionalReplaceTest", "io.sirix.rest.crud.CreateOrReplacePreconditionTest", "io.sirix.rest.crud.MultipartResourceUploadTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ConditionalToken"
@@ -1146,7 +1180,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Req
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.DeletePathConfinementTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonSerializeHelper"
@@ -1166,7 +1200,7 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
-tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.PathSummaryHandler"

@@ -310,7 +310,7 @@ class ConditionalWriteRaceTest {
                 }
             router.delete("/:database/:resource")
                 .handler { ctx -> ctx.put("user", user); ctx.next() }
-                .coroutineHandler(scope) { DeleteHandler(location, NoneAuth).handle(it) }
+                .coroutineHandler(scope) { DeleteHandler(location).handle(it) }
             router.post("/:database/:resource")
                 .handler(BodyHandler.create())
                 .handler { ctx -> ctx.put("user", user); ctx.next() }

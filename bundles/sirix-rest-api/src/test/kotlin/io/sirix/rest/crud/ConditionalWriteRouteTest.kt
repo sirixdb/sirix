@@ -31,6 +31,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URLEncoder
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.stream.Stream
 
@@ -63,6 +64,9 @@ class ConditionalWriteRouteTest {
 
         /** A second resource of [DB] whose persisted settings require a precondition (CONF-109). */
         private const val STRICT = "strict"
+
+        /** A second database, so a server-wide delete has more than one to judge. */
+        private const val OTHER_DB = "conditional-other"
 
         /** More nodes than an update or a create echoes back (max node key above 5000). */
         private const val LARGE = 5001
@@ -395,6 +399,26 @@ class ConditionalWriteRouteTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Format::class)
+    fun aServerWideDeleteJudgesEveryDatabaseBeforeItRemovesTheFirst(format: Format) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            create(client, port, format, "")
+            createIn(client, port, format, OTHER_DB)
+            // The route judges and removes the databases in the order the storage root lists them,
+            // so the strict resource goes into the one that order reaches last: a request judging
+            // each database as it removes it would already have removed the one before it.
+            val data = directory.resolve("sirix-data")
+            val last = Files.list(data).use { entries -> entries.toList() }.last().fileName.toString()
+            createStrictResource(format, hash = HashType.NONE, db = last)
+
+            val refused = client.delete(port, HOST, "/").send().coAwait()
+            assertRefused(refused, 428)
+            assertTrue(Files.exists(data.resolve(DB)), "DELETE / removed $DB")
+            assertTrue(Files.exists(data.resolve(OTHER_DB)), "DELETE / removed $OTHER_DB")
+        }
+    }
+
     @ParameterizedTest(name = "{0}, hashes {1}")
     @MethodSource("formatsAndHashes")
     fun headRefusesARevisionOutsideTheHistoryAsGetDoes(format: Format, hash: HashType) = runBlocking {
@@ -521,6 +545,14 @@ class ConditionalWriteRouteTest {
         return created
     }
 
+    /** Creates [RESOURCE] of [db], so the storage root holds more than one database. */
+    private suspend fun createIn(client: WebClient, port: Int, format: Format, db: String): HttpResponse<Buffer> {
+        val created = client.put(port, HOST, "/$db/$RESOURCE").putHeader("content-type", format.contentType)
+            .sendBuffer(Buffer.buffer(format.document)).coAwait()
+        assertEquals(201, created.statusCode(), created.bodyAsString())
+        return created
+    }
+
     /** An update of [nodeId]; an empty [mode] leaves `insert` out, a `null` [precondition] sends none. */
     private suspend fun update(
         client: WebClient, port: Int, format: Format, nodeId: Long, mode: String, precondition: String?
@@ -606,8 +638,8 @@ class ConditionalWriteRouteTest {
 
     private fun exists(format: Format, resource: String): Boolean = open(format).use { it.existsResource(resource) }
 
-    /** Commits one revision of [STRICT], whose settings require a precondition on every mutation. */
-    private fun createStrictResource(format: Format, hash: HashType) = open(format).use { db ->
+    /** Commits one revision of [STRICT] in [db], whose settings require a precondition on every mutation. */
+    private fun createStrictResource(format: Format, hash: HashType, db: String = DB) = open(format, db).use { db ->
         db.createResource(
             ResourceConfiguration.newBuilder(STRICT).hashType(hash).requirePreconditions(true).build()
         )
@@ -626,8 +658,8 @@ class ConditionalWriteRouteTest {
         }
     }
 
-    private fun open(format: Format): Database<*> {
-        val path = directory.resolve("sirix-data").resolve(DB)
+    private fun open(format: Format, db: String = DB): Database<*> {
+        val path = directory.resolve("sirix-data").resolve(db)
         return if (format == Format.XML) Databases.openXmlDatabase(path) else Databases.openJsonDatabase(path)
     }
 }

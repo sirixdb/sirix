@@ -293,7 +293,10 @@ internal class WriteTarget private constructor(
         TargetKind.SUBTREE ->
             if (nodeKey < 0) null else WritePrecondition.subtreeUnchanged(incarnationId, revision, nodeKey)
 
-        TargetKind.INSERTION_POINT -> if (parentKey < 0 || nodeKey < 0) {
+        // The anchor is the only key a request supplies: an insertion point's parent is either the
+        // anchor itself or the parent a cursor read for it, so an anchor that names a node makes
+        // both keys name one.
+        TargetKind.INSERTION_POINT -> if (nodeKey < 0) {
             null
         } else {
             WritePrecondition.insertionPointUnchanged(incarnationId, revision, parentKey, nodeKey, side!!)
@@ -416,7 +419,8 @@ internal fun checkWritePrecondition(header: IfMatchHeader?, wtx: NodeTrx, cursor
                         wtx.checkPrecondition(precondition)
                         return
                     } catch (failure: SirixPreconditionFailedException) {
-                        refusal = failure.message ?: "Precondition failed."
+                        // The engine's constructor builds the message, so it is never absent.
+                        refusal = failure.message!!
                     }
                 }
             }
@@ -457,22 +461,29 @@ internal fun missingPreconditionFailure(config: ResourceConfiguration, headRevis
  */
 internal class ReplacedResourceState(val incarnationId: Long, val headRevision: Int)
 
-/** Whether the request states a precondition at all: `If-Match`, or the legacy request `ETag`. */
+/**
+ * Whether the request states the precondition a route evaluates as the token: `If-Match`, or the
+ * legacy request `ETag`. `If-None-Match` is not one of them — only the create-or-replace route of
+ * REST-217 reads it, and it is an expectation about existence rather than about a head.
+ */
 internal fun hasPreconditionHeader(request: HttpServerRequest): Boolean =
     request.getHeader(HttpHeaders.IF_MATCH) != null || request.getHeader(HttpHeaders.ETAG) != null
 
 /**
  * REST-212: a request that addresses no single resource can bind a precondition to none, so a
  * supplied one is a malformed request (400) rather than a header that is read and then ignored —
- * the treatment the database-wide query route already gives it.
+ * the treatment the database-wide query route already gives it. `If-None-Match` is refused here
+ * too, for the same reason: a route that replaces resources it does not name can bind the
+ * create-only precondition of REST-217 to none of them either.
  *
- * @throws IllegalArgumentException (400) if the request carries `If-Match` or the legacy `ETag`
+ * @throws IllegalArgumentException (400) if the request carries `If-Match`, `If-None-Match` or the
+ *     legacy `ETag`
  */
 internal fun requireNoPreconditionHeader(request: HttpServerRequest, target: String) {
-    if (hasPreconditionHeader(request)) {
+    if (hasPreconditionHeader(request) || request.getHeader(HttpHeaders.IF_NONE_MATCH) != null) {
         throw IllegalArgumentException(
-            "If-Match (or the legacy ETag request header) states a precondition about one resource, and " +
-                "$target addresses none. Send it on a request that names the resource it is about."
+            "If-Match, If-None-Match (or the legacy ETag request header) state a precondition about one " +
+                "resource, and $target addresses none. Send it on a request that names the resource it is about."
         )
     }
 }

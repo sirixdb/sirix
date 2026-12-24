@@ -36,9 +36,10 @@ The post-pass of §5, unchanged in shape because rank order is a global property
    otherwise silently rank inputs the collation refuses).
 2. **S2** k-way merge under the
    [string ordering contract](SEGMENT_PROJECTION_INDEXES.md#41-three-representations).
-   Use a **front-less appender** — not
-   `flushStreamingDictionaryGeneration`, which rebuilds the very probe front this work exists to remove
-   (`ProjectionIndexBuilder:1784`, `:1794`, `:1846-1881`), and a merged sorted stream has no use for it.
+   Use a **front-less appender** — not `ProjectionIndexBuilder.StreamingGlobalDictionary` (reached
+   through `endStreamingDictionaryEpoch` / `finishStreamingDictionaries`, formerly
+   `flushStreamingDictionaryGeneration`), which keeps the very probe front this work exists to remove,
+   and a merged sorted stream has no use for it.
 3. **S3** sort `(leafId, localId, rank)` triples.
 4. **S4** remap and drop `DICT` / `BLOOM` / `DICT_HASHES` through the existing column-scoped slot path.
 
@@ -51,8 +52,11 @@ With, from the gate's measurements:
   A negative count discriminates the compressed form, so the decoder needs no switch.
 - **No forward hash index over the ordered prefix.** "Which id holds this value" is a binary search over a
   reverse index already sorted by value; the forward index survives only over the unordered tail.
-  Dropping it is worth far more than the design estimated — measured 64.7 B/entry at D=275K and 173 B/entry
-  at D=2.62M, because every bounded append writes fresh forward radix nodes under COW.
+  Dropping it was priced at 64.7 B/entry at D=275K and 173 B/entry at D=2.62M — **re-measure before
+  reusing those figures.** They were taken while a load rewrote the whole lookup index at every flush, which
+  [FMT-308](../spec/FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary) removed
+  ([write-up](postmortems/dictionary-lookup-index-rewritten-per-flush.md)); what is left is the one-off
+  copy-on-write cost of writing the index once, and it is much smaller.
 - **Per-epoch commits** (S2 per rotation, S4 per 1,024 row groups, the kind flip only in the final commit),
   or the "≈1.0 GB peak independent of D" claim is false: one transaction would retain the whole dictionary
   plus 97,654 re-encoded row groups in its intent log.
@@ -213,7 +217,15 @@ They do not merely refine the sample, they **reorder** it: Title is the longer o
 weighted length grows with D so the 100M values may yet approach the sampled ones — but the ≤27 B/row
 acceptance was derived from those sampled lengths, which is one more reason it stays **undecided**.
 
-## OPEN: the streaming global-dictionary path costs ~9× its dictionary
+## CLOSED 2026-12-23: the streaming global-dictionary path costs ~9× its dictionary
+
+Diagnosed and fixed: the candidate named last below was the cause. A load rewrote the dictionary's whole
+lookup index at every flush and left the superseded copies in the file, so the cost grew with the number of
+flushes instead of with the values added. The index is now written once per load and once per transaction on
+an existing projection
+([FMT-308](../spec/FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary),
+[write-up](postmortems/dictionary-lookup-index-rewritten-per-flush.md), #1658). The paragraphs below record
+the observation as it stood.
 
 Observed in the same run and **not yet diagnosed**. Stock `auto` 1M build **1,091.8 MB** against **612.6 MB**
 for `globalDict=never` — the shipped default is **78 % larger** than the same corpus with global dictionaries

@@ -26,6 +26,10 @@ or Brackit snapshot, explicitly opt in to the local Maven repository:
 The opt-in only enables local artifacts in the `io.sirix` group; without the
 property, artifacts in `~/.m2` are not considered.
 
+SNAPSHOT dependencies are for development builds only: publishing a release
+version fails while a published module has one
+([`release-dependencies.gradle`](gradle/release-dependencies.gradle)).
+
 ### Requirements
 
 - Java 25+ (with `--enable-preview`)
@@ -82,6 +86,8 @@ change. What it asks of every pull request:
   [spec-first workflow](docs/DEVELOPMENT.md#1-the-specification-is-the-source-of-truth). Derive the
   tests from those requirements **before writing implementation code, or independently of it** (the
   [test derivation policy](docs/DEVELOPMENT.md#2-tests-are-derived-from-the-requirements-not-from-the-code)).
+  Cite the requirement on the test with `@Verifies("<ID>")`
+  ([how, and what the report says](docs/VERIFICATION.md#specification-traceability)).
   Map each requirement to its test in the PR template; for documentation or CI changes, name the
   observable acceptance checks instead of inventing application tests.
 - Mutation-test changed logic: inspect the PIT artifact and resolve every surviving or uncovered

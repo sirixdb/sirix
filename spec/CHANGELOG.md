@@ -18,12 +18,21 @@
   reference count is the number of records naming the class, and the summary equals the one a fresh
   import of the same document builds. A rename that splits or merges path classes re-attributes the
   whole renamed subtree.
+- Add [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary) and
+  [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary). The first writes
+  down what a column's string dictionary promises in every revision. The second bounds what a
+  transaction writes for it: the values added count, the number of flushes does not. No stored byte
+  changes its form.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
   no target class and no test. It is defined by equal token sequences, stays listed in the lane's
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
+  equals its source node by node, white space, empty comments and attribute order included. Imports
+  keep trimming character data; the requirement names the calls that do.
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
@@ -83,8 +92,30 @@
   [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
   updates without a node target and, for queries, at the engine's write boundary; it stays partial for
   one recorded residual: what a function committed earlier in the same query stays when a later step
-  is refused.
+  is refused. REST-212, and with it
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries), are amended to
+  require the refusal on every mutating route that names no single resource — the creation of a
+  database and the multipart bulk creation beside the two deletes and the database-wide query route —
+  and to name `If-None-Match` beside `If-Match` and the legacy request `ETag` there.
   Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
+
+- Correct the promotion condition of the [MEM](MEM-memory-pool.md) chapter preamble and of the
+  Gap/note of [VER-201](VER-versioning-bitemporal.md#ver-201--timestamp-precision-and-persistence):
+  both now stay below `enforced` until a passing default-lane result is attributed to them
+  (CONV-102), not until the trace tooling of CONV-104 records one. That tool reads sources and
+  configuration, never test results, so the condition it was given could never be met. No
+  requirement text and no status changes.
+
+- Add [CONV-401](CONV-conventions.md#conv-401--requirement-references) to
+  [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection): the forms in which
+  tests and code cite a requirement, the traceability report of `spec_trace.py`, the class of the
+  CI lanes a mapped test runs in, `waivers.yml`, the report-only rollout with its switch, and the
+  requirement-derived tests of the PR mutation lane.
+  [CONV-101](CONV-conventions.md#conv-101--normative-statements-and-stable-identity) and
+  [CONV-104](CONV-conventions.md#conv-104--traceability-rollout) move from `proposed` to `partial`,
+  their evidence now the tool and its tests, without changing requirement text. Record QRY-205 as
+  retired, correct REST-405's status from `implemented` to `partial` and give it the Gap/note its
+  fields lacked.
 
 - Add [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path).
   A shipped native executable contains no path of the host that built it, and creating its logging
@@ -663,7 +694,6 @@ REST-222: XML full metadata uses the existing REST namespace, resolves prefix bi
     carries `data` is refused and the computed diff served.
   - [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope): removing a call to an
     SLF4J or `LogWrapper` logging method leaves the mutation domain as shape L1, with a census.
-- Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-optional-caps) and
 - Record [MEM-201](MEM-memory-pool.md#mem-201--one-frame-budget-no-per-cache-caps) and
   [MEM-202](MEM-memory-pool.md#mem-202--proportional-eviction-up-to-the-shortfall) of step 2 as
   implemented, moving them from `proposed` to `partial` without changing requirement text: the

@@ -36,6 +36,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -494,7 +495,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
   }
 
   private static Type mapType(final String type) {
-    return switch (type.toLowerCase()) {
+    return switch (type.toLowerCase(Locale.ROOT)) {
       case "long", "integer", "int" -> Type.LON;
       case "double", "float" -> Type.DBL;
       case "decimal", "dec" -> Type.DEC;

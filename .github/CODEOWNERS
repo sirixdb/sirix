@@ -1,0 +1,5 @@
+# Owners asked to review a change. The last matching pattern decides.
+
+# A change to a requirement, to the traceability tool or to spec/waivers.yml, which may only
+# shrink, is the maintainer's decision (CONV-404).
+/spec/ @JohannesLichtenberger

@@ -17,8 +17,10 @@ DuckDB 20.5 — 30 GB lands just inside the third quartile, NOT mid-table).
 
 **Central estimate with everything on the table: ~33–36 GB. The stack touches 30 only if B and D land near
 their derived maxima** — and this campaign's record is that derived numbers SHRINK when measured (the P2 gate
-was wrong 1.6×; the streaming dictionary was 27× worse than its estimate). Plan on ~35; treat 30 as the
-stretch of the current ledger.
+was wrong 1.6×). The streaming dictionary measuring 27× its estimate is no longer an example of that: it was
+the lookup index being rewritten at every flush, fixed on 2026-12-23
+([FMT-308](../spec/FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary)). Plan on ~35;
+treat 30 as the stretch of the current ledger.
 
 ## What gets BELOW 30 with margin
 

@@ -17,6 +17,7 @@
 package org.sirix.gui;
 
 import java.io.File;
+import java.util.Locale;
 
 import javax.swing.filechooser.FileFilter;
 
@@ -37,7 +38,7 @@ public final class XMLFileFilter extends FileFilter {
 		boolean retVal = false;
 
 		for (final String extension : ALLOWEDEXTENSIONS) {
-			final String fileName = paramFile.getName().toLowerCase();
+			final String fileName = paramFile.getName().toLowerCase(Locale.ROOT);
 			if (fileName.endsWith(extension) || fileName.indexOf('.') == -1) {
 				retVal = true;
 				break;
