@@ -361,7 +361,13 @@ files to **exact compiled class names**, including nested/anonymous classes, ext
 classes and Kotlin file facades. No prefix glob or whole-module fallback broadens mutation scope.
 Unmapped sources fail analysis explicitly (for example a file with no emitted bytecode); justify
 these individually in the PR. New Gradle modules need an entry in `MODULES` in
-[pr_mutation.py](../.github/scripts/pr_mutation.py).
+[pr_mutation.py](../.github/scripts/pr_mutation.py): a changed main source of a bundle that
+`settings.gradle` builds but `MODULES` does not name fails selection. A changed main source of a
+bundle that no `projectDir` line of `settings.gradle` names, such as `bundles/sirix-gui`, is never
+compiled. It fails nothing: `selection.json`, `results.json` and the job summary list its path as
+not built, not mutated ([CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope)).
+The lane reads `settings.gradle` only for a source outside `MODULES`, and fails selection when it
+cannot read the file or the file assigns no project directory under `bundles/`.
 
 Test selection is resolved **per changed source** and is never widened to the module suite.
 PIT's coverage phase has to execute every class in `targetTests`, and Sirix test classes open
