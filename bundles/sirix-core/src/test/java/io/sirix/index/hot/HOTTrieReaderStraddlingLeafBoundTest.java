@@ -214,8 +214,8 @@ final class HOTTrieReaderStraddlingLeafBoundTest {
     }
   }
 
-  private static void assertBounds(final HOTTrieReader trie, final PageReference root,
-      final TreeSet<byte[]> reference, final byte[] search, final String view) {
+  private static void assertBounds(final HOTTrieReader trie, final PageReference root, final TreeSet<byte[]> reference,
+      final byte[] search, final String view) {
     assertArrayEquals(reference.ceiling(search), key(trie.lowerBound(root, search)),
         () -> view + ": lowerBound(" + HEX.formatHex(search) + ")");
     assertArrayEquals(reference.higher(search), key(trie.upperBound(root, search)),

@@ -33,7 +33,9 @@ final class HOTBoundConsumerTest {
     } else {
       Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     }
-    try (var db = xml ? Databases.openXmlDatabase(dbPath) : Databases.openJsonDatabase(dbPath)) {
+    try (var db = xml
+        ? Databases.openXmlDatabase(dbPath)
+        : Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder("res").build());
       try (var session = db.beginResourceSession("res")) {
         try (var trx = session.beginNodeTrx()) {
@@ -84,8 +86,7 @@ final class HOTBoundConsumerTest {
       }
     }
     assertAll(() -> assertEquals(List.of(0x76c4L), slots, "path slots"),
-        () -> assertEquals(List.of(2L), matches, "endpoint range"),
-        () -> checkNameRanges(names));
+        () -> assertEquals(List.of(2L), matches, "endpoint range"), () -> checkNameRanges(names));
   }
 
   private static void checkNameRanges(final HOTIndexReader<QNm> names) {
@@ -106,7 +107,12 @@ final class HOTBoundConsumerTest {
             final List<String> hits = new ArrayList<>();
             names.range(new QNm(start), new QNm(end), lower, upper)
                  .forEachRemaining(entry -> hits.add(entry.getKey().getLocalName()));
-            assertEquals(expected, hits, () -> (lower ? "[" : "(") + start + "," + end + (upper ? "]" : ")"));
+            assertEquals(expected, hits, () -> (lower
+                ? "["
+                : "(") + start + "," + end
+                + (upper
+                    ? "]"
+                    : ")"));
           }
         }
       }

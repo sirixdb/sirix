@@ -23,7 +23,10 @@ import java.util.Set;
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** Create the index before insertion so queries see incremental splits, including a leaf spanning a to v. */
+/**
+ * Create the index before insertion so queries see incremental splits, including a leaf spanning a
+ * to v.
+ */
 final class HOTAbsentBoundQueryTest {
   @TempDir
   Path directory;
@@ -61,10 +64,10 @@ final class HOTAbsentBoundQueryTest {
       final var db = store.create("bounds").getDatabase();
       db.createResource(ResourceConfiguration.newBuilder("res").build());
       try (var session = db.beginResourceSession("res"); var trx = session.beginNodeTrx()) {
-        final var def = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(parse("/[]/title", PathParser.Type.JSON)),
-            0, IndexDef.DbType.JSON);
-        final var path = IndexDefs.createPathIdxDef(Set.of(parse("/[]/title", PathParser.Type.JSON)),
-            0, IndexDef.DbType.JSON);
+        final var def = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(parse("/[]/title", PathParser.Type.JSON)), 0,
+            IndexDef.DbType.JSON);
+        final var path =
+            IndexDefs.createPathIdxDef(Set.of(parse("/[]/title", PathParser.Type.JSON)), 0, IndexDef.DbType.JSON);
         final var name = IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON);
         session.getWtxIndexController(trx.getRevisionNumber()).createIndexes(Set.of(def, path, name), trx);
         final var json = new StringBuilder("[{\"title\":\"a\"},{\"title\":\"v\"}");
@@ -80,13 +83,13 @@ final class HOTAbsentBoundQueryTest {
       final String count = run(context, new CompileChain(), head + "return count($d[].title)");
       assertEquals("516", count);
       assertEquals(count, run(context, chain, head + "return count(jn:scan-path-index($d,0,'/[]/title'))"));
-      assertEquals(count, run(context, chain, head
-          + "return count(jn:scan-name-index($d,jn:find-name-index($d,'title'),'title'))"));
+      assertEquals(count,
+          run(context, chain, head + "return count(jn:scan-name-index($d,jn:find-name-index($d,'title'),'title'))"));
       final String plain = run(context, new CompileChain(),
           head + "for $o in $d[] where $o.title ge 'h' and $o.title le 'w' return string($o.title)");
       assertEquals("\"v\"", plain);
-      assertEquals(plain, run(context, chain,
-          head + "return string(jn:scan-cas-index-range($d,0,'h','w',true(),true(),'/[]/title'))"));
+      assertEquals(plain,
+          run(context, chain, head + "return string(jn:scan-cas-index-range($d,0,'h','w',true(),true(),'/[]/title'))"));
     }
   }
 
@@ -98,10 +101,10 @@ final class HOTAbsentBoundQueryTest {
       final var db = store.create("bounds").getDatabase();
       db.createResource(ResourceConfiguration.newBuilder("res").build());
       try (var session = db.beginResourceSession("res"); var trx = session.beginNodeTrx()) {
-        final var def = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(parse("/r/title", PathParser.Type.XML)),
-            0, IndexDef.DbType.XML);
-        final var path = IndexDefs.createPathIdxDef(Set.of(parse("/r/title", PathParser.Type.XML)),
-            0, IndexDef.DbType.XML);
+        final var def = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(parse("/r/title", PathParser.Type.XML)), 0,
+            IndexDef.DbType.XML);
+        final var path =
+            IndexDefs.createPathIdxDef(Set.of(parse("/r/title", PathParser.Type.XML)), 0, IndexDef.DbType.XML);
         final var name = IndexDefs.createNameIdxDef(0, IndexDef.DbType.XML);
         session.getWtxIndexController(trx.getRevisionNumber()).createIndexes(Set.of(def, path, name), trx);
         final var xml = new StringBuilder("<r><title>a</title><title>v</title>");
@@ -117,13 +120,13 @@ final class HOTAbsentBoundQueryTest {
       final String count = run(context, new CompileChain(), head + "return count($d/r/title)");
       assertEquals("516", count);
       assertEquals(count, run(context, chain, head + "return count(xn:scan-path-index($d,0,'/r/title'))"));
-      assertEquals(count, run(context, chain, head
-          + "return count(xn:scan-name-index($d,xn:find-name-index($d,xs:QName('title')),xs:QName('title')))"));
+      assertEquals(count, run(context, chain,
+          head + "return count(xn:scan-name-index($d,xn:find-name-index($d,xs:QName('title')),xs:QName('title')))"));
       final String plain = run(context, new CompileChain(),
           head + "for $n in $d/r/title where string($n) ge 'h' and string($n) le 'w' return string($n)");
       assertEquals("v", plain);
-      assertEquals(plain, run(context, chain,
-          head + "return string(xn:scan-cas-index-range($d,0,'h','w',true(),true(),'/r/title'))"));
+      assertEquals(plain,
+          run(context, chain, head + "return string(xn:scan-cas-index-range($d,0,'h','w',true(),true(),'/r/title'))"));
     }
   }
 

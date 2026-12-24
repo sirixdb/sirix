@@ -16,15 +16,17 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 final class ProjectionAbsentBoundTest {
   @ParameterizedTest
   @CsvSource({"ROW_GROUP_MAJOR,true", "ROW_GROUP_MAJOR,false", "COLUMN_MAJOR,true", "COLUMN_MAJOR,false"})
-  void descriptorScanCanStartInAGap(final ProjectionSlotLayout layout, final boolean xml,
-      @TempDir final Path path) throws Exception {
+  void descriptorScanCanStartInAGap(final ProjectionSlotLayout layout, final boolean xml, @TempDir final Path path)
+      throws Exception {
     final var dbPath = path.resolve("db");
     if (xml) {
       Databases.createXmlDatabase(new DatabaseConfiguration(dbPath));
     } else {
       Databases.createJsonDatabase(new DatabaseConfiguration(dbPath));
     }
-    try (var db = xml ? Databases.openXmlDatabase(dbPath) : Databases.openJsonDatabase(dbPath)) {
+    try (var db = xml
+        ? Databases.openXmlDatabase(dbPath)
+        : Databases.openJsonDatabase(dbPath)) {
       db.createResource(ResourceConfiguration.newBuilder("res").build());
       try (var session = db.beginResourceSession("res")) {
         try (var trx = session.beginNodeTrx()) {

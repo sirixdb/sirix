@@ -35,7 +35,9 @@ final class DerivedRevisionMappingTest {
     } else {
       Databases.createJsonDatabase(new DatabaseConfiguration(path));
     }
-    try (var database = xml ? Databases.openXmlDatabase(path) : Databases.openJsonDatabase(path)) {
+    try (var database = xml
+        ? Databases.openXmlDatabase(path)
+        : Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("index").build());
       try (var session = database.beginResourceSession("index"); var writer = session.beginNodeTrx()) {
         final var storage = writer.getStorageEngineWriter();

@@ -440,9 +440,9 @@ public final class HOTTrieReader implements AutoCloseable {
    * </p>
    * <ol>
    * <li><b>PEXT-routed descent with stack.</b> Use the existing
-   * {@link #navigateToLeaf(PageReference, byte[])} machinery — captures {@code (parentNode, childIdx)}
-   * at every level. Lands at a candidate leaf chosen by partial-key match, which may not be the
-   * lex-correct leaf when {@code searchKey} doesn't exist.</li>
+   * {@link #navigateToLeaf(PageReference, byte[])} machinery — captures
+   * {@code (parentNode, childIdx)} at every level. Lands at a candidate leaf chosen by partial-key
+   * match, which may not be the lex-correct leaf when {@code searchKey} doesn't exist.</li>
    * <li><b>Position in the candidate leaf.</b> An exact hit, or an absent {@code searchKey} whose
    * insertion point lies strictly inside the candidate leaf, is decided by that leaf: a leaf holds a
    * contiguous run of the sorted key set (I12).</li>
@@ -471,9 +471,8 @@ public final class HOTTrieReader implements AutoCloseable {
    *
    * <p>
    * This overload is the canonical seek for reusable serialization buffers. Tail bytes outside the
-   * valid prefix never participate in PEXT routing, leaf insertion-point lookup,
-   * or sibling comparisons, so callers do not need to allocate an exactly-sized
-   * array before every seek.
+   * valid prefix never participate in PEXT routing, leaf insertion-point lookup, or sibling
+   * comparisons, so callers do not need to allocate an exactly-sized array before every seek.
    * </p>
    *
    * @param rootRef root of the HOT subtree
@@ -819,8 +818,8 @@ public final class HOTTrieReader implements AutoCloseable {
   }
 
   /**
-   * Compare the least key in a child subtree with the logical probe. Immutable snapshots memoize
-   * the key on first use. A writer can change the minimum, so compare its current slot in place.
+   * Compare the least key in a child subtree with the logical probe. Immutable snapshots memoize the
+   * key on first use. A writer can change the minimum, so compare its current slot in place.
    */
   private int compareFirstKeyOfChild(final HOTIndirectPage parent, final int childIdx, final byte[] searchKey,
       final int searchKeyLen) {
@@ -852,8 +851,8 @@ public final class HOTTrieReader implements AutoCloseable {
           final int comparison;
           try {
             if (leaf.getEntryCount() == 0) {
-              throw structuralCorruption("indirect child " + childIdx + " resolves to an empty leaf"
-                  + leafIdentity(leaf));
+              throw structuralCorruption(
+                  "indirect child " + childIdx + " resolves to an empty leaf" + leafIdentity(leaf));
             }
             if (firstKeyCacheEnabled) {
               firstKey = leaf.getFirstKey();

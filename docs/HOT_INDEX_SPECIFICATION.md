@@ -181,8 +181,9 @@ RevisionRootPage (one per revision)
 ### 1.3 How this HOT differs from Binna's HOT
 
 The design follows Binna et al., "HOT: A Height Optimized Trie Index for Main-Memory Database
-Systems" (SIGMOD 2018), and ports `HOTSingleThreaded.hpp` routines (for example
-`hot/reader/HOTTrieReader.java#lowerBound`). The differences that matter for reimplementation:
+Systems" (SIGMOD 2018), and ports `HOTSingleThreaded.hpp` routines (for example the PEXT descent of
+`hot/reader/HOTTrieReader.java#navigateToLeaf`; the bit walk of the paper's `lower_bound` is not
+ported, §4.3.2). The differences that matter for reimplementation:
 
 - **Multi-entry, page-sized leaves.** A Binna leaf holds one tuple identifier. A SirixDB leaf holds
   up to 512 sorted entries in a 64 KiB frame (`hot/page/HOTLeafPage.java#MAX_ENTRIES`, `#DEFAULT_SIZE`), so every search

@@ -161,8 +161,8 @@ public final class ValidTimeIntervalIndexDifferentialTest {
       final var plain = idsFromValidAtQuery(chain, context, PLAIN_RESOURCE, instant);
       assertEquals(bruteForce(records, instant), plain);
       final var doc = collection.getDocument(INDEXED_RESOURCE);
-      final var scan = ValidTimeIntervalIndex.sequence(doc, instant, new ValidTimeConfig(VALID_FROM, VALID_TO),
-          false, false);
+      final var scan =
+          ValidTimeIntervalIndex.sequence(doc, instant, new ValidTimeConfig(VALID_FROM, VALID_TO), false, false);
       assertNotNull(scan);
       assertAll(() -> assertEquals(plain, idsOfSequence(scan)),
           () -> assertEquals(plain, idsFromValidAtQuery(chain, context, INDEXED_RESOURCE, instant)));

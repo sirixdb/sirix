@@ -233,9 +233,9 @@ A pull request does not write its entry here: it adds one fragment file under
   key sorted below that leaf and earlier leaves held keys in range, so a scan from such a bound
   silently dropped them: a CAS string index over `b0000` to `b1999` answered `title >= "a9999"` with
   200 of the 2,000 titles. Partial-key routing reads only discriminative bits and says nothing about
-  the leaves before the routed one; the first position of that leaf now takes the same walk to the
-  affected subtree as the last, and a search key that is a leaf's first key followed only by zero
-  bytes no longer fails the seek. Present since `1.0.0-alpha6`
+  the leaves before the routed one; a search key that sorts below the routed leaf now walks to the
+  bound just like one that sorts above it, and a search key that is a leaf's first key followed only
+  by zero bytes no longer fails the seek. Present since `1.0.0-alpha6`
   ([#1427](https://github.com/sirixdb/sirix/issues/1427),
   [postmortem](docs/postmortems/2026-11-hot-lower-bound-below-leaf.md)).
 - **A HOT in-place merge could interleave two sibling ranges** — the writer decides between merging

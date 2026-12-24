@@ -70,6 +70,9 @@ The seek contract, corrected walk and sibling-resolution work are specified in t
 
 `DiscriminativeBitComputer.computeDifferingBit` reports `minLen * 8` for two keys of which one
 extends the other, which is exact only when the extension continues with a 1 bit. CAS and VALIDTIME
-delta slots guarantee that; NAME keys do not (specification §7.2 item 1). The walk compares sibling
-first keys with it, so the lower-bound contract is stated for the key model of §2.5 and that open
-question is unchanged.
+delta slots guarantee that; NAME keys do not (specification §7.2 item 1). This repair's walk compared
+sibling first keys with it, so its lower-bound contract was stated for the key model of §2.5. The
+December repair for [#1666](2026-12-hot-bound-straddling-leaf.md) replaced that bit comparison with
+key order, so the bound contract no longer rests on it; see
+[§4.3.1](../HOT_INDEX_SPECIFICATION.md#431-contract) for the preconditions and the NAME exclusion
+that remain.

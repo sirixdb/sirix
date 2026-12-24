@@ -131,8 +131,8 @@ final class HOTTrieReaderBoundContractTest {
   }
 
   /**
-   * A BiNode on bit 0 separates its children at the most significant bit. A probe routed into
-   * either child can fall in the gap between the two leaves, where only key order places it.
+   * A BiNode on bit 0 separates its children at the most significant bit. A probe routed into either
+   * child can fall in the gap between the two leaves, where only key order places it.
    */
   @Test
   void aProbeInTheGapBetweenTwoLeavesTakesTheNextKey() {
@@ -157,8 +157,8 @@ final class HOTTrieReaderBoundContractTest {
 
   /**
    * One node over the bits {1, 5, 6} with the leaves A {10, 11}, B {50, 51}, C {52, 53} and D {54,
-   * 55}. A probe that sorts below C or D and above every key of A has its bound at B's first key:
-   * A is the last child that starts at or below it, and nothing of A is above it.
+   * 55}. A probe that sorts below C or D and above every key of A has its bound at B's first key: A
+   * is the last child that starts at or below it, and nothing of A is above it.
    */
   @ParameterizedTest(name = "firstKeyMemo={0}")
   @ValueSource(booleans = {true, false})
@@ -319,8 +319,8 @@ final class HOTTrieReaderBoundContractTest {
         ordered.add(extension);
         group[j] = ref(leaf(minimum, extension));
       }
-      children[i] = ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(3, 4),
-          new int[] {0, 1, 2, 3}, group, 1));
+      children[i] =
+          ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(3, 4), new int[] {0, 1, 2, 3}, group, 1));
     }
     final PageReference root = ref(HOTIndirectPage.createSpanNode(nextPageKey++, 1, 0, bitMask(5, 6, 7),
         new int[] {0, 1, 2, 3, 4, 5, 6, 7}, children, 2));
@@ -340,8 +340,8 @@ final class HOTTrieReaderBoundContractTest {
     final HOTLeafPage second = spy(leaf(0x72, 0x73));
     final HOTLeafPage right = leaf(0x78);
     final HOTIndirectPage inner = HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(first), ref(second), 1);
-    final Trie trie = trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(inner), ref(right), 2),
-        first, second, right);
+    final Trie trie =
+        trie(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(inner), ref(right), 2), first, second, right);
     final byte[] probe = key(0x68);
     try (var reader = reader(false)) {
       assertSame(second, reader.lowerBound(trie.root, probe).leaf);
@@ -372,8 +372,7 @@ final class HOTTrieReaderBoundContractTest {
     final HOTIndirectPage floorNode =
         spy(HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(leaf(0x61)), ref(leaf(0x66)), 1));
     when(floorNode.getNumChildren()).thenReturn(0);
-    final HOTIndirectPage root =
-        HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(floorNode), ref(leaf(0x78)), 2);
+    final HOTIndirectPage root = HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(floorNode), ref(leaf(0x78)), 2);
     root.cacheChildFirstKey(0, key(0x61));
     try (var reader = reader(true)) {
       // 68 is routed to the right leaf and sorts below it, so its bound lies in the floor subtree.
@@ -421,8 +420,7 @@ final class HOTTrieReaderBoundContractTest {
   void anEmptyChildIsCorruptionOnEitherRoute() {
     final HOTLeafPage empty = new HOTLeafPage(90_001L, 7, IndexType.CAS);
     leaves.add(empty);
-    final PageReference root =
-        ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(empty), ref(leaf(0x78)), 1));
+    final PageReference root = ref(HOTIndirectPage.createBiNode(nextPageKey++, 1, 4, ref(empty), ref(leaf(0x78)), 1));
     try (var reader = reader(true)) {
       // 61 is routed into the empty leaf itself; 68 is routed right and compares it as the sibling
       // minimum that decides its bound. Both name the refused page (§4.3.1 error case).
@@ -449,10 +447,10 @@ final class HOTTrieReaderBoundContractTest {
   /**
    * A root node on the bits {2, 4} over the leaf X {40, 41}, an inner node on the bits {3, 6} with
    * the leaves A {60, 61}, B {62, 63} and C {70, 71}, and the leaf R {78, 79}. The tree is well
-   * formed, and it is the shape incremental inserts into multi-entry leaves build: the root tells
-   * the inner node and R apart by bit 4 although the inner node's keys differ at the more significant
-   * bit 3. A probe routed to R that differs from it at bit 3 has its bound inside the inner node,
-   * past the inner node's first key, so the first key and the mismatch bit cannot place it.
+   * formed, and it is the shape incremental inserts into multi-entry leaves build: the root tells the
+   * inner node and R apart by bit 4 although the inner node's keys differ at the more significant bit
+   * 3. A probe routed to R that differs from it at bit 3 has its bound inside the inner node, past
+   * the inner node's first key, so the first key and the mismatch bit cannot place it.
    */
   @ParameterizedTest(name = "firstKeyMemo={0}")
   @ValueSource(booleans = {true, false})

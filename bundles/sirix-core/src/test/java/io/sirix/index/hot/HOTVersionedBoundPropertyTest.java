@@ -144,6 +144,8 @@ final class HOTVersionedBoundPropertyTest {
   }
 
   private static void assertBound(final byte[] expected, final LowerBoundResult result) {
-    assertArrayEquals(expected, result.leaf == null ? null : result.leaf.getKey(result.indexInLeaf));
+    assertArrayEquals(expected, result.leaf == null
+        ? null
+        : result.leaf.getKey(result.indexInLeaf));
   }
 }
