@@ -183,7 +183,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     }
 
     // Emit the start node
-    boolean willVisitChildren = shouldVisitChildren(rtx) && !hasExceededNodeLimit();
+    boolean willVisitChildren = shouldVisitChildren(rtx) && !hasExceededNodeLimit() && firstChildFitsNodeLimit(rtx);
     emitNode(rtx, willVisitChildren);
 
     if (willVisitChildren) {
@@ -277,7 +277,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       }
 
       // Check if we should visit this node's children
-      boolean willVisitChildren = shouldVisitChildren(rtx);
+      boolean willVisitChildren = shouldVisitChildren(rtx) && firstChildFitsNodeLimit(rtx);
 
       // Emit the node (without commas - we handle them above)
       emitNodeWithoutTrailingComma(rtx, willVisitChildren);
@@ -350,6 +350,30 @@ public final class JsonLimitedSerializer implements Callable<Void> {
    */
   private boolean isObjectKeyValue(JsonNodeReadOnlyTrx rtx) {
     return false;
+  }
+
+  /**
+   * Whether the first child of {@code rtx} passes the same node-limit pre-check
+   * {@link #visitChildren} applies. With metadata, a container opens its value array and the first
+   * child's object, but only the child closes that object. If the child is cut, the container must be
+   * emitted as a leaf instead to avoid leaving an unmatched opening brace.
+   */
+  private boolean firstChildFitsNodeLimit(JsonNodeReadOnlyTrx rtx) {
+    if (maxNodes <= 0 || !withMetaDataField()) {
+      return true;
+    }
+    if (nodeCount + 1 > maxNodes) {
+      return false;
+    }
+    if (nodeCount + 2 <= maxNodes) {
+      return true;
+    }
+    // Exactly one slot left: a field-name child (ObjectKey + value) needs two, any other child one.
+    final long parentKey = rtx.getNodeKey();
+    rtx.moveToFirstChild();
+    final boolean fits = !rtx.isObjectKey();
+    rtx.moveTo(parentKey);
+    return fits;
   }
 
   /**
