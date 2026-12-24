@@ -15,6 +15,8 @@ import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.OS;
+import net.jqwik.api.Assume;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
@@ -52,6 +54,9 @@ final class UnknownCommitOutcomePropertyTest {
       @ForAll @IntRange(min = 0, max = 12) final int firstFailure,
       @ForAll @IntRange(min = 0, max = 12) final int secondFailure, @ForAll final Loss loss,
       @ForAll final boolean memoryMapped, @ForAll final boolean cold) throws IOException {
+    // Windows cannot shrink a file while a mapping of it may still be live, which recovery and the
+    // loss of unforced bytes both need -- see docs/KNOWN_LIMITATIONS.md.
+    Assume.that(!(memoryMapped && OS.isWindows()));
     final Path root = Files.createTempDirectory("sirix-unknown-outcome-property-").toRealPath();
     final Path database = root.resolve("db");
     final ForceFaults faults = ForceFaults.install(root);

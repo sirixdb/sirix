@@ -29,6 +29,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.json.shredder.ParallelJsonShredder;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.OS;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicNode;
@@ -62,6 +63,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * A commit whose durability is unknown ({@code spec: TXN-705}).
@@ -216,6 +218,11 @@ final class UnknownCommitOutcomeConformanceTest {
 
   private void failedBarrier(final StorageType storage, final Flavor flavor, final CommitPath path,
       final Reference reference, final int barrier, final Loss loss, final Reopen reopen) {
+    // Windows cannot shrink a file while a mapping of it may still be live, so neither the lost
+    // bytes can be taken back nor can recovery truncate there -- see docs/KNOWN_LIMITATIONS.md.
+    // The FILE_CHANNEL cases cover the requirement on Windows.
+    assumeFalse(OS.isWindows() && storage == StorageType.MEMORY_MAPPED,
+        "MEMORY_MAPPED in-place truncation is unsupported on Windows");
     final Path database = newDatabase(storage, flavor);
     try {
       final int candidate;

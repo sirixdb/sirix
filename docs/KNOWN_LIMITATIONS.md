@@ -60,6 +60,13 @@ Categories used:
   re-bootstraps a damaged bootstrap-only resource fails while any mapping may still be live.
   Use the default `FILE_CHANNEL` backend on Windows (recovery is fully covered there); the
   corresponding `InterruptedFirstCommitRecoveryTest` cases are skipped on Windows.
+- **Windows + MEMORY_MAPPED storage: recovery after a commit with an unknown outcome cannot
+  truncate.** For the same reason the first writer after the reopen fails with "Recovery ...
+  failed during truncation" when the candidate revision left bytes to remove
+  ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)).
+  Use `FILE_CHANNEL` on Windows; the `MEMORY_MAPPED` cases of
+  `UnknownCommitOutcomeConformanceTest` and `UnknownCommitOutcomePropertyTest` that fail a commit
+  barrier are skipped on Windows.
 
 ## Disabled-but-by-design
 

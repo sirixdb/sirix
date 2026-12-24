@@ -140,7 +140,7 @@ internal class UnknownCommitOutcomeCliTest {
         val process = ProcessBuilder(
             java, "-Xmx256m", "--enable-preview", "--enable-native-access=ALL-UNNAMED",
             "--add-modules=jdk.incubator.vector", "-Dsirix.allocator.maxSize=256M",
-            "-cp", System.getProperty("java.class.path"), ProgramWithAFailingForce::class.java.name, *updateArguments()
+            "-cp", System.getProperty("java.class.path"), ProgramWithAFailingForce::class.java.name, *updateOptions()
         ).redirectErrorStream(true).start()
         val output = process.inputStream.readAllBytes().toString(Charsets.UTF_8)
 
@@ -158,9 +158,10 @@ internal class UnknownCommitOutcomeCliTest {
         assertEquals(head + 1, newestRevision())
     }
 
-    private fun updateArguments(): Array<String> = arrayOf(
-        "-l", databaseFile, "update", "-r", CliCommandTestConstants.TEST_RESOURCE,
-        "-im", "as-first-child", "-nid", "1", CliCommandTestConstants.TEST_JSON_DATA_MODIFIED
+    private fun updateArguments(): Array<String> = arrayOf(*updateOptions(), CliCommandTestConstants.TEST_JSON_DATA_MODIFIED)
+
+    private fun updateOptions(): Array<String> = arrayOf(
+        "-l", databaseFile, "update", "-r", CliCommandTestConstants.TEST_RESOURCE, "-im", "as-first-child", "-nid", "1"
     )
 
     private fun failing(failure: RuntimeException): CliCommand = object : CliCommand(CliOptions(databaseFile, false)) {
@@ -183,11 +184,15 @@ internal class UnknownCommitOutcomeCliTest {
     }
 }
 
-/** The program with the first durability barrier of its database failing; run in its own process. */
+/**
+ * The program with the first durability barrier of its database failing; run in its own process.
+ * It takes the options of the update and adds the document itself: a document holds quotation
+ * marks, which the command line of a Windows process does not pass on unchanged.
+ */
 internal object ProgramWithAFailingForce {
     @JvmStatic
-    fun main(args: Array<String>) {
-        ForceFaults.install(Paths.get(args[1]).toRealPath()).arm(1, Loss.LOST)
-        io.sirix.cli.main(args)
+    fun main(options: Array<String>) {
+        ForceFaults.install(Paths.get(options[1]).toRealPath()).arm(1, Loss.LOST)
+        io.sirix.cli.main(arrayOf(*options, CliCommandTestConstants.TEST_JSON_DATA_MODIFIED))
     }
 }
