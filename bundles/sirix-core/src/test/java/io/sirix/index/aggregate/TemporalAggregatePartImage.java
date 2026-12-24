@@ -327,6 +327,22 @@ final class TemporalAggregatePartImage {
     return out.toByteArray();
   }
 
+  /** The weight of FMT-602: the 64-bit numbers of the content, whatever their widths. */
+  long weight() {
+    final long sumLanes = lanes.stream().filter(Lane::sum).count();
+    final long extremaLanes = lanes.stream().filter(Lane::extrema).count();
+    long weight = 4 + endpoints.size() * (2 + lanes.size() + 2 * sumLanes);
+    if (!tree) {
+      return weight + 2 * extremaLanes + 4L * candidates.stream().mapToInt(List::size).sum();
+    }
+    weight += nodes.size() * (2 + 2 * extremaLanes);
+    for (int lane = 0; lane < lanes.size(); lane++) {
+      final int at = lane;
+      weight += 2L * nodes.stream().map(node -> node.vectors().get(at)).distinct().mapToInt(List::size).sum();
+    }
+    return weight;
+  }
+
   private void totalsTables(final ByteArrayOutputStream descriptors, final Bits packed) {
     long all = 0;
     for (final long endpoint : endpoints) {

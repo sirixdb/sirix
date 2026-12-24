@@ -98,10 +98,30 @@ final class TemporalAggregateHeadFormatConformanceTest {
     refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "00" + "00" + "01"));
     refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "00" + "00"));
     refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "00" + "07"));
-    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "40" + "01" + "00".repeat(8)));
+    // Ids of 64 bits, and 92 parts in a head of the right length.
+    refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "e807" + "40" + "00".repeat(8) + "01"));
+    refused(HexFormat.of().parseHex("5c" + "19" + "ac02" + "00" + "e807" + "00" + "06" + "00".repeat(34)));
     // A base and a difference whose sum leaves the range of part ids.
     refused(HexFormat.of().parseHex("01" + "19" + "ac02" + "00" + "ffffffffffffffff7f" + "01" + "03"));
     refused(HexFormat.of().parseHex("01" + "80808080808080808001" + "ac02" + "00" + "e807" + "00" + "01"));
+  }
+
+  @Test
+  @Verifies("FMT-602")
+  void aTierFollowsTheWeightInStepsOfSixteen() {
+    for (final long weight : new long[] {1, 4, 255, 256}) {
+      assertEquals(0, TemporalAggregateStorage.tierForWeight(weight));
+    }
+    // ceil(W / 256) reaches 16 one above 15 * 256.
+    long units = 16;
+    for (int tier = 1; tier <= 5; tier++) {
+      assertEquals(tier - 1, TemporalAggregateStorage.tierForWeight(256 * (units - 1)));
+      assertEquals(tier, TemporalAggregateStorage.tierForWeight(256 * (units - 1) + 1));
+      assertEquals(tier, TemporalAggregateStorage.tierForWeight(256 * units));
+      units *= 16;
+    }
+    assertEquals(5, TemporalAggregateStorage.tierForWeight(256 * units));
+    assertEquals(5, TemporalAggregateStorage.tierForWeight(1L << 60));
   }
 
   @Test

@@ -38,7 +38,7 @@ final class TemporalAggregatePacking {
       return first;
     }
     long value = first & 127;
-    for (int shift = 7, at = offset + 1; shift < Long.SIZE; shift += 7, at++) {
+    for (int shift = 7, at = offset + 1;; shift += 7, at++) {
       final int next = octetAt(bytes, at);
       if (shift == 63 && next != 1) {
         break;

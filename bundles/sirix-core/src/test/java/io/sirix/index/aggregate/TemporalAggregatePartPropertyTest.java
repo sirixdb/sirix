@@ -2,6 +2,7 @@ package io.sirix.index.aggregate;
 
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Change;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Lane;
+import io.sirix.index.changelog.TemporalAggregateCatchUpBudget;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -11,6 +12,7 @@ import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.TreeSet;
@@ -52,8 +54,13 @@ final class TemporalAggregatePartPropertyTest {
       live.addAll(commit.added());
       final TemporalAggregateParts.Builder builder = parts.builder();
       changes.forEach(change -> add(builder, change));
+      final TemporalAggregatePartImage net = TemporalAggregatePartImage.of(HEIGHT, lanes, changes, true);
+      assertEquals(net.endpoints.isEmpty() && net.nodes.isEmpty(), builder.isEmpty());
+      final TemporalAggregatePartImage image = TemporalAggregatePartImage.of(HEIGHT, lanes, changes, stored.isEmpty());
       final byte[] part = builder.encode(stored.isEmpty());
-      assertBytes(TemporalAggregatePartImage.of(HEIGHT, lanes, changes, stored.isEmpty()), part);
+      assertBytes(image, part);
+      assertEquals(image.weight(), builder.weight());
+      assertTail(parts, lanes, stored, changes, live);
       stored.add(part);
       if (commit.fold()) {
         final List<byte[]> folding = List.copyOf(stored);
@@ -72,12 +79,40 @@ final class TemporalAggregatePartPropertyTest {
     }
   }
 
+  /** The changes of a commit that is not folded in yet answer like the part they become (FMT-605). */
+  private static void assertTail(final TemporalAggregateParts parts, final List<Lane> lanes, final List<byte[]> stored,
+      final List<Change> changes, final List<Change> live) {
+    final TemporalAggregateParts.SummaryBuilder commit = parts.summaryBuilder();
+    for (final Change change : changes) {
+      final long[] values = new long[lanes.size()];
+      commit.add(change.from(), change.to(), values, present(change, values), change.sign());
+    }
+    final TemporalAggregateParts.SummaryBuilder tail = parts.summaryBuilder();
+    final byte[] operand = commit.encodeFolded();
+    if (operand.length != 0) {
+      tail.mergeFolded(operand, new TemporalAggregateCatchUpBudget.Budget());
+    }
+    final long[] ids = new long[stored.size()];
+    Arrays.setAll(ids, index -> index + 1L);
+    for (final long point : points(live, changes)) {
+      final AggregateSummary answer =
+          parts.point((part, chunk) -> TemporalAggregateParts.chunk(stored.get((int) part - 1), chunk), ids, point,
+              tail.snapshot());
+      TemporalAggregatePartFormatConformanceTest.assertAnswer(answer, live, lanes, point);
+    }
+  }
+
   private static void assertBytes(final TemporalAggregatePartImage expected, final byte[] actual) {
     assertEquals(HexFormat.of().formatHex(expected.encode()), HexFormat.of().formatHex(actual));
   }
 
   private static void add(final TemporalAggregateParts.Builder builder, final Change change) {
     final long[] values = new long[change.values().size()];
+    builder.add(change.from(), change.to(), values, present(change, values), change.sign());
+  }
+
+  /** Fills the values of a change and returns the mask of the lanes that have one. */
+  private static long present(final Change change, final long[] values) {
     long present = 0;
     for (int lane = 0; lane < values.length; lane++) {
       final Long value = change.values().get(lane);
@@ -86,7 +121,7 @@ final class TemporalAggregatePartPropertyTest {
         present |= 1L << lane;
       }
     }
-    builder.add(change.from(), change.to(), values, present, change.sign());
+    return present;
   }
 
   /** Both sides of every interval end, and the ends of the domain. */

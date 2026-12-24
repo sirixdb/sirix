@@ -51,7 +51,6 @@ public final class TemporalAggregateIndexes {
    * Parts of fewer than 16 units of this weight are in tier 0, of fewer than 256 in tier 1, and so
    * on.
    */
-  private static final int TIER_UNIT = 256;
   private static final TemporalAggregateDomain DOMAIN = new TemporalAggregateDomain();
   private static volatile MaintenanceWork lastMaintenance = new MaintenanceWork(0, 0, 0, 0, 0, 0, 0);
 
@@ -524,7 +523,7 @@ public final class TemporalAggregateIndexes {
           checkpoint.merge(storage.reader().parts(), part);
         }
         final byte[] encoded = checkpoint.encode(true);
-        final int tier = Maintenance.tierForWeight(checkpoint.weight()) + 1;
+        final int tier = TemporalAggregateStorage.tierForWeight(checkpoint.weight()) + 1;
         storage.putPart(next, encoded);
         storage.put(key, new GroupHead(head.rows(), tier, new long[] {next}, new byte[] {(byte) tier},
             checkpoint.weight(), 0).encode());
@@ -887,15 +886,6 @@ public final class TemporalAggregateIndexes {
       }
     }
 
-    /**
-     * A tier follows the content of a part, not its bytes. If it followed the bytes, narrower columns
-     * would lower the checkpoint's tier and rewrite the checkpoint after fewer changes.
-     */
-    private static int tierForWeight(final long weight) {
-      final long units = (weight + TIER_UNIT - 1) / TIER_UNIT;
-      return Math.min(TemporalAggregateParts.MAX_TIERS - 1, (Long.SIZE - 1 - Long.numberOfLeadingZeros(units)) / 4);
-    }
-
     private void finish() {
       finish(null);
     }
@@ -921,7 +911,7 @@ public final class TemporalAggregateIndexes {
             ? 0
             : prior.checkpointTier();
         byte[] encoded = group.delta.encode(prior == null);
-        int tier = tierForWeight(group.delta.weight());
+        int tier = TemporalAggregateStorage.tierForWeight(group.delta.weight());
         boolean checkpoint = prior == null;
         while (!checkpoint && foldCandidate == null) {
           if (tier >= checkpointTier) {
@@ -953,12 +943,12 @@ public final class TemporalAggregateIndexes {
           ids = Arrays.copyOf(ids, retained);
           tiers = Arrays.copyOf(tiers, retained);
           encoded = group.delta.encode(false);
-          tier = Math.max(tier + 1, tierForWeight(group.delta.weight()));
+          tier = Math.max(tier + 1, TemporalAggregateStorage.tierForWeight(group.delta.weight()));
         }
         final long id = nextPart;
         nextPart = Math.incrementExact(nextPart);
         if (checkpoint) {
-          checkpointTier = tierForWeight(group.delta.weight()) + 1;
+          checkpointTier = TemporalAggregateStorage.tierForWeight(group.delta.weight()) + 1;
           ids = new long[] {id};
           tiers = new byte[] {(byte) checkpointTier};
         } else {

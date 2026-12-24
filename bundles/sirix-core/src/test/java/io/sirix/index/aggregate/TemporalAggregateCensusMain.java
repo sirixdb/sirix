@@ -1,6 +1,7 @@
 package io.sirix.index.aggregate;
 
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.index.aggregate.TemporalAggregateStorage.GroupHead;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.io.InterruptedFirstCommitRecovery;
@@ -14,7 +15,6 @@ import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
-import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.TreeMap;
@@ -31,6 +31,8 @@ import java.util.TreeMap;
  */
 public final class TemporalAggregateCensusMain {
   private final TreeMap<String, long[]> lanes = new TreeMap<>();
+  /** Bits and rows of every packed column. */
+  private final TreeMap<String, long[]> columnBits = new TreeMap<>();
   private final TreeMap<Integer, String> declared = new TreeMap<>();
   private final LongArrayList published = new LongArrayList();
   private final LongOpenHashSet seen = new LongOpenHashSet();
@@ -132,59 +134,151 @@ public final class TemporalAggregateCensusMain {
       add("5 values " + kind + " tree " + tree, value.length);
       if (key[0] == 1 && value.length > 0) {
         head(value);
-      } else if (key[0] == 3 && value.length > 0 && ByteBuffer.wrap(key).getInt(9) == 0) {
+      } else if (key[0] == 3 && value.length > 0 && key[key.length - 1] == 0 && key[2 + key[1]] == 0) {
         part(value, declared.getOrDefault(tree, ""));
       }
     }
   }
 
   private void head(final byte[] value) {
-    add("6 head fixed fields", 32);
-    add("6 head part ids", (value.length - 32L) / 9 * 8);
-    add("6 head tiers", (value.length - 32L) / 9);
-    add("7 heads by part count " + bucket((value.length - 32) / 9), value.length);
+    final GroupHead head = GroupHead.decode(value);
+    final int parts = head.parts().length;
+    final long packed = value.length - headerBytes(head);
+    add("6 head fixed fields", value.length - packed);
+    add("6 head part ids and tiers", packed);
+    add("7 heads by part count " + bucket(parts), value.length);
   }
 
-  /** Splits a part by its header. A part's later chunks are exactly the rest of its length. */
+  private static int headerBytes(final GroupHead head) {
+    long base = Long.MAX_VALUE;
+    for (final long part : head.parts()) {
+      base = Math.min(base, part);
+    }
+    return 2 + TemporalAggregatePacking.unsignedSize(head.rows())
+        + TemporalAggregatePacking.unsignedSize(head.checkpointWeight())
+        + TemporalAggregatePacking.unsignedSize(head.deltaWeight()) + TemporalAggregatePacking.unsignedSize(base);
+  }
+
+  /** Reads the numbers of one part header after the other. */
+  private static final class Header {
+    private final byte[] bytes;
+    private int at;
+
+    private Header(final byte[] bytes) {
+      this.bytes = bytes;
+    }
+
+    private int octet() {
+      return bytes[at++] & 0xFF;
+    }
+
+    private long number() {
+      final long value = TemporalAggregatePacking.unsignedAt(bytes, at);
+      at += TemporalAggregatePacking.unsignedSize(value);
+      return value;
+    }
+
+    /** The width of a column whose base follows it. */
+    private int column() {
+      final int width = octet();
+      number();
+      return width;
+    }
+  }
+
+  private long bits;
+  /** Bits of the same content if every column were a whole number of bytes wide. */
+  private long rounded;
+
+  private void column(final String lane, final long rows, final int width) {
+    final long size = rows * width;
+    bits += size;
+    rounded += rows * ((width + 7) / 8 * 8L);
+    final long[] total = columnBits.computeIfAbsent(lane, ignored -> new long[2]);
+    total[0] += size;
+    total[1] += rows;
+  }
+
+  /** Splits a part by its header (FMT-601), which always lies in its first chunk. */
   private void part(final byte[] first, final String shape) {
-    final ByteBuffer header = ByteBuffer.wrap(first);
-    final boolean raw = header.getInt() == 0x54414431;
-    header.getInt();
-    final long length = header.getLong();
-    final int endpoints = header.getInt();
-    final int nodes = header.getInt();
+    final Header header = new Header(first);
+    final boolean raw = header.octet() == 2;
+    header.octet();
+    header.octet();
     final String kind = raw
         ? "delta "
         : "tree ";
-    long rest = length - 32 - 8L * endpoints;
-    add("8 " + kind + "header", 32);
-    add("8 " + kind + "endpoints", 8L * endpoints);
-    add("8 " + kind + "count", 8L * endpoints);
-    rest -= 8L * endpoints;
-    int extrema = 0;
-    for (final char lane : shape.toCharArray()) {
-      add("8 " + kind + "present", 8L * endpoints);
-      rest -= 8L * endpoints;
-      if (lane == 'S' || lane == 'B') {
-        add("8 " + kind + "sum low", 8L * endpoints);
-        add("8 " + kind + "sum high", 8L * endpoints);
-        rest -= 16L * endpoints;
-      }
-      if (lane == 'E' || lane == 'B') {
-        extrema++;
-      }
-    }
+    bits = 0;
+    rounded = 0;
+    final long endpoints = header.number();
+    final char[] lane = shape.toCharArray();
+    final int[] candidates = new int[lane.length];
+    long nodes = 0;
+    long vectors = 0;
     if (raw) {
-      add("8 delta candidate directory", 16L * extrema);
-      add("8 delta candidates", rest - 16L * extrema);
+      for (int at = 0; at < lane.length; at++) {
+        candidates[at] = extrema(lane[at])
+            ? header.octet()
+            : 0;
+      }
     } else {
-      add("8 tree node ids", 8L * nodes);
-      add("8 tree node links", 8L * nodes);
-      add("8 tree node vector directory", 16L * extrema * nodes);
-      add("8 tree frequency vectors", rest - (16L + 16L * extrema) * nodes);
+      nodes = header.number();
+      vectors = nodes == 0
+          ? 0
+          : header.number();
     }
+    if (endpoints != 0) {
+      header.octet();
+      column(kind + "endpoints", endpoints, header.column());
+      column(kind + "count", endpoints, header.column());
+      for (final char each : lane) {
+        column(kind + "missing values", endpoints, header.column());
+        if (each == 'S' || each == 'B') {
+          final int width = header.column();
+          header.number();
+          column(kind + "sums", endpoints, width);
+        }
+      }
+    }
+    if (nodes != 0) {
+      column("tree node ids", nodes, header.column());
+      column("tree node links", 2 * nodes, TemporalAggregatePacking.bits(nodes));
+      int entry = 0;
+      int roundedEntry = 0;
+      for (final char each : lane) {
+        if (extrema(each)) {
+          column("tree node vector sizes", nodes, header.octet());
+          column("tree node vector positions", nodes, TemporalAggregatePacking.bits(vectors));
+          final int value = header.column();
+          final int excess = header.column();
+          entry += value + excess;
+          roundedEntry += (value + 7) / 8 * 8 + (excess + 7) / 8 * 8;
+        }
+      }
+      bits += vectors;
+      // Exact for trees with one lane with extrema, which is every tree of the counted stores.
+      rounded += entry == 0
+          ? 0
+          : vectors / entry * roundedEntry;
+      columnBits.computeIfAbsent("tree frequency vectors", ignored -> new long[2])[0] += vectors;
+    }
+    for (final int count : candidates) {
+      if (count != 0) {
+        column("delta candidates: ranks", 2L * count, TemporalAggregatePacking.bits(endpoints - 1));
+        column("delta candidates: values", count, header.column());
+        column("delta candidates: signs", count, 1);
+      }
+    }
+    final long length = header.at + (bits + 7) / 8;
+    add("8 " + kind + "header and descriptors", header.at);
+    add("8 " + kind + "packed columns", length - header.at);
+    add("8 whole-byte widths instead of bits, all parts", header.at + rounded / 8);
     add("9 " + kind + "parts by bytes " + bucket((int) length), length);
-    add("9 " + kind + "parts by endpoints " + bucket(endpoints), length);
+    add("9 " + kind + "parts by endpoints " + bucket((int) endpoints), length);
+  }
+
+  private static boolean extrema(final char lane) {
+    return lane == 'E' || lane == 'B';
   }
 
   private static String bucket(final int value) {
@@ -209,6 +303,10 @@ public final class TemporalAggregateCensusMain {
     System.out.printf(Locale.ROOT, "leaf bytes added by each publication: %s%n", published);
     for (final var entry : lanes.entrySet()) {
       System.out.printf(Locale.ROOT, "%-52s %,15d bytes %,12d items%n", entry.getKey(), entry.getValue()[0],
+          entry.getValue()[1]);
+    }
+    for (final var entry : columnBits.entrySet()) {
+      System.out.printf(Locale.ROOT, "column %-45s %,15d bytes %,12d rows%n", entry.getKey(), entry.getValue()[0] / 8,
           entry.getValue()[1]);
     }
   }

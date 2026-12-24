@@ -44,67 +44,74 @@ public final class ChangeLogGroupKey {
     if (!row.object) {
       return null;
     }
-    byte[] bytes = new byte[sizeEstimate(row, kinds, columns)];
-    int offset = start(bytes);
+    final int size = size(row, kinds, columns);
+    if (size < 0) {
+      return null;
+    }
+    final byte[] key = new byte[size];
+    int offset = start(key);
+    for (final int column : columns) {
+      if (!row.present(column)) {
+        offset = putMissing(key, offset);
+      } else if (kinds[column] == ChangeLogSlab.LONG) {
+        offset = putLong(key, offset, row.numbers[column]);
+      } else if (kinds[column] == ChangeLogSlab.BOOLEAN) {
+        offset = putBoolean(key, offset, row.numbers[column] != 0);
+      } else {
+        offset = putString(key, offset, ((String) row.text[column]).getBytes(StandardCharsets.UTF_8));
+      }
+    }
+    return key;
+  }
+
+  /** The exact size of the key, so that it needs one array and no copy, or -1 if the row has none. */
+  private static int size(final ChangeLogSlab.Row row, final byte[] kinds, final List<Integer> columns) {
+    long size = 1;
     for (final int column : columns) {
       if (column < 0 || column >= kinds.length) {
         throw new IllegalArgumentException("Invalid group column");
       }
       if (!row.supported(column)) {
-        return null;
+        return -1;
       }
-      if (!row.present(column)) {
-        bytes = capacity(bytes, offset + 1);
-        offset = putMissing(bytes, offset);
-      } else if (kinds[column] == ChangeLogSlab.LONG) {
-        bytes = capacity(bytes, offset + 1 + integerBytes(row.numbers[column]));
-        offset = putLong(bytes, offset, row.numbers[column]);
-      } else if (kinds[column] == ChangeLogSlab.BOOLEAN) {
-        bytes = capacity(bytes, offset + 1);
-        offset = putBoolean(bytes, offset, row.numbers[column] != 0);
-      } else if (kinds[column] == ChangeLogSlab.STRING) {
-        final String text = (String) row.text[column];
-        if (text.length() > MAX_BYTES) {
-          return null;
-        }
-        final byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
-        bytes = capacity(bytes, offset + 1 + significantBytes(utf8.length) + utf8.length);
-        offset = putString(bytes, offset, utf8);
-      } else {
-        return null;
-      }
-      if (offset < 0) {
-        return null;
-      }
-    }
-    return offset == bytes.length
-        ? bytes
-        : Arrays.copyOf(bytes, offset);
-  }
-
-  /**
-   * The size of the key if its strings are ASCII, so that most keys need one array and no copy.
-   */
-  private static int sizeEstimate(final ChangeLogSlab.Row row, final byte[] kinds, final List<Integer> columns) {
-    long size = 1;
-    for (final int column : columns) {
       size++;
-      if (column < 0 || column >= kinds.length || !row.present(column)) {
+      if (!row.present(column)) {
         continue;
       }
       if (kinds[column] == ChangeLogSlab.LONG) {
         size += integerBytes(row.numbers[column]);
-      } else if (kinds[column] == ChangeLogSlab.STRING && row.text[column] instanceof final String text) {
-        size += significantBytes(text.length()) + text.length();
+      } else if (kinds[column] == ChangeLogSlab.STRING) {
+        final long utf8 = utf8Length((String) row.text[column]);
+        size += significantBytes(utf8) + utf8;
+      } else if (kinds[column] != ChangeLogSlab.BOOLEAN) {
+        return -1;
       }
     }
-    return (int) Math.min(MAX_BYTES, size);
+    return size > MAX_BYTES
+        ? -1
+        : (int) size;
   }
 
-  private static byte[] capacity(final byte[] bytes, final int required) {
-    return required <= bytes.length || bytes.length == MAX_BYTES
-        ? bytes
-        : Arrays.copyOf(bytes, Math.min(MAX_BYTES, Math.max(required, bytes.length * 2)));
+  /** The number of bytes that encoding the text in UTF-8 gives, without the array. */
+  private static long utf8Length(final String text) {
+    long length = 0;
+    for (int at = 0; at < text.length(); at++) {
+      final char unit = text.charAt(at);
+      if (unit < 0x80) {
+        length++;
+      } else if (unit < 0x800) {
+        length += 2;
+      } else if (!Character.isSurrogate(unit)) {
+        length += 3;
+      } else if (Character.isSupplementaryCodePoint(text.codePointAt(at))) {
+        length += 4;
+        at++;
+      } else {
+        // A surrogate without its partner is stored as a question mark.
+        length++;
+      }
+    }
+    return length;
   }
 
   /** Starts a key and returns the offset of its first item. */
@@ -153,9 +160,7 @@ public final class ChangeLogGroupKey {
   }
 
   private static int integerCode(final long value) {
-    return value < 0
-        ? INTEGER_CODE - integerBytes(value)
-        : INTEGER_CODE + integerBytes(value);
+    return INTEGER_CODE + Long.signum(value) * integerBytes(value);
   }
 
   /** A negative integer keeps at least one byte, so that its code differs from that of 0. */

@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import java.io.ByteArrayOutputStream;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2LongRBTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
@@ -40,6 +41,7 @@ public final class TemporalAggregateParts {
   public static final int MAX_PARTS = 1 + (FAN_IN - 1) * MAX_TIERS;
   /** Neighbouring chunks share eight bytes, so a field of up to 64 bits never needs both. */
   private static final int CHUNK_STRIDE = CHUNK_BYTES - Long.BYTES;
+  private static final long STRIDE_BITS = (long) CHUNK_STRIDE << 3;
   /**
    * Largest shift and widest column of coordinates and identities, for a domain of 2^62 (FMT-604).
    */
@@ -60,9 +62,7 @@ public final class TemporalAggregateParts {
 
   /** Number of chunks that hold a part of this length. */
   public static int chunkCount(final int length) {
-    return length <= CHUNK_BYTES
-        ? 1
-        : (int) (((long) length - Long.BYTES + CHUNK_STRIDE - 1) / CHUNK_STRIDE);
+    return Math.max(1, (int) (((long) length - Long.BYTES + CHUNK_STRIDE - 1) / CHUNK_STRIDE));
   }
 
   /** The bytes of one chunk of an encoded part. */
@@ -347,8 +347,8 @@ public final class TemporalAggregateParts {
         final long length = unsigned(in);
         final long value = signed(in);
         final long count = signed(in);
-        if (!extrema[lane] || from < 0 || length <= 0 || from >= (1L << height) || length > (1L << height) - from
-            || count == 0) {
+        // An interval that starts at or after the end of the domain leaves no positive length.
+        if (!extrema[lane] || from < 0 || length <= 0 || length > (1L << height) - from || count == 0) {
           throw new IllegalStateException("Invalid temporal summary multiplicity");
         }
         frequency(new SignedInterval(lane, from, from + length, value), count);
@@ -659,7 +659,7 @@ public final class TemporalAggregateParts {
         // bounded raw multiset without expanding it into canonical time nodes.
         for (final IntervalChange change : raw) {
           for (int lane = 0; lane < lanes; lane++) {
-            if (!extrema[lane] || (change.mask & (1L << lane)) == 0) {
+            if (!extrema[lane]) {
               continue;
             }
             long count = 0;
@@ -1192,7 +1192,7 @@ public final class TemporalAggregateParts {
     private FrequencyValues(final int lane, final long[] entries) {
       this.lane = lane;
       this.entries = entries;
-      hash = 31 * Arrays.hashCode(entries) + lane;
+      hash = Arrays.hashCode(entries);
     }
 
     @Override
@@ -1242,7 +1242,6 @@ public final class TemporalAggregateParts {
     /** The chunk of the last field, and the positions at which a field may start in it. */
     private byte[] window = NO_BYTES;
     private long windowStart;
-    private long windowEnd;
     /** Next byte of the header and the descriptors in the first chunk. */
     private int cursor;
     private boolean raw;
@@ -1279,7 +1278,6 @@ public final class TemporalAggregateParts {
 
     private void open(final long part) {
       id = part;
-      release();
       final byte[] bytes = store.read(part, 0);
       if (bytes == null) {
         throw new IllegalStateException("Missing temporal aggregate part");
@@ -1295,6 +1293,9 @@ public final class TemporalAggregateParts {
       nodeCount = 0;
       vectorBits = 0;
       if (raw) {
+        if (endpointCount < 2) {
+          throw new IllegalStateException("Temporal aggregate candidates without endpoints");
+        }
         readCandidateCounts();
       } else {
         nodeCount = (int) number(Integer.MAX_VALUE);
@@ -1308,11 +1309,7 @@ public final class TemporalAggregateParts {
     private void readCandidateCounts() {
       for (int lane = 0; lane < lanes; lane++) {
         if (extrema[lane]) {
-          final int candidates = octet(MAX_RAW_CHANGES);
-          if (candidates != 0 && endpointCount < 2) {
-            throw new IllegalStateException("Temporal aggregate candidates without endpoints");
-          }
-          columns[lane].candidates = candidates;
+          columns[lane].candidates = octet(MAX_RAW_CHANGES);
         }
       }
     }
@@ -1434,7 +1431,6 @@ public final class TemporalAggregateParts {
       first = null;
       window = NO_BYTES;
       windowStart = 0;
-      windowEnd = 0;
       if (later != null) {
         later.clear();
       }
@@ -1443,9 +1439,6 @@ public final class TemporalAggregateParts {
     private void select(final int chunk, final byte[] bytes) {
       window = bytes;
       windowStart = (long) chunk * CHUNK_STRIDE << 3;
-      windowEnd = windowStart + ((long) (chunk == lastChunk
-          ? CHUNK_BYTES
-          : CHUNK_STRIDE) << 3);
     }
 
     /** One packed field. A column without width reads nothing, not even its chunk. */
@@ -1453,7 +1446,8 @@ public final class TemporalAggregateParts {
       if (width == 0) {
         return 0;
       }
-      if (position < windowStart || position >= windowEnd) {
+      // Only the last chunk has fields that start in its last eight bytes; turning to it again is cheap.
+      if (position < windowStart || position - windowStart >= STRIDE_BITS) {
         turnTo((int) Math.min((position >>> 3) / CHUNK_STRIDE, lastChunk));
       }
       return BitUnpackSimd.decodeAt(window, position - windowStart, width);
@@ -1581,9 +1575,7 @@ public final class TemporalAggregateParts {
     /** Candidates that cover a coordinate, given the number of endpoints at or before it. */
     private @Nullable Vector candidatesAt(final LaneColumns column, final int through) {
       final int count = column.candidates;
-      if (column.selected.length < 2 * count) {
-        column.selected = new long[2 * count];
-      }
+      column.selected = LongArrays.ensureCapacity(column.selected, 2 * count, 0);
       final long[] selected = column.selected;
       int size = 0;
       long prefix = 0;

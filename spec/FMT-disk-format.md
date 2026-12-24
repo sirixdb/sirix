@@ -1626,7 +1626,7 @@ three rules: it MUST decode every width in range exactly.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`GroupHead`
-- **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `damagedHeadsAreRefused`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
+- **Verified by:** [TemporalAggregateHeadFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateHeadFormatConformanceTest.java):`headBytesArePinned`, `headsRoundTripWithTheBytesOfThePlainModel`, `aTierFollowsTheWeightInStepsOfSixteen`, `damagedHeadsAreRefused`, `aHeadInTheEightByteFormIsRefused`; [TemporalAggregateMaintenanceWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregateMaintenanceWorkBudgetTest.java):`tierCascadesBoundTotalWorkAcrossPublicationsAndBarriers` (the tiers that follow the weight).
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** None known.
 
@@ -1662,7 +1662,7 @@ round-trips against a plain model. Every truncation and every extension of a hea
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java):`partKey`; [ChangeLogGroupKey.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogGroupKey.java)
-- **Verified by:** [TemporalAggregateKeyFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateKeyFormatConformanceTest.java):`partKeyBytesArePinned`, `partKeysSortByPartAndThenByChunk`, `integerItemsArePinnedAtEveryLength`, `integerItemsSortByValue`, `everyItemKindIsPinnedAndReadsBack`, `stringItemsKeepTheirLengthOrderAndTheSizeLimit`, `damagedAndReplacedItemsAreRefused`; [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java):`typedGroupKeysRetainCanonicalBytesAndEnforceInlineSize`, `typedGroupKeysPreserveSignedNumbersAndUtf8AtTheSizeBoundary`.
+- **Verified by:** [TemporalAggregateKeyFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateKeyFormatConformanceTest.java):`partKeyBytesArePinned`, `partKeysSortByPartAndThenByChunk`, `integerItemsArePinnedAtEveryLength`, `integerItemsSortByValue`, `everyItemKindIsPinnedAndReadsBack`, `stringItemsKeepTheirLengthOrderAndTheSizeLimit`, `itemsAfterAStringOfAnyScriptReadBack`, `aGroupKeyStartsWithItsPrefix`, `columnsOutsideTheSchemaAreRefused`, `damagedAndReplacedItemsAreRefused`; [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java):`typedGroupKeysRetainCanonicalBytesAndEnforceInlineSize`, `typedGroupKeysPreserveSignedNumbersAndUtf8AtTheSizeBoundary`; [TemporalAggregateGroupColumnsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateGroupColumnsTest.java):`everyColumnTypeHasItsItemInTheStoredKey`, `aGroupValueOfAnotherTypeIsNotServable`
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** None known.
 
@@ -1699,9 +1699,9 @@ integers the order of the keys is the order of the values. Every key in the repl
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
-- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `numbersAndWidthsOutsideTheirLimitsAreRefused`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `numbersAndWidthsOutsideTheirLimitsAreRefused`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** No test builds a part of more than 2^31 - 1 bytes; that limit is checked by reading the code.
+- **Gap/note:** The reader's length limit is pinned with the first chunk of such a part. No test builds a part of more than 2^31 - 1 bytes; the writer's refusal is checked by reading the code.
 
 **Chunks.** A part of `L` bytes MUST be stored in `max(1, ceil((L - 8) / 2040))` chunks. Chunk `i`
 holds the bytes from `2040 * i` up to `2040 * i + 2048` or the end of the part. Neighbouring chunks
@@ -1724,7 +1724,7 @@ need more than 2^31 - 1 bytes is refused by the writer in the same way.
 - a descriptor that ends outside chunk 0, a number not in the shortest `uv` form, or a width above its
   limit: 62 for `shift`, 63 for coordinates and identities, 31 for vector sizes, 128 for sums and 64 for
   every other column;
-- a candidate count above 64, or candidates of a part with fewer than two endpoints;
+- a candidate count above 64, or a candidate part with fewer than two endpoints;
 - a chunk that is missing, or whose length differs from the one the header gives;
 - a child outside the node table, a node that lies outside the domain, or a descent of more than
   `height + 1` nodes;
@@ -1748,7 +1748,7 @@ damaged image is refused. A value one above the range of a column widens it and 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java):`PointReader`; [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java)
-- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
+- **Verified by:** [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane`, `aTailCountsAValueInItsOwnLane`, `tailIntervalsOutsideTheDomainAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [TemporalAggregatePointWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePointWorkBudgetTest.java):`smallGroupsOverWholeDays`, `largeGroupsOverTimesOfDay`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The limits of the work budget are the counts of format 5 for the same histories. Timings are not evidence of this requirement; a paired measurement on a quiet machine is still to come.
 

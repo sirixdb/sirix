@@ -44,6 +44,8 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   }
 
   static final byte[] HEADER = {0};
+  /** The weight up to which a part has the lowest tier (FMT-602). */
+  private static final int TIER_UNIT = 256;
   private byte[] keyBuffer = new byte[32];
   private final Reader reader;
   private long nodesWritten;
@@ -190,8 +192,8 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
       final long base = unsignedAt(value, at);
       at += unsignedSize(base);
       final int width = octetAt(value, at++);
-      if (count > TemporalAggregateParts.MAX_PARTS || width >= Long.SIZE) {
-        throw new IllegalStateException("Temporal aggregate group head has too many parts or too wide ids");
+      if (width >= Long.SIZE) {
+        throw new IllegalStateException("Temporal aggregate group head has too wide part ids");
       }
       final int bits = count * (width + TIER_BITS);
       final int padding = -bits & 7;
@@ -358,6 +360,15 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     for (int at = length; at > 0; at--) {
       key[offset + at] = (byte) (value >>> ((length - at) << 3));
     }
+  }
+
+  /**
+   * A tier follows the content of a part, not its bytes. If it followed the bytes, narrower columns
+   * would lower the checkpoint's tier and rewrite the checkpoint after fewer changes.
+   */
+  static int tierForWeight(final long weight) {
+    final long units = (weight + TIER_UNIT - 1) / TIER_UNIT;
+    return Math.min(TemporalAggregateParts.MAX_TIERS - 1, (Long.SIZE - 1 - Long.numberOfLeadingZeros(units)) / 4);
   }
 
   /** The key of FMT-603 for one chunk of a part. */

@@ -1135,3 +1135,36 @@ tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+# FMT-601 to FMT-605: aggregate parts, heads and keys in narrow columns, and their read work.
+[[association]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+tests = ["io.sirix.index.aggregate.TemporalAggregatePartFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregatePartsTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.budget.TemporalAggregatePointWorkBudgetTest", "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+tests = ["io.sirix.index.aggregate.TemporalAggregatePartFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregatePartsTest", "io.sirix.index.aggregate.TemporalAggregateHeadFormatConformanceTest"]
+
+[[association]]
+class = "io.sirix.index.aggregate.TemporalAggregateStorage"
+tests = ["io.sirix.index.aggregate.TemporalAggregateHeadFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest"]
+
+[[association]]
+class = "io.sirix.index.aggregate.TemporalAggregateColumns"
+tests = ["io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest"]
+
+[[association]]
+class = "io.sirix.index.aggregate.TemporalAggregateIndexes"
+tests = ["io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest", "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.changelog.ChangeLogGroupKey"
+tests = ["io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest"]
+
+[[association]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+tests = ["io.sirix.page.pax.BitUnpackSimdHeapTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "io.sirix.page.pax.ColumnKernelFuzzTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.TemporalAggregateRoute"
+tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest"]

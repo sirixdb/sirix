@@ -7,12 +7,14 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.SplittableRandom;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -147,6 +149,61 @@ final class TemporalAggregateKeyFormatConformanceTest {
     assertEquals(2048, previous.length);
     row.text[0] = "b".repeat(2045);
     assertNull(ChangeLogGroupKey.encode(row, kinds, List.of(0)));
+  }
+
+  /**
+   * Strings whose UTF-8 form is longer than their char count, followed by items of every other kind.
+   */
+  @Test
+  @Verifies("FMT-603")
+  void itemsAfterAStringOfAnyScriptReadBack() {
+    final byte[] kinds = {ChangeLogSlab.STRING, ChangeLogSlab.LONG, ChangeLogSlab.BOOLEAN, ChangeLogSlab.STRING};
+    for (final String text : List.of("a", "\u007f\u0080", "\u07ff\u0800", "\uffff\ue000\ud7ff", "\ud83d\ude00x",
+        "\u6f22\u5b57".repeat(100), "\ud83d", "\ude00\ud83d", "\ud83dx", "\ud83d\ud83d\ude00")) {
+      final Row row = new Row(true, kinds.length);
+      Arrays.fill(row.flags, ChangeLogSlab.PRESENT);
+      row.text[0] = text;
+      row.numbers[1] = Long.MIN_VALUE;
+      row.numbers[2] = 1;
+      row.text[3] = text;
+      final byte[] key = Objects.requireNonNull(ChangeLogGroupKey.encode(row, kinds, List.of(0, 1, 2, 3)));
+      final byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+      final String item = (utf8.length < 256
+          ? "81"
+          : "82") + HexFormat.of()
+                             .toHexDigits(utf8.length)
+                             .substring(utf8.length < 256
+                                 ? 6
+                                 : 4)
+          + hex(utf8);
+      assertEquals("01" + item + "388000000000000000" + "05" + item, hex(key));
+    }
+    final Row full = new Row(true, 1);
+    full.flags[0] = ChangeLogSlab.PRESENT;
+    full.text[0] = "\u6f22".repeat(681);
+    final byte[] string = {ChangeLogSlab.STRING};
+    assertEquals(2047, Objects.requireNonNull(ChangeLogGroupKey.encode(full, string, List.of(0))).length);
+    full.text[0] = "\u6f22".repeat(681) + "bb";
+    assertNull(ChangeLogGroupKey.encode(full, string, List.of(0)));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void aGroupKeyStartsWithItsPrefix() {
+    assertEquals(1, ChangeLogGroupKey.first(integer(5)));
+    assertThrows(IllegalStateException.class, () -> ChangeLogGroupKey.first(new byte[0]));
+    assertThrows(IllegalStateException.class, () -> ChangeLogGroupKey.first(new byte[] {3, 0x40}));
+  }
+
+  @Test
+  @Verifies("FMT-603")
+  void columnsOutsideTheSchemaAreRefused() {
+    final Row row = new Row(true, 1);
+    final byte[] kinds = {ChangeLogSlab.LONG};
+    assertArrayEquals(new byte[] {1, 0}, ChangeLogGroupKey.encode(row, kinds, List.of(0)));
+    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, kinds, List.of(-1)));
+    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, kinds, List.of(1)));
+    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, new byte[2], List.of(0)));
   }
 
   @Test

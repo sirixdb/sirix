@@ -5,21 +5,26 @@ import io.sirix.index.aggregate.TemporalAggregatePartImage.Change;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Entry;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Lane;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Node;
+import io.sirix.index.changelog.TemporalAggregateCatchUpBudget.Budget;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -121,6 +126,55 @@ final class TemporalAggregatePartFormatConformanceTest {
     assertArrayEquals(new byte[] {1, 49, 2, 0, 0}, folded.encode(true));
   }
 
+  /** A delta is stored only if its changes do not cancel, whichever lane they differ in. */
+  @Test
+  @Verifies("FMT-605")
+  void aDeltaIsEmptyOnlyIfItsChangesCancelInEveryLane() {
+    final TemporalAggregateParts parts = parts(8, List.of(EXTREMA, EXTREMA));
+    final TemporalAggregateParts.Builder replaced = parts.builder();
+    replaced.add(10, 20, new long[] {4, 6}, 3, 1);
+    replaced.add(10, 20, new long[] {4, 5}, 3, -1);
+    assertFalse(replaced.isEmpty());
+    final TemporalAggregateParts.Builder cancelled = parts.builder();
+    cancelled.add(10, 20, new long[] {4, 5}, 3, 1);
+    cancelled.add(10, 20, new long[] {0, 5}, 2, 1);
+    cancelled.add(10, 20, new long[] {4, 5}, 3, -1);
+    assertFalse(cancelled.isEmpty());
+    cancelled.add(10, 20, new long[] {0, 5}, 2, -1);
+    assertTrue(cancelled.isEmpty());
+  }
+
+  /** The operand of a commit that is not folded in yet, with a value in the second lane only. */
+  @Test
+  @Verifies("FMT-605")
+  void aTailCountsAValueInItsOwnLane() {
+    final List<Lane> lanes = List.of(EXTREMA, ALL, EXTREMA);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final List<Change> live = List.of(new Change(10, 20, Arrays.asList(null, 5L, null), 1),
+        new Change(15, 256, Arrays.asList(3L, null, 9L), 1));
+    final TemporalAggregateParts.SummaryBuilder tail = parts.summaryBuilder();
+    tail.add(10, 20, new long[] {0, 5, 0}, 2, 1);
+    tail.add(15, 256, new long[] {3, 0, 9}, 5, 1);
+    for (int point = 0; point < 256; point++) {
+      assertAnswer(parts.point(store(), new long[0], point, tail.snapshot()), live, lanes, point);
+    }
+  }
+
+  @Test
+  @Verifies("FMT-605")
+  void tailIntervalsOutsideTheDomainAreRefused() {
+    final TemporalAggregateParts parts = parts(8, List.of(EXTREMA, SUM));
+    final String none = "00" + "01";
+    // Lane, from, length, value and count: the whole domain, then one coordinate more than it has.
+    parts.summaryBuilder().merge(hex(none + "00" + "00" + "8002" + "02" + "02"), new Budget());
+    for (final String damaged : List.of("00" + "01" + "8002" + "02" + "02", "00" + "00" + "8102" + "02" + "02",
+        "00" + "8002" + "01" + "02" + "02", "00" + "8102" + "01" + "02" + "02", "00" + "05" + "00" + "02" + "02",
+        "00" + "05" + "01" + "02" + "00", "01" + "05" + "01" + "02" + "02")) {
+      final TemporalAggregateParts.SummaryBuilder tail = parts.summaryBuilder();
+      assertThrows(IllegalStateException.class, () -> tail.merge(hex(none + damaged), new Budget()), damaged);
+    }
+  }
+
   /** Every column at every width: the reader must not depend on the width a writer would choose. */
   @Test
   @Verifies("FMT-601")
@@ -157,7 +211,11 @@ final class TemporalAggregatePartFormatConformanceTest {
 
   static void assertAnswer(final TemporalAggregateParts parts, final byte[][] stored, final List<Change> live,
       final List<Lane> lanes, final long point) {
-    final AggregateSummary answer = point(parts, point, stored);
+    assertAnswer(point(parts, point, stored), live, lanes, point);
+  }
+
+  static void assertAnswer(final AggregateSummary answer, final List<Change> live, final List<Lane> lanes,
+      final long point) {
     final List<Change> hit = live.stream().filter(change -> change.from() <= point && point < change.to()).toList();
     assertEquals(hit.size(), answer.count());
     for (int lane = 0; lane < lanes.size(); lane++) {
@@ -284,6 +342,57 @@ final class TemporalAggregatePartFormatConformanceTest {
       image.minimumWidth = 0;
       assertArrayEquals(image.encode(), folded.encode(true));
     }
+  }
+
+  /**
+   * The last chunk of a part is not repeated by a next one, so fields may start in its last eight
+   * bytes: every part of up to 2,048 bytes, and every longer one, is read up to its last bit.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void fieldsInTheLastBytesOfThePartReadBack() {
+    final List<Lane> lanes = List.of(EXTREMA);
+    final TemporalAggregateParts parts = parts(14, lanes);
+    final Set<Integer> chunks = new HashSet<>();
+    for (int rows = 20; rows < 260; rows++) {
+      final List<Change> changes = new ArrayList<>();
+      for (int row = 0; row < rows; row++) {
+        changes.add(new Change(row * 32L, row * 32L + 32, List.of(row * 0x0123_4567_89ABL), 1));
+      }
+      final TemporalAggregatePartImage image = TemporalAggregatePartImage.of(14, lanes, changes, true);
+      for (int width = 0; width < 12; width++) {
+        image.minimumWidth = width;
+        final byte[] stored = image.encode();
+        final int count = TemporalAggregateParts.chunkCount(stored.length);
+        if (stored.length <= 2040 * count) {
+          continue;
+        }
+        chunks.add(count);
+        for (long point = 0; point < rows * 32L + 32; point += 32) {
+          assertAnswer(parts, new byte[][] {stored}, changes, lanes, point);
+        }
+      }
+    }
+    assertTrue(chunks.contains(1) && chunks.size() > 1, "One part of one chunk and longer ones: " + chunks);
+  }
+
+  @Test
+  @Verifies("FMT-604")
+  void aPartLongerThanTheLargestArrayIsRefused() {
+    // One node without values, 34 bits for its vector start, and the largest vector table that fits:
+    // 17 bytes of header and descriptors, 36 bits of node row, then the table up to byte 2^31 - 1.
+    final long table = (long) Integer.MAX_VALUE * 8 - 17 * 8 - 36;
+    assertEquals(0, point(parts(8, List.of(ALL)), 15, firstChunk(table)).count());
+    refused(firstChunk(table + 1));
+  }
+
+  private static byte[] firstChunk(final long vectorBits) {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.writeBytes(hex("0108010001"));
+    TemporalAggregatePartImage.unsigned(out, BigInteger.valueOf(vectorBits));
+    out.writeBytes(hex("0001" + "00" + "0000" + "0000"));
+    assertEquals(17, out.size());
+    return Arrays.copyOf(out.toByteArray(), 2048);
   }
 
   private static TemporalAggregatePartImage treeImage() {
@@ -471,6 +580,11 @@ final class TemporalAggregatePartFormatConformanceTest {
       }
     }
     assertTrue(refusals > 0);
+    // One node with a vector of one entry of eight bits in a table of eight: it may start at bit 0
+    // only.
+    final String vector = "010801000108" + "0001" + "01" + "0800" + "0000";
+    assertEquals(0, point(parts(8, List.of(ALL)), 15, hex(vector + "4000")).count());
+    refused(hex(vector + "4400"));
     // A table without a bit per entry can hold one entry only: 2^31 - 1 would be a silent loop.
     refused(hex("010801000100" + "0001" + "1f" + "000e" + "0000" + "fcffffff01"));
   }
