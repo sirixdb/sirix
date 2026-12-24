@@ -97,6 +97,13 @@ final class HOTProjectionImageTest {
     assertEquals(13, source.position());
     assertEquals(13 + wire.length, source.limit());
     assertTrue(image.retainedSizeBytes() >= wire.length + 64);
+    for (int rows = 505; rows < 513; rows++) {
+      // The object, its section view, and the array of the image with a header of 16 bytes.
+      final byte[] bytes = wire(rows);
+      assertTrue(HOTProjectionImage.copyVerifiedFrame(ByteBuffer.wrap(bytes), reference(bytes), CONFIG)
+                                   .retainedSizeBytes() >= 72 + 192 + 16 + bytes.length,
+          rows + " rows");
+    }
     source.clear();
     while (source.hasRemaining()) {
       source.put((byte) 0);

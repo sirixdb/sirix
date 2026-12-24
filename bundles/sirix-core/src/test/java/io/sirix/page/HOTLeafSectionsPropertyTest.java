@@ -331,6 +331,7 @@ final class HOTLeafSectionsPropertyTest {
     refuseOnLoad(bits, key, 2, "least above longest");
     refuseOnLoad(bits, key + 1, 65, "longest above 64");
     refuseOnLoad(bits, key + 2, 0x2a, "three runs of stored bits");
+    refuseOnLoad(bits, key + 2, 0xa4, "three runs of stored bits, one at the first bit of the key");
     refuseOnLoad(bits, key + 3, 0x0b, "a bit both stored and constant");
     final int value = 21;
     refuseOnLoad(bits, value, 2, "value total below n times least");
@@ -506,6 +507,55 @@ final class HOTLeafSectionsPropertyTest {
         }
         assertArrayEquals(expected.stream().mapToLong(Long::longValue).toArray(),
             accumulator.toNodeReferencesAndReset().getNodeKeys().toArray());
+      }
+    }
+  }
+
+  /**
+   * Whether a posting comes from an ordinal column or key by key makes no difference to what is
+   * collected, to the size at which the keys become a bitmap, or, for keys in order, to the arrays
+   * used for them.
+   */
+  @Property(tries = 60)
+  @Verifies("FMT-235")
+  @Verifies("FMT-236")
+  void aPostingIsCollectedLikeItsKeysOneByOne(@ForAll final long seed,
+      @ForAll @IntRange(min = 1, max = 64) final int least, @ForAll final boolean ordered) throws Exception {
+    final SplittableRandom random = new SplittableRandom(seed);
+    final List<Entry> entries = new ArrayList<>();
+    for (int i = 0; i < 40; i++) {
+      final int[] ordinals = new int[least + random.nextInt(65 - least)];
+      for (int j = 0; j < ordinals.length; j++) {
+        ordinals[j] = i % 5 + j * (1 + i % 3);
+      }
+      entries.add(new Entry(bytes(i), posting(ordinals)));
+    }
+    try (HOTLeafPage ordinary = HOTLeafFrames.leaf(IndexType.CAS, entries);
+        HOTLeafPage stored = Reader.HEAP.read(HOTLeafFrames.write(HOTLeafFrames.FULL, ordinary))) {
+      final ChunkAccumulator single = new ChunkAccumulator();
+      final ChunkAccumulator column = new ChunkAccumulator();
+      for (int round = 0; round < 6; round++) {
+        long chunk = 64 - 8L * round;
+        for (int i = random.nextInt(40); i < 40; i++) {
+          chunk = ordered
+              ? chunk + 1
+              : chunk + random.nextInt(2);
+          final long[] before = column.compactKeys();
+          single.addChunk(ordinary, ordinary.valueRef(i), chunk << 16);
+          column.addChunk(stored, stored.valueRef(i), chunk << 16);
+          assertEquals(single.isCompact(), column.isCompact());
+          if (single.isCompact()) {
+            assertEquals(single.compactCount(), column.compactCount());
+            assertArrayEquals(Arrays.copyOf(single.compactKeys(), single.compactCount()),
+                Arrays.copyOf(column.compactKeys(), column.compactCount()));
+            if (ordered) {
+              assertEquals(single.compactKeys().length, column.compactKeys().length);
+              assertEquals(single.compactKeys().length == before.length, column.compactKeys() == before);
+            }
+          }
+        }
+        assertArrayEquals(single.toNodeReferencesAndReset().getNodeKeys().toArray(),
+            column.toNodeReferencesAndReset().getNodeKeys().toArray());
       }
     }
   }

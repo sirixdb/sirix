@@ -6862,7 +6862,8 @@ public enum PageKind {
 
     // Read the common page prefix.
     final int commonPrefixLen = Short.toUnsignedInt(source.readShort());
-    if (commonPrefixLen > source.remaining()) {
+    // The entry-count word behind the prefix belongs to every leaf.
+    if (commonPrefixLen + Integer.BYTES > source.remaining()) {
       throw new IllegalStateException("Truncated HOT leaf prefix");
     }
     final byte[] commonPrefix;

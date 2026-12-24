@@ -1835,22 +1835,26 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * @return the big-endian int at {@code key[pos..pos+4)}
    */
   public int readKeyIntBE(final int index, final int pos) {
+    return readKeyIntBE(index, pos, getKeyLength(index));
+  }
+
+  /**
+   * {@link #readKeyIntBE(int, int)} for a walk that has read the length of the key already, which a
+   * leaf may have to take out of a column.
+   *
+   * @param keyLength what {@link #getKeyLength} returned for {@code index}
+   */
+  public int readKeyIntBE(final int index, final int pos, final int keyLength) {
     Objects.checkIndex(index, entryCount);
+    Objects.checkFromIndexSize(pos, Integer.BYTES, keyLength);
     if (packedBody != null) {
-      if (pos < 0 || pos > commonPrefixLen + packedBody.leastTailLength() - Integer.BYTES) {
-        Objects.checkFromIndexSize(pos, Integer.BYTES, keyLength(index));
-      }
       if (pos >= commonPrefixLen) {
         return packedBody.keyTailInt(index, pos - commonPrefixLen);
       }
       return (packedKeyByte(index, pos) << 24) | (packedKeyByte(index, pos + 1) << 16)
           | (packedKeyByte(index, pos + 2) << 8) | packedKeyByte(index, pos + 3);
     }
-    final int offset = slotOffsets[index];
-    final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
-    final int keyLen = commonPrefixLen + suffixLen;
-    Objects.checkFromIndexSize(pos, Integer.BYTES, keyLen);
-    final long suffixStart = offset + 2;
+    final long suffixStart = slotOffsets[index] + 2L;
     if (pos >= commonPrefixLen) {
       return SegmentAccess.getIntBE(slotMemory, suffixStart + pos - commonPrefixLen);
     }

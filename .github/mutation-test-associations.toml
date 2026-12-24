@@ -388,7 +388,7 @@ tests = ["io.sirix.index.hot.PostingGroupBoundTest"]
 # The packer and the scalar readers of the packed column of FMT-233.
 [[association]]
 class = "io.sirix.page.pax.BitUnpackSimd"
-tests = ["io.sirix.page.pax.BitPackingTest"]
+tests = ["io.sirix.page.pax.BitPackingTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest"]
 
 # Spec-derived limit tests whose names match a class that already has an exactly named test.
 [[association]]

@@ -78,20 +78,23 @@ public final class HOTLeafBody {
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
   private static final ValueLayout.OfLong SEGMENT_LONG_BE =
       ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
-  private static final long[] NO_LONGS = new long[0];
 
   // Borrowed selectors keep only a synchronous, thread-confined view. They clear the backing
   // before returning the copied result, so a query retains neither its bytes nor its allocator frame.
   @SuppressWarnings("java:S5164") // Backing references are cleared in selectBorrowed's finally block.
-  private static final ThreadLocal<HOTLeafBody> BORROWED = ThreadLocal.withInitial(HOTLeafBody::new);
+  private static final ThreadLocal<HOTLeafBody> BORROWED = ThreadLocal.withInitial(
+      () -> new HOTLeafBody(new long[(WORD_LONGS + 1) * Math.ceilDiv(MAX_BIT_KEY_LENGTH, Long.BYTES)]));
 
   // All offsets are relative to the first byte of the key section. Once published a body is
   // immutable.
   private @Nullable MemorySegment image;
   private byte @Nullable [] array;
   private long base;
-  /** Last offset with eight bytes of the native image from it on, or negative for a heap image. */
-  private int lastWord;
+  /**
+   * Last offset with eight bytes of a retained image from it on; negative before {@link #retainIn}
+   * and for a heap image, whose words are read with a check of their own.
+   */
+  private int lastWord = -1;
   private int count;
   private int size;
 
@@ -107,7 +110,7 @@ public final class HOTLeafBody {
   private byte words;
   private byte groups;
   /** {@link #WORD_LONGS} per word, and behind those of all words one long per group. */
-  private long[] wordCodes = NO_LONGS;
+  private long @Nullable [] wordCodes;
 
   // Value section. Postings span ordinals, opaque values span bytes.
   private boolean postings;
@@ -122,7 +125,9 @@ public final class HOTLeafBody {
   private int carried;
   private int carriedPool;
 
-  private HOTLeafBody() {}
+  private HOTLeafBody(final long @Nullable [] wordCodes) {
+    this.wordCodes = wordCodes;
+  }
 
   public static long readPageKey(final BytesIn<?> source) {
     return readStopBit(source, 63, 1);
@@ -187,7 +192,7 @@ public final class HOTLeafBody {
    * {@link #requireCount} accepted. Input owners must keep these bytes intact while the view is live.
    */
   public static HOTLeafBody read(final BytesIn<?> source, final IndexType type, final int count) {
-    final HOTLeafBody body = new HOTLeafBody();
+    final HOTLeafBody body = new HOTLeafBody(null);
     body.readSections(source, type, count);
     return body;
   }
@@ -235,7 +240,6 @@ public final class HOTLeafBody {
       base = 0;
       source.read(array);
     }
-    bindImage();
     count = entries;
     bitKeys = keyForm == KEY_BITS;
     postings = valueForm == VALUE_POSTINGS;
@@ -272,7 +276,7 @@ public final class HOTLeafBody {
     keyColumn = 2 + 2 * longestKey;
     keyWidth = (byte) (Integer.SIZE - Integer.numberOfLeadingZeros(longestKey - leastKey));
     words = (byte) Math.ceilDiv(longestKey, Long.BYTES);
-    if (wordCodes.length < (WORD_LONGS + 1) * words) {
+    if (wordCodes == null) {
       wordCodes = new long[(WORD_LONGS + 1) * words];
     }
     int column = keyColumn + BitUnpackSimd.packedBytes(count, keyWidth);
@@ -411,7 +415,9 @@ public final class HOTLeafBody {
 
   /** Conservative heap bytes of this object and its arrays. */
   long heapBytes() {
-    return 192L + (long) wordCodes.length * Long.BYTES;
+    return 192L + (wordCodes == null
+        ? 0
+        : (long) wordCodes.length * Long.BYTES);
   }
 
   /** Rebase an unpublished view to memory its leaf can retain. */
@@ -420,15 +426,8 @@ public final class HOTLeafBody {
     image = destination;
     array = null;
     base = 0;
-    bindImage();
+    lastWord = (int) Math.min(destination.byteSize() - Long.BYTES, Integer.MAX_VALUE);
     return this;
-  }
-
-  private void bindImage() {
-    final MemorySegment nativeImage = image;
-    lastWord = nativeImage == null
-        ? -1
-        : (int) Math.min(nativeImage.byteSize() - base - Long.BYTES, Integer.MAX_VALUE);
   }
 
   /** The bytes of both sections; refs without {@link #POSTING_REF} address them. */
@@ -578,16 +577,14 @@ public final class HOTLeafBody {
 
   /** Big-endian int of four key-tail bytes starting at {@code pos}; the caller checks the range. */
   public int keyTailInt(final int index, final int pos) {
-    final int inWord = pos & 7;
-    if (bitKeys && inWord <= Integer.BYTES) {
-      return (int) (bitWord(index, pos >>> 3) >>> Integer.SIZE - inWord * Byte.SIZE);
+    if (!bitKeys) {
+      return (int) (keyTailWord(index, pos) >>> Integer.SIZE);
     }
-    return (int) (keyTailWord(index, pos) >>> Integer.SIZE);
-  }
-
-  /** Length of the shortest key tail. */
-  int leastTailLength() {
-    return leastKey;
+    final int inWord = pos & 7;
+    final long word = bitWord(index, pos >>> 3) << inWord * Byte.SIZE;
+    return (int) ((inWord <= Integer.BYTES
+        ? word
+        : word | bitWord(index, (pos >>> 3) + 1) >>> (Long.BYTES - inWord) * Byte.SIZE) >>> Integer.SIZE);
   }
 
   /** First bit in which two key tails differ, or -1; a tail that ends first differs at its end. */
@@ -975,30 +972,29 @@ public final class HOTLeafBody {
         : (byte) (ordinal(ref, at >>> 3) >>> shift);
   }
 
-  /** Big-endian long at {@code offset} of the ordinary value a posting ref stands for. */
+  /**
+   * Big-endian long at {@code offset} of the ordinary value a posting ref stands for. That value is a
+   * row of longs, one per ordinal, behind a header that ends where the first of them starts.
+   */
   long postingLongBE(final long ref, final int offset) {
     final int at = offset - POSTING_HEADER_BYTES;
-    if (at >= 0 && (at & 7) == 0) {
-      return ordinal(ref, at >>> 3);
-    }
-    long word = 0;
-    for (int i = 0; i < Long.BYTES; i++) {
-      word = word << Byte.SIZE | postingByte(ref, offset + i) & 0xffL;
-    }
-    return word;
+    final long first = at < 0
+        ? (long) POSTING_TAG << Byte.SIZE | ordinalCount(ref)
+        : ordinal(ref, at >> 3);
+    final int shift = (at & 7) << 3;
+    return shift == 0
+        ? first
+        : first << shift | (long) ordinal(ref, (at >> 3) + 1) >>> Long.SIZE - shift;
   }
 
   /** Copy a range of the ordinary value a posting ref stands for. */
   void copyPosting(final long ref, final int offset, final byte[] destination, final int at, final int length) {
     int i = 0;
-    while (i < length) {
-      final int pos = offset + i;
-      if (pos >= POSTING_HEADER_BYTES && (pos - POSTING_HEADER_BYTES & 7) == 0 && length - i >= Long.BYTES) {
-        ARRAY_LONG_BE.set(destination, at + i, (long) ordinal(ref, pos - POSTING_HEADER_BYTES >>> 3));
-        i += Long.BYTES;
-      } else {
-        destination[at + i++] = postingByte(ref, pos);
-      }
+    for (; i <= length - Long.BYTES; i += Long.BYTES) {
+      ARRAY_LONG_BE.set(destination, at + i, postingLongBE(ref, offset + i));
+    }
+    for (; i < length; i++) {
+      destination[at + i] = postingByte(ref, offset + i);
     }
   }
 

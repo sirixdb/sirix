@@ -280,6 +280,11 @@ final class HOTLeafEnvelopeTest {
         assertTrue(copy.put(bytes(i >>> 8, i), bytes(i)), "insert " + i);
       }
       assertArrayEquals(bytes(0x12), copy.getValue(copy.findEntry(bytes(0, 0x12))));
+      // No stored section describes an empty leaf, so it is an ordinary one from the start.
+      if (reader != Reader.FRAGMENT) {
+        assertTrue(stored.put(bytes(1), bytes(2)));
+        assertArrayEquals(bytes(2), stored.getValue(0));
+      }
     }
   }
 

@@ -500,14 +500,14 @@ public abstract class AbstractHOTIndexReader<K> {
       final int compositeLen, final NodeReferencesSerializer.ChunkAccumulator accumulator, final HOTTrieReader trie) {
     final int keyLength = leaf.getKeyLength(index);
     if (keyLength == compositeLen) {
-      final long trailer = leaf.readKeyIntBE(index, prefixLen) & 0xFFFFFFFFL;
+      final long trailer = leaf.readKeyIntBE(index, prefixLen, keyLength) & 0xFFFFFFFFL;
       return accumulator.addChunk(leaf, leaf.valueRef(index), trailer << 16, trie);
     }
     if ((indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
         && keyLength == compositeLen + PostingDeltas.SUFFIX_BYTES) {
-      final long suffix = leaf.readKeyIntBE(index, compositeLen) & 0xFFFFFFFFL;
+      final long suffix = leaf.readKeyIntBE(index, compositeLen, keyLength) & 0xFFFFFFFFL;
       if (PostingDeltas.isDelta(suffix)) {
-        final long chunkIdx = leaf.readKeyIntBE(index, prefixLen) & 0xFFFFFFFFL;
+        final long chunkIdx = leaf.readKeyIntBE(index, prefixLen, keyLength) & 0xFFFFFFFFL;
         return accumulator.applyDelta(leaf, leaf.valueRef(index), chunkIdx, suffix, trie);
       }
     }
@@ -1082,13 +1082,13 @@ public abstract class AbstractHOTIndexReader<K> {
               final boolean inGroup = head || leaf.compareKeyPrefix(idx, groupComposite, prefixLen) == 0;
               final boolean delta = inGroup && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
                   && keyLength == compositeLen + PostingDeltas.SUFFIX_BYTES
-                  && PostingDeltas.isDelta(leaf.readKeyIntBE(idx, compositeLen) & 0xFFFFFFFFL);
+                  && PostingDeltas.isDelta(leaf.readKeyIntBE(idx, compositeLen, keyLength) & 0xFFFFFFFFL);
               groupEnd = !delta && (keyLength != compositeLen || !inGroup);
               if (!groupEnd) {
-                final long trailer = leaf.readKeyIntBE(idx, prefixLen) & 0xFFFFFFFFL;
+                final long trailer = leaf.readKeyIntBE(idx, prefixLen, keyLength) & 0xFFFFFFFFL;
                 final boolean ok = delta
                     ? accumulator.applyDelta(leaf, leaf.valueRef(idx), trailer,
-                        leaf.readKeyIntBE(idx, compositeLen) & 0xFFFFFFFFL, trieReader)
+                        leaf.readKeyIntBE(idx, compositeLen, keyLength) & 0xFFFFFFFFL, trieReader)
                     : accumulator.addChunk(leaf, leaf.valueRef(idx), trailer << 16, trieReader);
                 if (!ok) {
                   accumulator.reset();

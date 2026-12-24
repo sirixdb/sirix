@@ -56,7 +56,7 @@ public final class HOTProjectionImage {
       }
       prefixLength = Short.toUnsignedInt(source.readShort());
       prefixStart = (int) source.position();
-      if (source.remaining() < prefixLength) {
+      if (source.remaining() < prefixLength + Integer.BYTES) {
         throw new IllegalStateException("Truncated projection leaf prefix");
       }
       source.skip(prefixLength);
