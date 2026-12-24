@@ -1167,4 +1167,4 @@ tests = ["io.sirix.page.pax.BitUnpackSimdHeapTest", "io.sirix.page.pax.ColumnKer
 
 [[association]]
 class = "io.sirix.query.compiler.translator.TemporalAggregateRoute"
-tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest"]
+tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest"]
