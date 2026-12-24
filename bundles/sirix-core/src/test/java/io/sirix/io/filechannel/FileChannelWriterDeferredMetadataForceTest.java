@@ -2,6 +2,7 @@ package io.sirix.io.filechannel;
 
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,6 +26,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.SerializationType;
 import io.sirix.page.UberPage;
+import io.sirix.spec.Verifies;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -95,18 +97,25 @@ final class FileChannelWriterDeferredMetadataForceTest {
     assertEquals(1L, second.writer().hftDataAllocationGrowCount());
   }
 
+  /**
+   * A failed force is not issued again: after it the kernel may have dropped the dirty pages and
+   * cleared the error, so a second force that succeeds would prove nothing. {@code spec: TXN-705}
+   */
   @Test
-  void failedMetadataForceKeepsTheUpgradeArmedForRetry(@TempDir final Path tempDir) throws Exception {
+  @Verifies("TXN-705")
+  void failedMetadataForceIsNotIssuedAgain(@TempDir final Path tempDir) throws Exception {
     final Fixture fixture = fixture(tempDir);
     flushUncommittedTail(fixture.writer(), new byte[] {2, 7, 1, 8});
     fixture.failNextDataMetadataForce().set(true);
 
-    assertThrows(SirixIOException.class, fixture.writer()::forceAll);
-    fixture.writer().forceAll();
-    fixture.writer().forceAll();
+    final SirixIOException first = assertThrows(SirixIOException.class, fixture.writer()::forceAll);
+    final SirixIOException refused = assertThrows(SirixIOException.class, fixture.writer()::forceAll);
+    fixture.writer().close();
 
-    assertEquals(List.of(true, true, false), dataForces(fixture.events()),
-        "a failed fsync must not let the retry downgrade to fdatasync");
+    assertEquals("injected metadata-force failure", first.getCause().getMessage());
+    assertSame(first.getCause(), refused.getCause().getCause(), "the refusal names the first failure");
+    assertEquals(List.of(true), dataForces(fixture.events()),
+        "neither the retry nor the close may force the file whose force failed");
   }
 
   @Test
@@ -198,8 +207,13 @@ final class FileChannelWriterDeferredMetadataForceTest {
     assertEquals(List.of(false, false), dataForces(fixture.events()));
   }
 
+  /**
+   * The pooled channels outlive the writer whose force failed. Its successor must not make good for
+   * it with a force of its own. {@code spec: TXN-705}
+   */
   @Test
-  void failedContentForceIsInheritedByTheNextPooledWriter(@TempDir final Path tempDir) throws Exception {
+  @Verifies("TXN-705")
+  void failedContentForceIsNotRepeatedByTheNextPooledWriter(@TempDir final Path tempDir) throws Exception {
     final FileChannelWriter.DataAllocationDurability sharedDurability =
         new FileChannelWriter.DataAllocationDurability();
     final Fixture first = fixture(tempDir, sharedDurability, () -> {
@@ -222,13 +236,15 @@ final class FileChannelWriterDeferredMetadataForceTest {
     final FileChannelWriter successor = newWriter(first.data(), first.revisions(), first.beacon(), newReader(),
         first.revisionsFilePath(), sharedDurability, () -> {
         });
+    assertThrows(SirixIOException.class, successor::forceAll);
     successor.close();
 
-    assertEquals(List.of(false, false), dataForces(first.events()));
+    assertEquals(List.of(false), dataForces(first.events()), "the failed force is the last one of this file");
   }
 
   @Test
-  void failedCloseForceIsInheritedByTheNextPooledWriter(@TempDir final Path tempDir) throws Exception {
+  @Verifies("TXN-705")
+  void failedCloseForceIsNotRepeatedByTheNextPooledWriter(@TempDir final Path tempDir) throws Exception {
     final AtomicInteger releases = new AtomicInteger();
     final FileChannelWriter.DataAllocationDurability sharedDurability =
         new FileChannelWriter.DataAllocationDurability();
@@ -243,11 +259,12 @@ final class FileChannelWriterDeferredMetadataForceTest {
     final FileChannelWriter successor = newWriter(first.data(), first.revisions(), first.beacon(), newReader(),
         first.revisionsFilePath(), sharedDurability, () -> {
         });
-    successor.forceAll();
-    successor.forceAll();
+    final SirixIOException refused = assertThrows(SirixIOException.class, successor::forceAll);
+    successor.close();
 
-    assertEquals(List.of(true, true, false), dataForces(first.events()),
-        "the successor must inherit the failed fsync, then return to fdatasync only after success");
+    assertSame(primary.getCause(), refused.getCause().getCause(), "the refusal names the first failure");
+    assertEquals(List.of(true), dataForces(first.events()),
+        "the successor must not repeat the fsync that failed, at its force or at its close");
   }
 
   @Test
@@ -281,24 +298,29 @@ final class FileChannelWriterDeferredMetadataForceTest {
         assertThrows(SirixIOException.class, () -> flushUncommittedTail(first.writer(), new byte[] {2, 7, 1, 8}));
     assertEquals("injected partial allocation failure", allocationFailure.getCause().getMessage());
 
-    // Close must still surrender the pooled borrow. Inject another failure so only the shared
-    // marker, not a successful close-time force, can carry the obligation to the successor.
-    first.failNextDataMetadataForce().set(true);
-    assertThrows(SirixIOException.class, first.writer()::close);
+    // A failed write is not a failed durability barrier: the file is still forced, and the force
+    // that the partial zero-fill owes is a metadata force, issued by the close that surrenders the
+    // pooled borrow.
+    first.writer().close();
     assertEquals(1, releases.get());
+    assertEquals(List.of(true), dataForces(first.events()),
+        "a partial zero-fill must arm metadata durability before its first file write");
 
     final FileChannelWriter successor = newWriter(first.data(), first.revisions(), first.beacon(), newReader(),
         first.revisionsFilePath(), sharedDurability, () -> {
         });
     successor.forceAll();
-    successor.forceAll();
-    assertEquals(List.of(true, true, false), dataForces(first.events()),
-        "a partial zero-fill must arm metadata durability before its first file write");
+    assertEquals(List.of(true, false), dataForces(first.events()),
+        "once the metadata force succeeded the successor returns to fdatasync");
   }
 
+  /**
+   * A failed force of the revisions file's growth is not retried by the write that follows: that
+   * write is refused, the frontier is not published and no record is written. {@code spec: TXN-705}
+   */
   @Test
-  void revisionsGrowthForcesImmediatelyAndPublishesItsFrontierOnlyAfterSuccess(@TempDir final Path tempDir)
-      throws Exception {
+  @Verifies("TXN-705")
+  void revisionsGrowthForcesImmediatelyAndIsNotRetriedAfterAFailure(@TempDir final Path tempDir) throws Exception {
     final Fixture fixture = fixture(tempDir);
     fixture.failNextRevisionsMetadataForce().set(true);
     final ResourceConfiguration config = ResourceConfiguration.newBuilder("revisions-growth-force")
@@ -309,20 +331,37 @@ final class FileChannelWriterDeferredMetadataForceTest {
     try (MemorySegmentBytesOut appendBuffer = new MemorySegmentBytesOut(4_096)) {
       assertThrows(SirixIOException.class,
           () -> fixture.writer().write(config, new PageReference(), new RevisionRootPage(), appendBuffer));
+      assertThrows(SirixIOException.class,
+          () -> fixture.writer().write(config, new PageReference(), new RevisionRootPage(), appendBuffer));
+    }
+
+    assertEquals(
+        List.of(new Event(ChannelRole.REVISIONS, Operation.WRITE, 0L, 64 * 1_024, false),
+            new Event(ChannelRole.REVISIONS, Operation.FORCE, -1L, 0, true)),
+        fixture.events().stream().filter(event -> event.channel() == ChannelRole.REVISIONS).toList(),
+        "revisions allocation must force immediately, and after a failed force neither grow, force nor publish");
+  }
+
+  /** The contrast: the growth whose force succeeds publishes its frontier and its record. */
+  @Test
+  void revisionsGrowthPublishesItsFrontierAfterASuccessfulForce(@TempDir final Path tempDir) throws Exception {
+    final Fixture fixture = fixture(tempDir);
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("revisions-growth-force")
+                                                              .byteHandlerPipeline(new ByteHandlerPipeline())
+                                                              .build();
+    config.resourcePath = tempDir;
+
+    try (MemorySegmentBytesOut appendBuffer = new MemorySegmentBytesOut(4_096)) {
       fixture.writer().write(config, new PageReference(), new RevisionRootPage(), appendBuffer);
     }
 
-    assertEquals(List.of(true, true), revisionsForces(fixture.events()),
-        "a failed revisions fsync must retry the same grow instead of publishing its frontier");
     assertEquals(
         List.of(new Event(ChannelRole.REVISIONS, Operation.WRITE, 0L, 64 * 1_024, false),
-            new Event(ChannelRole.REVISIONS, Operation.FORCE, -1L, 0, true),
-            new Event(ChannelRole.REVISIONS, Operation.WRITE, 0L, 64 * 1_024, false),
             new Event(ChannelRole.REVISIONS, Operation.FORCE, -1L, 0, true),
             new Event(ChannelRole.REVISIONS, Operation.WRITE, IOStorage.revisionsFileOffset(0),
                 IOStorage.REVISIONS_FILE_RECORD_SIZE, false)),
         fixture.events().stream().filter(event -> event.channel() == ChannelRole.REVISIONS).toList(),
-        "revisions allocation must force immediately, retry after failure, then publish its record");
+        "revisions allocation must force immediately, then publish its record");
   }
 
   @Test

@@ -145,16 +145,16 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    *
    * <p>
    * A commit that throws {@link CommitOutcomeUnknownException} names its candidate revision and its
-   * commit timestamp. While the resource is still fenced by that commit, the answer for the
-   * candidate and for every later revision number is {@link CommitOutcome#UNKNOWN}: close the
-   * database, open it again and ask once more. Otherwise the answer is
-   * {@link CommitOutcome#COMMITTED} when the history holds that revision with that commit timestamp,
-   * and {@link CommitOutcome#NOT_COMMITTED} when it does not. Ask before writing to the resource
-   * again: after a commit that was not committed, the next commit reuses the revision number.
+   * commit timestamp. While the resource is still fenced by that commit, the answer for the candidate
+   * and for every later revision number is {@link CommitOutcome#UNKNOWN}: close the database, open it
+   * again and ask once more. Otherwise the answer is {@link CommitOutcome#COMMITTED} when the history
+   * holds that revision with that commit timestamp, and {@link CommitOutcome#NOT_COMMITTED} when it
+   * does not. Ask before writing to the resource again: after a commit that was not committed, the
+   * next commit reuses the revision number.
    *
    * <p>
-   * This is a read. It does not write, force or repair anything, and it compares the timestamp in
-   * the microsecond precision in which commit timestamps are stored.
+   * This is a read. It does not write, force or repair anything, and it compares the timestamp in the
+   * microsecond precision in which commit timestamps are stored.
    *
    * @param revision the candidate revision, from {@link CommitOutcomeUnknownException#getRevision()}
    * @param commitTimestamp its commit timestamp, from

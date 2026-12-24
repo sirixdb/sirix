@@ -19,6 +19,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.PostOrderAxis;
 import io.sirix.diff.DiffTuple;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
@@ -151,6 +152,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   private volatile State state;
 
   private volatile boolean postDurableFailureTerminal;
+
+  /**
+   * Whether this writer has told its caller that the commit outcome is unknown. A close that follows
+   * such a report does not repeat it. {@code spec: TXN-705} clause 4
+   */
+  private volatile boolean commitOutcomeUnknownReported;
 
   private volatile @Nullable Throwable rollbackOnlyCause;
 
@@ -386,6 +393,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   protected void assertRunning() {
     if (state != State.RUNNING) {
+      // spec: TXN-705 clause 3 -- a fenced writer reports the unknown outcome, not its state.
+      assertNotTerminal();
       throw new IllegalStateException("Transaction state is not running: " + state);
     }
     assertNotRollbackOnly();
@@ -407,8 +416,29 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   private void assertNotTerminal() {
     if (postDurableFailureTerminal) {
+      // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
+      final CommitOutcomeUnknownException unknown = resourceSession.unknownCommitOutcome();
+      if (unknown != null) {
+        commitOutcomeUnknownReported = true;
+        throw unknown;
+      }
       throw new IllegalStateException("Transaction is terminal after a durable commit cleanup failure");
     }
+  }
+
+  /**
+   * Makes this writer terminal if an unknown commit outcome fences its resource: it then refuses
+   * every write and commits, retries, rolls back and forces nothing. {@code spec: TXN-705}
+   *
+   * @return whether the resource is fenced
+   */
+  private boolean terminalIfCommitOutcomeUnknown() {
+    if (!resourceSession.isCommitOutcomeUnknown()) {
+      return false;
+    }
+    postDurableFailureTerminal = true;
+    state = State.COMMITTED;
+    return true;
   }
 
   @Override
@@ -560,7 +590,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   /** A known durable commit whose terminal writer refuses truncation before changing history. */
   public final boolean hasTerminalDurableCommit() {
-    return postDurableFailureTerminal;
+    // A writer that is terminal because its commit outcome is unknown has no known durable commit.
+    return postDurableFailureTerminal && !resourceSession.isCommitOutcomeUnknown();
   }
 
   // ==================== ASYNC COMMIT PIPELINE (KEEP_OPEN_ASYNC_COMMIT) ====================
@@ -602,6 +633,19 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final Throwable failure = asyncCommitFailure;
       if (failure != null) {
         pendingIndexCatalogue = null;
+        if (terminalIfCommitOutcomeUnknown()) {
+          // spec: TXN-705 clauses 2 and 4 -- the first operation that waits for the failed hardening
+          // reports the unknown outcome, once. Afterwards assertNotTerminal refuses every write and
+          // a close has nothing left to report.
+          asyncCommitFailure = null;
+          if (commitOutcomeUnknownReported) {
+            return;
+          }
+          commitOutcomeUnknownReported = true;
+          throw failure instanceof final CommitOutcomeUnknownException unknown
+              ? unknown
+              : requireNonNull(resourceSession.unknownCommitOutcome());
+        }
         throw new SirixIOException("Async commit hardening failed", failure);
       }
       final Indexes predecessor = pendingIndexCatalogue;
@@ -659,6 +703,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // Drain any pending async flush of THIS writer before serializing.
         storageEngineWriter.awaitPendingAsyncFlush();
       } catch (final RuntimeException | Error e) {
+        if (terminalIfCommitOutcomeUnknown()) {
+          throw e;
+        }
         state = State.RUNNING;
         throw e;
       }
@@ -676,6 +723,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         pendingUberPage = committingWriter.commitWritePages(commitMessage, null, true);
       } catch (final RuntimeException | Error e) {
         asyncCommitPermit.release();
+        if (terminalIfCommitOutcomeUnknown()) {
+          // spec: TXN-705 -- a durability barrier failed in phase 1: not a failure to retry.
+          commitOutcomeUnknownReported = true;
+          throw e;
+        }
         // Nothing is durable yet — keep the transaction usable, mirroring commitInternal.
         state = State.RUNNING;
         throw e;
@@ -710,6 +762,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           } catch (final Throwable failure) {
             asyncCommitFailure = failure;
             state = State.COMMITTED;
+            // spec: TXN-705 -- fence the writer at once: a mutation may come before any wait.
+            terminalIfCommitOutcomeUnknown();
           } finally {
             asyncCommitPermit.release();
           }
@@ -731,6 +785,15 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     try {
       hardenAndPublish(writer, pending, publish, hooks);
     } catch (final RuntimeException | Error hardeningFailure) {
+      if (terminalIfCommitOutcomeUnknown()) {
+        // spec: TXN-705 -- the unknown outcome is what the caller must learn; the foreground
+        // failure that led here rides along and must not be reported in its place.
+        if (hardeningFailure != failure) {
+          hardeningFailure.addSuppressed(failure);
+        }
+        commitOutcomeUnknownReported = true;
+        throw hardeningFailure;
+      }
       ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
       asyncCommitFailure = failure;
       state = State.COMMITTED;
@@ -887,6 +950,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // the revision (the unresolved TXN-705 case). Preserve dirty accounting so close cannot
         // silently discard work (#1061). RUNNING alone does not establish safe reuse after a late
         // storage failure; see the TXN-305 implementation gap.
+        if (terminalIfCommitOutcomeUnknown()) {
+          // spec: TXN-705 -- the outcome is unknown: this writer is terminal instead of RUNNING, so
+          // the commit cannot be retried and a rollback cannot truncate or force the files.
+          commitOutcomeUnknownReported = true;
+          throw e;
+        }
         state = State.RUNNING;
         if (coordinator && !storageCommitStarted) {
           throw new PrePublicationCommitFailure(e);
@@ -1826,14 +1895,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     } catch (final RuntimeException | Error e) {
       cleanupFailure = e;
     }
-    if (abort && !postDurableFailureTerminal) {
+    // spec: TXN-705 clause 4 -- a fenced writer closes without a rollback and discards its work.
+    final boolean outcomeUnknown = resourceSession.isCommitOutcomeUnknown();
+    if (abort && !postDurableFailureTerminal && !outcomeUnknown) {
       try {
         rollbackInMemory();
       } catch (final RuntimeException | Error e) {
         cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, e);
       }
     }
-    if (!abort && modificationCount > 0) {
+    if (!abort && modificationCount > 0 && !outcomeUnknown) {
       final SirixUsageException dirty = new SirixUsageException("Must commit/rollback transaction first!");
       ShardedPageCache.rethrowCleanupFailure(ShardedPageCache.retainCleanupFailure(cleanupFailure, dirty));
     }

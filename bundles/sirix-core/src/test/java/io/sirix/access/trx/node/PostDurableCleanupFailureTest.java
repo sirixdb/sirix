@@ -7,6 +7,8 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.TransactionManagerImpl;
+import io.sirix.api.CommitOutcome;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.TransactionCommitException;
 import io.sirix.exception.TransactionCommitException.Outcome;
@@ -164,19 +166,18 @@ final class PostDurableCleanupFailureTest {
   }
 
   /**
-   * The contrast: a storage failure before the beacon is written commits nothing, and the transaction
-   * keeps the rollback path that makes it usable again. {@code spec: TXN-305}
-   *
-   * <p>
-   * TXN-305 asks for a usable writer, but for a failure this late it asks for the rollback path
-   * rather than immediate reuse: page serialization already retired the epoch's buffers, so the
-   * mutation path is only safe again once rollback has reconstructed the lineage. What this asserts
-   * is the contrast that the post-durable branch must not reach: the ordinary failure is thrown, no
-   * revision number is consumed, the work is still counted as dirty, and the writer is not terminal.
+   * The contrast: a storage failure inside hardening, before the beacon is written, is neither a
+   * known durable commit nor a known failure. The engine cannot tell it from a failure after the
+   * beacon, so the outcome is unknown ({@code spec: TXN-705}): the report names the candidate and
+   * keeps the storage failure as its cause, no revision is published, the writer refuses the rollback
+   * and the retry it used to offer, and its close discards the work without a dirty-close refusal.
+   * The reopened resource then knows that nothing was committed.
    */
   @Test
-  void failureBeforeTheCommitPointCommitsNothingAndKeepsTheTransactionUsable() {
+  @Verifies("TXN-705")
+  void failureInsideHardeningBeforeTheBeaconIsAnUnknownOutcomeThatResolvesToNotCommitted() {
     final Path databasePath = createDatabase();
+    final CommitOutcomeUnknownException unknown;
 
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
@@ -188,22 +189,29 @@ final class PostDurableCleanupFailureTest {
       final FaultInjectingWriter injector = FaultInjectingStorage.lastWriter();
       injector.injectAt(Point.BEFORE_UBER_PAGE_REFERENCE_WRITE, 1);
 
-      assertThrows(SimulatedCrashException.class, wtx::commit);
+      unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
 
       assertFalse(injector.isArmedFor(Point.BEFORE_UBER_PAGE_REFERENCE_WRITE),
           "the pre-beacon injection never fired, so this run proves nothing");
+      assertInstanceOf(SimulatedCrashException.class, unknown.getCause());
+      assertEquals(bootstrapRevision + 1, unknown.getRevision());
+      assertEquals(bootstrapRevision, session.getMostRecentRevisionNumber(), "nothing may be published");
+      assertEquals(CommitOutcome.UNKNOWN,
+          session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp()));
 
-      assertEquals(bootstrapRevision, session.getMostRecentRevisionNumber(), "nothing may be durable");
-
-      // The work still counts as uncommitted: only a commit that crossed the commit point clears
-      // the dirty counter, so the post-durable branch cannot have been taken here.
-      assertThrows(SirixUsageException.class, wtx::close);
-
-      // And the writer is not terminal — it still accepts the rollback TXN-305 preserves.
-      wtx.rollback();
-      wtx.close();
+      // Neither the rollback nor the retry: both would write to files whose state is in doubt.
+      assertSame(unknown.getCause(), assertThrows(CommitOutcomeUnknownException.class, wtx::rollback).getCause());
+      assertSame(unknown.getCause(), assertThrows(CommitOutcomeUnknownException.class, wtx::commit).getCause());
+      assertDoesNotThrow(wtx::close);
 
       assertEquals(bootstrapRevision, session.getMostRecentRevisionNumber());
+    }
+
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      assertEquals(CommitOutcome.NOT_COMMITTED,
+          session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp()));
+      assertEquals(unknown.getRevision() - 1, session.getMostRecentRevisionNumber());
     }
   }
 
@@ -748,7 +756,10 @@ final class PostDurableCleanupFailureTest {
       injector.injectAt(point, 1);
       final var transaction = manager.beginTransaction().add(writer);
       final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
-      assertInstanceOf(SimulatedCrashException.class, failure.getCause());
+      // TXN-705: the participant itself reports the unknown outcome; the storage failure is its cause.
+      final CommitOutcomeUnknownException unknown =
+          assertInstanceOf(CommitOutcomeUnknownException.class, failure.getCause());
+      assertInstanceOf(SimulatedCrashException.class, unknown.getCause());
       assertEquals(0, failure.getFailedParticipantIndex());
       assertEquals(Outcome.UNKNOWN, failure.getOutcome());
       assertEquals(0, failure.getSuppressed().length);

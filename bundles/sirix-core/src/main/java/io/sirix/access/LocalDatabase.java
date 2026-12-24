@@ -23,11 +23,13 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.Transaction;
 import io.sirix.api.TransactionManager;
 import io.sirix.cache.BufferManager;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
@@ -545,6 +547,16 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         removeFailedResourceCreation(path);
       } catch (final RuntimeException | Error cleanupFailure) {
         failure.addSuppressed(cleanupFailure);
+        throw failure;
+      }
+      // spec: TXN-705 clause 5 -- the creation is removed, so the outcome of its first commit is no
+      // longer unknown: the resource does not exist. Report that, not an outcome to resolve.
+      final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(failure);
+      if (unknown != null) {
+        final SirixIOException removed = new SirixIOException("Could not create resource '" + resourceConfig.getName()
+            + "': its first commit could not be made durable. The resource was removed.", unknown.getCause());
+        removed.addSuppressed(failure);
+        throw removed;
       }
       throw failure;
     }
@@ -1714,6 +1726,10 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         }
         RAMStorage.discardUnder(dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()));
       } finally {
+        // spec: TXN-705 clause 5 -- the open database instance ends here, and with it every fence
+        // of an unknown commit outcome: the next open takes the outcome from the files.
+        DurabilityFence.discardUnder(
+            dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()));
         isClosed = true;
         Databases.freeAllocatedMemory();
       }

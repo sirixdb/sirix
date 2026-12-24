@@ -4,8 +4,8 @@
 package io.sirix.api;
 
 /**
- * What became of a commit, as {@link ResourceSession#resolveCommitOutcome}
- * reports it. {@code spec: TXN-705}
+ * What became of a commit, as {@link ResourceSession#resolveCommitOutcome} reports it.
+ * {@code spec: TXN-705}
  */
 public enum CommitOutcome {
 

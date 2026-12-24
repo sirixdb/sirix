@@ -403,8 +403,9 @@ public final class MMStorage implements IOStorage {
           StorageChannels.writerChannel(dataFilePath, createDataFileChannel(dataFilePath), false);
       // Write-through channels — see FileChannelStorage.createWriter for the rationale (the MM
       // backend shares FileChannelWriter for all writes).
-      final var revisionsOffsetFileChannel = StorageChannels.writerChannel(revisionsOffsetFilePath, FileChannel.open(
-          revisionsOffsetFilePath, StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.SYNC), true);
+      final var revisionsOffsetFileChannel =
+          StorageChannels.writerChannel(revisionsOffsetFilePath, FileChannel.open(revisionsOffsetFilePath,
+              StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.SYNC), true);
       final var beaconDurableChannel = StorageChannels.writerChannel(dataFilePath,
           FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC), true);
 

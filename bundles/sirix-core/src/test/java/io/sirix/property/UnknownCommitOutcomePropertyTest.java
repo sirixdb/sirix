@@ -30,17 +30,18 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * {@code spec: TXN-705} against a model: a list of the documents the committed revisions hold.
  *
  * <p>
  * A generated run commits a few revisions and fails up to two durability barriers at generated
- * positions, with the unforced bytes kept or lost. After each unknown outcome the database is closed
- * and opened again, and the model takes the resolved outcome: the candidate's document is appended
- * when the outcome is {@code COMMITTED} and dropped when it is {@code NOT_COMMITTED}. The store must
- * then hold exactly the model's revisions, and it must do so again at the end, so a wrong answer, a
- * half-committed candidate and a damaged earlier revision all show.
+ * positions, with the unforced bytes kept or lost. After each unknown outcome the database is
+ * closed and opened again, and the model takes the resolved outcome: the candidate's document is
+ * appended when the outcome is {@code COMMITTED} and dropped when it is {@code NOT_COMMITTED}. The
+ * store must then hold exactly the model's revisions, and it must do so again at the end, so a
+ * wrong answer, a half-committed candidate and a damaged earlier revision all show.
  */
 @Verifies("TXN-705")
 final class UnknownCommitOutcomePropertyTest {
@@ -71,13 +72,14 @@ final class UnknownCommitOutcomePropertyTest {
         try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
             final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
           assertStoreIsModel(session, model);
-          try (final NodeTrx wtx = session.beginNodeTrx()) {
-            // Armed after the writer was admitted, so the failing barrier belongs to a commit and
-            // not to the recovery that admission may run.
+          final NodeTrx wtx = session.beginNodeTrx();
+          try {
+            // Armed after the writer was admitted, so the failing barrier belongs to this writer
+            // and not to the recovery that admission may run.
             faults.arm(failures.isEmpty()
                 ? 0
                 : failures.poll(), loss);
-            while (attempts < commits && unknown == null) {
+            while (attempts < commits && unknown == null && !faults.fired()) {
               for (int insert = 0; insert < insertsPerCommit; insert++) {
                 FaultedStore.insert(wtx, nextValue);
                 pending.addFirst(nextValue++);
@@ -93,8 +95,16 @@ final class UnknownCommitOutcomePropertyTest {
             }
             if (unknown != null) {
               assertEquals(model.size() + 1, unknown.getRevision());
-              assertThrows(CommitOutcomeUnknownException.class, () -> FaultedStore.insert(wtx, -1));
+              assertThrows(CommitOutcomeUnknownException.class, () -> FaultedStore.mutateInPlace(wtx));
               assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+            }
+          } finally {
+            try {
+              wtx.close();
+            } catch (final RuntimeException closeFailure) {
+              // Only the force that a close issues after acknowledged commits may fail a close: it
+              // belongs to no commit, so no outcome is unknown and the model is unchanged.
+              assertTrue(faults.fired() && unknown == null, () -> "unexpected close failure: " + closeFailure);
             }
           }
           if (unknown != null) {
@@ -102,7 +112,7 @@ final class UnknownCommitOutcomePropertyTest {
                 session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp()));
           }
         }
-        if (unknown == null) {
+        if (unknown == null && !faults.fired()) {
           break;
         }
         assertEquals(0, faults.barriersAfterFailure(), () -> "barriers: " + faults.trace());
@@ -112,12 +122,14 @@ final class UnknownCommitOutcomePropertyTest {
         faults.arm(0, loss);
         try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
             final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
-          final CommitOutcome outcome =
-              session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
-          assertNotEquals(CommitOutcome.UNKNOWN, outcome, "a reopened resource knows the outcome");
-          if (outcome == CommitOutcome.COMMITTED) {
-            committed = pending;
-            model.add(render(committed));
+          if (unknown != null) {
+            final CommitOutcome outcome =
+                session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
+            assertNotEquals(CommitOutcome.UNKNOWN, outcome, "a reopened resource knows the outcome");
+            if (outcome == CommitOutcome.COMMITTED) {
+              committed = pending;
+              model.add(render(committed));
+            }
           }
           assertStoreIsModel(session, model);
         }

@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.node;
 
+import com.google.gson.stream.JsonReader;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.TransactionManagerImpl;
@@ -22,6 +23,9 @@ import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.InjectedFatalError;
 import io.sirix.io.fault.ForceFaults.Loss;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.ParallelJsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,12 +45,16 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -93,7 +101,7 @@ final class UnknownCommitOutcomeConformanceTest {
 
   private static final int BULK_NODES = 40;
 
-  private record Reference(int barriers, int newest, Map<Integer, String> contents) {
+  private record Reference(int barriers, List<Integer> closeBarriers, int newest, Map<Integer, String> contents) {
   }
 
   private Path workRoot;
@@ -130,9 +138,15 @@ final class UnknownCommitOutcomeConformanceTest {
             for (final Loss loss : Loss.values()) {
               for (final Reopen reopen : Reopen.values()) {
                 final int failed = barrier;
-                cases.add(DynamicTest.dynamicTest(storage + " " + flavor + " " + path + " barrier " + barrier + " of "
-                    + reference.barriers() + " " + loss + " " + reopen,
-                    () -> failedBarrier(storage, flavor, path, reference, failed, loss, reopen)));
+                final String name = storage + " " + flavor + " " + path + " barrier " + barrier + " of "
+                    + reference.barriers() + " " + loss + " " + reopen;
+                if (reference.closeBarriers().contains(barrier)) {
+                  cases.add(DynamicTest.dynamicTest(name + " (close of the committed writer)",
+                      () -> failedCloseBarrier(storage, flavor, path, reference, failed, loss, reopen)));
+                } else {
+                  cases.add(DynamicTest.dynamicTest(name,
+                      () -> failedBarrier(storage, flavor, path, reference, failed, loss, reopen)));
+                }
               }
             }
           }
@@ -156,7 +170,9 @@ final class UnknownCommitOutcomeConformanceTest {
     };
   }
 
-  /** The writes of one case: at least two commits, so a failure can follow a commit of this instance. */
+  /**
+   * The writes of one case: at least two commits, so a failure can follow a commit of this instance.
+   */
   private static void work(final NodeTrx wtx, final CommitPath path) {
     if (path == CommitPath.EXPLICIT) {
       FaultedStore.insert(wtx, 1);
@@ -176,10 +192,12 @@ final class UnknownCommitOutcomeConformanceTest {
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
       final int base = session.getMostRecentRevisionNumber();
       final int barriers;
+      final List<Integer> closeBarriers;
       try (final NodeTrx wtx = begin(session, path)) {
         faults.arm(0, Loss.KEPT);
         work(wtx, path);
         barriers = faults.barriers();
+        closeBarriers = faults.closeBarriers();
       }
       final int newest = session.getMostRecentRevisionNumber();
       assertTrue(newest >= base + 2, "the case must commit at least twice, but committed " + (newest - base));
@@ -187,7 +205,7 @@ final class UnknownCommitOutcomeConformanceTest {
       for (int revision = 1; revision <= newest; revision++) {
         contents.put(revision, FaultedStore.content(session, revision));
       }
-      return new Reference(barriers, newest, contents);
+      return new Reference(barriers, closeBarriers, newest, contents);
     } finally {
       Databases.removeDatabase(database);
     }
@@ -218,7 +236,7 @@ final class UnknownCommitOutcomeConformanceTest {
         assertEquals(published + 1, candidate, "the candidate is the revision after the published head");
 
         // Clause 3: every write through the failed writer is refused with the same report.
-        assertRefused(unknown, () -> FaultedStore.insert(wtx, 99));
+        assertRefused(unknown, () -> FaultedStore.mutateInPlace(wtx));
         assertRefused(unknown, wtx::commit);
         assertRefused(unknown, wtx::rollback);
         assertRefused(unknown, () -> wtx.revertTo(1));
@@ -289,6 +307,58 @@ final class UnknownCommitOutcomeConformanceTest {
   }
 
   /**
+   * A force that the close of an already committed writer issues belongs to no commit: the commit
+   * before it crossed its commit point and stays acknowledged (TXN-307). The failed force is still
+   * not issued again, and the reopened store holds every acknowledged revision.
+   */
+  private void failedCloseBarrier(final StorageType storage, final Flavor flavor, final CommitPath path,
+      final Reference reference, final int barrier, final Loss loss, final Reopen reopen) {
+    final Path database = newDatabase(storage, flavor);
+    try {
+      final int acknowledged;
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        final NodeTrx wtx = begin(session, path);
+        faults.arm(barrier, loss);
+        try {
+          work(wtx, path);
+        } catch (final RuntimeException | AssertionError refused) {
+          // The writer is terminal after the failed cleanup of its durable commit; what it throws
+          // when used again is TXN-307's business. The acknowledged commit is what counts here.
+        }
+        assertTrue(faults.fired(), "the armed barrier was never reached");
+        acknowledged = session.getMostRecentRevisionNumber();
+        assertTrue(acknowledged >= 2, "the commit before the failed close was acknowledged");
+        try {
+          wtx.close();
+        } catch (final RuntimeException closeFailure) {
+          assertTrue(wtx.isClosed(), "a failed close still closes the terminal writer");
+        }
+      }
+      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+
+      if (reopen == Reopen.COLD) {
+        Databases.clearGlobalCaches();
+      }
+      faults.arm(0, Loss.KEPT);
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        assertEquals(acknowledged, session.getMostRecentRevisionNumber());
+        for (int revision = 1; revision <= acknowledged; revision++) {
+          assertEquals(reference.contents().get(revision), FaultedStore.content(session, revision));
+        }
+        try (final NodeTrx wtx = session.beginNodeTrx()) {
+          FaultedStore.insert(wtx, 7);
+          wtx.commit();
+        }
+        assertEquals(acknowledged + 1, session.getMostRecentRevisionNumber());
+      }
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
    * A pipelined commit whose hardening failed in the background, with nothing but a close after it:
    * the close is the first operation that waits, so it completes and reports the outcome, once.
    */
@@ -300,20 +370,23 @@ final class UnknownCommitOutcomeConformanceTest {
       final int published = session.getMostRecentRevisionNumber();
       final NodeTrx wtx = session.beginNodeTrx(NODE_LIMIT, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
       final AtomicInteger pipelined = new AtomicInteger();
+      final CountDownLatch mayHarden = new CountDownLatch(1);
       AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
-        if ("before-harden".equals(stage)) {
+        if ("before-submission".equals(stage)) {
           pipelined.incrementAndGet();
+        } else if ("before-harden".equals(stage)) {
+          // Hold the background hardening until the foreground has stopped writing.
+          awaitUninterruptibly(mayHarden);
         }
       };
       faults.arm(1, Loss.KEPT);
-      try {
-        // One and a half node limits: exactly one intermediate commit, and nothing waits for it.
-        for (int value = 0; value < NODE_LIMIT + NODE_LIMIT / 2; value++) {
-          FaultedStore.insert(wtx, value);
-        }
-      } catch (final CommitOutcomeUnknownException early) {
-        throw new AssertionError("a mutation waited for the pipelined commit, so the close is not the first", early);
+      // Write until the first intermediate commit is handed to the background, then stop: no
+      // operation of this transaction waits for it, or runs after it, before the close.
+      for (int value = 0; pipelined.get() == 0; value++) {
+        assertTrue(value < 4 * NODE_LIMIT, "the node limit never pipelined a commit");
+        FaultedStore.insert(wtx, value);
       }
+      mayHarden.countDown();
 
       final CommitOutcomeUnknownException unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::close);
       assertEquals(1, pipelined.get(), "exactly one commit must have been pipelined");
@@ -343,7 +416,7 @@ final class UnknownCommitOutcomeConformanceTest {
       final InjectedFatalError fatal = assertThrows(InjectedFatalError.class, wtx::commit);
 
       final CommitOutcomeUnknownException refusal =
-          assertThrows(CommitOutcomeUnknownException.class, () -> FaultedStore.insert(wtx, 2));
+          assertThrows(CommitOutcomeUnknownException.class, () -> FaultedStore.mutateInPlace(wtx));
       assertSame(fatal, refusal.getCause());
       assertEquals(published + 1, refusal.getRevision());
       assertRefused(refusal, wtx::commit);
@@ -355,6 +428,134 @@ final class UnknownCommitOutcomeConformanceTest {
       assertEquals(0, faults.barriersAfterFailure(), () -> describe());
       Databases.removeDatabase(database);
     }
+  }
+
+  /**
+   * Clause 5: a creation whose first commit has an unknown outcome is rolled back by the call that
+   * created the resource, and removing the resource makes the outcome known. The caller learns a
+   * plain failure, the name is free, and creating the resource again works in the same process.
+   */
+  @TestFactory
+  List<DynamicTest> aCreationWhoseFirstCommitFailsIsRemovedAndReportedAsAKnownFailure() {
+    final List<DynamicTest> cases = new ArrayList<>();
+    for (final StorageType storage : List.of(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED)) {
+      final Path reference = newDatabase(storage, Flavor.JSON);
+      final int barriers;
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(reference, Flavor.JSON)) {
+        faults.arm(0, Loss.KEPT);
+        db.createResource(ResourceConfiguration.newBuilder("created").storageType(storage).build());
+        barriers = faults.barriers();
+      } finally {
+        Databases.removeDatabase(reference);
+      }
+      assertTrue(barriers > 0, "the first commit of a resource issues a durability barrier");
+      for (int barrier = 1; barrier <= barriers; barrier++) {
+        final int failed = barrier;
+        cases.add(DynamicTest.dynamicTest(storage + " creation barrier " + barrier + " of " + barriers,
+            () -> failedCreation(storage, failed)));
+      }
+    }
+    return cases;
+  }
+
+  private void failedCreation(final StorageType storage, final int barrier) {
+    final Path database = newDatabase(storage, Flavor.JSON);
+    try {
+      final boolean removed;
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON)) {
+        final ResourceConfiguration.Builder configuration =
+            ResourceConfiguration.newBuilder("created").storageType(storage);
+        faults.arm(barrier, Loss.LOST);
+
+        RuntimeException failure = null;
+        try {
+          assertTrue(db.createResource(configuration.build()));
+        } catch (final RuntimeException thrown) {
+          failure = thrown;
+        }
+
+        assertTrue(faults.fired(), "the armed barrier was never reached");
+        assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+        removed = failure != null;
+        if (removed) {
+          assertNull(CommitOutcomeUnknownException.findIn(failure),
+              "the creation was removed, so its outcome is known: " + failure);
+          assertInstanceOf(InjectedBarrierFailure.class, rootCause(failure), "the first failure is the cause");
+          assertFalse(db.existsResource("created"), "the failed creation left a resource behind");
+
+          // The name is free and the fence went with the resource: creating it again works at once.
+          faults.arm(0, Loss.KEPT);
+          assertTrue(db.createResource(ResourceConfiguration.newBuilder("created").storageType(storage).build()));
+        } else {
+          // The failed barrier followed the commit point of revision 0, so the creation stands
+          // (TXN-307); the failed force is still not issued again.
+          assertTrue(db.existsResource("created"), "an acknowledged creation was removed");
+        }
+      }
+
+      faults.arm(0, Loss.KEPT);
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+          final ResourceSession<?, ?> session = db.beginResourceSession("created");
+          final NodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(0, session.getMostRecentRevisionNumber());
+        ((JsonNodeTrx) wtx).insertArrayAsFirstChild();
+        wtx.commit();
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
+   * The parallel import rolls back by removing every resource it created. After that nothing of the
+   * call exists, so a commit whose outcome was unknown is reported as an ordinary failure, and the
+   * same import can run again in the same process.
+   */
+  @Test
+  void aParallelImportWhoseCommitFailsRemovesWhatItCreatedAndIsAKnownFailure() {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      faults.arm(0, Loss.KEPT);
+      importInParallel(db, "reference");
+      final int barriers = faults.barriers();
+      assertTrue(barriers > 0, "an import issues a durability barrier");
+
+      int rolledBack = 0;
+      for (int barrier = 1; barrier <= barriers; barrier++) {
+        final String name = "imported-" + barrier;
+        faults.arm(barrier, Loss.LOST);
+        RuntimeException failure = null;
+        try {
+          importInParallel(db, name);
+        } catch (final RuntimeException thrown) {
+          failure = thrown;
+        }
+        assertTrue(faults.fired(), "barrier " + barrier + " of " + barriers + " was never reached");
+        assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+        faults.arm(0, Loss.KEPT);
+        if (failure == null) {
+          // The failed barrier followed the commit point: the import stands.
+          assertTrue(db.existsResource(name));
+          continue;
+        }
+        rolledBack++;
+        assertNull(CommitOutcomeUnknownException.findIn(failure), "the import was removed: " + failure);
+        assertInstanceOf(InjectedBarrierFailure.class, rootCause(failure));
+        assertFalse(db.existsResource(name), "the failed import left its resource behind");
+        importInParallel(db, name);
+        assertTrue(db.existsResource(name));
+      }
+      assertTrue(rolledBack > 0, "no barrier of the import failed it");
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  private static void importInParallel(final Database<JsonResourceSession> database, final String name) {
+    final Callable<JsonReader> partition = () -> JsonShredder.createStringReader("[1,2,3]");
+    ParallelJsonShredder.shred(database, List.of(name), List.of(partition),
+        resource -> ResourceConfiguration.newBuilder(resource).storageType(StorageType.FILE_CHANNEL).build(), 0, 1);
   }
 
   /** The fence belongs to one resource: its neighbour in the same database keeps committing. */
@@ -375,15 +576,17 @@ final class UnknownCommitOutcomeConformanceTest {
         ((JsonNodeTrx) neighbourWtx).insertArrayAsFirstChild();
         neighbourWtx.commit();
         assertEquals(before + 1, neighbour.getMostRecentRevisionNumber());
-        assertEquals(CommitOutcome.COMMITTED, neighbour.resolveCommitOutcome(before + 1,
-            neighbour.getHistory(1).getFirst().getRevisionTimestamp()));
+        assertEquals(CommitOutcome.COMMITTED,
+            neighbour.resolveCommitOutcome(before + 1, neighbour.getHistory(1).getFirst().getRevisionTimestamp()));
       }
     } finally {
       Databases.removeDatabase(database);
     }
   }
 
-  /** The internal coordinator reports the participant's commit as unknown, with the report as cause. */
+  /**
+   * The internal coordinator reports the participant's commit as unknown, with the report as cause.
+   */
   @Test
   void theCoordinatorReportsUnknownWithTheExceptionAsItsCause() {
     final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
@@ -440,6 +643,21 @@ final class UnknownCommitOutcomeConformanceTest {
     assertEquals(first.getRevision(), refusal.getRevision());
     assertEquals(first.getCommitTimestamp(), refusal.getCommitTimestamp());
     assertSame(first.getCause(), refusal.getCause(), "a refusal names the first cause");
+  }
+
+  private static void awaitUninterruptibly(final CountDownLatch latch) {
+    boolean interrupted = false;
+    while (true) {
+      try {
+        latch.await();
+        break;
+      } catch (final InterruptedException _) {
+        interrupted = true;
+      }
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private static Throwable rootCause(final Throwable failure) {

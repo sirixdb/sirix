@@ -9,6 +9,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
@@ -618,6 +619,7 @@ public final class FileChannelStorage implements IOStorage {
    */
   private void closeSharedWriterChannels() {
     final FileChannel[] channels = {sharedWriterDataChannel, sharedWriterRevisionsChannel, sharedWriterBeaconChannel};
+    final DurabilityFence fence = DurabilityFence.of(getRevisionFilePath().toAbsolutePath().normalize().getParent());
     sharedWriterDataChannel = null;
     sharedWriterRevisionsChannel = null;
     sharedWriterBeaconChannel = null;
@@ -627,13 +629,15 @@ public final class FileChannelStorage implements IOStorage {
         continue;
       }
       try {
+        if (fence.failedBarrier() != null) {
+          // spec: TXN-705 -- a barrier of this resource failed: the pool shutdown forces nothing.
+          continue;
+        }
         if (index == 0) {
-          // A failed writer-close force leaves the storage-scoped marker armed. Upgrade this pool
-          // shutdown to force(true); clear only after success so a later pool generation inherits
-          // the requirement when this force also fails.
-          sharedWriterDataAllocationDurability.force(channel, false);
+          // Allocation metadata that never reached a barrier upgrades this force to force(true).
+          sharedWriterDataAllocationDurability.force(fence, channel, false);
         } else {
-          channel.force(false);
+          fence.force(channel, false);
         }
       } catch (final IOException e) {
         LOGGER.warn("Could not force a pooled writer channel before closing it", e);

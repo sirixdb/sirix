@@ -30,6 +30,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.AbstractForwardingReader;
 import io.sirix.io.HashAlgorithm;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.PageHasher;
@@ -237,34 +238,36 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   private long hftDataAllocationGrowNanos;
 
   /**
-   * Shared durability state for every writer borrowing the same data channel. A pooled writer must
-   * not own this marker locally: its close-time metadata force can fail while its finally block
-   * correctly returns the channel, and the successor must inherit the still-dirty requirement.
-   * Owned/MM writers receive a private instance.
+   * Shared allocation-metadata state for every writer borrowing the same data channel. A pooled
+   * writer must not own this marker locally: a writer may be closed, and its channel handed to a
+   * successor, before the freshly allocated range reached a metadata barrier, and the successor must
+   * inherit the still-dirty requirement. Owned/MM writers receive a private instance.
+   *
+   * <p>
+   * A force that failed is not remembered here as something to do again ({@code spec: TXN-705}): the
+   * resource's {@link DurabilityFence} records the failure and refuses every later force.
    */
   static final class DataAllocationDurability {
     private boolean metadataDirty;
-    private boolean dataDirty;
 
     synchronized void markMetadataDirty() {
       metadataDirty = true;
     }
 
     synchronized boolean isDirty() {
-      return dataDirty || metadataDirty;
+      return metadataDirty;
     }
 
-    /** Force now; clear a pending metadata requirement only after a successful metadata force. */
-    synchronized void force(final FileChannel channel, final boolean forceMetadata) throws IOException {
+    /**
+     * Force now through the resource's fence; clear a pending metadata requirement only after a
+     * successful metadata force. A refused force is not issued and not counted.
+     */
+    synchronized void force(final DurabilityFence fence, final FileChannel channel, final boolean forceMetadata)
+        throws IOException {
       final boolean metadata = forceMetadata || metadataDirty;
+      fence.requireIntact();
       DATA_FILE_FORCES.increment();
-      try {
-        channel.force(metadata);
-      } catch (final IOException e) {
-        dataDirty = true;
-        throw e;
-      }
-      dataDirty = false;
+      fence.force(channel, metadata);
       if (metadata) {
         metadataDirty = false;
       }
@@ -272,6 +275,9 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   private final DataAllocationDurability dataAllocationDurability;
+
+  /** The resource's fence: every durability barrier of this writer goes through it. spec: TXN-705 */
+  private final DurabilityFence fence;
 
   private volatile boolean unforcedDataWrites;
 
@@ -430,6 +436,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     this.resourceUuidMsb = resourceUuidMsb;
     this.resourceUuidLsb = resourceUuidLsb;
     this.durability = RevisionRecordDurability.forFile(revisionsFilePath, resourceUuidMsb, resourceUuidLsb);
+    this.fence = DurabilityFence.of(revisionsFilePath.toAbsolutePath().normalize().getParent());
     this.dataFileChannel = dataFileChannel;
     this.beaconDurableChannel = requireNonNull(beaconDurableChannel);
     this.serializationType = requireNonNull(serializationType);
@@ -1075,10 +1082,21 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   private void ensureRevisionsCapacity(final long needed) throws IOException {
     if (needed > revisionsPreallocEnd) {
       final long target = Math.max(needed, revisionsPreallocEnd + REVISIONS_PREALLOC_CHUNK_BYTES);
-      allocateFileRange(revisionsFileChannel, revisionsPreallocEnd, target);
+      // Growth ends in a force. After a failed barrier that force is refused, so the zero-fill it
+      // would make durable is not written either. spec: TXN-705
+      fence.requireIntact();
+      try {
+        allocateFileRange(revisionsFileChannel, revisionsPreallocEnd, target);
+      } catch (final IOException failure) {
+        if (!lazyRevisionRecords) {
+          // Outside the lazy profile the revisions channel is write-through. spec: TXN-705
+          fence.barrierFailed(failure);
+        }
+        throw failure;
+      }
       // Keep revisions-file semantics unchanged. Its deterministic record may be needed for
       // recovery independently of a later data-file write-ahead barrier.
-      revisionsFileChannel.force(true);
+      forceRevisionsFile(true);
       revisionsPreallocEnd = target;
     }
   }
@@ -1114,8 +1132,38 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
    * still unforced. The dirty bit is cleared only after the force returns successfully.
    */
   private void forceDataFile(final boolean forceMetadata) throws IOException {
-    dataAllocationDurability.force(dataFileChannel, forceMetadata);
+    dataAllocationDurability.force(fence, dataFileChannel, forceMetadata);
     unforcedDataWrites = false;
+  }
+
+  /** Forces the revisions file through the resource's fence. spec: TXN-705 */
+  private void forceRevisionsFile(final boolean forceMetadata) throws IOException {
+    fence.force(revisionsFileChannel, forceMetadata);
+  }
+
+  /**
+   * A write through a write-through channel is a durability barrier of its own: it is refused once a
+   * barrier of this resource failed, and its failure fences the resource. spec: TXN-705
+   */
+  // An Error in a barrier leaves the bytes exactly as uncertain as an I/O failure does.
+  @SuppressWarnings("java:S1181")
+  private void writeThrough(final FileChannel channel, final ByteBuffer buffer, final long offset) throws IOException {
+    fence.requireIntact();
+    try {
+      writeFully(channel, buffer, offset);
+    } catch (final IOException | RuntimeException | Error failure) {
+      fence.barrierFailed(failure);
+      throw failure;
+    }
+  }
+
+  /** Writes to the revisions file, which is a write-through channel outside the lazy profile. */
+  private void writeRevisions(final ByteBuffer buffer, final long offset) throws IOException {
+    if (lazyRevisionRecords) {
+      writeFully(revisionsFileChannel, buffer, offset);
+    } else {
+      writeThrough(revisionsFileChannel, buffer, offset);
+    }
   }
 
   /**
@@ -1232,7 +1280,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           buffer.putLong(IOStorage.revisionRecordChecksum(referenceOffset, timestampMicros, storedPageHash));
           buffer.putLong(storedPageHash);
           buffer.flip();
-          writeFully(revisionsFileChannel, buffer, revisionsFileOffset);
+          writeRevisions(buffer, revisionsFileOffset);
         }
         if (lazyRevisionRecords) {
           // The record above went through a BUFFERED channel — stage its checksummed copy in the
@@ -1522,17 +1570,20 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // data file before its beacons) has nothing left to make durable, and a fresh allocation that
       // never reached a barrier is remembered by the durability helper, so only a writer with
       // unforced writes or dirty allocation metadata pays the close-time force.
-      if (dataFileChannel != null && (unforcedDataWrites || dataAllocationDurability.isDirty())) {
+      // spec: TXN-705 -- once a barrier of this resource failed, close forces nothing: a second
+      // force could report bytes durable that the failed one lost.
+      final boolean fenced = fence.failedBarrier() != null;
+      if (!fenced && dataFileChannel != null && (unforcedDataWrites || dataAllocationDurability.isDirty())) {
         forceDataFile(metaData);
       }
-      if (revisionsFileChannel != null && !lazyRevisionRecords) {
+      if (!fenced && revisionsFileChannel != null && !lazyRevisionRecords) {
         // Legacy profile: make any buffered revisions bytes durable on close. The LAZY profile
         // deliberately SKIPS this force — it is a full device round-trip per writer (per COMMIT
         // under the per-transaction writer lifecycle) and redundant by design: every ring-window
         // record has a durable tail-log copy in the beacon slots, and anything older was made
         // durable by the eviction guard before its copy was reused. A crash after a clean close
         // recovers exactly like a crash before it: salvage + heal.
-        revisionsFileChannel.force(metaData);
+        forceRevisionsFile(metaData);
       }
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -1601,7 +1652,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         // One-time: the revisions channel is BUFFERED in this profile, and the superblock (file
         // identity) must be durable before the first beacon acknowledges anything — the tail-log
         // protects records, not the superblock. Also covers the bootstrap revision's record.
-        revisionsFileChannel.force(false);
+        forceRevisionsFile(false);
         if (highestWrittenRevision >= 0) {
           durability.advance(highestWrittenRevision - 1);
         }
@@ -1635,12 +1686,12 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
             // FMT-106: the tail log cannot outvote a checksum-valid directory record, so the
             // earlier attempt's record must not survive a crash once a beacon names this
             // revision. Make the replacement durable ahead of the barrier.
-            revisionsFileChannel.force(false);
+            forceRevisionsFile(false);
           }
         } else {
           // This writer never staged the revision's record (unexpected flow) — fall back to the
           // legacy ordering: make the revisions file itself durable before the beacons go out.
-          revisionsFileChannel.force(false);
+          forceRevisionsFile(false);
           if (uberRevision >= 0) {
             durability.advance(uberRevision - 1);
           }
@@ -1651,7 +1702,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         // revisions file durable once before destroying that salvage source. Once per RESOURCE per
         // JVM — writers are per-commit, so a writer-local flag re-ran the scan on every commit.
         if (onDiskTailLogHasAnyValidEntry()) {
-          revisionsFileChannel.force(false);
+          forceRevisionsFile(false);
         }
       }
 
@@ -1711,10 +1762,10 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         // revision was never acknowledged). The slots occupy separate BEACON_SLOT_BYTES blocks.
         final ByteBuffer secondary = buffer.duplicate();
         secondary.position(slot).limit(2 * slot);
-        writeFully(beaconDurableChannel, secondary, IOStorage.SECONDARY_BEACON_OFFSET);
+        writeThrough(beaconDurableChannel, secondary, IOStorage.SECONDARY_BEACON_OFFSET);
         final ByteBuffer primary = buffer.duplicate();
         primary.position(0).limit(slot);
-        writeFully(beaconDurableChannel, primary, IOStorage.PRIMARY_BEACON_OFFSET);
+        writeThrough(beaconDurableChannel, primary, IOStorage.PRIMARY_BEACON_OFFSET);
       }
       bufferedBytes.clear();
 
@@ -1777,7 +1828,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         forceDataFile(metaData);
       }
       if (revisionsFileChannel != null) {
-        revisionsFileChannel.force(metaData);
+        forceRevisionsFile(metaData);
       }
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -1800,7 +1851,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     final int ringIndex = IOStorage.tailLogRingIndex(revision);
     final long evictedRevision = tailLogEntryRevision(ringIndex);
     if (evictedRevision >= 0 && evictedRevision != revision && durability.highestDurable() < evictedRevision) {
-      revisionsFileChannel.force(false);
+      forceRevisionsFile(false);
       // Claim only COMPLETED commits: this one may still fail and be retried, and the retry
       // rewrites its record with content the force above never covered.
       durability.advance(revision - 1);
@@ -1977,11 +2028,11 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
             ByteBuffer.wrap(tailLog, i * IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES + Long.BYTES,
                 IOStorage.REVISIONS_FILE_RECORD_SIZE).slice();
         final long recordOffset = IOStorage.revisionsFileOffset((int) entryRevision);
-        writeFully(revisionsFileChannel, heal, recordOffset);
+        writeRevisions(heal, recordOffset);
       }
     }
     if (healedAny) {
-      revisionsFileChannel.force(false);
+      forceRevisionsFile(false);
     }
   }
 
@@ -1999,7 +2050,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     final long uuidMsb = resourceConfiguration.resourceUuid.getMostSignificantBits();
     final long uuidLsb = resourceConfiguration.resourceUuid.getLeastSignificantBits();
     final ByteBuffer sb = Superblock.build(Superblock.ROLE_REVISIONS, uuidMsb, uuidLsb);
-    writeFully(revisionsFileChannel, sb, 0L);
+    writeRevisions(sb, 0L);
     return true;
   }
 

@@ -39,6 +39,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.ShardedPageCache;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
@@ -49,6 +50,7 @@ import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.index.interval.ValidTimeReadCache;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionIndex;
@@ -238,9 +240,18 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   private final RecoveryIdentity recoveryIdentity;
 
+  /**
+   * The directory whose {@link DurabilityFence} fences this resource, or {@code null} for
+   * {@code IN_MEMORY}, which has no durability to lose. The fence is looked up by this key each time,
+   * so that discarding it ends it for every session. {@code spec: TXN-705}
+   */
+  private final @Nullable Path durabilityFenceDirectory;
+
   public static void forgetCommitRecovery(final Path resource) {
     // One marker per resource: deletion must not scan unrelated recovery owners.
     RECOVERY_REQUIRED.remove(commitFile(resource));
+    // spec: TXN-705 clause 5 -- removing the resource ends its fence too.
+    DurabilityFence.discardUnder(resource);
   }
 
   private static Path commitFile(final Path resource) {
@@ -516,6 +527,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     this.resourceStore = requireNonNull(resourceStore);
     resourceConfig = requireNonNull(resourceConf);
     recoveryIdentity = new RecoveryIdentity(resourceConf.getDatabaseId(), resourceConf.getID());
+    durabilityFenceDirectory = durabilityFenceDirectory(resourceConf);
     this.bufferManager = requireNonNull(bufferManager);
     this.storage = requireNonNull(storage);
     this.storageEngineWriterFactory = storageEngineWriterFactory;
@@ -569,6 +581,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     this.user = requireNonNull(user);
     resourceConfig = sharedSession.resourceConfig;
     recoveryIdentity = sharedSession.recoveryIdentity;
+    durabilityFenceDirectory = sharedSession.durabilityFenceDirectory;
     bufferManager = sharedSession.bufferManager;
     storage = sharedSession.storage;
     storageEngineWriterFactory = sharedSession.storageEngineWriterFactory;
@@ -948,6 +961,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     checkArgument(representRevision >= 0, "representRevision must be >= 0!");
     checkArgument(storedRevision >= 0, "storedRevision must be >= 0!");
 
+    requireKnownCommitOutcome();
     this.lastCommittedUberPage.get().getFeatures().requireWritable();
     if (pendingBaseUberPage != null) {
       pendingBaseUberPage.getFeatures().requireWritable();
@@ -1048,6 +1062,67 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     // hardening thread, which closes it after the beacon write — remove it from the map WITHOUT
     // closing so the successor can register itself.
     storageEngineWriterMap.remove(transactionID);
+  }
+
+  private static @Nullable Path durabilityFenceDirectory(final ResourceConfiguration resourceConfig) {
+    // A configuration without a location has no files either.
+    return resourceConfig.getStorageType() == StorageType.IN_MEMORY || resourceConfig.resourcePath == null
+        ? null
+        : resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                                     .toAbsolutePath()
+                                     .normalize();
+  }
+
+  private @Nullable DurabilityFence durabilityFence() {
+    return durabilityFenceDirectory == null
+        ? null
+        : DurabilityFence.of(durabilityFenceDirectory);
+  }
+
+  @Override
+  // The marker is recovery responsibility; its failure must not replace the first cause.
+  @SuppressWarnings("java:S1181")
+  public final @Nullable CommitOutcomeUnknownException commitOutcomeUnknown(final int revision,
+      final long commitTimestampMicros, final Throwable cause) {
+    final DurabilityFence fence = durabilityFence();
+    if (fence == null) {
+      return null;
+    }
+    final CommitOutcomeUnknownException unknown = fence.commitOutcomeUnknown(revision, commitTimestampMicros, cause);
+    try {
+      requireCommitRecovery();
+    } catch (final RuntimeException | Error markerFailure) {
+      unknown.addSuppressed(markerFailure);
+    }
+    return unknown;
+  }
+
+  @Override
+  public final @Nullable CommitOutcomeUnknownException unknownCommitOutcome() {
+    final DurabilityFence fence = durabilityFence();
+    return fence == null
+        ? null
+        : fence.unknownOutcome();
+  }
+
+  @Override
+  public final boolean isCommitOutcomeUnknown() {
+    final DurabilityFence fence = durabilityFence();
+    return fence != null && fence.isFenced();
+  }
+
+  @Override
+  public final boolean durabilityBarrierFailed() {
+    final DurabilityFence fence = durabilityFence();
+    return fence != null && fence.failedBarrier() != null;
+  }
+
+  /** Refuses a writer while an unknown commit outcome fences the resource. spec: TXN-705 clause 3 */
+  private void requireKnownCommitOutcome() {
+    final CommitOutcomeUnknownException unknown = unknownCommitOutcome();
+    if (unknown != null) {
+      throw unknown;
+    }
   }
 
   @Override
@@ -1165,6 +1240,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     requireNonNull(commitTimestamp, "commitTimestamp");
     assertNotClosed();
     // spec: TXN-705 clause 6 -- a read of the published history; it recovers and repairs nothing.
+    final DurabilityFence fence = durabilityFence();
+    if (fence != null && fence.isUnknown(revision)) {
+      return CommitOutcome.UNKNOWN;
+    }
     if (revision > getMostRecentRevisionNumber()) {
       return CommitOutcome.NOT_COMMITTED;
     }
@@ -1563,6 +1642,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       ResourceAccessScope.checkWrite(this);
       lastCommittedUberPage.get().getFeatures().requireWritable();
       assertNotClosing();
+      requireKnownCommitOutcome();
       // Checks.
       assertAccess(getMostRecentRevisionNumber());
       if (maxNodeCount < 0 || maxTime < 0) {
@@ -2077,6 +2157,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public void setLastCommittedUberPage(final UberPage page) {
     assertNotClosed();
 
+    if (isCommitOutcomeUnknown()) {
+      // spec: TXN-705 clause 3 -- a fenced resource publishes nothing, whatever its beacons hold.
+      return;
+    }
     lastCommittedUberPage.set(requireNonNull(page));
     if (revisionListeners.isEmpty()) {
       return;
@@ -2177,6 +2261,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       ResourceAccessScope.checkWrite(this);
       lastCommittedUberPage.get().getFeatures().requireWritable();
       assertNotClosing();
+      requireKnownCommitOutcome();
       assertAccess(revision);
     }
 

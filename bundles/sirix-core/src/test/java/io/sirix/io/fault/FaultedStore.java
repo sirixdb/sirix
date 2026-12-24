@@ -108,6 +108,20 @@ public final class FaultedStore {
   }
 
   /**
+   * One mutation where the cursor stands, without a cursor move before it: what a caller does who
+   * goes on writing through a transaction whose commit just failed.
+   *
+   * @param wtx the write transaction
+   */
+  public static void mutateInPlace(final NodeTrx wtx) {
+    if (wtx instanceof final JsonNodeTrx json) {
+      json.remove();
+    } else {
+      ((XmlNodeTrx) wtx).remove();
+    }
+  }
+
+  /**
    * One bulk insertion of {@code count} nodes below the container, which commits intermediately when
    * the transaction was begun with a node limit.
    *

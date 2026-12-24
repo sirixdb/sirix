@@ -3,6 +3,8 @@
  */
 package io.sirix.exception;
 
+import org.jspecify.annotations.Nullable;
+
 import java.io.Serial;
 import java.time.Instant;
 
@@ -15,11 +17,11 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * It is thrown when a durability barrier of the commit failed (a force of the resource's files or a
  * write through a write-through channel), or anything else failed after hardening had started and
- * before the commit point was known to be crossed. It is not a commit failure and it is deliberately
- * not a {@link SirixIOException}: a handler for an ordinary I/O failure must not conclude that
- * nothing was committed. From this exception on, the resource refuses every write with an exception
- * of this type naming the same revision, the same commit timestamp and the same first cause, until
- * the open database is closed. The failed force is never issued again.
+ * before the commit point was known to be crossed. It is not a commit failure and it is
+ * deliberately not a {@link SirixIOException}: a handler for an ordinary I/O failure must not
+ * conclude that nothing was committed. From this exception on, the resource refuses every write
+ * with an exception of this type naming the same revision, the same commit timestamp and the same
+ * first cause, until the open database is closed. The failed force is never issued again.
  *
  * <p>
  * Do not retry the commit. Close the database, open it again and ask
@@ -30,6 +32,8 @@ public final class CommitOutcomeUnknownException extends SirixRuntimeException {
 
   @Serial
   private static final long serialVersionUID = 1L;
+
+  private static final int MAX_CAUSE_DEPTH = 64;
 
   private final int revision;
 
@@ -57,6 +61,26 @@ public final class CommitOutcomeUnknownException extends SirixRuntimeException {
     return "The outcome of the commit of revision " + revision + " (commit timestamp " + commitTimestamp
         + ") is unknown: its durability could not be determined. Do not retry the commit; close the database, "
         + "reopen it and resolve the outcome with ResourceSession.resolveCommitOutcome.";
+  }
+
+  /**
+   * Finds the report of an unknown commit outcome in a failure and its causes. Layers above the
+   * engine wrap failures (a query error, a coordinator's commit exception, a failed task), so a
+   * handler asks this before it treats a failure as an ordinary one that may be retried.
+   *
+   * @param failure the failure to examine, or {@code null}
+   * @return the first report in the cause chain of {@code failure}, or {@code null} if there is none
+   */
+  public static @Nullable CommitOutcomeUnknownException findIn(final @Nullable Throwable failure) {
+    Throwable current = failure;
+    // Bounded: a faulty exception may close its cause chain into a cycle.
+    for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+      if (current instanceof final CommitOutcomeUnknownException unknown) {
+        return unknown;
+      }
+      current = current.getCause();
+    }
+    return null;
   }
 
   /**

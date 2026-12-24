@@ -34,11 +34,12 @@ import static java.util.Objects.requireNonNull;
  * {@link InjectedBarrierFailure}.
  *
  * <p>
- * What the failed barrier leaves behind is the caller's choice, because both happen on real systems:
- * {@link Loss#KEPT} leaves every written byte readable, {@link Loss#LOST} takes back each byte
- * written to that file since its last successful barrier, as a kernel does that drops the dirty
- * pages it could not write. Every barrier issued after the failure on a file of the same resource is
- * counted, and still performed, so a test sees a second force on a file whose first force failed.
+ * What the failed barrier leaves behind is the caller's choice, because both happen on real
+ * systems: {@link Loss#KEPT} leaves every written byte readable, {@link Loss#LOST} takes back each
+ * byte written to that file since its last successful barrier, as a kernel does that drops the
+ * dirty pages it could not write. Every barrier issued after the failure on a file of the same
+ * resource is counted, and still performed, so a test sees a second force on a file whose first
+ * force failed.
  */
 public final class ForceFaults implements StorageChannels.Decorator, AutoCloseable {
 
@@ -73,6 +74,8 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   private final Map<Path, Deque<Undo>> unforced = new HashMap<>();
 
   private final List<String> trace = new ArrayList<>();
+
+  private final List<Integer> closeBarriers = new ArrayList<>();
 
   private int barriers;
 
@@ -132,6 +135,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     failedBarrier = null;
     barriersAfterFailure = 0;
     trace.clear();
+    closeBarriers.clear();
   }
 
   /**
@@ -182,6 +186,16 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   }
 
   /**
+   * The barriers since {@link #arm} that a writer's close or the shutdown of a channel pool issued.
+   * Such a barrier belongs to no commit: the commit before it has crossed its commit point.
+   *
+   * @return the ordinals of the close-time barriers
+   */
+  public synchronized List<Integer> closeBarriers() {
+    return List.copyOf(closeBarriers);
+  }
+
+  /**
    * The barriers since {@link #arm}, in order.
    *
    * @return one line per barrier
@@ -191,8 +205,7 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
   }
 
   /** Returns whether the barrier may proceed; throws when it is the armed one. */
-  private synchronized void barrier(final Path file, final String kind, final FileChannel delegate)
-      throws IOException {
+  private synchronized void barrier(final Path file, final String kind, final FileChannel delegate) throws IOException {
     final String description = kind + " " + file.getFileName();
     if (failedDirectory != null) {
       if (file.getParent().equals(failedDirectory)) {
@@ -202,7 +215,13 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
       return;
     }
     barriers++;
-    trace.add(barriers + ": " + description);
+    final boolean atClose = issuedByClose();
+    if (atClose) {
+      closeBarriers.add(barriers);
+    }
+    trace.add(barriers + ": " + description + (atClose
+        ? " (close)"
+        : ""));
     if (barriers != failAt) {
       return;
     }
@@ -215,6 +234,15 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
       takeBackUnforcedWrites(file, delegate);
     }
     throw new InjectedBarrierFailure("injected failure of durability barrier " + barriers + " (" + description + ")");
+  }
+
+  private static boolean issuedByClose() {
+    return StackWalker.getInstance().walk(frames -> frames.anyMatch(frame -> {
+      final String type = frame.getClassName();
+      final String method = frame.getMethodName();
+      return type.equals("io.sirix.io.filechannel.FileChannelWriter") && method.equals("close")
+          || type.equals("io.sirix.io.filechannel.FileChannelStorage") && method.equals("closeSharedWriterChannels");
+    }));
   }
 
   private void takeBackUnforcedWrites(final Path file, final FileChannel delegate) throws IOException {
@@ -350,14 +378,12 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
 
     @Override
-    public long transferTo(final long position, final long count, final WritableByteChannel target)
-        throws IOException {
+    public long transferTo(final long position, final long count, final WritableByteChannel target) throws IOException {
       return delegate.transferTo(position, count, target);
     }
 
     @Override
-    public long transferFrom(final ReadableByteChannel src, final long position, final long count)
-        throws IOException {
+    public long transferFrom(final ReadableByteChannel src, final long position, final long count) throws IOException {
       throw new UnsupportedOperationException("a writer does not transfer into its channels");
     }
 
