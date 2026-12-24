@@ -2,7 +2,6 @@ package io.sirix.rest.crud
 
 import io.sirix.access.Databases
 import io.sirix.api.Database
-import io.sirix.api.NodeCursor
 import io.sirix.api.ResourceSession
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.Route
@@ -41,9 +40,6 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
             ctx.response().setStatusCode(404).end()
             return
         }
-        val revision = ctx.queryParam("revision").getOrNull(0)
-        val revisionTimestamp = ctx.queryParam("revision-timestamp").getOrNull(0)
-
         val database = openDatabase(location.resolve(databaseName))
 
         database.use {
@@ -56,7 +52,7 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
             val manager = database.beginResourceSession(resource)
 
             manager.use {
-                ctx.response().putHeader(HttpHeaders.ETAG, eTagOf(manager, revision, revisionTimestamp, nodeId))
+                eTagOf(ctx, manager, nodeId)?.let { ctx.response().putHeader(HttpHeaders.ETAG, it) }
             }
         }
 
@@ -64,22 +60,18 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
     }
 
     /**
-     * REST-205: the token of the revision actually served, the one a revision number, a timestamp
-     * or the default selection resolved to. It does not depend on the resource's hash configuration.
-     * A `nodeId` selects no other token, but it must exist in that revision, as for GET.
+     * REST-205: the token the GET of the same request carries, or null where that GET carries none:
+     * it serializes several revisions or evaluates a query. The revisions come from the reader GET
+     * uses, and what it refuses is refused here. A `nodeId` selects no other token, but it must
+     * exist in every revision selected, as for GET. A query is not evaluated.
      */
-    private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String {
-        // The two single-revision selectors HEAD declares, `revision` and `revision-timestamp`, go
-        // through the resolver GET uses for them: a revision outside [1, most recent] and a
-        // timestamp in another zone must resolve, or be refused, identically on both, or HEAD hands
-        // out the token of a revision GET never serves. HEAD declares and resolves no other
-        // selector; the range selectors GET honours (start-revision/end-revision and their
-        // timestamp forms) are https://github.com/sirixdb/sirix/issues/1659.
-        val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)[0]
+    private fun eTagOf(ctx: RoutingContext, manager: T, nodeId: Long?): String? {
+        val isQuery = !ctx.queryParam("query").getOrNull(0).isNullOrEmpty()
+        val revisions = if (isQuery) Revisions.ofQueryContext(ctx, manager) else Revisions.toSerialize(ctx, manager)
         if (nodeId != null) {
-            manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
+            requireNodeInEveryRevision(manager, revisions, nodeId)
         }
-        return ConditionalToken.entityTag(manager.resourceConfig, revisionNumber)
+        return if (isQuery || revisions.size > 1) null else ConditionalToken.entityTag(manager.resourceConfig, revisions[0])
     }
 
     abstract fun openDatabase(dbFile: Path): Database<T>

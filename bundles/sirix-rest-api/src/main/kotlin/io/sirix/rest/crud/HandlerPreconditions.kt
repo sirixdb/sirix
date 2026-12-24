@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.sirix.api.NodeCursor
+import io.sirix.api.ResourceSession
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
@@ -94,5 +95,16 @@ fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
 fun NodeCursor.moveToOrNotFound(nodeId: Long) {
     if (!moveTo(nodeId)) {
         throw HttpException(HttpResponseStatus.NOT_FOUND.code(), "Node with ID $nodeId not found.")
+    }
+}
+
+/**
+ * REST-203: the serializers fall back to the document root for a start key they cannot move to, so
+ * a missing node must be rejected up front, in every selected revision, before a single byte or
+ * ETag is produced.
+ */
+fun requireNodeInEveryRevision(manager: ResourceSession<*, *>, revisions: IntArray, nodeId: Long) {
+    for (revision in revisions) {
+        manager.beginNodeReadOnlyTrx(revision).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
     }
 }

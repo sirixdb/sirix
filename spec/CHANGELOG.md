@@ -97,6 +97,10 @@
   deregisters, so shutdown cannot commit an aborted transaction. A closed participant is no
   callback refusal on either exit; on commit it is reported where its pre-commit head is read.
 
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection) and
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output): HEAD selects revisions exactly as the
+  matching GET does, including the range selectors, and carries no `ETag` where that GET carries none.
+  A revision outside the history, a descending range and a timestamp that cannot be parsed are a 400 on both.
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.

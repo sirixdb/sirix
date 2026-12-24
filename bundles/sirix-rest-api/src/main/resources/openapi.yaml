@@ -583,14 +583,25 @@ paths:
         revision; it is the same for every `nodeId` and independent of
         `hashType`. `nodeId` is still validated. `Accept` selects the JSON or
         XML pipeline.
+
+        The revision selectors, including the two range pairs, select what
+        they select for GET, and a selection GET refuses with 400 is refused here.
+        The response has no `ETag` where the matching GET has none: when more
+        than one revision is selected, and with a non-empty `query`, which is
+        not evaluated.
       operationId: headResource
       parameters:
+        - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
+        - $ref: '#/components/parameters/startRevision'
+        - $ref: '#/components/parameters/endRevision'
+        - $ref: '#/components/parameters/startRevisionTimestamp'
+        - $ref: '#/components/parameters/endRevisionTimestamp'
         - $ref: '#/components/parameters/nodeId'
       responses:
         '200':
-          description: Node exists; the ETag is the token of the revision served.
+          description: The selection exists; the ETag, when present, is the token of the one revision selected.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -1323,7 +1334,9 @@ components:
     startRevision:
       name: start-revision
       in: query
-      description: First revision of a serialization range (requires `end-revision`).
+      description: |
+        First revision of a serialization range (requires `end-revision`). A
+        range that descends or leaves `[1, most recent]` is a 400.
       schema: { type: integer, format: int32, minimum: 1 }
     endRevision:
       name: end-revision

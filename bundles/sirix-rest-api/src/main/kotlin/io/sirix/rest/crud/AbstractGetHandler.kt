@@ -57,13 +57,6 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         databaseName: String, ctx: RoutingContext, resource: String?, query: String?,
         vertxContext: Context, user: User, jsonBody: JsonObject?
     ) {
-        val revision: String? = ctx.queryParam("revision").getOrNull(0)
-        val revisionTimestamp: String? = ctx.queryParam("revision-timestamp").getOrNull(0)
-        val startRevision: String? = ctx.queryParam("start-revision").getOrNull(0)
-        val endRevision: String? = ctx.queryParam("end-revision").getOrNull(0)
-        val startRevisionTimestamp: String? = ctx.queryParam("start-revision-timestamp").getOrNull(0)
-        val endRevisionTimestamp: String? = ctx.queryParam("end-revision-timestamp").getOrNull(0)
-
         // REST-203: parse before any I/O. A malformed nodeId is a 400; it must never be read as
         // "absent" (toLongOrNull) and answered with the whole resource.
         val nodeId: Long? = ctx.queryParam("nodeId").getOrNull(0)?.let { requireLongParam("nodeId", it) }
@@ -89,19 +82,15 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 body = if (!query.isNullOrEmpty()) {
                     // The outer database scope owns this collection's database; xquery closes its stores.
                     val dbCollection = getDBCollection(databaseName, database)
-                    val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)
+                    val revisionNumber = Revisions.ofQueryContext(ctx, manager)
                     xquery(
                         manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody,
-                        snapshot, contextRevisionImplicit = revision == null && revisionTimestamp == null
+                        snapshot,
+                        contextRevisionImplicit = ctx.queryParam("revision").isEmpty() &&
+                            ctx.queryParam("revision-timestamp").isEmpty()
                     )
                 } else {
-                    val revisions: IntArray =
-                        Revisions.getRevisionsToSerialize(
-                            startRevision, endRevision, startRevisionTimestamp,
-                            endRevisionTimestamp, manager, revision, revisionTimestamp
-                        )
-
-                    serializeResource(manager, revisions, nodeId, ctx, vertxContext)
+                    serializeResource(manager, Revisions.toSerialize(ctx, manager), nodeId, ctx, vertxContext)
                 }
             }
         }
@@ -323,17 +312,6 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             }
             getSerializedBody(manager, revisions, nodeId, ctx)
         }, false).coAwait()!!
-    }
-
-    /**
-     * REST-203: the serializers fall back to the document root for a start key they cannot move to,
-     * so a missing node must be rejected up front, in every selected revision, before a single byte
-     * or ETag is produced.
-     */
-    private fun requireNodeInEveryRevision(manager: T, revisions: IntArray, nodeId: Long) {
-        for (revision in revisions) {
-            manager.beginNodeReadOnlyTrx(revision).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
-        }
     }
 
     abstract suspend fun openDatabase(dbFile: Path): Database<T>

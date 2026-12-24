@@ -4,6 +4,7 @@ import io.sirix.api.NodeCursor
 import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.NodeTrx
 import io.sirix.api.ResourceSession
+import io.vertx.ext.web.RoutingContext
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -13,24 +14,45 @@ import java.time.format.DateTimeParseException
 
 class Revisions {
     companion object {
-        fun <R, W> getRevisionsToSerialize(
-            startRevision: String?, endRevision: String?, startRevisionTimestamp: String?,
-            endRevisionTimestamp: String?, manager: ResourceSession<R, W>, revision: String?,
-            revisionTimestamp: String?
-        ): IntArray
+        /**
+         * REST-203: the revisions a read of the resource serializes, ascending and never empty. The
+         * one reader of the revision selectors of GET and HEAD, so that both methods answer for the
+         * same revisions and refuse the same selections; a selector is added here or nowhere.
+         *
+         * @throws IllegalArgumentException (400) if the selection is malformed or names a revision
+         *   the resource does not have
+         */
+        fun <R, W> toSerialize(ctx: RoutingContext, manager: ResourceSession<R, W>): IntArray
                 where R : NodeReadOnlyTrx,
                       R : NodeCursor,
                       W : NodeTrx,
                       W : NodeCursor {
+            val startRevision = ctx.queryParam("start-revision").getOrNull(0)
+            val endRevision = ctx.queryParam("end-revision").getOrNull(0)
+            val startRevisionTimestamp = ctx.queryParam("start-revision-timestamp").getOrNull(0)
+            val endRevisionTimestamp = ctx.queryParam("end-revision-timestamp").getOrNull(0)
             return when {
-                startRevision != null && endRevision != null -> parseIntRevisions(startRevision, endRevision)
+                startRevision != null && endRevision != null ->
+                    parseIntRevisions(startRevision, endRevision, manager.mostRecentRevisionNumber)
                 startRevisionTimestamp != null && endRevisionTimestamp != null -> {
                     val tspRevisions = parseTimestampRevisions(startRevisionTimestamp, endRevisionTimestamp)
-                    getRevisionNumbers(manager, tspRevisions).toList().toIntArray()
+                    getRevisionNumbers(manager, tspRevisions)
                 }
-                else -> getRevisionNumber(revision, revisionTimestamp, manager)
+                else -> ofQueryContext(ctx, manager)
             }
         }
+
+        /**
+         * The single revision a query on the resource reads as its context: selected by `revision` or
+         * `revision-timestamp`, otherwise the most recent one. The range selectors do not apply.
+         */
+        fun <R, W> ofQueryContext(ctx: RoutingContext, manager: ResourceSession<R, W>): IntArray
+                where R : NodeReadOnlyTrx,
+                      R : NodeCursor,
+                      W : NodeTrx,
+                      W : NodeCursor = getRevisionNumber(
+            ctx.queryParam("revision").getOrNull(0), ctx.queryParam("revision-timestamp").getOrNull(0), manager
+        )
 
         fun <R, W> getRevisionNumber(rev: String?, revTimestamp: String?, manager: ResourceSession<R, W>): IntArray
                 where R : NodeReadOnlyTrx,
@@ -68,6 +90,9 @@ class Revisions {
             return manager.getRevisionNumber(zdt.toInstant())
         }
 
+        /**
+         * @throws IllegalArgumentException (400) if [revision] has none of the supported forms
+         */
         fun parseRevisionTimestamp(revision: String): ZonedDateTime {
             // Try parsing as ZonedDateTime first (handles timestamps with full timezone like 2024-01-09T15:30:00Z[UTC])
             try {
@@ -96,7 +121,11 @@ class Revisions {
                         LocalDateTime.parse(revision, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
                     } catch (_: DateTimeParseException) {
                         // Try without seconds: 2024-01-09 15:30
-                        LocalDateTime.parse(revision, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        try {
+                            LocalDateTime.parse(revision, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                        } catch (_: DateTimeParseException) {
+                            throw IllegalArgumentException("not a timestamp: '$revision'")
+                        }
                     }
                 }
             }
@@ -135,14 +164,16 @@ class Revisions {
         private fun ascendingRevisionArray(start: Int, end: Int): IntArray =
             if (end < start) IntArray(0) else IntArray(end - start + 1) { start + it }
 
-        private fun parseIntRevisions(startRevision: String, endRevision: String): IntArray {
+        private fun parseIntRevisions(startRevision: String, endRevision: String, mostRecent: Int): IntArray {
             // Validate: non-numeric input 500'd, an inverted range silently produced an empty set,
-            // and a huge end allocated an enormous IntArray. The range is clamped by the CALLER's
-            // semantics (revisions beyond mostRecent fail downstream), so just bound the basics.
+            // and a huge end allocated an enormous IntArray. An end beyond the history is refused here
+            // and not by whoever opens the revision, because HEAD opens none.
             val start = requireIntParam("start-revision", startRevision)
             val end = requireIntParam("end-revision", endRevision)
-            if (start < 1 || end < start) {
-                throw IllegalArgumentException("invalid revision range [$start, $end]")
+            if (start < 1 || end < start || end > mostRecent) {
+                throw IllegalArgumentException(
+                    "invalid revision range [$start, $end]: must ascend within [1, $mostRecent]"
+                )
             }
             if (end - start > 1_000_000) {
                 throw IllegalArgumentException("revision range too large: ${end - start + 1} revisions")
