@@ -10,6 +10,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
+import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.UberPage;
@@ -88,6 +89,9 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   void enqueueNotification(int revision, IntConsumer callback);
 
   DatabaseNotifications.Retirement retireHistory(int revision);
+
+  /** Whether explicit truncation is refused because of {@link IOStorage#mayRefuseToShortenFiles()}. */
+  boolean mayRefuseToShortenFiles();
 
   /**
    * Refuse a truncation to {@code revision} that readers of user sessions block already, before it

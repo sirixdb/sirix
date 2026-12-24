@@ -18,6 +18,7 @@ import io.sirix.exception.SirixRevisionInUseException.ReaderKind;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.OS;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
@@ -77,7 +78,8 @@ final class TruncateReaderFencePropertyTest {
     final Path root = Files.createTempDirectory("sirix-truncate-fence-");
     final Path path = root.resolve("db");
     try {
-      check(path, openings, target, model, mapped
+      // Windows does not shorten a mapped file (TXN-404), so nothing is truncated there.
+      check(path, openings, target, model, mapped && !OS.isWindows()
           ? StorageType.MEMORY_MAPPED
           : StorageType.FILE_CHANNEL, pendingChanges);
     } finally {

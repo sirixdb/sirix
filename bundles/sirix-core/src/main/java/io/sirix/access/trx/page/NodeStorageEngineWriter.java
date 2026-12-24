@@ -6755,8 +6755,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
     // Refuse before waiting for anything, and before an unusable target or backend can hide behind
     // a reader. Readers may still open until truncateStorageToUnderCommitLock decides.
-    requireTruncateSupport(revision);
     session.assertAccess(revision);
+    requireTruncateSupport(revision);
     session.requireNoUserReadersAbove(revision);
     awaitInFlightAsyncFlushOnly();
     if (Thread.currentThread().isInterrupted()) {
@@ -6803,6 +6803,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       throw new UnsupportedOperationException(
           "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
               + revision + " — rollback and crash recovery need a persistent StorageType.");
+    }
+    if (storageEngineReader.resourceSession.mayRefuseToShortenFiles()) {
+      throw new UnsupportedOperationException("Cannot truncate to revision " + revision
+          + ": this platform cannot shorten a file while it is memory-mapped, and StorageType.MEMORY_MAPPED keeps "
+          + "its files mapped. Nothing was changed. Use StorageType.FILE_CHANNEL for a resource that is truncated.");
     }
   }
 

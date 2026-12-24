@@ -26,6 +26,7 @@ import io.sirix.exception.TransactionCommitException.Outcome;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.OS;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -105,9 +106,11 @@ final class TruncateReaderFenceConformanceTest {
     }
   }
 
+  /** Every backend this platform can truncate; MappedTruncateRefusalConformanceTest has the refusal. */
   static Stream<Arguments> stores() {
     return Stream.of(Model.values())
                  .flatMap(model -> Stream.of(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED)
+                                         .filter(storage -> storage != StorageType.MEMORY_MAPPED || !OS.isWindows())
                                          .map(storage -> Arguments.of(model, storage)));
   }
 

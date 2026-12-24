@@ -507,6 +507,11 @@ public final class MMStorage implements IOStorage {
   }
 
   @Override
+  public boolean mayRefuseToShortenFiles() {
+    return mappedFilesCannotShrink;
+  }
+
+  @Override
   public RevisionIndexHolder getRevisionIndexHolder() {
     return revisionIndexHolder;
   }

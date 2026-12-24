@@ -14,6 +14,7 @@ import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.OS;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,7 +56,10 @@ final class DerivedIndexTruncateFenceTest {
       await(resource, 1);
       setNumber(writer, 20);
       try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
-        final Class<? extends RuntimeException> refusal = storage == StorageType.IN_MEMORY
+        // Neither memory nor, on Windows, a mapped file can be shortened.
+        final boolean unsupported =
+            storage == StorageType.IN_MEMORY || storage == StorageType.MEMORY_MAPPED && OS.isWindows();
+        final Class<? extends RuntimeException> refusal = unsupported
             ? UnsupportedOperationException.class
             : SirixRevisionInUseException.class;
         assertThrows(refusal, () -> writer.truncateTo(0));

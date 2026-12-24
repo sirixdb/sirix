@@ -2169,6 +2169,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
+  public final boolean mayRefuseToShortenFiles() {
+    return storage.mayRefuseToShortenFiles();
+  }
+
+  @Override
   public final void requireNoUserReadersAbove(final int revision) {
     truncationFence.requireNoUserReadersAbove(revision);
   }
