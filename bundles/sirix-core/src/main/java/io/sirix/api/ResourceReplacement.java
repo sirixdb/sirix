@@ -51,7 +51,7 @@ public interface ResourceReplacement extends AutoCloseable {
    * content with its own history, and the replaced resource is gone.
    *
    * @throws SirixUsageException if no content was staged, the handle was already published or closed,
-   *         staging is in-memory, or a session holds the target
+   *         staging is in-memory, or a session or a running backup holds the target
    * @throws SirixIOException if publication or cleanup fails; consult TXN-405 for recovery, since an
    *         exception does not establish which history was published
    */
@@ -76,7 +76,7 @@ public interface ResourceReplacement extends AutoCloseable {
    * @throws SirixPreconditionFailedException if the target carries another incarnation id or another
    *         most recent revision, leaving the target and its metadata unchanged
    * @throws SirixUsageException if no content was staged, the handle was already published or closed,
-   *         staging is in-memory, or a session holds the target
+   *         staging is in-memory, or a session or a running backup holds the target
    * @throws SirixIOException if publication or cleanup fails; consult TXN-405 for recovery, since an
    *         exception does not establish which history was published
    */

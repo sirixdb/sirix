@@ -45,7 +45,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 |---|---|---|---|
 | `io.sirix.api.Axis` | expert | [Axis.java](../bundles/sirix-core/src/main/java/io/sirix/api/Axis.java) | `8149e295380991fecb38863dc379cef97889c6f23dced1b5253ab51a6dbc8a45` |
 | `io.sirix.api.Builder` | stable | [Builder.java](../bundles/sirix-core/src/main/java/io/sirix/api/Builder.java) | `1e8958688b8d6b5b584187161ba15b340af0c196143bd9e977f667883be5392a` |
-| `io.sirix.api.Database` | stable | [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java) | `f05ff4c4d5f33f56a0328e96950bcc184e70590d3fd53f01fe4e552038975fa7` |
+| `io.sirix.api.Database` | stable | [Database.java](../bundles/sirix-core/src/main/java/io/sirix/api/Database.java) | `f10981be18c338410223ee4be38a9d82fb201c2e8689899390f253efbdd9642c` |
 | `io.sirix.api.Expression` | internal | [Expression.java](../bundles/sirix-core/src/main/java/io/sirix/api/Expression.java) | `5a9a02afaa8819a9b44995d0bf535c2efcbaeacb6aedbaf65181df0357f8a042` |
 | `io.sirix.api.Filter` | expert | [Filter.java](../bundles/sirix-core/src/main/java/io/sirix/api/Filter.java) | `8369107bd67a9987c1b85ff38ef4e611f9e4e21eb6221ea943828c5c4f5e7ead` |
 | `io.sirix.api.ItemList` | internal | [ItemList.java](../bundles/sirix-core/src/main/java/io/sirix/api/ItemList.java) | `3970a10f05eba4504cd5cc29fd455d65f96e614b149882c72ea446802cb18b7b` |
@@ -77,7 +77,7 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.api.xml.XmlNodeReadOnlyTrx` | stable | [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeReadOnlyTrx.java) | `f65aefda9abcb55c58f849cebbe19a8d84504995f17af9beb3a13644b34de1aa` |
 | `io.sirix.api.xml.XmlNodeTrx` | stable | [XmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java) | `a4db928a4209c9210d1e3c9dbac3d18a5d98a936bb6fd20faa228600f42388ac` |
 | `io.sirix.api.xml.XmlResourceSession` | stable | [XmlResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlResourceSession.java) | `fa6715d6ca104bbfc1bd951386f07899f295ea20d728647fe8a613d60f5bbca3` |
-| `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `9d9e542a788d79d99fe64894c010e51beb45b324e20ca3cf589c94f6695cab21` |
+| `io.sirix.access.Databases` | stable | [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java) | `f819adc1a43ffbc497b4cb7ee0899799f9478d77ee37a506ac8f8491d62e2851` |
 | `io.sirix.access.DatabaseConfiguration` | stable | [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java) | `237b09ddb88b9d0c4e2bbc1fa11af6ae19f712dbdefbdccdb04d79bc524fab3e` |
 | `io.sirix.access.ResourceConfiguration` | stable | [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java) | `c648d279ab29add6ded6a7006d79ad375e516dc4c9a976a48d843ecbfc673b37` |
 | `io.sirix.access.DatabaseType` | stable | [DatabaseType.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseType.java) | `18193378a90740232020c9d63a3fde32e9da3a457512ffbdeac6ecd3d4699290` |

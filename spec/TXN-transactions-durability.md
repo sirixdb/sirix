@@ -648,13 +648,15 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
    sibling is covered by its source's pin.
 3. **What a drop is.** Removing a pinned resource, replacing it (TXN-405) and removing its database
    all destroy pinned revisions; each MUST be refused with the "backup in progress" error before it
-   waits, closes a session or changes a file, and be checked again where it takes effect. A backup
+   waits, closes a session or changes a file, and be checked again where it takes effect. The
+   refusal precedes the decision of a request policy on the removal's writer and the comparison of a
+   conditional publish (TXN-405): neither can allow the drop, and neither is evaluated. A backup
    that starts after the removal of its database was admitted fails. Resources a backup does not pin,
    IN_MEMORY ones included, can be dropped.
 4. **Pinned data.** A committed revision's bytes never change and later commits only append, so the
    copy takes the page store up to the end of the pinned revision root and the revision records up to
-   the pinned revision. What a writer replaces in place (the superblock and beacon region and the
-   resource settings) is captured at the start. Index catalogues and update-diff sidecars of later
+   the pinned revision. What is replaced in place (the superblock and beacon region, and the
+   resource settings with the policy of CONF-109) is captured at the start. Index catalogues and update-diff sidecars of later
    revisions, spill files and other runtime files are not copied. The backup keeps a read-only
    transaction open at each pinned head. After copying a resource it MUST verify that the source
    still holds the pinned revision record and fail otherwise: a history that was cut below its pin

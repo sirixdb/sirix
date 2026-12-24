@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.BackupPins;
 import io.sirix.access.Databases;
 import io.sirix.access.DatabasesInternals;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
@@ -16,6 +17,7 @@ import io.sirix.backup.BackupManager.BackupSummary;
 import io.sirix.backup.BackupManager.ResourceSummary;
 import io.sirix.backup.BackupTestStore.Model;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
@@ -548,6 +550,96 @@ final class BackupStartSnapshotConformanceTest {
       assertEquals(Set.of(store.database()), DatabasesInternals.getOpenDatabases().get(store.path().toRealPath()));
     } catch (final IOException e) {
       throw new AssertionError(e);
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a conditional replacement of a pinned resource is refused whatever its expectation says")
+  void aConditionalReplacementIsRefused() {
+    try (final BackupTestStore store = twoResources(Model.JSON);
+        final ResourceReplacement replacement = store.database().beginResourceReplacement("one")) {
+      final Map<String, List<String>> atStart = store.contents();
+      final int head = atStart.get("one").size();
+      final long incarnation = ResourceConfiguration.deserialize(store.resourcePath("one")).getIncarnationId();
+      store.create(replacement.stagedResourceName());
+      store.commit(replacement.stagedResourceName(), "replacement");
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        final Map<String, Integer> files = BackupTestStore.fileState(store.path());
+        for (final int expectedHead : new int[] {head, head - 1}) {
+          assertInProgress(
+              assertThrows(SirixUsageException.class, () -> replacement.publish(incarnation, expectedHead)), "one");
+        }
+        assertEquals(files, BackupTestStore.fileState(store.path()));
+        assertEquals(atStart, store.contents());
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+
+      assertThrows(SirixPreconditionFailedException.class, () -> replacement.publish(incarnation, head - 1));
+      replacement.publish(incarnation, head);
+      assertEquals(1, store.history("one").size(), "the replacement publishes once the backup has finished");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a drop decided by a request policy is refused before the policy is given a writer")
+  void aDropUnderAPolicyIsRefusedBeforeItsWriterIsAdmitted() {
+    final AtomicInteger admitted = new AtomicInteger();
+    final ResourceAccessScope.Policy policy = new ResourceAccessScope.Policy() {
+      @Override
+      public void checkDatabase(final Path database, final boolean write) {
+        // every database is allowed
+      }
+
+      @Override
+      public void checkResource(final Path database, final String resource, final boolean write) {
+        // every resource is allowed
+      }
+
+      @Override
+      public void checkWrite() {
+        // every write is allowed
+      }
+
+      @Override
+      public boolean checksRemoval(final Path database, final String resource) {
+        return true;
+      }
+
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        admitted.incrementAndGet();
+      }
+    };
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      final Map<String, List<String>> atStart = store.contents();
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        final Map<String, Integer> files = BackupTestStore.fileState(store.path());
+        assertInProgress(assertThrows(IllegalStateException.class,
+            () -> ResourceAccessScope.where(policy).run(() -> store.drop("one"))), "one");
+        assertEquals(0, admitted.get(), "nothing is decided about a drop that cannot happen");
+        assertEquals(files, BackupTestStore.fileState(store.path()));
+      }));
+      assertEquals(atStart, store.restoredContents(backupDir(), tempDir.resolve("restored")));
+
+      ResourceAccessScope.where(policy).run(() -> store.drop("one"));
+      assertEquals(1, admitted.get());
+      assertEquals(Set.of("two"), store.contents().keySet(), "the finished backup released its pins");
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614, CONF-109: the backup holds the persisted settings of its start")
+  void settingsPublishedDuringTheCopyStayOut() {
+    try (final BackupTestStore store = twoResources(Model.JSON)) {
+      ResourceConfiguration.publishRequirePreconditions(store.resourcePath("one"), true);
+      BackupManager.backupDatabase(store.path(), backupDir(), onStart(() -> {
+        ResourceConfiguration.publishRequirePreconditions(store.resourcePath("one"), false);
+        ResourceConfiguration.publishRequirePreconditions(store.resourcePath("two"), true);
+      }));
+      final Path resources = backupDir().resolve("resources");
+      assertTrue(ResourceConfiguration.deserialize(resources.resolve("one")).requiresPreconditions());
+      assertFalse(ResourceConfiguration.deserialize(resources.resolve("two")).requiresPreconditions());
+      assertEquals(store.contents(), store.restoredContents(backupDir(), tempDir.resolve("restored")));
     }
   }
 
