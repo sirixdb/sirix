@@ -893,6 +893,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `DiffReadWireAllocationBudgetTest` | output of unescaped and escaped UTF-8 diff values | no top tier |
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion | no top tier |
 | `sirix-core` `OwnHashAllocationBudgetTest` | own hash of a bound XML element, text, comment and processing instruction | no top tier |
+| `sirix-core` `CursorDeweyIdAllocationBudgetTest` | cursor move within a page and preparation of a record for modification, XML and JSON, with and without stored DeweyIDs | no top tier |
 | `sirix-core` `XmlHashFoldAllocationBudgetTest` | XML rolling import fold and inverse carry on writable records | no top tier |
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |

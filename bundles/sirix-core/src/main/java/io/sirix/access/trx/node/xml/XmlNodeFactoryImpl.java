@@ -401,8 +401,8 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
 
   /**
    * Bind the correct write singleton to a slotted page slot for zero-allocation modification. Reads
-   * the nodeKindId from the page directory, selects the matching singleton, binds to the slot, and
-   * propagates DeweyID.
+   * the nodeKindId from the page directory, selects the matching singleton, and binds to the slot.
+   * The DeweyID stays on the page until it is asked for.
    *
    * @param page the KeyValueLeafPage containing the slotted page
    * @param offset the slot index (0-1023)
@@ -414,58 +414,56 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
     if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, offset)) {
       return null;
     }
-    // The write singleton binds straight onto the heap and the DeweyID trailer is read out of it,
-    // so the slot's records have to be in the page before either happens.
+    // The write singleton binds straight onto the heap and reads the DeweyID trailer out of it on
+    // demand, so the slot's records have to be in the page first.
     page.ensureChunkFor(offset);
     final int nodeKindId = PageLayout.getDirNodeKindId(slottedPage, offset);
     final int heapOffset = PageLayout.getDirHeapOffset(slottedPage, offset);
     final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
-    final byte[] deweyIdBytes = page.getDeweyIdAsByteArray(offset);
 
-    // Concrete-type switch eliminates 3 itable stubs per bind (bind, setDeweyIDBytes, setOwnerPage).
+    // Concrete-type switch eliminates 2 itable stubs per bind (bind, setOwnerPage).
     // Each case is monomorphic — JVM can inline directly.
-    // setDeweyIDBytes stores raw bytes lazily (no SirixDeweyID parsing).
-    // No setOwnerPage(null) needed — setDeweyIDBytes doesn't trigger resize.
+    // The DeweyID stays on the page until it is asked for; a page without DeweyIDs has none to read.
     return switch (nodeKindId) {
       case 1 -> { // ELEMENT
         reusableElementNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableElementNode.setDeweyIDBytes(deweyIdBytes);
+        reusableElementNode.leaveDeweyIDOnPage();
         reusableElementNode.setOwnerPage(page);
         yield reusableElementNode;
       }
       case 2 -> { // ATTRIBUTE
         reusableAttributeNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableAttributeNode.setDeweyIDBytes(deweyIdBytes);
+        reusableAttributeNode.leaveDeweyIDOnPage();
         reusableAttributeNode.setOwnerPage(page);
         yield reusableAttributeNode;
       }
       case 3 -> { // TEXT
         reusableTextNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableTextNode.setDeweyIDBytes(deweyIdBytes);
+        reusableTextNode.leaveDeweyIDOnPage();
         reusableTextNode.setOwnerPage(page);
         yield reusableTextNode;
       }
       case 7 -> { // PROCESSING_INSTRUCTION
         reusablePINode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusablePINode.setDeweyIDBytes(deweyIdBytes);
+        reusablePINode.leaveDeweyIDOnPage();
         reusablePINode.setOwnerPage(page);
         yield reusablePINode;
       }
       case 8 -> { // COMMENT
         reusableCommentNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableCommentNode.setDeweyIDBytes(deweyIdBytes);
+        reusableCommentNode.leaveDeweyIDOnPage();
         reusableCommentNode.setOwnerPage(page);
         yield reusableCommentNode;
       }
       case 9 -> { // XML_DOCUMENT
         reusableXmlDocumentRootNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableXmlDocumentRootNode.setDeweyIDBytes(deweyIdBytes);
+        reusableXmlDocumentRootNode.leaveDeweyIDOnPage();
         reusableXmlDocumentRootNode.setOwnerPage(page);
         yield reusableXmlDocumentRootNode;
       }
       case 13 -> { // NAMESPACE
         reusableNamespaceNode.bind(slottedPage, recordBase, nodeKey, offset);
-        reusableNamespaceNode.setDeweyIDBytes(deweyIdBytes);
+        reusableNamespaceNode.leaveDeweyIDOnPage();
         reusableNamespaceNode.setOwnerPage(page);
         yield reusableNamespaceNode;
       }

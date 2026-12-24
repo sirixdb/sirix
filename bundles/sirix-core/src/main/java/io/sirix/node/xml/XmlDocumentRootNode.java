@@ -93,9 +93,6 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
 
-  /** Page MemorySegment when bound (null = primitive mode). */
-  private MemorySegment page;
-
   /** Absolute byte offset of this record in the page (after HEAP_START + heapOffset). */
   private long recordBase;
 
@@ -199,6 +196,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
     this.childCount = readSignedLongField(NodeFieldLayout.XDOCROOT_CHILD_COUNT);
     this.descendantCount = readDescendantCountField();
     this.hash = readLongField(NodeFieldLayout.XDOCROOT_HASH);
+    loadDeweyID();
     this.ownerPage = null;
     this.page = null;
   }
@@ -640,6 +638,7 @@ public final class XmlDocumentRootNode extends AbstractDocumentRootNode
    * @return a new instance with copied values
    */
   public XmlDocumentRootNode toSnapshot() {
+    loadDeweyID();
     if (page != null) {
       // Bound mode: read all fields from page
       final long nk = this.nodeKey;

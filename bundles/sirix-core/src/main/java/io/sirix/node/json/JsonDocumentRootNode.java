@@ -85,9 +85,6 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
 
-  /** Page MemorySegment when bound (null = primitive mode). */
-  private MemorySegment page;
-
   /** Absolute byte offset of this record in the page (after HEAP_START + heapOffset). */
   private long recordBase;
 
@@ -189,6 +186,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
     this.childCount = readSignedLongField(NodeFieldLayout.JDOCROOT_CHILD_COUNT);
     this.descendantCount = readDescendantCountField();
     this.hash = readLongField(NodeFieldLayout.JDOCROOT_HASH);
+    loadDeweyID();
     this.ownerPage = null;
     this.page = null;
   }
@@ -616,6 +614,7 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
    * @return a new instance with copied values
    */
   public JsonDocumentRootNode toSnapshot() {
+    loadDeweyID();
     if (page != null) {
       // Bound mode: read all fields from page
       final long nk = this.nodeKey;

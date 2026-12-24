@@ -94,11 +94,8 @@ public final class CommentNode extends AbstractFlyweightNode
 
   // === NON-SERIALIZED FIELDS ===
   private LongHashFunction hashFunction;
-  private SirixDeweyID sirixDeweyID;
-  private byte[] deweyIDBytes;
 
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
-  private MemorySegment page;
   private long recordBase;
   private long dataRegionStart;
   private int slotIndex;
@@ -191,6 +188,7 @@ public final class CommentNode extends AbstractFlyweightNode
     if (!valueParsed) {
       readPayloadFromPage();
     }
+    loadDeweyID();
     this.ownerPage = null;
     this.page = null;
   }
@@ -375,15 +373,6 @@ public final class CommentNode extends AbstractFlyweightNode
   @Override
   protected int heapOffsetFieldCount() {
     return FIELD_COUNT;
-  }
-
-  /**
-   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
-   * the page trailer -- this just sets the Java cache fields.
-   */
-  public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = bytes;
   }
 
   @Override
@@ -723,43 +712,6 @@ public final class CommentNode extends AbstractFlyweightNode
   @Override
   public void setTypeKey(int typeKey) {
     // Not stored
-  }
-
-  @Override
-  public void setDeweyID(SirixDeweyID id) {
-    final var owner = this.ownerPage;
-    if (owner != null) {
-      final long nk = this.nodeKey;
-      final int slot = this.slotIndex;
-      unbind();
-      this.sirixDeweyID = id;
-      this.deweyIDBytes = null;
-      owner.resizeRecord(this, nk, slot);
-      return;
-    }
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = null;
-  }
-
-  public void setDeweyIDBytes(byte[] deweyIDBytes) {
-    this.deweyIDBytes = deweyIDBytes;
-    this.sirixDeweyID = null;
-  }
-
-  @Override
-  public SirixDeweyID getDeweyID() {
-    if (deweyIDBytes != null && sirixDeweyID == null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
-    }
-    return sirixDeweyID;
-  }
-
-  @Override
-  public byte[] getDeweyIDAsBytes() {
-    if (deweyIDBytes == null && sirixDeweyID != null) {
-      deweyIDBytes = sirixDeweyID.toBytes();
-    }
-    return deweyIDBytes;
   }
 
   public LongHashFunction getHashFunction() {

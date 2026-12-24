@@ -88,18 +88,11 @@ public final class BooleanNode extends AbstractFlyweightNode
   // Hash function for computing node hashes (mutable for singleton reuse)
   private LongHashFunction hashFunction;
 
-  // DeweyID support (lazily parsed)
-  private SirixDeweyID sirixDeweyID;
-  private byte[] deweyIDBytes;
-
   // Lazy parsing state (single-stage since boolean value is cheap)
   private Object lazySource;
   private long lazyOffset;
   private boolean lazyFieldsParsed;
   // ==================== FLYWEIGHT BINDING (LeanStore page-direct access) ====================
-
-  /** Page MemorySegment when bound (null = primitive mode). */
-  private MemorySegment page;
 
   /** Absolute byte offset of this record in the page (after HEAP_START + heapOffset). */
   private long recordBase;
@@ -211,6 +204,7 @@ public final class BooleanNode extends AbstractFlyweightNode
     this.previousRevision = readSignedField(NodeFieldLayout.BOOLVAL_PREV_REVISION);
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.BOOLVAL_LAST_MOD_REVISION);
     this.value = readByteField(NodeFieldLayout.BOOLVAL_VALUE) != 0;
+    loadDeweyID();
     this.page = null;
     this.ownerPage = null;
   }
@@ -364,15 +358,6 @@ public final class BooleanNode extends AbstractFlyweightNode
     return FIELD_COUNT;
   }
 
-  /**
-   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
-   * the page trailer -- this just sets the Java cache fields.
-   */
-  public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = bytes;
-  }
-
   @Override
   public NodeKind getKind() {
     return NodeKind.BOOLEAN_VALUE;
@@ -421,28 +406,6 @@ public final class BooleanNode extends AbstractFlyweightNode
   @Override
   public void setTypeKey(final int typeKey) {
     // Not supported for JSON nodes
-  }
-
-  @Override
-  public void setDeweyID(final SirixDeweyID id) {
-    final var owner = this.ownerPage;
-    if (owner != null) {
-      final long nk = this.nodeKey;
-      final int slot = this.slotIndex;
-      unbind();
-      this.sirixDeweyID = id;
-      this.deweyIDBytes = null;
-      owner.resizeRecord(this, nk, slot);
-      return;
-    }
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = null;
-  }
-
-  @Override
-  public void setDeweyIDBytes(final byte[] bytes) {
-    this.deweyIDBytes = bytes;
-    this.sirixDeweyID = null;
   }
 
   @Override
@@ -763,22 +726,6 @@ public final class BooleanNode extends AbstractFlyweightNode
   @Override
   public void setWriteSingleton(final boolean writeSingleton) {
     this.writeSingleton = writeSingleton;
-  }
-
-  @Override
-  public SirixDeweyID getDeweyID() {
-    if (deweyIDBytes != null && sirixDeweyID == null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
-    }
-    return sirixDeweyID;
-  }
-
-  @Override
-  public byte[] getDeweyIDAsBytes() {
-    if (deweyIDBytes == null && sirixDeweyID != null) {
-      deweyIDBytes = sirixDeweyID.toBytes();
-    }
-    return deweyIDBytes;
   }
 
   @Override

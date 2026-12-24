@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-114](JAPI-java-api.md#japi-114--deweyid-of-a-cursor-position). It writes down which
+  DeweyID a cursor position has, that a node taken from the cursor keeps the one it had, and that a
+  DeweyID nobody asks for costs no allocation. The values are the ones returned before.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

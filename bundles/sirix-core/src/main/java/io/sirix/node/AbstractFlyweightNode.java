@@ -29,17 +29,26 @@
 package io.sirix.node;
 
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.node.interfaces.Node;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageLayout;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import org.jspecify.annotations.Nullable;
 
 /**
- * Base class for flyweight (page-direct) node implementations, owning the field-offset scratch
+ * Base class for flyweight (page-direct) node implementations, owning the DeweyID, which a bound
+ * record leaves on its page until somebody asks for it (JAPI-114), and the field-offset scratch
  * array used when serializing a record to a page heap. The array is serialize-only state — reads
  * never touch it — so it is allocated lazily on first serialization instead of once per node shell
  * (which would cost an {@code int[]} on every record read).
  *
  * @author Johannes Lichtenberger
  */
-public abstract class AbstractFlyweightNode implements FlyweightNode {
+public abstract class AbstractFlyweightNode implements FlyweightNode, Node {
+
+  /** Stands in {@link #deweyIDBytes} for a DeweyID that has not been copied from the page. */
+  private static final byte[] DEWEY_ID_ON_PAGE = new byte[0];
 
   // Resize consumes the encoder synchronously. Share one primitive scratch value per
   // thread instead of capturing a lambda on every record at revision 64, 8192, etc.
@@ -62,6 +71,19 @@ public abstract class AbstractFlyweightNode implements FlyweightNode {
     encoder.revision = revision;
     getOwnerPage().resizeRecordField(this, getNodeKey(), getSlotIndex(), field, heapOffsetFieldCount(), encoder);
   }
+
+  /** Page this record is bound to, or {@code null} while its fields are Java values. */
+  protected @Nullable MemorySegment page;
+
+  /** Parsed DeweyID, or {@code null} if there is none or nobody has asked for it. */
+  protected @Nullable SirixDeweyID sirixDeweyID;
+
+  /**
+   * Encoded DeweyID, or {@code null} if there is none or only the parsed one is at hand. May stand
+   * for one that is still on the page: read it through {@link #getDeweyIDAsBytes()}, or after
+   * {@link #loadDeweyID()}.
+   */
+  protected byte @Nullable [] deweyIDBytes;
 
   /** Offset array reused across serializations; lazily allocated because reads never need it. */
   private int[] heapOffsets;
@@ -87,5 +109,75 @@ public abstract class AbstractFlyweightNode implements FlyweightNode {
       heapOffsets = offsets;
     }
     return offsets;
+  }
+
+  /**
+   * Leave the DeweyID on the page this record has just been bound to, instead of copying it. It is
+   * read with the first call that needs it, or when the record leaves its page. Like every other
+   * field of a bound record it is found through the slot directory or the record itself, so it stays
+   * readable when the record moves within its page.
+   */
+  public final void leaveDeweyIDOnPage() {
+    deweyIDBytes = DEWEY_ID_ON_PAGE;
+    sirixDeweyID = null;
+  }
+
+  /** Copy a DeweyID that was left on the page. Every {@code unbind} must call this first. */
+  protected final void loadDeweyID() {
+    if (deweyIDBytes == DEWEY_ID_ON_PAGE) {
+      final MemorySegment stored = PageLayout.getDeweyId(page, getSlotIndex());
+      deweyIDBytes = stored == null
+          ? null
+          : stored.toArray(ValueLayout.JAVA_BYTE);
+    }
+  }
+
+  @Override
+  public @Nullable SirixDeweyID getDeweyID() {
+    if (sirixDeweyID == null) {
+      loadDeweyID();
+      if (deweyIDBytes != null) {
+        sirixDeweyID = new SirixDeweyID(deweyIDBytes);
+      }
+    }
+    return sirixDeweyID;
+  }
+
+  @Override
+  public byte @Nullable [] getDeweyIDAsBytes() {
+    loadDeweyID();
+    if (deweyIDBytes == null && sirixDeweyID != null) {
+      deweyIDBytes = sirixDeweyID.toBytes();
+    }
+    return deweyIDBytes;
+  }
+
+  @Override
+  public final void setDeweyID(final @Nullable SirixDeweyID id) {
+    // Before unbind(), which would otherwise copy the DeweyID that is replaced here.
+    sirixDeweyID = id;
+    deweyIDBytes = null;
+    final KeyValueLeafPage owner = getOwnerPage();
+    if (owner != null) {
+      final long nodeKey = getNodeKey();
+      final int slotIndex = getSlotIndex();
+      unbind();
+      owner.resizeRecord(this, nodeKey, slotIndex);
+    }
+  }
+
+  @Override
+  public final void setDeweyIDBytes(final byte @Nullable [] bytes) {
+    deweyIDBytes = bytes;
+    sirixDeweyID = null;
+  }
+
+  /**
+   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
+   * the page trailer -- this just sets the Java cache fields.
+   */
+  public final void setDeweyIDAfterCreation(final @Nullable SirixDeweyID id, final byte @Nullable [] bytes) {
+    sirixDeweyID = id;
+    deweyIDBytes = bytes;
   }
 }

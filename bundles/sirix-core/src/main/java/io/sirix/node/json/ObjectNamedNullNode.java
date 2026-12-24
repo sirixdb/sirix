@@ -100,10 +100,6 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
   private int lastModifiedRevision;
   private LongHashFunction hashFunction;
 
-  // DeweyID support (lazily parsed)
-  private SirixDeweyID sirixDeweyID;
-  private byte[] deweyIDBytes;
-
   // Cache for name (not serialized, only nameKey is)
   private QNm cachedName;
 
@@ -114,7 +110,6 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
 
   // ==================== FLYWEIGHT BINDING ====================
 
-  private MemorySegment page;
   private long recordBase;
   private long dataRegionStart;
   private int slotIndex;
@@ -192,6 +187,7 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
     this.pathNodeKey = readDeltaField(NodeFieldLayout.OBJNAMEDNULL_PATH_NODE_KEY, nk);
     this.previousRevision = readSignedField(NodeFieldLayout.OBJNAMEDNULL_PREV_REVISION);
     this.lastModifiedRevision = readSignedField(NodeFieldLayout.OBJNAMEDNULL_LAST_MOD_REVISION);
+    loadDeweyID();
     this.page = null;
     this.ownerPage = null;
   }
@@ -306,11 +302,6 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
     return FIELD_COUNT;
   }
 
-  public void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = bytes;
-  }
-
   @Override
   public NodeKind getKind() {
     return NodeKind.OBJECT_NAMED_NULL;
@@ -360,28 +351,6 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
   @Override
   public void setTypeKey(final int typeKey) {
     // Not supported for JSON nodes
-  }
-
-  @Override
-  public void setDeweyID(final SirixDeweyID id) {
-    final var owner = this.ownerPage;
-    if (owner != null) {
-      final long nk = this.nodeKey;
-      final int slot = this.slotIndex;
-      unbind();
-      this.sirixDeweyID = id;
-      this.deweyIDBytes = null;
-      owner.resizeRecord(this, nk, slot);
-      return;
-    }
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = null;
-  }
-
-  @Override
-  public void setDeweyIDBytes(final byte[] bytes) {
-    this.deweyIDBytes = bytes;
-    this.sirixDeweyID = null;
   }
 
   @Override
@@ -695,22 +664,6 @@ public final class ObjectNamedNullNode extends AbstractFlyweightNode
   @Override
   public void setWriteSingleton(final boolean writeSingleton) {
     this.writeSingleton = writeSingleton;
-  }
-
-  @Override
-  public @Nullable SirixDeweyID getDeweyID() {
-    if (sirixDeweyID == null && deweyIDBytes != null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
-    }
-    return sirixDeweyID;
-  }
-
-  @Override
-  public byte[] getDeweyIDAsBytes() {
-    if (deweyIDBytes == null && sirixDeweyID != null) {
-      deweyIDBytes = sirixDeweyID.toBytes();
-    }
-    return deweyIDBytes;
   }
 
   @Override

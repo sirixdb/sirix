@@ -42,8 +42,6 @@ import org.jspecify.annotations.Nullable;
  */
 public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode implements StructNode {
   protected @Nullable LongHashFunction hashFunction;
-  protected @Nullable SirixDeweyID sirixDeweyID;
-  protected byte @Nullable [] deweyIDBytes;
   /** @see #getOwnerPage() */
   protected @Nullable KeyValueLeafPage ownerPage;
   /** @see #isWriteSingleton() */
@@ -69,12 +67,10 @@ public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode imp
     this.ownerPage = ownerPage;
   }
 
+  /** The stored DeweyID, or the root ID, which every document node has. */
   @Override
   public final SirixDeweyID getDeweyID() {
-    if (sirixDeweyID == null && deweyIDBytes != null) {
-      sirixDeweyID = new SirixDeweyID(deweyIDBytes);
-    }
-    if (sirixDeweyID == null) {
+    if (super.getDeweyID() == null) {
       sirixDeweyID = SirixDeweyID.newRootID();
     }
     return sirixDeweyID;
@@ -82,44 +78,10 @@ public abstract class AbstractDocumentRootNode extends AbstractFlyweightNode imp
 
   @Override
   public final byte[] getDeweyIDAsBytes() {
-    if (deweyIDBytes == null && sirixDeweyID != null) {
-      deweyIDBytes = sirixDeweyID.toBytes();
-    }
-    if (deweyIDBytes == null) {
+    if (super.getDeweyIDAsBytes() == null) {
       deweyIDBytes = SirixDeweyID.newRootID().toBytes();
     }
     return deweyIDBytes;
-  }
-
-  @Override
-  public final void setDeweyID(@Nullable SirixDeweyID id) {
-    final var owner = this.ownerPage;
-    if (owner != null) {
-      final long nk = getNodeKey();
-      final int slot = getSlotIndex();
-      unbind();
-      this.sirixDeweyID = id;
-      this.deweyIDBytes = null;
-      owner.resizeRecord(this, nk, slot);
-      return;
-    }
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = null;
-  }
-
-  @Override
-  public final void setDeweyIDBytes(final byte @Nullable [] bytes) {
-    this.deweyIDBytes = bytes;
-    this.sirixDeweyID = null;
-  }
-
-  /**
-   * Set DeweyID fields directly after creation, bypassing write-through. The DeweyID is already in
-   * the page trailer -- this just sets the Java cache fields.
-   */
-  public final void setDeweyIDAfterCreation(final SirixDeweyID id, final byte[] bytes) {
-    this.sirixDeweyID = id;
-    this.deweyIDBytes = bytes;
   }
 
   /**
