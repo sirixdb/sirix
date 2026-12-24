@@ -185,7 +185,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     } finally {
       if (!transferred) {
         for (int i = 0; i < opened; i++) {
-          documents[i].getTrx().close();
+          ThreadSafeJsonReadOnlyTrx.releaseOwner(documents[i].getTrx());
         }
       }
     }
@@ -309,7 +309,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final Options resourceOptions = OptionsFactory.createOptions(requireNonNull(options), jsonDbStore.options());
     final JsonDBItem result = createAndWriteResource(resourceName, reader, resourceOptions, true);
     if (result != null) {
-      result.getTrx().close();
+      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
     }
   }
 
@@ -359,7 +359,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     for (final JsonReader reader : readers) {
       final JsonDBItem result = writeUnderFreeName(next, reader, resourceOptions, true);
       if (result != null) {
-        result.getTrx().close();
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
       }
     }
   }

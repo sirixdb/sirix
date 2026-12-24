@@ -130,25 +130,18 @@ public final class VectorizedPipelineExpr implements Expr {
       throw e;
     }
 
-    // Resources must NOT be closed on the success path: the returned Items
-    // (JsonDBObject, JsonDBArray, etc.) hold lazy references to the rtx.
-    // Brackit's pipeline evaluates lazily, so closing the rtx here would cause
-    // use-after-close errors when the caller accesses the returned Sequence.
-    // This matches IndexExpr's resource management pattern.
+    // QRY-804: the returned items read lazily through the rtx, so an answer hands it out and the
+    // session closes it. No answer (no row, or a failure) hands out nothing and closes the rtx here;
+    // the session is borrowed and stays open either way.
+    boolean handedOut = false;
     try {
-      return evaluateColumnar(rtx, resourceSession, jsonCollection);
-    } catch (final Exception e) {
-      try {
+      final Sequence answer = evaluateColumnar(rtx, resourceSession, jsonCollection);
+      handedOut = answer != null;
+      return answer;
+    } finally {
+      if (!handedOut) {
         rtx.close();
-      } catch (final Exception s) {
-        e.addSuppressed(s);
       }
-      try {
-        resourceSession.close();
-      } catch (final Exception s) {
-        e.addSuppressed(s);
-      }
-      throw e;
     }
   }
 
