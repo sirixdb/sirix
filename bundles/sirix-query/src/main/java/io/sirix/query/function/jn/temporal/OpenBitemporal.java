@@ -21,11 +21,11 @@ import io.brackit.query.sequence.BaseIter;
 import io.brackit.query.sequence.LazySequence;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
@@ -117,8 +117,22 @@ public final class OpenBitemporal extends AbstractFunction {
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
 
-    final JsonNodeReadOnlyTrx rtx = document.getTrx();
-    final JsonResourceSession resourceSession = rtx.getResourceSession();
+    // QRY-804: the document is handed out in the answer; a refusal or a failure closes its reader.
+    boolean handedOut = false;
+    try {
+      final Sequence answer = validObjects(sctx, ctx, args, validDateTime, document, validTime);
+      handedOut = true;
+      return answer;
+    } finally {
+      if (!handedOut) {
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+      }
+    }
+  }
+
+  private static Sequence validObjects(final StaticContext sctx, final QueryContext ctx, final Sequence[] args,
+      final DateTime validDateTime, final JsonDBItem document, final Instant validTime) {
+    final JsonResourceSession resourceSession = document.getTrx().getResourceSession();
     final ValidTimeConfig validTimeConfig = resourceSession.getResourceConfig().getValidTimeConfig();
 
     if (validTimeConfig == null) {
