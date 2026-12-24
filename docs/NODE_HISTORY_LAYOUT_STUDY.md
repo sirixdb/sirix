@@ -195,6 +195,21 @@ record form has no place in this page and must become lanes:
 
 Whichever of the two is merged second has to regenerate the checked-in fixtures.
 
+## What mutation testing left open
+
+The changed-source lane made 791 mutants of the changed lines and tests detected 777. Of the other 14:
+
+- Four change nothing observable and have an entry in `.github/mutation-dispositions.toml`.
+- Four move the encode counters, which the lane runs without. `PageSectionDiagCountersTest` detects each
+  of them in the ordinary test run.
+- Four are in `BitUnpackSimd.Plan`, whose lines were only formatted. The plans are cached in a static
+  field, so the lane's reused JVM never sees the changed constructor. In a JVM of its own
+  `ColumnKernelEquivalenceTest` or `ColumnKernelFuzzTest` detects each of them.
+- Two remove the release of memory after a merge that failed. No input is known that makes a merge
+  fail there, so no test covers them.
+
+The last ten have no entry yet, so the lane reports them on a pull request.
+
 ## Files other changes may touch too
 
 The bytes of `compat-1-0-store.zip` and `readers-1-0-format.zip` were generated again, because both hold node history.
