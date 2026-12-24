@@ -10,7 +10,9 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
-import java.nio.ByteBuffer;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,7 +38,7 @@ final class ChangeLogSlabEncoder {
 
   private final List<byte[]> shapes = new ArrayList<>(2);
   private final Object2IntOpenCustomHashMap<byte[]> shapeNumbers =
-      new Object2IntOpenCustomHashMap<>(4, ByteArrays.HASH_STRATEGY);
+      new Object2IntOpenCustomHashMap<>(1, ByteArrays.HASH_STRATEGY);
   private final int[] shapeOf;
   /** The numbers of the strings, or null if no column holds text. */
   private final @Nullable Object2IntOpenHashMap<String> strings;
@@ -296,6 +298,9 @@ final class ChangeLogSlabEncoder {
 
   /** A growing byte array with the encodings of FMT-227. */
   static final class Output {
+    private static final VarHandle BIG_ENDIAN_INT =
+        MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();
+
     private final int limit;
     private byte[] bytes;
     private int size;
@@ -324,7 +329,7 @@ final class ChangeLogSlabEncoder {
 
     void fixed32(final int value) {
       final int at = zeros(Integer.BYTES); // may replace the array
-      ByteBuffer.wrap(bytes).putInt(at, value);
+      BIG_ENDIAN_INT.set(bytes, at, value);
     }
 
     void unsigned(final long value) {

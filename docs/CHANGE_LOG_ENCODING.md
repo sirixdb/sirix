@@ -96,6 +96,84 @@ On the own store larger blocks are smaller in total (139,502 bytes at 1,024 keys
 because its commits touch most blocks anyway. A small commit rewrites the block of each record it
 changes, so a larger block costs a small commit more. 1,024 is also the key range of a document page.
 
+## After (slab columns and flag blocks)
+
+The same programs over stores built again from the same inputs. Stored bytes of change-log leaves:
+
+| Lane | SH1 100k before | after | own `typed` before | after | own `text` before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| leaf headers, common prefixes, frame length | 305,120 | 112,114 | 17,370 | 2,478 | 17,370 | 3,653 |
+| flags: values | 9,010,521 | 958,089 | 345,420 | 74,348 | 345,420 | 75,182 |
+| flags: directory, keys, lengths | 16,713,962 | 124,300 | 639,628 | 28,960 | 639,628 | 29,632 |
+| slab chunks: values | 17,964,433 | 4,912,743 | 1,068,671 | 511,778 | 1,633,049 | 1,101,167 |
+| slab chunks: directory, keys, lengths | 61,513 | 16,920 | 3,802 | 3,437 | 5,748 | 6,325 |
+| slab extents, all lanes | 852 | 750 | 780 | 2,425 | 780 | 1,933 |
+| operand blocks and their headers, all lanes | 11,494,211 | 10,488,434 | 315,103 | 398,742 | 315,103 | 351,058 |
+| other | 712 | 674 | 563 | 700 | 563 | 646 |
+| **change-log leaves** | **55,551,324** | **16,614,024** | **2,391,337** | **1,022,868** | **2,957,661** | **1,569,596** |
+| whole data file | 473,686,016 | 431,742,976 | 25,559,040 | 25,559,040 | 42,336,256 | 42,336,256 |
+
+SH1 25k: 15,005,882 to 4,508,547 bytes of change-log leaves; the store from 132,653,056 to 124,264,448.
+
+* The encoding of an operand block did not change. Its total moves because the counts are of leaf
+  fragments: a leaf now holds the slots of more revisions, and a fragment that carries older slots
+  forward counts them again. For the same reason the slab values of the own store are more than the
+  columns counted above.
+* Data files grow in steps, so that the own stores show no difference in file size. The framed bytes
+  of `typed` went from 20,515,448 to 19,084,644, those of `text` from 36,350,131 to 34,907,145.
+* The own store is the one with real times of day. Its log shrinks by 57 % (`typed`) and 47 %
+  (`text`), SH1 by 70 %: days share a divisor, times of day do not.
+* Keys, directory entries and lengths of all slots are now 0.23 MB of the SH1 100k log. That is what
+  FMT-229 can still save.
+
+### A small commit
+
+Change-log bytes of the five commits of the own store that change one number each:
+
+| Commit | `typed` before | after | `text` before | after |
+|---|---:|---:|---:|---:|
+| 22 | 36,322 | 382 | 51,241 | 67,635 |
+| 23 | 868 | 17,160 | 936 | 425 |
+| 24 | 36,318 | 17,200 | 51,176 | 67,558 |
+| 25 | 838 | 367 | 906 | 409 |
+| 26 | 837 | 366 | 905 | 1,142 |
+| all five | 75,183 | 35,475 | 105,164 | 137,169 |
+
+A commit writes either its own slots, some 400 bytes instead of 850, or the slots that leave the
+versioning window as well. The second kind depends on what else shares the leaf, and in `text` it is
+larger than before: smaller slabs let one leaf hold more of them. No promise per commit follows from
+these counts beyond the bytes of the slots themselves.
+
+### Allocations, slots and reads
+
+Bytes allocated per call after warm-up, escape analysis off (`-XX:-DoEscapeAnalysis`), 20,000 records
+with flags, eight columns / 64 columns:
+
+| Operation | Before | After |
+|---|---:|---:|
+| flags of a record that has some | 696 / 808 | 80 / 136 |
+| flags of a record that has none | 88 / 88 | 47 / 47 |
+| first load, per record | 1,795 / 1,685 | 137 / 30 |
+| one maintenance of 20 neighbouring records | 20,234 / 24,153 | 2,928 / 3,341 |
+| one maintenance of one record | 1,109 / 1,325 | 1,827 / 2,218 |
+
+| Slab of n updates, eight columns | Bytes before | after | Encode before | after | Decode before | after |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 110 | 61 | 688 | 640 | 736 | 920 |
+| 20 | 1,471 | 417 | 5,952 | 2,440 | 9,032 | 7,520 |
+| 300 | 21,527 | 5,389 | 87,512 | 32,008 | 131,112 | 103,840 |
+| 5,000 | 358,011 | 88,810 | 1,407,104 | 449,512 | 2,180,312 | 1,720,640 |
+
+Two lines are higher than before: a maintenance that changes the flags of a single record rewrites the
+block of its neighbours, and a slab of one entry needs the arrays of its lanes.
+
+Slots: 20 neighbouring records with changed flags write one slot instead of 20, a first load of 20,000
+records 530 instead of 40,002. Looking up flags takes one slot instead of two, and with rows outside
+the first slot one plus one per 2,048 columns, as before. A slab has a quarter of the chunks on SH1. The work
+budgets hold unchanged.
+
+Instructions were not counted: the machine offers no hardware counters. No time was measured.
+
 ## Choices
 
 Each line is a decision a maintainer could take differently. The recommendation is what the
