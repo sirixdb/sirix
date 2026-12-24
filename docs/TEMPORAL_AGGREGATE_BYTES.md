@@ -74,3 +74,23 @@ Point reads, at random valid times over every group of the newest revision:
 | SH1 tree 1 | 36,898 | 40,000 | 1.334 | 11,492 |
 | Time of day tree 0 | 54 | 300 | 2.240 | 80,990 |
 | Time of day tree 1 | 1,091 | 10,000 | 2.392 | 27,602 |
+
+## Choices the maintainer may decide differently
+
+The specification of the narrow form is
+[FMT-601 to FMT-605](../spec/FMT-disk-format.md#temporal-aggregate-slots-fmt-601-to-fmt-605). Each
+choice below is made there as recommended. The last column says what the other choice costs.
+
+| Choice | Recommended and specified | The other choice |
+|---|---|---|
+| Width of a column | Bits, 0 to 64 | Whole bytes: a read saves a shift and a mask, the store grows (counted at the end of this page) |
+| One width for a whole part | One base and width per column and part | One per block of rows: narrower in long parts, but a read needs the block header first, which can lie in another chunk |
+| Rows or columns inside a part | The fields of a row lie together | Pure columns: a whole column could be read with SIMD, but one sums row or node would spread over several chunks. No read of this structure scans a whole column; only the background fold does |
+| Presence | Stored as missing values, count minus presence | Presence itself: one subtraction less, one full column more where no value is missing |
+| Prefix counts of a frequency vector | Stored as the excess over the entry number | The counts themselves: one subtraction less, several bits more per entry where values are distinct |
+| Interval ends of candidates | Ranks into the endpoint table | The coordinates themselves: no extra endpoint for changes that touch only extrema, but two wide coordinates per candidate |
+| Packed fields at a chunk boundary | Chunks overlap by 8 bytes | No overlap: saves 8 bytes per chunk after the first, but a field can then need two chunk reads |
+| Part length | Computed from the header | Stored: a few bytes per part, and one more fact that can disagree |
+| Group keys | Shortest integers and string lengths, for the aggregates and the change log together | The old items: nothing changes in the change log, and every group-head slot keeps up to 7 zero bytes per integer |
+| Slot directory and length fields (6 bytes per slot) | Unchanged: they belong to the HOT leaf that all index types share (FMT-211, FMT-212, FMT-217). Only the number of slots falls | Packed lengths in this index alone: the packed leaf writer was measured slower on cold reads and commits and withdrawn for 1.0 (FMT-217) |
+| Header and revision-mapping slots | Unchanged, 20 and 40 bytes | Narrow: a few dozen bytes per derived commit, 16 of them a random identity that cannot shrink |

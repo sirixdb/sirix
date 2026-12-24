@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-601](FMT-disk-format.md#fmt-601--aggregate-parts-in-narrow-columns) to
+  [FMT-605](FMT-disk-format.md#fmt-605--answers-and-read-work-of-the-aggregate-structure) for the
+  slots of temporal aggregates. Parts, group heads and slot keys store every number as a base and a
+  difference of 0 to 64 bits, sums of up to 128 bits. This replaces the eight-byte form (format 5) and
+  the integer and string items of group keys, which the change log shares;
+  [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure) lists both as removed.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
