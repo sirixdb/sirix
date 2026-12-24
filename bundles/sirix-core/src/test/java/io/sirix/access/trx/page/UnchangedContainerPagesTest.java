@@ -37,6 +37,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -68,6 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -268,6 +270,10 @@ final class UnchangedContainerPagesTest {
   @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   void everyRevisionReadsTheSameAfterReopenRevertAndTruncate(final VersioningType versioning, final StorageType storage)
       throws IOException {
+    // Windows cannot truncate a file in place while it is memory-mapped (docs/KNOWN_LIMITATIONS.md,
+    // issue 1620). There the reopen and revert phases still run, and the case is reported as skipped
+    // at its end.
+    final boolean truncatesInPlace = !(OS.WINDOWS.isCurrentOs() && storage == StorageType.MEMORY_MAPPED);
     for (final Index index : Index.values()) {
       final Path databasePath = temporaryDirectory.resolve("database-" + index);
       final Model model = new Model();
@@ -313,13 +319,15 @@ final class UnchangedContainerPagesTest {
           JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
         assertEveryRevisionMatches(session, model, index);
 
-        // Truncate to the revert: the revisions it shares its containers with must stay readable.
-        try (JsonNodeTrx wtx = session.beginNodeTrx()) {
-          wtx.truncateTo(headAfterRevert);
+        if (truncatesInPlace) {
+          // Truncate to the revert: the revisions it shares its containers with must stay readable.
+          try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+            wtx.truncateTo(headAfterRevert);
+          }
+          model.truncateTo(headAfterRevert);
+          assertEquals(headAfterRevert, session.getMostRecentRevisionNumber());
+          assertEveryRevisionMatches(session, model, index);
         }
-        model.truncateTo(headAfterRevert);
-        assertEquals(headAfterRevert, session.getMostRecentRevisionNumber());
-        assertEveryRevisionMatches(session, model, index);
 
         try (JsonNodeTrx wtx = session.beginNodeTrx()) {
           apply(wtx, model, Step.NUMBER, model.lastRevision() + 1);
@@ -336,6 +344,8 @@ final class UnchangedContainerPagesTest {
       }
       assertNoFrameIsWrittenTwice(commitsOf(databasePath));
     }
+    assumeTrue(truncatesInPlace,
+        "MEMORY_MAPPED in-place truncation fails on Windows (issue 1620); reopen and revert were checked");
   }
 
   @Test
