@@ -27,7 +27,7 @@ public final class HOTLeafBodyWriter {
   private final int[] carried = new int[MAX_ENTRIES];
   /** Suffix word {@code w} of entry {@code i} at {@code w * MAX_ENTRIES + i}. */
   private final long[] keyWords = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES * MAX_ENTRIES];
-  private final long[] varying = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
+  private final long[] stored = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
   private final long[] constant = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
   private final char[] ordinals = new char[MAX_ORDINALS];
   /** One column, or a run of a longer one: 512 values of any width are whole bytes. */
@@ -154,9 +154,9 @@ public final class HOTLeafBodyWriter {
         any |= value;
         all &= value;
       }
-      varying[word] = any & ~all;
-      constant[word] = all;
-      final int more = Long.bitCount(varying[word]);
+      stored[word] = storedBits(any & ~all);
+      constant[word] = all & ~stored[word];
+      final int more = Long.bitCount(stored[word]);
       if (bits + more > Long.SIZE) {
         size += BitUnpackSimd.packedBytes(count, bits);
         bits = 0;
@@ -165,6 +165,28 @@ public final class HOTLeafBodyWriter {
     }
     size += BitUnpackSimd.packedBytes(count, bits);
     bitKeys = size <= 2 * Short.BYTES + BitUnpackSimd.packedBytes(count, width(keyTotal - count * leastKey)) + keyTotal;
+  }
+
+  /**
+   * FMT-228: everything between the highest and the lowest varying bit, without the longest run
+   * between them that does not vary, the most significant one of equal runs.
+   */
+  private static long storedBits(final long varying) {
+    if (varying == 0) {
+      return 0;
+    }
+    final long span = -1L >>> Long.numberOfLeadingZeros(varying) & -1L << Long.numberOfTrailingZeros(varying);
+    long gaps = span & ~varying;
+    long widest = 0;
+    while (gaps != 0) {
+      // Adding the lowest bit of the lowest gap carries through it to a varying bit.
+      final long gap = gaps & ~(gaps + (gaps & -gaps));
+      if (Long.bitCount(gap) >= Long.bitCount(widest)) {
+        widest = gap;
+      }
+      gaps ^= gap;
+    }
+    return span & ~widest;
   }
 
   private int words() {
@@ -282,7 +304,7 @@ public final class HOTLeafBodyWriter {
   private void writeBitColumns(final BytesOut<?> sink) {
     sink.writeByte((byte) leastKey);
     sink.writeByte((byte) longestKey);
-    writeMask(sink, varying);
+    writeMask(sink, stored);
     writeMask(sink, constant);
     for (int i = 0; i < count; i++) {
       column[i] = keyLengths[i];
@@ -290,7 +312,7 @@ public final class HOTLeafBodyWriter {
     writeColumn(sink, count, leastKey, width(longestKey - leastKey));
     int bits = 0;
     for (int word = 0; word < words(); word++) {
-      final int more = Long.bitCount(varying[word]);
+      final int more = Long.bitCount(stored[word]);
       if (bits + more > Long.SIZE) {
         writeColumn(sink, count, 0, bits);
         bits = 0;
@@ -305,9 +327,14 @@ public final class HOTLeafBodyWriter {
 
   /** Join the codes of one suffix word to the group in {@link #column}, below its {@code bits}. */
   private void appendCodes(final int word, final int bits, final int more) {
-    final long mask = varying[word];
+    final long low = stored[word] & ~(stored[word] + (stored[word] & -stored[word]));
+    final long high = stored[word] ^ low;
+    final int lowShift = Long.numberOfTrailingZeros(low);
+    final int highShift = high == 0
+        ? 0
+        : Long.numberOfTrailingZeros(high) - Long.bitCount(low);
     for (int i = 0, at = word * MAX_ENTRIES; i < count; i++, at++) {
-      final long code = Long.compress(keyWords[at], mask);
+      final long code = (keyWords[at] & high) >>> highShift | (keyWords[at] & low) >>> lowShift;
       column[i] = bits == 0
           ? code
           : column[i] << more | code;

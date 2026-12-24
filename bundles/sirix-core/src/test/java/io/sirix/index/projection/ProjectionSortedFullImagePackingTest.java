@@ -186,8 +186,7 @@ final class ProjectionSortedFullImagePackingTest {
     }
   }
 
-  private static void assertStoredImage(final StorageEngineReader reader, final int largest)
-      throws IOException {
+  private static void assertStoredImage(final StorageEngineReader reader, final int largest) throws IOException {
     final PageReference root = ProjectionIndexHOTStorage.rootReference(reader, 0);
     assertNotNull(root);
     assertTrue(root.hasHash());

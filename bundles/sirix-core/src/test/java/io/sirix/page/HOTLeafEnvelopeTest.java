@@ -165,7 +165,9 @@ final class HOTLeafEnvelopeTest {
     }
   }
 
-  /** More pairs than a leaf has entries, on a fresh thread whose reader scratch has its first size. */
+  /**
+   * More pairs than a leaf has entries, on a fresh thread whose reader scratch has its first size.
+   */
   @Test
   @Verifies("FMT-211")
   void aSideMapLargerThanTheEntryCountReadsBackInFull() throws Exception {
@@ -208,7 +210,9 @@ final class HOTLeafEnvelopeTest {
     assertArrayEquals(bytes(0x33), HOTProjectionImage.copyIfFits(selection).select(bytes(9), 0).value());
   }
 
-  /** A stored leaf holds one frame of its own size; a refused image and a closed leaf give it back. */
+  /**
+   * A stored leaf holds one frame of its own size; a refused image and a closed leaf give it back.
+   */
   @Test
   @Verifies("FMT-230")
   void aStoredLeafBindsItsFrameAndReturnsIt() throws Exception {
@@ -265,16 +269,16 @@ final class HOTLeafEnvelopeTest {
   @Verifies("FMT-229")
   void storedPostingFragmentsCombine(final VersioningType versioning) throws Exception {
     for (final IndexType index : new IndexType[] {IndexType.CAS, IndexType.VALIDTIME}) {
-      final List<Entry> older = List.of(new Entry(bytes(4, 1), posting(1, 2)), new Entry(bytes(4, 2), posting(255, 256)),
-          new Entry(bytes(4, 3), posting(0, 65_535)));
-      final byte[] newest = HOTLeafReferenceCodec.encode(index, 7, 4, 2,
-          List.of(new Entry(bytes(4, 2), bytes(0xfe))), false, new long[0], KeyForm.CHOSEN);
+      final List<Entry> older = List.of(new Entry(bytes(4, 1), posting(1, 2)),
+          new Entry(bytes(4, 2), posting(255, 256)), new Entry(bytes(4, 3), posting(0, 65_535)));
+      final byte[] newest = HOTLeafReferenceCodec.encode(index, 7, 4, 2, List.of(new Entry(bytes(4, 2), bytes(0xfe))),
+          false, new long[0], KeyForm.CHOSEN);
       final byte[] oldest = HOTLeafReferenceCodec.encode(index, 7, 3, 1, older, true, new long[0], KeyForm.CHOSEN);
       try (HOTLeafPage first = Reader.FRAGMENT.read(newest);
           HOTLeafPage second = Reader.FRAGMENT.read(oldest);
           HOTLeafPage result = versioning.combineHOTLeafPages(List.of(first, second), 3, null)) {
-        HOTLeafFrames.assertReads(result,
-            List.of(older.get(0), new Entry(bytes(4, 2), bytes(0xfe)), older.get(2)), index.toString());
+        HOTLeafFrames.assertReads(result, List.of(older.get(0), new Entry(bytes(4, 2), bytes(0xfe)), older.get(2)),
+            index.toString());
       }
     }
   }

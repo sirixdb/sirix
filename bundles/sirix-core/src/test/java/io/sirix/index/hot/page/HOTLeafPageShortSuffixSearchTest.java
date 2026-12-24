@@ -28,10 +28,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Lookups of probe keys shorter than eight bytes follow the leaf's key order: unsigned byte-wise
- * lexicographic order, a proper prefix sorting first ({@link Arrays#compareUnsigned(byte[], byte[])}
- * is the oracle). A present key returns its entry, an absent key {@code -(insertionPoint + 1)}. This
- * holds on a writable leaf, where each search step costs one counted suffix load, and on a compact
- * image in either stored key form.
+ * lexicographic order, a proper prefix sorting first
+ * ({@link Arrays#compareUnsigned(byte[], byte[])} is the oracle). A present key returns its entry,
+ * an absent key {@code -(insertionPoint + 1)}. This holds on a writable leaf, where each search
+ * step costs one counted suffix load, and on a compact image in either stored key form.
  */
 @Isolated
 final class HOTLeafPageShortSuffixSearchTest {

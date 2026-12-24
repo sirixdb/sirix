@@ -988,7 +988,7 @@ behind the frame, and a span column whose total or last end is wrong.
 - **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java)
 - **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafLayoutConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafLayoutConformanceTest.java); [HOTLeafPageRoutingIndexWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPageRoutingIndexWorkTest.java); [HOTLeafKeyContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafKeyContractTest.java); [HOTLeafPagePackedKeyBitsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPagePackedKeyBitsTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The bit columns keep only what differs between the keys of one leaf. They need `Long.compress` once per word of a probe and `Long.expand` once per word of a key that is decoded. The JDK replaces both by one instruction on x86-64 with BMI2; without it they are short loops. The trie search already depends on the same instruction.
+- **Gap/note:** The bit columns keep little more than what differs between the keys of one leaf. A word stores at most two runs of bits, so that a probe is packed and a key is unpacked by two shifts and two masks per word. A free choice of bits would be smaller but needs a bit gather and a bit scatter per word (`Long.compress`, `Long.expand`), which OpenJDK 21 and 25 ran as loops of about 40 operations on a machine with BMI2 (see [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#open-choices)).
 
 The *suffix* of a key is what follows the common prefix. Suffixes are strictly ascending in
 unsigned byte order; a suffix that is a prefix of another comes first.
@@ -1002,26 +1002,29 @@ unsigned byte order; a suffix that is a prefix of another comes first.
 | ends | span column of `n` entries (FMT-227) |
 | suffixes | total, in key order, without gaps |
 
-**Form 1, bit columns.** Let `L` be the longest suffix length, at most 64, and extend each suffix
-with zero bytes to `L` bytes. A bit position is *varying* when two of the extended suffixes differ
-there, and *constant* otherwise.
+**Form 1, bit columns.** Let `L` be the longest suffix length, at most 64. Extend each suffix with
+zero bytes to `L` bytes and cut the `L` bytes into words of eight bytes, the last one extended with
+zeros. A bit position is *varying* when two of the extended suffixes differ there. The *stored*
+bits of a word are at most two runs of adjacent positions that hold all its varying ones: all
+positions from the first varying one to the last, without the longest run of positions between them
+that do not vary. Of several longest runs the first one, the most significant, is left out. A
+position that is not stored is *constant*.
 
 | Field | Width |
 |---|---|
 | least suffix length | u8 |
 | longest suffix length `L` | u8, 0 to 64 |
-| varying bits | `L` bytes, 1 at each varying position |
-| constant bits | `L` bytes, the common value at each constant position, 0 at each varying one |
+| stored bits | `L` bytes, 1 at each stored position |
+| constant bits | `L` bytes, the common value at each constant position, 0 at each stored one |
 | length column | `n` values `length − least`, in the width of `L − least` |
 | code columns | see below |
 
-Bit positions count from the most significant bit of the first byte. Cut the `L` bytes into words
-of eight bytes, the last one extended with zeros. The *code* of a word is the number formed by its
-varying bits in order. Starting with the first word, join the codes of adjacent words into one
-*code group* as long as the group has at most 64 bits; a word that does not fit starts the next
-group. Within a group the earlier word has the more significant bits. Each group is one packed
-column of `n` values in the width of the group; the columns follow each other in word order, each
-padded to a whole byte. A leaf whose suffixes have no varying bit has no code column.
+Bit positions count from the most significant bit of the first byte. The *code* of a word is the
+number formed by its stored bits in order. Starting with the first word, join the codes of adjacent
+words into one *code group* as long as the group has at most 64 bits; a word that does not fit
+starts the next group. Within a group the earlier word has the more significant bits. Each group is
+one packed column of `n` values in the width of the group; the columns follow each other in word
+order, each padded to a whole byte. A leaf of one key has no stored bit and no code column.
 
 The order of the keys is the order of the tuples (code of group 0, code of group 1, …, suffix
 length), compared as unsigned numbers. This holds without exception, because all keys agree on every
@@ -1032,22 +1035,22 @@ extends or cuts the probe to `L` bytes. When the probe agrees with the constant 
 and length are compared with the columns. A probe longer than `L` that agrees on `L` bytes sorts
 after the entry with the same codes. When the probe differs at a constant position, it is in no
 entry. Let `d` be the first such position. All keys have the same bit there, so the place of the
-probe is behind every key that equals it in the varying bits before `d` if the probe has a 1 at `d`,
+probe is behind every key that equals it in the stored bits before `d` if the probe has a 1 at `d`,
 and in front of them if it has a 0. The result MUST equal that of a binary search over the full
 keys, for present and absent keys, in the exact lookup and in the search for a lower or upper bound.
 
-A reader MUST refuse a longest length above 64 or below the least one, a bit set both in the varying
-and in the constant bits, and, on access, a length above `L`. It MUST refuse suffix bytes whose
-totals break FMT-227. Key order is not checked when a leaf is read; the checksum of the page
+A reader MUST refuse a longest length above 64 or below the least one, a word whose stored bits form
+more than two runs, a bit set both in the stored and in the constant bits, and, on access, a length
+above `L`. It MUST refuse suffix bytes whose totals break FMT-227. Key order is not checked when a leaf is read; the checksum of the page
 protects it (FMT-202), and a disordered image can only give a wrong place, never a read outside the
 section.
 
 **Acceptance criteria.** Pin both forms by hand. Compare every lookup with a sorted list of keys for
 leaves of 1, 2, 32, 33 and 512 entries: every stored key, the empty key, each key with a byte added
 and removed, each neighbour in the last bit, and probes that differ from the constant bits at the
-first, a middle and the last position in both directions. Cover code widths 0 to 64, one to eight
-words, a group that ends exactly at 64 bits, and lengths 0 to 65. Require at most
-`⌈log2(n + 1)⌉` probed entries for one lookup, as before.
+first, a middle and the last position in both directions. Cover code widths 0 to 64, words of no,
+one, two and more varying runs with equal and unequal gaps, one to eight words, a group that ends
+exactly at 64 bits, and lengths 0 to 65. Require at most `⌈log2(n + 1)⌉` probed entries for one lookup, as before.
 
 ### FMT-229 — HOT leaf value sections
 

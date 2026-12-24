@@ -720,6 +720,38 @@ public final class NodeReferencesSerializer {
       lastKey = key;
     }
 
+    /**
+     * Append a posting read from an ordinal column, with the result {@link #add} gives key by key. It
+     * is decoded in one pass behind the keys collected so far, or, once they are a bitmap, into the
+     * then unused array.
+     */
+    private void addOrdinals(final HOTLeafPage leaf, final long ref, final long high, final int ordinals) {
+      if (bitmap == null && count + ordinals > COMPACT_LIMIT) {
+        spillToBitmap();
+      }
+      final int from = count;
+      if (keys.length < from + ordinals) {
+        keys = Arrays.copyOf(keys, Math.max(keys.length, Integer.highestOneBit(from + ordinals - 1) << 1));
+      }
+      final long[] target = keys;
+      final int ascending = leaf.readPostingOrdinals(ref, high, target, from);
+      if (ascending != ordinals) {
+        throw new IllegalArgumentException("Posting ordinals must be strictly increasing at " + ascending);
+      }
+      Roaring64Bitmap spilled = bitmap;
+      if (spilled == null && from > 0 && Long.compareUnsigned(target[from], lastKey) <= 0) {
+        spilled = spillToBitmap();
+      }
+      if (spilled != null) {
+        for (int i = 0; i < ordinals; i++) {
+          spilled.add(target[from + i]);
+        }
+        return;
+      }
+      count = from + ordinals;
+      lastKey = target[count - 1];
+    }
+
     /** Delta order is chronological, so insert within the bounded compact run without spilling. */
     private void addDelta(final long key) {
       if (bitmap != null || count == 0 || Long.compareUnsigned(key, lastKey) > 0) {
@@ -877,15 +909,7 @@ public final class NodeReferencesSerializer {
       }
       final int ordinals = HOTLeafPage.postingOrdinalCount(ref);
       if (ordinals >= 0) {
-        long previous = -1;
-        for (int i = 0; i < ordinals; i++) {
-          final long bit16 = leaf.postingOrdinal(ref, i);
-          if (bit16 <= previous) {
-            throw new IllegalArgumentException("Posting ordinals must be strictly increasing at " + i);
-          }
-          add(high | bit16);
-          previous = bit16;
-        }
+        addOrdinals(leaf, ref, high, ordinals);
         return true;
       }
       if (length > leaf.slotCapacity()) {

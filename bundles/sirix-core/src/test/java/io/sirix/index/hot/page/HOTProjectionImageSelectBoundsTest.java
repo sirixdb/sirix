@@ -127,7 +127,9 @@ final class HOTProjectionImageSelectBoundsTest {
     }
   }
 
-  /** An entry of an empty suffix and an empty value is an entry; the cache is charged for its lanes. */
+  /**
+   * An entry of an empty suffix and an empty value is an entry; the cache is charged for its lanes.
+   */
   @Test
   void aSoleSlotWithAnEmptySuffixAndValueKeepsItsWordLanes() throws Exception {
     final byte[][] keys = {{11, 12, 13}};
@@ -159,7 +161,8 @@ final class HOTProjectionImageSelectBoundsTest {
   @Test
   void aPackedImageWithTwoEqualSlotKeysIsRefusedWhenItsDirectoryIsPrepared() throws Exception {
     final List<HOTLeafReferenceCodec.Entry> entries = List.of(new HOTLeafReferenceCodec.Entry(bytes(11, 1), value(0)),
-        new HOTLeafReferenceCodec.Entry(bytes(11, 2), value(1)), new HOTLeafReferenceCodec.Entry(bytes(11, 2), value(2)));
+        new HOTLeafReferenceCodec.Entry(bytes(11, 2), value(1)),
+        new HOTLeafReferenceCodec.Entry(bytes(11, 2), value(2)));
     final byte[] wire = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 1, entries, true, new long[0],
         HOTLeafReferenceCodec.KeyForm.CHOSEN);
     final HOTProjectionImage image = open(wire);

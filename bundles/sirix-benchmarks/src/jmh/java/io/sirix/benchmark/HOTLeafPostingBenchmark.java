@@ -7,7 +7,9 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkAccumulator;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.memorymapped.MMFileReader;
 import io.sirix.node.MemorySegmentBytesOut;
@@ -27,6 +29,7 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
+import org.openjdk.jmh.infra.Blackhole;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -34,8 +37,8 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Loading a value-index leaf, finding its keys and reading its postings, one arm per build: the same
- * class runs over main's classes and over the candidate's.
+ * Loading a value-index leaf, finding its keys and reading its postings, one arm per build: the
+ * same class runs over main's classes and over the candidate's.
  */
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)
@@ -60,6 +63,7 @@ public class HOTLeafPostingBenchmark {
   private MemorySegment wire;
   private HOTLeafPage leaf;
   private int cursor;
+  private final ChunkAccumulator accumulator = new ChunkAccumulator();
 
   @Setup(Level.Trial)
   @SuppressWarnings("MustBeClosedChecker") // Trial-owned arena is closed in tearDown.
@@ -102,28 +106,21 @@ public class HOTLeafPostingBenchmark {
     return leaf.findEntry(keys[cursor++ & ENTRIES - 1]);
   }
 
-  /** Find a key and read every ordinal of its posting. */
+  /** Find a key and collect its posting, as a point read does. */
   @Benchmark
-  public long lookupAndRead() {
-    return sum(leaf.valueRef(leaf.findEntry(keys[cursor++ & ENTRIES - 1])));
+  public NodeReferences lookupAndRead() {
+    accumulator.addChunk(leaf, leaf.valueRef(leaf.findEntry(keys[cursor++ & ENTRIES - 1])), 0);
+    return accumulator.toNodeReferencesAndReset();
   }
 
-  /** Read the chunk of every key and its posting in order, as a range scan does. */
+  /** Read the chunk of every key and collect its posting in order, as a range scan does. */
   @Benchmark
-  public long scan() {
-    long sum = 0;
+  public void scan(final Blackhole sink) {
     for (int i = 0; i < ENTRIES; i++) {
-      sum += leaf.readKeyIntBE(i, keyBytes - Integer.BYTES) + sum(leaf.valueRef(i));
+      final long chunk = leaf.readKeyIntBE(i, keyBytes - Integer.BYTES) & 0xFFFFFFFFL;
+      accumulator.addChunk(leaf, leaf.valueRef(i), chunk << 16);
+      sink.consume(accumulator.toNodeReferencesAndReset());
     }
-    return sum;
-  }
-
-  private long sum(final long ref) {
-    long sum = 0;
-    for (int i = 0, count = leaf.refByteAt(ref, 1) & 0xff; i < count; i++) {
-      sum += leaf.refLongBEAt(ref, 2 + i * Long.BYTES);
-    }
-    return sum;
   }
 
   @TearDown(Level.Trial)

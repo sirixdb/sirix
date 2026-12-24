@@ -54,8 +54,19 @@ public final class HOTLeafBody {
   private static final long POSTING_REF = 1L << 62;
   private static final int REF_START_MASK = 0x3fff_ffff;
 
-  /** Ints kept per word: offset and width of its code group, and the bits of the group behind it. */
-  private static final int WORD_INTS = 3;
+  /**
+   * Longs kept per word: its high run and its low run of stored bits, its constant bits, and where
+   * its code is: from bit 32 on the bit position in the first entry, then the bits of the word, how
+   * far its low and its high run lie above their code, and in the lowest bits the group's width.
+   */
+  private static final int WORD_LONGS = 4;
+  private static final int WIDTH_BITS = 7;
+  private static final int WIDTH_MASK = (1 << WIDTH_BITS) - 1;
+  private static final int HIGH_SHIFT = WIDTH_BITS;
+  private static final int LOW_SHIFT = HIGH_SHIFT + 6;
+  private static final int WORD_BITS = LOW_SHIFT + 6;
+  /** A value of at most this many bits lies in the word loaded from its first byte. */
+  private static final int ONE_LOAD_BITS = Long.SIZE - Byte.SIZE + 1;
   /** Ints kept per code group: offset, width, first word, first word behind it. */
   private static final int GROUP_INTS = 4;
 
@@ -78,6 +89,8 @@ public final class HOTLeafBody {
   private @Nullable MemorySegment image;
   private byte @Nullable [] array;
   private long base;
+  /** Last offset with eight bytes of the native image from it on, or negative for a heap image. */
+  private int lastWord;
   private int count;
   private int size;
 
@@ -91,10 +104,10 @@ public final class HOTLeafBody {
   private int keyPool;
   private int words;
   private int groups;
-  /** Per word its varying bits and its constant bits. */
-  private long[] masks = NO_LONGS;
-  /** {@link #WORD_INTS} per word, then {@link #GROUP_INTS} per group. */
-  private int[] columns = NO_INTS;
+  /** {@link #WORD_LONGS} per word. */
+  private long[] wordCodes = NO_LONGS;
+  /** {@link #GROUP_INTS} per group. */
+  private int[] groupColumns = NO_INTS;
 
   // Value section. Postings span ordinals, opaque values span bytes.
   private boolean postings;
@@ -105,7 +118,7 @@ public final class HOTLeafBody {
   private int valuePool;
   private int ordinalBase;
   private int ordinalWidth;
-  private long ordinalMask;
+  private int ordinalsPerWord;
   private int carried;
   private int carriedIndexes;
   private int carriedEnds;
@@ -227,6 +240,7 @@ public final class HOTLeafBody {
       base = 0;
       source.read(array);
     }
+    bindImage();
     count = entries;
     bitKeys = keyForm == KEY_BITS;
     postings = valueForm == VALUE_POSTINGS;
@@ -269,12 +283,9 @@ public final class HOTLeafBody {
     require(keyColumn, available);
     keyWidth = Integer.SIZE - Integer.numberOfLeadingZeros(longestKey - leastKey);
     words = longestKey + Long.BYTES - 1 >>> 3;
-    if (masks.length < 2 * words) {
-      masks = new long[2 * words];
-    }
-    final int firstGroup = WORD_INTS * words;
-    if (columns.length < firstGroup + GROUP_INTS * words) {
-      columns = new int[firstGroup + GROUP_INTS * words];
+    if (wordCodes.length < WORD_LONGS * words) {
+      wordCodes = new long[WORD_LONGS * words];
+      groupColumns = new int[GROUP_INTS * words];
     }
     int column = keyColumn + BitUnpackSimd.packedBytes(count, keyWidth);
     groups = 0;
@@ -284,39 +295,62 @@ public final class HOTLeafBody {
       do {
         final int at = 2 + to * Long.BYTES;
         final int length = Math.min(Long.BYTES, longestKey - to * Long.BYTES);
-        final long varying = wordBE(at, length);
+        final long stored = wordBE(at, length);
         final long constant = wordBE(at + longestKey, length);
-        final int more = Long.bitCount(varying);
+        final int more = Long.bitCount(stored);
         if (bits + more > Long.SIZE) {
           break;
         }
-        if ((varying & constant) != 0) {
+        if ((stored & constant) != 0) {
           throw malformed("constant key bits");
         }
-        masks[2 * to] = varying;
-        masks[2 * to + 1] = constant;
+        readRuns(to, stored, constant, more);
         bits += more;
         to++;
       } while (to < words);
       int behind = bits;
       for (int word = from; word < to; word++) {
-        behind -= Long.bitCount(masks[2 * word]);
-        columns[WORD_INTS * word] = column;
-        columns[WORD_INTS * word + 1] = bits;
-        columns[WORD_INTS * word + 2] = behind;
+        final int at = WORD_LONGS * word + 3;
+        behind -= wordBits(word);
+        wordCodes[at] |= (long) (column * Byte.SIZE + behind) << Integer.SIZE | bits;
       }
       if (bits != 0) {
-        final int group = firstGroup + GROUP_INTS * groups++;
-        columns[group] = column;
-        columns[group + 1] = bits;
-        columns[group + 2] = from;
-        columns[group + 3] = to;
+        final int group = GROUP_INTS * groups++;
+        groupColumns[group] = column;
+        groupColumns[group + 1] = bits;
+        groupColumns[group + 2] = from;
+        groupColumns[group + 3] = to;
         column += BitUnpackSimd.packedBytes(count, bits);
       }
       from = to;
     }
     require(column, available);
     return column;
+  }
+
+  /** Split the stored bits of a word into its runs, so that they are moved by shifts (FMT-228). */
+  private void readRuns(final int word, final long stored, final long constant, final int bits) {
+    final long firstBits = stored & ~(stored << 1);
+    if (Long.bitCount(firstBits) > 2) {
+      throw malformed("more than two runs of stored key bits");
+    }
+    final int lowStart = Long.numberOfTrailingZeros(stored);
+    // The run that starts at the lowest stored bit: adding that bit carries through the run.
+    final long low = stored & ~(stored + (stored & -stored));
+    final long high = stored ^ low;
+    final int highShift = high == 0
+        ? 0
+        : Long.numberOfTrailingZeros(high) - Long.bitCount(low);
+    final int at = WORD_LONGS * word;
+    wordCodes[at] = high;
+    wordCodes[at + 1] = low;
+    wordCodes[at + 2] = constant;
+    wordCodes[at + 3] = bits << WORD_BITS | (lowStart & Long.SIZE - 1) << LOW_SHIFT | highShift << HIGH_SHIFT;
+  }
+
+  /** Stored bits of a word. */
+  private int wordBits(final int word) {
+    return (int) wordCodes[WORD_LONGS * word + 3] >>> WORD_BITS;
   }
 
   private int readOpaque(final int from, final int available) {
@@ -341,7 +375,9 @@ public final class HOTLeafBody {
     if (ordinalWidth > MAX_ORDINAL_WIDTH || carried > count) {
       throw malformed("ordinal width " + ordinalWidth + " or carried count " + carried);
     }
-    ordinalMask = BitUnpackSimd.maskFor(ordinalWidth);
+    ordinalsPerWord = ordinalWidth == 0
+        ? MAX_POSTING_COUNT
+        : ONE_LOAD_BITS / ordinalWidth;
     valueColumn = from + POSTING_SECTION_HEADER;
     valueWidth = spanWidth(leastValue, valueTotal);
     valuePool = valueColumn + BitUnpackSimd.packedBytes(count, valueWidth);
@@ -382,7 +418,7 @@ public final class HOTLeafBody {
 
   /** Conservative heap bytes of this object and its arrays. */
   long heapBytes() {
-    return 192L + (long) masks.length * Long.BYTES + (long) columns.length * Integer.BYTES;
+    return 192L + (long) wordCodes.length * Long.BYTES + (long) groupColumns.length * Integer.BYTES;
   }
 
   /** Rebase an unpublished view to memory its leaf can retain. */
@@ -391,7 +427,15 @@ public final class HOTLeafBody {
     image = destination;
     array = null;
     base = 0;
+    bindImage();
     return this;
+  }
+
+  private void bindImage() {
+    final MemorySegment nativeImage = image;
+    lastWord = nativeImage == null
+        ? -1
+        : (int) Math.min(nativeImage.byteSize() - base - Long.BYTES, Integer.MAX_VALUE);
   }
 
   /** The bytes of both sections; refs without {@link #POSTING_REF} address them. */
@@ -415,7 +459,7 @@ public final class HOTLeafBody {
   }
 
   private void requireLastEnd(final int least, final int total, final int column, final int width) {
-    if (width != 0 && count * least + (int) decode(column, width, BitUnpackSimd.maskFor(width), count - 1) != total) {
+    if (width != 0 && count * least + smallAt(column, width, count - 1) != total) {
       throw malformed("last end");
     }
   }
@@ -445,6 +489,12 @@ public final class HOTLeafBody {
     return (long) begin << Integer.SIZE | end - begin;
   }
 
+  /** Value {@code index} of a column of 1 to 16 bits, which always lies in one word. */
+  private int smallAt(final int column, final int width, final int index) {
+    final int bit = index * width;
+    return (int) (wordLE(column + (bit >>> 3)) >>> (bit & 7)) & (1 << width) - 1;
+  }
+
   // ------------------------------------------------------------------ keys
 
   public int keyTailLength(final int index) {
@@ -454,11 +504,21 @@ public final class HOTLeafBody {
     if (keyWidth == 0) {
       return longestKey;
     }
-    final int length = leastKey + (int) decode(keyColumn, keyWidth, BitUnpackSimd.maskFor(keyWidth), index);
+    final int length = leastKey + smallAt(keyColumn, keyWidth, index);
     if (length > longestKey) {
       throw malformed("suffix length " + length);
     }
     return length;
+  }
+
+  /**
+   * Length up to which a key tail can be compared: its own, or that of the longest tail when shorter
+   * ones are continued by zeros. Zeros keep the order, and equal bytes are decided by the length.
+   */
+  int comparableTailLength(final int index) {
+    return bitKeys
+        ? longestKey
+        : (int) span(index, leastKey, keyTotal, keyColumn, keyWidth);
   }
 
   /** Common length of every key tail, or -1. */
@@ -470,15 +530,33 @@ public final class HOTLeafBody {
 
   /** Eight key bytes from {@code word * 8} on, continued by zeros behind the key. */
   private long bitWord(final int index, final int word) {
-    final long varying = masks[2 * word];
-    final long constant = masks[2 * word + 1];
-    if (varying == 0) {
-      return constant;
+    final int at = WORD_LONGS * word;
+    final long place = wordCodes[at + 3];
+    final int bits = (int) place >>> WORD_BITS;
+    if (bits == 0) {
+      return wordCodes[at + 2];
     }
-    final int at = WORD_INTS * word;
-    final int width = columns[at + 1];
-    final long code = decode(columns[at], width, BitUnpackSimd.maskFor(width), index) >>> columns[at + 2];
-    return Long.expand(code, varying) | constant;
+    // Bits of the group in front of the word leave through the masks. A shift uses six bits only.
+    final long code = codeAt((int) (place >>> Integer.SIZE) + index * ((int) place & WIDTH_MASK), bits);
+    return code << (int) (place >>> HIGH_SHIFT) & wordCodes[at]
+        | code << (int) (place >>> LOW_SHIFT) & wordCodes[at + 1] | wordCodes[at + 2];
+  }
+
+  /** {@code bits} bits at a bit position of the key section; other bits may follow above them. */
+  private long codeAt(final int position, final int bits) {
+    final int shift = position & 7;
+    final long code = wordLE(position >>> 3) >>> shift;
+    return bits <= ONE_LOAD_BITS || bits <= Long.SIZE - shift
+        ? code
+        : code | wordLE((position >>> 3) + Long.BYTES) << Long.SIZE - shift;
+  }
+
+  /** The stored bits of a key word side by side: the code of the word. */
+  private long pack(final long key, final int word) {
+    final int at = WORD_LONGS * word;
+    final long place = wordCodes[at + 3];
+    return (key & wordCodes[at]) >>> (int) (place >>> HIGH_SHIFT)
+        | (key & wordCodes[at + 1]) >>> (int) (place >>> LOW_SHIFT);
   }
 
   /** High-aligned bytes of a key tail, padding only beyond the end of the key. */
@@ -507,7 +585,16 @@ public final class HOTLeafBody {
 
   /** Big-endian int of four key-tail bytes starting at {@code pos}; the caller checks the range. */
   public int keyTailInt(final int index, final int pos) {
+    final int inWord = pos & 7;
+    if (bitKeys && inWord <= Integer.BYTES) {
+      return (int) (bitWord(index, pos >>> 3) >>> Integer.SIZE - inWord * Byte.SIZE);
+    }
     return (int) (keyTailWord(index, pos) >>> Integer.SIZE);
+  }
+
+  /** Length of the shortest key tail. */
+  int leastTailLength() {
+    return leastKey;
   }
 
   /** First bit in which two key tails differ, or -1; a tail that ends first differs at its end. */
@@ -576,18 +663,29 @@ public final class HOTLeafBody {
       return compareRange(keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE), key,
           keyStart, length);
     }
-    for (int pos = 0; pos < length; pos += Long.BYTES) {
-      long stored = bitWord(index, pos >>> 3);
-      final int left = length - pos;
-      if (left < Long.BYTES) {
-        stored &= -1L << (Long.BYTES - left) * Byte.SIZE;
-      }
-      final long probe = probeWord(key, keyStart + pos, left);
-      if (stored != probe) {
-        return Long.compareUnsigned(stored, probe);
-      }
+    if (length <= 0) {
+      return 0;
     }
-    return 0;
+    // The first word decides most comparisons; the loop behind it stays out of the caller's code.
+    final int comparison = compareWord(index, 0, key, keyStart, length);
+    return comparison != 0 || length <= Long.BYTES
+        ? comparison
+        : compareNextWords(index, key, keyStart, length);
+  }
+
+  private int compareNextWords(final int index, final byte[] key, final int keyStart, final int length) {
+    int comparison = 0;
+    for (int word = 1; comparison == 0 && word << 3 < length; word++) {
+      comparison = compareWord(index, word, key, keyStart, length);
+    }
+    return comparison;
+  }
+
+  private int compareWord(final int index, final int word, final byte[] key, final int keyStart, final int length) {
+    final int pos = word << 3;
+    final int behind = Math.max(0, pos + Long.BYTES - length) << 3;
+    return Long.compareUnsigned(bitWord(index, word) >>> behind,
+        probeWord(key, keyStart + pos, length - pos) >>> behind);
   }
 
   private int compareRange(final int sourceStart, final byte[] key, final int keyStart, final int length) {
@@ -618,8 +716,13 @@ public final class HOTLeafBody {
           ? word
           : word & -1L << (Long.BYTES - left) * Byte.SIZE;
     }
+    if (key.length >= Long.BYTES) {
+      // The last eight bytes of the array, moved up; what follows the key is cut off.
+      final long word = (long) ARRAY_LONG_BE.get(key, key.length - Long.BYTES) << (from + Long.BYTES - key.length << 3);
+      return word & -1L << (Long.BYTES - left) * Byte.SIZE;
+    }
     long word = 0;
-    for (int i = 0, end = Math.min(left, Long.BYTES); i < end; i++) {
+    for (int i = 0; i < left; i++) {
       word |= (key[from + i] & 0xffL) << (Long.SIZE - Byte.SIZE - (i << 3));
     }
     return word;
@@ -662,37 +765,61 @@ public final class HOTLeafBody {
    * agrees with it so far, and {@code tie} decides an equal code.
    */
   private int findBits(final byte[] key, final int from, final int wanted) {
+    final int own = Math.min(wanted, longestKey);
+    final int firstEnd = groups == 0
+        ? 0
+        : groupColumns[3];
     int differing = words;
     long fixed = 0;
     int tie = 0;
+    long code = 0;
     for (int word = 0; word < words; word++) {
-      final int pos = word << 3;
-      final long probe = probeWord(key, from + pos, Math.min(wanted, longestKey) - pos);
-      final long difference = (probe ^ masks[2 * word + 1]) & ~masks[2 * word];
+      long probe = probeWord(key, from + (word << 3), own - (word << 3));
+      final int at = WORD_LONGS * word;
+      final long difference = (probe ^ wordCodes[at + 2]) & ~(wordCodes[at] | wordCodes[at + 1]);
       if (difference != 0) {
         final long bit = Long.highestOneBit(difference);
-        differing = word;
         if ((probe & bit) != 0) {
-          fixed = probe | bit - 1;
+          probe |= bit - 1;
           tie = -1;
         } else {
-          fixed = probe & -bit;
+          probe &= -bit;
           tie = 1;
         }
+        differing = word;
+        fixed = probe;
+      }
+      if (word < firstEnd) {
+        code = join(code, probe, word);
+      }
+      if (tie != 0) {
         break;
       }
     }
-    final int firstGroup = WORD_INTS * words;
+    for (int word = differing + 1; word < firstEnd; word++) {
+      code = join(code, tie >> 31, word);
+    }
+    return searchCodes(code, key, from, wanted, differing, fixed, tie);
+  }
+
+  /** Append the code of a key word to those in front of it. */
+  private long join(final long code, final long key, final int word) {
+    final int bits = wordBits(word);
+    return bits == Long.SIZE
+        ? key
+        : code << bits | pack(key, word);
+  }
+
+  /** Binary search for the first group's {@code code}; the other groups decide between equal ones. */
+  private int searchCodes(final long code, final byte[] key, final int from, final int wanted, final int differing,
+      final long fixed, final int tie) {
     final int column = groups == 0
         ? 0
-        : columns[firstGroup];
+        : groupColumns[0] * Byte.SIZE;
     final int width = groups == 0
         ? 0
-        : columns[firstGroup + 1];
+        : groupColumns[1];
     final long mask = BitUnpackSimd.maskFor(width);
-    final long code = groups == 0
-        ? 0
-        : probeCode(0, key, from, wanted, differing, fixed, tie);
     int low = 0;
     int high = count;
     while (low < high) {
@@ -700,17 +827,9 @@ public final class HOTLeafBody {
       HOTLeafPage.countSuffixProbe();
       int comparison = width == 0
           ? 0
-          : Long.compareUnsigned(decode(column, width, mask, middle), code);
-      for (int group = 1; comparison == 0 && group < groups; group++) {
-        final int at = firstGroup + GROUP_INTS * group;
-        final int groupWidth = columns[at + 1];
-        comparison = Long.compareUnsigned(decode(columns[at], groupWidth, BitUnpackSimd.maskFor(groupWidth), middle),
-            probeCode(group, key, from, wanted, differing, fixed, tie));
-      }
+          : Long.compareUnsigned(codeAt(column + middle * width, width) & mask, code);
       if (comparison == 0) {
-        comparison = tie != 0
-            ? tie
-            : keyTailLength(middle) - wanted;
+        comparison = compareRest(middle, key, from, wanted, differing, fixed, tie);
       }
       if (comparison < 0) {
         low = middle + 1;
@@ -723,28 +842,34 @@ public final class HOTLeafBody {
     return -low - 1;
   }
 
-  private long probeCode(final int group, final byte[] key, final int from, final int wanted, final int differing,
+  /** Compare an entry whose first code equals the probe's: its other codes, then its length. */
+  private int compareRest(final int index, final byte[] key, final int from, final int wanted, final int differing,
       final long fixed, final int tie) {
-    final int at = WORD_INTS * words + GROUP_INTS * group;
-    long code = 0;
-    for (int word = columns[at + 2], to = columns[at + 3]; word < to; word++) {
-      final long probe;
-      if (word < differing) {
-        final int pos = word << 3;
-        probe = probeWord(key, from + pos, Math.min(wanted, longestKey) - pos);
-      } else if (word == differing) {
-        probe = fixed;
-      } else {
-        // Behind the difference: all ones for a probe above its neighbours, else all zeros.
-        probe = tie >> 31;
+    for (int group = 1; group < groups; group++) {
+      final int at = GROUP_INTS * group;
+      final int width = groupColumns[at + 1];
+      final long stored = codeAt(groupColumns[at] * Byte.SIZE + index * width, width) & BitUnpackSimd.maskFor(width);
+      long code = 0;
+      for (int word = groupColumns[at + 2], to = groupColumns[at + 3]; word < to; word++) {
+        final long probe;
+        if (word < differing) {
+          probe = probeWord(key, from + (word << 3), Math.min(wanted, longestKey) - (word << 3));
+        } else {
+          // Behind the difference: all ones for a probe above its neighbours, else all zeros.
+          probe = word == differing
+              ? fixed
+              : tie >> 31;
+        }
+        code = join(code, probe, word);
       }
-      final long varying = masks[2 * word];
-      final int bits = Long.bitCount(varying);
-      code = bits == Long.SIZE
-          ? probe
-          : code << bits | Long.compress(probe, varying);
+      final int comparison = Long.compareUnsigned(stored, code);
+      if (comparison != 0) {
+        return comparison;
+      }
     }
-    return code;
+    return tie != 0
+        ? tie
+        : keyTailLength(index) - wanted;
   }
 
   // ------------------------------------------------------------------ values
@@ -796,14 +921,44 @@ public final class HOTLeafBody {
 
   /** Ordinal {@code position} of the plain posting {@code ref}; the caller stays below its count. */
   int ordinal(final long ref, final int position) {
-    final int at = ((int) (ref >>> Integer.SIZE) & REF_START_MASK) + position;
     final int ordinal = ordinalBase + (ordinalWidth == 0
         ? 0
-        : (int) decode(valuePool, ordinalWidth, ordinalMask, at));
+        : smallAt(valuePool, ordinalWidth, ((int) (ref >>> Integer.SIZE) & REF_START_MASK) + position));
     if (ordinal > MAX_ORDINAL) {
       throw malformed("ordinal " + ordinal);
     }
     return ordinal;
+  }
+
+  /** Decode a whole posting, see {@link HOTLeafPage#readPostingOrdinals}. */
+  int readOrdinals(final long ref, final long high, final long[] target, final int at, final int ordinals) {
+    final int width = ordinalWidth;
+    final int least = ordinalBase;
+    final int mask = (1 << width) - 1;
+    final int perWord = ordinalsPerWord;
+    int bit = ((int) (ref >>> Integer.SIZE) & REF_START_MASK) * width;
+    int previous = -1;
+    int i = 0;
+    while (i < ordinals) {
+      long word = width == 0
+          ? 0
+          : wordLE(valuePool + (bit >>> 3)) >>> (bit & 7);
+      final int end = Math.min(i + perWord, ordinals);
+      bit += perWord * width;
+      for (; i < end; i++) {
+        final int ordinal = least + ((int) word & mask);
+        if (ordinal <= previous) {
+          return i;
+        }
+        target[at + i] = high | ordinal;
+        previous = ordinal;
+        word >>>= width;
+      }
+    }
+    if (previous > MAX_ORDINAL) {
+      throw malformed("ordinal " + previous);
+    }
+    return ordinals;
   }
 
   /** Ordinals of the plain posting {@code ref}; zero for the tombstone. */
@@ -888,13 +1043,17 @@ public final class HOTLeafBody {
 
   // ------------------------------------------------------------------ bytes
 
-  private long decode(final int column, final int width, final long mask, final int index) {
-    return array == null
-        ? BitUnpackSimd.decodeAt(image, base + column, width, mask, index)
-        : BitUnpackSimd.decodeAt(array, (int) base + column, width, mask, index);
+  /**
+   * Eight little-endian bytes. Every read of a cached leaf comes through here, and small compiled
+   * code is what lets the JIT inline it, so heap images and the end of the image are out of line.
+   */
+  private long wordLE(final int at) {
+    return at <= lastWord
+        ? SegmentAccess.getLongLE(image, base + at)
+        : otherWordLE(at);
   }
 
-  private long wordLE(final int at) {
+  private long otherWordLE(final int at) {
     return array == null
         ? BitUnpackSimd.readWordSafe(image, base + at)
         : BitUnpackSimd.readWordSafe(array, (int) base + at);

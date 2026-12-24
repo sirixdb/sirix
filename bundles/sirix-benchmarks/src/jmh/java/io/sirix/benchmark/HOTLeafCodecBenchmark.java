@@ -35,8 +35,8 @@ import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 
 /**
- * Cold materialization and warm lookup of leaves with identical logical contents, one arm per build:
- * the same benchmark classes run over main's classes and over the candidate's.
+ * Cold materialization and warm lookup of leaves with identical logical contents, one arm per
+ * build: the same benchmark classes run over main's classes and over the candidate's.
  */
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)

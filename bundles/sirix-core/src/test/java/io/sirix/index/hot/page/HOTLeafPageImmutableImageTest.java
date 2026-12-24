@@ -47,8 +47,7 @@ final class HOTLeafPageImmutableImageTest {
         assertTrue(leaf.put(key(row), value(row)));
       }
       return (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
-          new ByteArrayBytesIn(HOTLeafFrames.write(CONFIG, leaf)),
-          SerializationType.DATA);
+          new ByteArrayBytesIn(HOTLeafFrames.write(CONFIG, leaf)), SerializationType.DATA);
     }
   }
 

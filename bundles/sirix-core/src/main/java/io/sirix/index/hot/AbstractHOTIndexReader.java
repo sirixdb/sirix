@@ -842,6 +842,11 @@ public abstract class AbstractHOTIndexReader<K> {
         new NodeReferencesSerializer.ChunkAccumulator();
     private Map.@Nullable Entry<K, NodeReferences> nextEntry;
     private boolean closed;
+    /**
+     * Set by the first accepted slot. CAS and VALIDTIME groups are contiguous and ordered, so no slot
+     * behind an accepted one can belong to the excluded lower group again.
+     */
+    private boolean behindLowerBound;
 
     /**
      * @param lowerBoundKey serialized logical lower bound, or {@code null} for unbounded
@@ -945,7 +950,8 @@ public abstract class AbstractHOTIndexReader<K> {
     private boolean slotWithinBounds(final HOTLeafPage leaf, final int idx) {
       final byte[] lower = lowerBoundKey;
       if (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME) {
-        if (lower != null && !lowerInclusive && leaf.compareKeyPrefix(idx, lower, lower.length) == 0) {
+        if (lower != null && !lowerInclusive && !behindLowerBound
+            && leaf.compareKeyPrefix(idx, lower, lower.length) == 0) {
           return false;
         }
         final byte[] upper = upperBoundKey;
@@ -1009,6 +1015,7 @@ public abstract class AbstractHOTIndexReader<K> {
           }
           tornRounds = 0;
           if (!skip) {
+            behindLowerBound = true;
             break;
           }
           cursor.advance();
@@ -1061,18 +1068,22 @@ public abstract class AbstractHOTIndexReader<K> {
         // re-seek the group's first slot by its validated composite, and re-merge from scratch.
         group: for (int groupAttempt = 0;; groupAttempt++) {
           checkTornBound(groupAttempt);
+          // The cursor still stands on the slot groupComposite was copied from, so that slot needs
+          // neither its length nor a compare with its own key.
+          boolean head = groupAttempt == 0;
           while (cursor.hasNext()) {
             final HOTLeafPage leaf = cursor.currentLeafPage();
             final int idx = cursor.currentEntryIndex();
             final boolean groupEnd;
             try {
-              final int keyLength = leaf.getKeyLength(idx);
-              final boolean delta = (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
+              final int keyLength = head
+                  ? groupComposite.length
+                  : leaf.getKeyLength(idx);
+              final boolean inGroup = head || leaf.compareKeyPrefix(idx, groupComposite, prefixLen) == 0;
+              final boolean delta = inGroup && (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME)
                   && keyLength == compositeLen + PostingDeltas.SUFFIX_BYTES
-                  && leaf.compareKeyPrefix(idx, groupComposite, prefixLen) == 0
                   && PostingDeltas.isDelta(leaf.readKeyIntBE(idx, compositeLen) & 0xFFFFFFFFL);
-              groupEnd =
-                  !delta && (keyLength != compositeLen || leaf.compareKeyPrefix(idx, groupComposite, prefixLen) != 0);
+              groupEnd = !delta && (keyLength != compositeLen || !inGroup);
               if (!groupEnd) {
                 final long trailer = leaf.readKeyIntBE(idx, prefixLen) & 0xFFFFFFFFL;
                 final boolean ok = delta
@@ -1101,6 +1112,7 @@ public abstract class AbstractHOTIndexReader<K> {
             if (groupEnd) {
               break;
             }
+            head = false;
             cursor.advance();
           }
           break;

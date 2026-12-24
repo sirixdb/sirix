@@ -48,7 +48,8 @@ final class PageKindTest {
       // The leaf claims twelve used bytes, exactly the sum of both slots. Writing "twelve bytes, already
       // dense" would publish a page whose second entry points two bytes past its own payload.
       try (HOTLeafPage page = new HOTLeafPage(1, 1, IndexType.PROJECTION, slots, null, offsets, 2, 12)) {
-        assertThrows(IllegalStateException.class, () -> PageKind.HOT_LEAF_PAGE.serializePage(config, sink, page, SerializationType.DATA));
+        assertThrows(IllegalStateException.class,
+            () -> PageKind.HOT_LEAF_PAGE.serializePage(config, sink, page, SerializationType.DATA));
         final long position = sink.position();
         try (HOTLeafPage older = new HOTLeafPage(1, 0, IndexType.PROJECTION)) {
           page.setCompletePageRef(older);
@@ -57,7 +58,8 @@ final class PageKindTest {
               ResourceConfiguration.newBuilder("corrupt-sparse-directory")
                                    .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
                                    .build();
-          assertThrows(IllegalStateException.class, () -> PageKind.HOT_LEAF_PAGE.serializePage(sliding, sink, page, SerializationType.DATA));
+          assertThrows(IllegalStateException.class,
+              () -> PageKind.HOT_LEAF_PAGE.serializePage(sliding, sink, page, SerializationType.DATA));
           assertEquals(0, position, "the writer must reject the source before writing its envelope");
           assertEquals(0, sink.position());
         }

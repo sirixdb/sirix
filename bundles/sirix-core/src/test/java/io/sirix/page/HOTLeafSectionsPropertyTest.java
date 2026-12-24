@@ -11,6 +11,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer;
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkAccumulator;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.HOTLeafFrames.Reader;
 import io.sirix.page.HOTLeafReferenceCodec.Entry;
@@ -23,6 +24,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
@@ -100,16 +102,26 @@ final class HOTLeafSectionsPropertyTest {
   void everyCodeWidthFromZeroToSixtyFour() throws Exception {
     for (int width = 0; width <= 64; width++) {
       final SplittableRandom random = new SplittableRandom(width);
-      for (final int length : new int[] {8, 11, 24}) {
+      for (final int length : new int[] {8, 11, 24, -8, -16}) {
         // Choose which bits vary; the first and the last entry make sure that each of them does.
         final List<Integer> positions = new ArrayList<>();
+        final int bits = Math.abs(length) * 8;
+        // Two runs, where the bits between them fit: these widths are the widths of the column.
+        final int gap = length < 0 && width > 1 && width < bits
+            ? 1 + random.nextInt(bits - width)
+            : 0;
+        for (int i = 0; length < 0 && i < width; i++) {
+          positions.add(i < width / 2
+              ? i
+              : i + gap);
+        }
         while (positions.size() < width) {
-          final int bit = random.nextInt(length * 8);
+          final int bit = random.nextInt(bits);
           if (!positions.contains(bit)) {
             positions.add(bit);
           }
         }
-        final byte[] fixed = new byte[length];
+        final byte[] fixed = new byte[bits / 8];
         random.nextBytes(fixed);
         final TreeMap<byte[], byte[]> sorted = new TreeMap<>(Arrays::compareUnsigned);
         final int count = width < 9
@@ -205,8 +217,25 @@ final class HOTLeafSectionsPropertyTest {
 
   @Example
   @Verifies("FMT-228")
+  void aWordStoresAtMostTwoRunsOfBits() throws Exception {
+    // The bits in which two one-byte keys differ, and the bits the leaf stores for them.
+    final int[][] cases = {{0x01, 0x01}, {0x80, 0x80}, {0x81, 0x81}, {0xff, 0xff}, {0xf0, 0xf0}, {0x49, 0x4f},
+        {0x52, 0x72}, {0xa5, 0xe7}, {0x15, 0x17}, {0xaa, 0xbe}};
+    for (final int[] bits : cases) {
+      final List<Entry> entries = List.of(new Entry(bytes(0), bytes(1)), new Entry(bytes(bits[0]), bytes(2)));
+      try (HOTLeafPage leaf = HOTLeafFrames.leaf(IndexType.PROJECTION, entries)) {
+        final byte[] image = HOTLeafFrames.write(HOTLeafFrames.FULL, leaf);
+        assertEquals(bits[1], image[18] & 0xff, () -> "stored bits for " + Integer.toBinaryString(bits[0]));
+        assertEquals(0, image[19], "constant bits");
+      }
+      assertRoundTrip(IndexType.PROJECTION, entries);
+    }
+  }
+
+  @Example
+  @Verifies("FMT-228")
   void groupsOfWordsCloseAtSixtyFourBits() throws Exception {
-    // 64 varying bits in one word, 32 + 32 in two (one group), 33 + 32 (two groups), eight full words.
+    // 64 stored bits in one word, 32 + 32 in two (one group), 33 + 32 (two groups), eight full words.
     final List<int[]> bitsPerWord = List.of(new int[] {64}, new int[] {32, 32}, new int[] {33, 32},
         new int[] {0, 64, 0, 1}, new int[] {1, 63, 1}, new int[] {64, 64, 64, 64, 64, 64, 64, 64});
     for (final int[] shape : bitsPerWord) {
@@ -296,7 +325,8 @@ final class HOTLeafSectionsPropertyTest {
     final int key = 16;
     refuseOnLoad(bits, key, 2, "least above longest");
     refuseOnLoad(bits, key + 1, 65, "longest above 64");
-    refuseOnLoad(bits, key + 3, 0x0b, "a bit both varying and constant");
+    refuseOnLoad(bits, key + 2, 0x2a, "three runs of stored bits");
+    refuseOnLoad(bits, key + 3, 0x0b, "a bit both stored and constant");
     final int value = 21;
     refuseOnLoad(bits, value, 2, "value total below n times least");
     refuseOnLoad(bits, value, 0, "last value end is not the total");
@@ -361,6 +391,7 @@ final class HOTLeafSectionsPropertyTest {
         assertEquals(0xffff, leaf.refLongBEAt(leaf.valueRef(0), 2));
         assertThrows(IllegalStateException.class, () -> leaf.refLongBEAt(leaf.valueRef(0), 10));
         assertThrows(IllegalStateException.class, () -> leaf.copyStoredValue(0));
+        assertThrows(IllegalStateException.class, () -> new ChunkAccumulator().addChunk(leaf, leaf.valueRef(0), 0));
       }
       try (HOTLeafPage leaf = reader.read(many)) {
         assertThrows(IllegalStateException.class, () -> leaf.valueRef(0));
@@ -378,6 +409,67 @@ final class HOTLeafSectionsPropertyTest {
       assertEquals(1, leaf.getKeyLength(0));
       assertThrows(IllegalStateException.class, () -> leaf.getKeyLength(1));
       assertThrows(IllegalStateException.class, () -> leaf.getKey(1));
+    }
+  }
+
+  @Property(tries = 120)
+  @Verifies("FMT-229")
+  void collectedPostingsAreTheUnionOfTheirOrdinals(@ForAll final long seed,
+      @ForAll @IntRange(min = 1, max = 64) final int largest, @ForAll final boolean ordered) throws Exception {
+    final SplittableRandom random = new SplittableRandom(seed);
+    final List<Entry> entries = new ArrayList<>();
+    final List<int[]> postings = new ArrayList<>();
+    for (int i = 0; i < 40; i++) {
+      final int[] ordinals = random.ints(1 + random.nextInt(largest), 0, 0x10000).sorted().distinct().toArray();
+      postings.add(ordinals);
+      entries.add(new Entry(bytes(i), posting(ordinals)));
+    }
+    try (HOTLeafPage ordinary = HOTLeafFrames.leaf(IndexType.CAS, entries);
+        HOTLeafPage stored = Reader.HEAP.read(HOTLeafFrames.write(HOTLeafFrames.FULL, ordinary))) {
+      final ChunkAccumulator accumulator = new ChunkAccumulator();
+      for (int round = 0; round < 6; round++) {
+        final TreeSet<Long> expected = new TreeSet<>();
+        long chunk = 0;
+        for (int i = random.nextInt(40); i < 40; i++) {
+          // Ascending chunks, as a walk in key order meets them, or chunks that repeat and go back.
+          chunk = ordered
+              ? chunk + 1 + random.nextInt(3)
+              : random.nextInt(4);
+          final long high = chunk << 16;
+          for (final int ordinal : postings.get(i)) {
+            expected.add(high | ordinal);
+          }
+          final HOTLeafPage leaf = random.nextInt(4) == 0
+              ? ordinary
+              : stored;
+          accumulator.addChunk(leaf, leaf.valueRef(i), high);
+        }
+        assertArrayEquals(expected.stream().mapToLong(Long::longValue).toArray(),
+            accumulator.toNodeReferencesAndReset().getNodeKeys().toArray());
+      }
+    }
+  }
+
+  @Example
+  @Verifies("FMT-229")
+  void aPostingWhoseOrdinalsDoNotAscendIsNotCollected() throws Exception {
+    final byte[] image = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
+        List.of(new Entry(bytes(1), posting(0, 1, 2, 3)), new Entry(bytes(2), posting(1, 3))), true, new long[0],
+        KeyForm.CHOSEN);
+    final int ordinals = image.length - 2;
+    assertEquals(0b11_10_01_00, image[ordinals] & 0xff, "the first posting in two bits each");
+    for (final int damaged : new int[] {0b11_01_01_00, 0b10_11_01_00, 0b11_10_00_00, 0b11_10_00_01}) {
+      image[ordinals] = (byte) damaged;
+      for (final Reader reader : Reader.values()) {
+        try (HOTLeafPage leaf = reader.read(image)) {
+          final ChunkAccumulator accumulator = new ChunkAccumulator();
+          assertThrows(IllegalArgumentException.class, () -> accumulator.addChunk(leaf, leaf.valueRef(0), 0));
+          accumulator.reset();
+          accumulator.addChunk(leaf, leaf.valueRef(1), 1L << 16);
+          assertArrayEquals(new long[] {0x10001, 0x10003},
+              accumulator.toNodeReferencesAndReset().getNodeKeys().toArray());
+        }
+      }
     }
   }
 

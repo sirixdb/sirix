@@ -44,8 +44,8 @@ final class HOTLeafCodecAllocationTest {
   private static final int ENTRIES = 32;
   /**
    * Bytes per operation of the slot form on the same leaf and in the same lane, for one-byte and for
-   * nine-byte keys: this test's raw arm at the last revision that had it (e3fb06d68). The narrow
-   * lane has its own bounds only where vector code allocated.
+   * nine-byte keys: this test's raw arm at the last revision that had it (e3fb06d68). The narrow lane
+   * has its own bounds only where vector code allocated.
    */
   private static final int[] SLOT_FORM_ONE_BYTE_KEYS = {4424, 4424, 168, 0, 168, 784, 0, 2496};
   private static final int[] SLOT_FORM_NINE_BYTE_KEYS = {4456, 4456, 168, 0, 168, 792, 0, 2504};
@@ -76,8 +76,8 @@ final class HOTLeafCodecAllocationTest {
             least = Math.min(least, bytes);
           }
         }
-        System.out.printf("codecAllocation repeated=%s keyBytes=%d operation=%d bytes=%d bound=%d%n", repeated, keyBytes,
-            operation, least / ITERATIONS, bounds[operation]);
+        System.out.printf("codecAllocation repeated=%s keyBytes=%d operation=%d bytes=%d bound=%d%n", repeated,
+            keyBytes, operation, least / ITERATIONS, bounds[operation]);
         if (least > (long) bounds[operation] * ITERATIONS) {
           failures.append("operation ")
                   .append(operation)
@@ -104,8 +104,8 @@ final class HOTLeafCodecAllocationTest {
     Allocators.getInstance().init(1L << 30);
     try (Fixture fixture = new Fixture(repeated, keyBytes)) {
       for (final int operation : ZERO_ALLOCATION_OPERATIONS) {
-        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "operation " + operation,
-            ITERATIONS, 3, (operations, plantedObjects) -> {
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, "operation " + operation, ITERATIONS, 3,
+            (operations, plantedObjects) -> {
               long ran = 0;
               for (int i = 0; i < operations; i++) {
                 fixture.run(operation);
@@ -120,8 +120,7 @@ final class HOTLeafCodecAllocationTest {
     }
   }
 
-  private static long measure(final Fixture fixture, final int operation, final ThreadMXBean bean,
-      final long thread) {
+  private static long measure(final Fixture fixture, final int operation, final ThreadMXBean bean, final long thread) {
     final long before = bean.getThreadAllocatedBytes(thread);
     for (int i = 0; i < ITERATIONS; i++) {
       fixture.run(operation);

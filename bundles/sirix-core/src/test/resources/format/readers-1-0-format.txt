@@ -2,7 +2,7 @@ Immutable compatibility fixture: readers-1-0-format.zip
 Producer: the sirix-core 1.0 format writer whose HOT leaves hold a key and a value section
 (FMT-227 to FMT-229). It replaces the archive of the same name with slot directories, which
 that form retired; 1.0 keeps one format and reads no older development stores.
-SHA-256: 207cad90b76b39c4667c41b4b22d5c3b502e25d73bf33f1e7943297ae6da6c08
+SHA-256: 550e93bc27ae454bd4993cbee048ebf6801ed109831d76c069c7e99f6146808f
 
 The fixture was generated with FormatCompatibilityFixtureTest.writeFixture, the resource
 configured with hashType(NONE) and useDeweyIDs(true), writing to a fresh directory.

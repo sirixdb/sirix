@@ -62,7 +62,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Compact images retain all committed entries, but borrow neither buffers nor mutable search metadata.
+ * Compact images retain all committed entries, but borrow neither buffers nor mutable search
+ * metadata.
  */
 final class HOTCompactFragmentReadTest {
   private static final ResourceConfiguration CONFIG =
@@ -125,7 +126,8 @@ final class HOTCompactFragmentReadTest {
       assertTrue(compact.isCompactImage(), "this charge is only interesting for a compact image");
       final long packed = compact.slots().byteSize();
       assertEquals(packed, compact.getActualMemorySize(), "charge the retained sections");
-      // Nothing but the envelope and the side-reference trailer (one count byte and one pair) is left out.
+      // Nothing but the envelope and the side-reference trailer (one count byte and one pair) is left
+      // out.
       assertEquals(wire.length - ENVELOPE_BYTES - 17, packed);
       final long perPageHeap = compact.estimatedCanonicalCacheRetainedHeapBytes();
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
@@ -155,8 +157,8 @@ final class HOTCompactFragmentReadTest {
    *
    * <p>
    * The result below is built from the real allocator in that same shape, so the expectation is the
-   * allocator's own answer for the image's size rather than anything the page reports. Both
-   * key forms are covered: the leaf reads its sections inside that frame in either one.
+   * allocator's own answer for the image's size rather than anything the page reports. Both key forms
+   * are covered: the leaf reads its sections inside that frame in either one.
    */
   @ParameterizedTest
   @ValueSource(ints = {8, 80})
@@ -190,7 +192,10 @@ final class HOTCompactFragmentReadTest {
   }
 
   private static final int WIDE_VALUE_ROWS = 128;
-  /** Kind, version, flags, page key 123, revision, index kind, prefix length, 8 prefix bytes, count, forms. */
+  /**
+   * Kind, version, flags, page key 123, revision, index kind, prefix length, 8 prefix bytes, count,
+   * forms.
+   */
   private static final int ENVELOPE_BYTES = 3 + 1 + 4 + 1 + 2 + 8 + 4 + 1;
 
   /** Distinct 255-byte values under keys whose suffixes have {@code keyLength} bytes. */

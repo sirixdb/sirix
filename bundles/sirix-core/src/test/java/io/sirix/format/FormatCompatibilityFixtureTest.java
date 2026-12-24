@@ -89,7 +89,7 @@ final class FormatCompatibilityFixtureTest {
   private static final String ARCHIVE = "/format/compat-1-0-store.zip";
 
   /** The SHA-256 of the archive, as {@code compat-1-0-store.txt} records it. */
-  private static final String ARCHIVE_SHA_256 = "7b7db740fb9686d70df1184f3ff98dc6532f53de0a6bdb39f9ffba2714eb61ed";
+  private static final String ARCHIVE_SHA_256 = "8b745ed390006884fd73433808575465900b73d3a6b6c02ebbcf821bfd99b2e6";
 
   private static final String RESOURCE = "fixture";
 

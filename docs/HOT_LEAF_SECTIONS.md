@@ -10,8 +10,9 @@ layout with one example and lists the choices behind it.
 The leaf of a value index holds the keys of one path in key order. All start with the same bytes,
 which the page stores once. What is left of each key differs in few bits: for an integer index the
 low bits of the value and, rarely, the chunk number. The key section stores two bit masks, which
-bits differ and what the others are, and then only the differing bits of each key, side by side in
-one packed column. Because the kept bits stay in their order, comparing two such codes as numbers
+bits are kept and what the others are, and then only the kept bits of each key, side by side in one
+packed column. In every eight bytes of a key the kept bits are at most two runs that cover all
+differing bits, so that two shifts and two masks take a key apart or put it together. Because the kept bits stay in their order, comparing two such codes as numbers
 gives the order of the keys. A lookup reduces the probe to its code once and searches the column.
 
 The value section stores how many node keys each entry has and then all node keys of the leaf in one
@@ -37,7 +38,7 @@ resource of tier t100k, "JSON" the order log with times of day. They hold for th
 
 | # | Choice taken | Alternative | What the alternative costs or brings |
 |---|---|---|---|
-| 1 | Keys keep their differing bits | Byte runs with a base and a width per run | No `Long.expand`, which is a loop on machines without BMI2. Value-index keys grow from 4.8 to 5.4 MB (SH1) and from 19.1 to 23.7 MB (JSON) |
+| 1 | At most two runs of kept bits per eight key bytes | Exactly the differing bits, or whole bytes | Exactly the differing bits take 5.0 instead of 5.6 MB of value-index keys (SH1) and 19.0 instead of 22.3 MB (JSON), but every key needs a bit scatter and every probe a bit gather. OpenJDK 21 and 25 ran `Long.expand` and `Long.compress` as loops on a machine with BMI2, and lookups and scans were up to several times slower than with ordinary slots. Whole bytes save nothing in time and take 7.0 and 26.1 MB |
 | 2 | Bit widths | Whole-byte widths for ordinals | Plain loads instead of shift and mask. Value-index postings grow from 8.34 to 8.43 MB (SH1) and from 7.55 to 7.70 MB (JSON) |
 | 3 | Ends, so that any entry is found in constant time | Lengths only | Saves 1.3 MB of the value index (SH1) and 1.9 MB (JSON), but an entry needs the sum of all lengths before it |
 | 4 | Spans and ordinals are checked when they are read | Check the whole leaf on load | Refuses a damaged leaf at once instead of at the damaged entry, but costs work per entry on every cold leaf. That work was the largest part of the cold-read loss in November |
@@ -47,5 +48,5 @@ resource of tier t100k, "JSON" the order log with times of day. They hold for th
 | 8 | A leaf merged from several fragments stays in ordinary slots in the cache | Encode it after merging | Less memory per cached leaf, but encoding work on a cold read |
 | 9 | Bit columns end at 64 suffix bytes | A higher limit | More words per probe; the suffixes in the three stores are shorter |
 
-Recommendation: take all nine as they are. Number 1 is the one to reconsider first if machines
-without BMI2 become a target, number 6 if a paired timing shows that byte widths scan faster.
+Recommendation: take all nine as they are. Number 1 is the one to reconsider first if the JDK
+compiles both methods to one instruction everywhere, number 6 if a paired timing shows that byte widths scan faster.

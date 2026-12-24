@@ -194,10 +194,9 @@ final class HOTProjectionImageTest {
   /** Values of 1, 1 and 4 bytes end at 1, 2 and 6; the damaged first end is 4, behind the second. */
   @Test
   void malformedValueEndsCannotPublishUncheckedRanges() {
-    final List<HOTLeafReferenceCodec.Entry> entries =
-        List.of(new HOTLeafReferenceCodec.Entry(wordKey(1), new byte[1]),
-            new HOTLeafReferenceCodec.Entry(wordKey(2), new byte[1]),
-            new HOTLeafReferenceCodec.Entry(wordKey(3), new byte[4]));
+    final List<HOTLeafReferenceCodec.Entry> entries = List.of(new HOTLeafReferenceCodec.Entry(wordKey(1), new byte[1]),
+        new HOTLeafReferenceCodec.Entry(wordKey(2), new byte[1]),
+        new HOTLeafReferenceCodec.Entry(wordKey(3), new byte[4]));
     final byte[] wire = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 7, entries, true, new long[0],
         HOTLeafReferenceCodec.KeyForm.CHOSEN);
     final int ends = wire.length - 6 - 1;

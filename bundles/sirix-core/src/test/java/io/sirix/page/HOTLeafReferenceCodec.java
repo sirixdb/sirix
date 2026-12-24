@@ -116,6 +116,7 @@ public final class HOTLeafReferenceCodec {
         varying[bit] |= bit(suffix, bit) != bit(suffixes.getFirst(), bit);
       }
     }
+    final boolean[] stored = twoRuns(varying);
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     out.write(least);
     out.write(longest);
@@ -125,8 +126,8 @@ public final class HOTLeafReferenceCodec {
         for (int b = 0; b < 8; b++) {
           final int bit = at * 8 + b;
           final boolean set = kind == 0
-              ? varying[bit]
-              : !varying[bit] && bit(suffixes.getFirst(), bit);
+              ? stored[bit]
+              : !stored[bit] && bit(suffixes.getFirst(), bit);
           value = value << 1 | (set
               ? 1
               : 0);
@@ -140,12 +141,12 @@ public final class HOTLeafReferenceCodec {
     }
     column(out, lengths, width(longest - least));
 
-    // Join adjacent words while their varying bits fit 64.
+    // Join adjacent words while their stored bits fit 64.
     List<Integer> group = new ArrayList<>();
     for (int from = 0; from < bitCount; from += 64) {
       final List<Integer> word = new ArrayList<>();
       for (int bit = from; bit < Math.min(bitCount, from + 64); bit++) {
-        if (varying[bit]) {
+        if (stored[bit]) {
           word.add(bit);
         }
       }
@@ -157,6 +158,36 @@ public final class HOTLeafReferenceCodec {
     }
     codeColumn(out, suffixes, group);
     return out.toByteArray();
+  }
+
+  /**
+   * FMT-228: per word everything between its varying bits, without the first longest run between
+   * them.
+   */
+  private static boolean[] twoRuns(final boolean[] varying) {
+    final boolean[] stored = varying.clone();
+    for (int from = 0; from < varying.length; from += 64) {
+      final int to = Math.min(varying.length, from + 64);
+      int previous = -1;
+      int gapStart = 0;
+      int gapEnd = 0;
+      for (int bit = from; bit < to; bit++) {
+        if (varying[bit]) {
+          if (previous >= 0 && bit - previous - 1 > gapEnd - gapStart) {
+            gapStart = previous + 1;
+            gapEnd = bit;
+          }
+          for (int between = previous + 1; previous >= 0 && between < bit; between++) {
+            stored[between] = true;
+          }
+          previous = bit;
+        }
+      }
+      for (int bit = gapStart; bit < gapEnd; bit++) {
+        stored[bit] = false;
+      }
+    }
+    return stored;
   }
 
   private static void codeColumn(final ByteArrayOutputStream out, final List<byte[]> suffixes,

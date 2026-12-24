@@ -99,8 +99,8 @@ import java.util.function.IntConsumer;
  * </ul>
  * 
  * <p>
- * The two memory layouts, ordinary slots and stored sections, and their copy ownership are documented in
- * {@code docs/HOT_INDEX_SPECIFICATION.md}, sections 3.2 and 3.4.
+ * The two memory layouts, ordinary slots and stored sections, and their copy ownership are
+ * documented in {@code docs/HOT_INDEX_SPECIFICATION.md}, sections 3.2 and 3.4.
  * </p>
  * 
  * @author Johannes Lichtenberger
@@ -1555,10 +1555,17 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         : -1;
   }
 
-  /** Ordinal {@code position} below {@link #postingOrdinalCount(long)}. */
-  public int postingOrdinal(final long ref, final int position) {
-    Objects.checkIndex(position, postingOrdinalCount(ref));
-    return packedBody.ordinal(ref, position);
+  /**
+   * Write {@code high | ordinal} for the ordinals of a plain posting to {@code target} from
+   * {@code at} on. They must ascend strictly.
+   *
+   * @return {@link #postingOrdinalCount(long)}, or the position of the first ordinal that does not
+   *         exceed the one before it
+   */
+  public int readPostingOrdinals(final long ref, final long high, final long[] target, final int at) {
+    final int ordinals = postingOrdinalCount(ref);
+    Objects.checkFromIndexSize(at, ordinals, target.length);
+    return packedBody.readOrdinals(ref, high, target, at, ordinals);
   }
 
   private static void checkRefRange(long ref, int offsetInValue, int width) {
@@ -1664,12 +1671,11 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     Objects.checkIndex(index, entryCount);
     Objects.requireNonNull(bound, "bound");
     Objects.checkFromIndexSize(0, boundLen, bound.length);
-    final int keyLen = keyLength(index);
-    final int cmp = compareKeyBytes(index, bound, Math.min(keyLen, boundLen));
+    final int cmp = compareKeyBytes(index, bound, Math.min(comparableLength(index), boundLen));
     // Length tie-breaker: longer wins (unsigned lex).
     return cmp != 0
         ? cmp
-        : keyLen - boundLen;
+        : keyLength(index) - boundLen;
   }
 
   /**
@@ -1744,6 +1750,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         : packedBody.keyTailLength(index));
   }
 
+  /** Bytes a comparison may read before it needs the key's length, see {@link HOTLeafBody}. */
+  private int comparableLength(final int index) {
+    return packedBody == null
+        ? keyLength(index)
+        : commonPrefixLen + packedBody.comparableTailLength(index);
+  }
+
   private int packedKeyByte(final int index, final int pos) {
     return pos < commonPrefixLen
         ? Byte.toUnsignedInt(commonPrefix[pos])
@@ -1767,14 +1780,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public int compareKeyPrefix(final int index, final byte[] prefix, final int prefixLen) {
     Objects.checkIndex(index, entryCount);
-    final int keyLen = keyLength(index);
-    final int cmp = compareKeyBytes(index, prefix, Math.min(keyLen, prefixLen));
+    final int cmp = compareKeyBytes(index, prefix, Math.min(comparableLength(index), prefixLen));
     if (cmp != 0) {
       return cmp;
     }
     // Equal through the compared span: a key shorter than the probe is less, otherwise it starts
     // with the probe and counts as a match.
-    return keyLen < prefixLen
+    return keyLength(index) < prefixLen
         ? -1
         : 0;
   }
@@ -1814,7 +1826,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public int readKeyIntBE(final int index, final int pos) {
     Objects.checkIndex(index, entryCount);
     if (packedBody != null) {
-      Objects.checkFromIndexSize(pos, Integer.BYTES, keyLength(index));
+      if (pos < 0 || pos > commonPrefixLen + packedBody.leastTailLength() - Integer.BYTES) {
+        Objects.checkFromIndexSize(pos, Integer.BYTES, keyLength(index));
+      }
       if (pos >= commonPrefixLen) {
         return packedBody.keyTailInt(index, pos - commonPrefixLen);
       }

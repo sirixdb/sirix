@@ -21,10 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Work budget of a lookup in a stored leaf, counted by {@link HOTLeafPage#suffixProbeReads()}.
- * Bit columns cost one code comparison per step of a binary search (FMT-228). Suffix bytes of at
- * most 32 entries are found by the routing index: partial-key equality plus one candidate check,
- * without that search (FMT-230).
+ * Work budget of a lookup in a stored leaf, counted by {@link HOTLeafPage#suffixProbeReads()}. Bit
+ * columns cost one code comparison per step of a binary search (FMT-228). Suffix bytes of at most
+ * 32 entries are found by the routing index: partial-key equality plus one candidate check, without
+ * that search (FMT-230).
  */
 @Isolated
 final class HOTLeafPageRoutingIndexWorkTest {
@@ -81,8 +81,7 @@ final class HOTLeafPageRoutingIndexWorkTest {
         assertTrue(leaf.put(longKey(row), new byte[] {(byte) row, 1}));
       }
       try (HOTLeafPage packed = (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
-          new ByteArrayBytesIn(HOTLeafFrames.write(CONFIG, leaf)),
-          SerializationType.DATA)) {
+          new ByteArrayBytesIn(HOTLeafFrames.write(CONFIG, leaf)), SerializationType.DATA)) {
         for (int row = 0; row < 16; row++) {
           final long before = HOTLeafPage.suffixProbeReads();
           final int index = packed.findEntry(longKey(row));

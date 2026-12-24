@@ -28,9 +28,9 @@ final class HOTLeafRefusalAllocationTest {
 
   /**
    * FMT-211 and the persisted-reference rule: a reader checks a declared size against the bytes
-   * present before it allocates from that size. Refusing a frame that declares the largest key
-   * pool (or prefix) and is one byte short must therefore allocate no more than refusing a frame
-   * that declares a few bytes and is one byte short at the same check.
+   * present before it allocates from that size. Refusing a frame that declares the largest key pool
+   * (or prefix) and is one byte short must therefore allocate no more than refusing a frame that
+   * declares a few bytes and is one byte short at the same check.
    */
   @Test
   void refusingATruncatedFrameAllocatesIndependentlyOfItsDeclaredSize() throws IOException {
@@ -44,9 +44,8 @@ final class HOTLeafRefusalAllocationTest {
     final ResourceConfiguration config =
         new ResourceConfiguration.Builder("hot-refusal").versioningApproach(VersioningType.FULL).build();
 
-    final long pools =
-        refusalBytes(config, truncatedPools(HOTLeafPage.MAX_ENTRIES, 0xFFFF), bean, thread)
-            - refusalBytes(config, truncatedPools(1, 1), bean, thread);
+    final long pools = refusalBytes(config, truncatedPools(HOTLeafPage.MAX_ENTRIES, 0xFFFF), bean, thread)
+        - refusalBytes(config, truncatedPools(1, 1), bean, thread);
     final long prefix = refusalBytes(config, truncatedPrefix(0xFFFF), bean, thread)
         - refusalBytes(config, truncatedPrefix(1), bean, thread);
     System.out.printf("refusalAllocation pools=%d prefix=%d bytes per refusal%n", pools, prefix);
