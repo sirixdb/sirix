@@ -65,12 +65,14 @@ The schema covers:
   `If-Match: *` is the deliberate overwrite, and
   a replacement keeps the `requirePreconditions` setting of the resource it replaced; the legacy
   request `ETag` header is no precondition on that route. A delete of a whole database, the
-  server-wide delete and a multipart upload address
-  no resource the token could be about: a supplied precondition answers 400 on the deletes, and a
+  server-wide delete, the creation of a database and a multipart upload address
+  no resource the token could be about: a supplied precondition — `If-Match`, `If-None-Match` or the
+  legacy request `ETag` header — answers 400 on each of them, and a
   database holding a resource that requires preconditions, or an upload naming one, answers 428
   before anything is removed or imported.
   [REST-204](../spec/REST-api.md#rest-204--conditional-write-token-preconditions),
-  [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response) and
+  [REST-211](../spec/REST-api.md#rest-211--conditional-write-failure-response),
+  [REST-212](../spec/REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) and
   [REST-217](../spec/REST-api.md#rest-217--resource-create-or-replace-preconditions) own it.
 * Node hashes are off by default: a resource created without `hashType` gets
   `NONE`. `hashType=ROLLING` on resource creation turns them on. The choice is

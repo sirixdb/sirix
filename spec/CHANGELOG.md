@@ -82,7 +82,11 @@
   [REST-212](REST-api.md#rest-212--precondition-scope-for-root-and-query-mutations) is implemented for
   updates without a node target and, for queries, at the engine's write boundary; it stays partial for
   one recorded residual: what a function committed earlier in the same query stays when a later step
-  is refused.
+  is refused. REST-212, and with it
+  [REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries), are amended to
+  require the refusal on every mutating route that names no single resource — the creation of a
+  database and the multipart bulk creation beside the two deletes and the database-wide query route —
+  and to name `If-None-Match` beside `If-Match` and the legacy request `ETag` there.
   Retire REST-218, the interim node-hash precondition, and remove the hash wording from REST-203.
 
 - Correct the promotion condition of the [MEM](MEM-memory-pool.md) chapter preamble and of the
