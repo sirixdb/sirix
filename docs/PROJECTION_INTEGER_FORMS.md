@@ -153,7 +153,12 @@ boundary at most. Five are open. They change no result, only the work, and
 
 No budget of this repository counts probes or instructions, so no standing test sees them.
 
-## Choices a maintainer may decide differently
+## Choices decided by the maintainer
+
+**Decided on 2026-12-24:** the maintainer accepted all eight choices below as recommended. They can
+still change until the 1.0 format is frozen. FMT-240 holds the resulting rules; this list keeps the
+reasons and what the other choice would cost. Its former title was "Choices a maintainer may decide
+differently".
 
 1. **64-bit lanes keep the plain form.** Recommended: with direct loads they are read by vector code
    at 1.4 instructions per value, and no other form reaches that. A dictionary for them would save
