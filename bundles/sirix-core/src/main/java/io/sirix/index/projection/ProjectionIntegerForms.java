@@ -11,7 +11,7 @@ import java.util.Arrays;
 
 /**
  * The two forms of a projection body's integer lane beside plain frame-of-reference packing
- * (FMT-231): a common divisor and a sorted dictionary.
+ * (FMT-240): a common divisor and a sorted dictionary.
  *
  * <pre>
  *   divisor:     i64 base; u8 66; i64 divisor; u8 width; packed quotients

@@ -1052,7 +1052,7 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
                and atomic folding are specified in PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md §9.
     slotKind ≥ 1: BARE segment slot — { u8 kind } [+ raw segment bytes]
                kind 0 = INLINE (bytes follow, used when ≤ 512 B; an integer body counts with
-               its plain form's length, FMT-231 placement); kind 1 = REFERENCED
+               its plain form's length, FMT-240 placement); kind 1 = REFERENCED
                (bytes in one OverflowPage off the side map). The CONTAINER carries no magic,
                no version and no hash — a segment's integrity is its descriptor entry's
                byteLen + xxh3, re-checked at assembly, so a second on-disk hash would be pure
@@ -1104,7 +1104,7 @@ Segment wire: { int "PIXS"; u8 ver=0; u8 segKind } +
   BODY:  u8 colFlags (bit0 unrepresentable; bit1 non-integral / not-value-exact for doubles;
                      bit2 kind-specific source provenance);
          [rows>0] i64 min; i64 max; presence marker (0 all-present / 1 all-missing / 2 words);
-         NUMERIC (long): integer lane, FMT-231: i64 base; u8 selector; plain, divisor or dictionary
+         NUMERIC (long): integer lane, FMT-240: i64 base; u8 selector; plain, divisor or dictionary
          NUMERIC (double-transform): i64 base; u8 width; packed, or width 65 and the ALP form
          BOOLEAN: words verbatim   STRING: u8 idWidth; packed dict-ids
   DICT:  u8 mode (0 raw / 1 FSST / 2 raw+set-row-counts / 3 FSST+set-row-counts);

@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Generated columns: the writer emits the bytes the reference encoder computes, every decoder
  * returns the cells, and the direct scan answers like a loop over the values.
  */
-@Verifies("FMT-231")
+@Verifies("FMT-240")
 final class ProjectionIntegerFormsPropertyTest {
 
   private static final Op[] COMPARISONS = {Op.GT, Op.LT, Op.GE, Op.LE, Op.EQ, Op.NE};

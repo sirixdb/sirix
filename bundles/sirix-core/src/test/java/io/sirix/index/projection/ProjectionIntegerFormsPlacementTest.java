@@ -29,11 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A body in one of the new forms lies where its plain form would (FMT-231, placement): a commit
+ * A body in one of the new forms lies where its plain form would (FMT-240, placement): a commit
  * that rewrites a HOT leaf writes no body that the plain form keeps in a page of its own, and no
  * body gets a page that the plain form does without.
  */
-@Verifies("FMT-231")
+@Verifies("FMT-240")
 final class ProjectionIntegerFormsPlacementTest {
 
   private static final Path DATABASE = JsonTestHelper.PATHS.PATH1.getFile();

@@ -35,7 +35,7 @@ import java.util.Arrays;
  * the slice kernels over randomized stores.
  *
  * <p>
- * <b>Eligibility.</b> Integer lanes in each of their forms (FMT-231) and boolean streams are
+ * <b>Eligibility.</b> Integer lanes in each of their forms (FMT-240) and boolean streams are
  * foldable; an ALP-escaped double stream ({@code width == 65}) or an unassigned selector routes the
  * query to the slice kernels via {@link #eligible} — never an error. A predicate over a lane with a
  * divisor or a dictionary compares its codes with the literal translated once per row group.
@@ -81,7 +81,7 @@ public final class ProjectionColumnSegmentFoldScan {
    * Per-leaf parsed view over one column's BODY segment bytes — a mutable flyweight reused across
    * leaves (thread-confined to one kernel invocation). Wire form after the 6-byte PIXS header:
    * {@code flags; [rowCount > 0] min, max; presence marker [+ words];} then
-   * {@code NUMERIC: an integer lane (FMT-231) | BOOLEAN: words verbatim}.
+   * {@code NUMERIC: an integer lane (FMT-240) | BOOLEAN: words verbatim}.
    */
   private static final class Stream {
     byte[] seg;

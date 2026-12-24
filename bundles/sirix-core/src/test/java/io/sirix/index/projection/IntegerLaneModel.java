@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.TreeSet;
 
 /**
- * The integer lane of FMT-231 written from the requirement alone, one bit and one big integer at a
+ * The integer lane of FMT-240 written from the requirement alone, one bit and one big integer at a
  * time: what the production writer has to emit, and what its readers have to return.
  */
 final class IntegerLaneModel {

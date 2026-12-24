@@ -1183,7 +1183,7 @@ final class ProjectionIndexRowGroupCodec {
     in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
   }
 
-  /** Refuse a selector no plain lane has, and a run that ends behind the segment (FMT-231). */
+  /** Refuse a selector no plain lane has, and a run that ends behind the segment (FMT-240). */
   private static void requirePlainRun(final Cursor in, final int width, final int rowCount) {
     if (clampPackWidth(width) != width || width > Long.SIZE) {
       throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");

@@ -1532,7 +1532,7 @@ justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. find
 below the document root are children: the document root has key 0 and is nobody's child. The
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
 
-# FMT-231: integer lanes of a projection column body.
+# FMT-240: integer lanes of a projection column body.
 
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIntegerForms"
@@ -1543,7 +1543,7 @@ indexes = [106]
 description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
-justification = """FMT-231: a divisor of 1 is no divisor form. With the mutant it is considered with the
+justification = """FMT-240: a divisor of 1 is no divisor form. With the mutant it is considered with the
 plain code width, or one that the 28-bit limit refuses, so its length is the plain length plus
 nine bytes. That is above nine tenths of the plain length, so encode never writes it, and the
 bound handed to collectEntries stays mostBytes, the smaller of the two. The bytes written and
@@ -1558,7 +1558,7 @@ indexes = [42]
 description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "f1efd7d5e450ba378152fedd072b52f8fd7b9b05"
-justification = """FMT-231, filters: the bounds differ only at quotient == BEYOND_EVERY_CODE. That value is above
+justification = """FMT-240, filters: the bounds differ only at quotient == BEYOND_EVERY_CODE. That value is above
 every code of at most 28 bits. The mutant then returns the quotient itself, the quotient plus
 one, or -1 for EXACT. Codes compare with the first two exactly as with BEYOND_EVERY_CODE, and
 no code equals -1 or BEYOND_EVERY_CODE. Every filter answers the same; the difference is one

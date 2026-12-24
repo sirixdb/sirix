@@ -66,7 +66,7 @@ Computed per segment from the decoded values; a form that is larger counts as to
   days, it is the divisor form with an empty second lane.
 - SH1's integer columns (ids, cost, quantity, grade) are uniform over their range: no form helps.
 
-## After: the same stores written with FMT-231
+## After: the same stores written with FMT-240
 
 | Store | Page bytes | Projection bytes stored | Change of the projection |
 |---|---:|---:|---:|
@@ -93,7 +93,7 @@ cold read decompresses fewer of them.
 A small commit writes what it wrote before: 59,860 page bytes for one changed cell and 709,071 for
 200. The first version of the change wrote 66,538 and 722,943, because bodies that had become shorter
 than 512 bytes moved into the HOT leaves, which every commit that touches them writes again. The
-placement rule of FMT-231 keeps them in their pages. It also keeps the number of side pages, and with
+placement rule of FMT-240 keeps them in their pages. It also keeps the number of side pages, and with
 it the page reads of a scan, at what they were: SH1 has 13,197 + 7,110 integer pages before and after.
 
 ## Statements of the study, checked against main (e3fb06d)

@@ -2,7 +2,7 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [FMT-231](FMT-disk-format.md#fmt-231--integer-lane-of-a-projection-column-body): the integer
+- Add [FMT-240](FMT-disk-format.md#fmt-240--integer-lane-of-a-projection-column-body): the integer
   lane of a projection column body has three forms. Beside the plain form there are a common
   divisor and a dictionary of at most 256 values, each taken only from 64 rows on and only where
   the segment shrinks by a tenth. Limits follow from the reads, which may not cost more per value

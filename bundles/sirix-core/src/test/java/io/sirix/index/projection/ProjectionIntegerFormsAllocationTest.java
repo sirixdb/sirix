@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Decoding a row group's integer lane into a slab allocates nothing, whatever its form (CONV-306).
  */
 @Isolated
-@Verifies("FMT-231")
+@Verifies("FMT-240")
 final class ProjectionIntegerFormsAllocationTest {
 
   private static final int ROWS = ProjectionIndexRowGroupPage.MAX_ROWS;

@@ -1687,7 +1687,7 @@ public final class ProjectionIndexColumnSegmentCodec {
 
   /**
    * The length that decides whether a segment lies in its HOT leaf or in a page of its own. An
-   * integer body counts as its plain form (FMT-231), any other segment with its own bytes.
+   * integer body counts as its plain form (FMT-240), any other segment with its own bytes.
    */
   static int placedLength(final byte columnKind, final byte[] segment, final int rowCount) {
     if (rowCount == 0 || !bodyLongLane(columnKind) || segment[SEGMENT_HEADER_BYTES - 1] != SEG_KIND_BODY) {

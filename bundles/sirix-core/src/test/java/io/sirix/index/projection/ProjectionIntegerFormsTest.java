@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The bytes of each form of the integer lane, the limits between them and what a reader refuses.
  */
-@Verifies("FMT-231")
+@Verifies("FMT-240")
 final class ProjectionIntegerFormsTest {
 
   private static final int FULL = ProjectionIndexRowGroupPage.MAX_ROWS;

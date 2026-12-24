@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The direct scan over a column whose row groups are coded in the new forms answers every
  * comparison like a loop over the values, for literals below, on, between and beyond the cells.
  */
-@Verifies("FMT-231")
+@Verifies("FMT-240")
 final class ProjectionIntegerFormsScanTest {
 
   private static final int ROWS = ProjectionIndexRowGroupPage.MAX_ROWS;

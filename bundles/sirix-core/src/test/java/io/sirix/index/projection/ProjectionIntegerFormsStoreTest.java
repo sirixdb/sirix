@@ -48,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * holds.
  */
 @Isolated
-@Verifies("FMT-231")
+@Verifies("FMT-240")
 final class ProjectionIntegerFormsStoreTest {
 
   private static final String RESOURCE = "orders";

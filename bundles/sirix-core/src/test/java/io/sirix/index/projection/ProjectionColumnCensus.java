@@ -57,7 +57,7 @@ public final class ProjectionColumnCensus {
     long dictionaryRaw;
     long dictionaryPacked;
     long daySplit;
-    /** The shortest of plain, divisor and dictionary without any of the limits of FMT-231. */
+    /** The shortest of plain, divisor and dictionary without any of the limits of FMT-240. */
     long unlimited;
     long divisorSegments;
     long dictionarySegments;
