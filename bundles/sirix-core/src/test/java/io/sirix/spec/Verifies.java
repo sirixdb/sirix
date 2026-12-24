@@ -6,7 +6,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** Identifies the specification requirements and evidence kind exercised by a test (CONV-104). */
+/** Identifies the specification requirements and evidence kind exercised by a test (CONV-401). */
 @Target({ElementType.TYPE, ElementType.METHOD})
 @Retention(RetentionPolicy.RUNTIME)
 @Repeatable(Verifies.Container.class)

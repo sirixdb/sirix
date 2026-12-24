@@ -9,6 +9,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.Linker.Option;
 import java.lang.foreign.SymbolLookup;
 import java.security.MessageDigest;
+import java.util.Locale;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,8 +50,8 @@ public final class NativeCodecLibrary {
    * Java decoder.
    */
   static @Nullable Path extractNativeLib() throws Exception {
-    final String os = System.getProperty("os.name", "").toLowerCase();
-    final String arch = System.getProperty("os.arch", "").toLowerCase();
+    final String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+    final String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
 
     final String resourcePath;
     final String libName;

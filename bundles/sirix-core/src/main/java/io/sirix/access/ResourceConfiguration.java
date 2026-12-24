@@ -1524,7 +1524,7 @@ public final class ResourceConfiguration {
     // White-box per-region encoders keep scans SARGable, so outer block compression is off by
     // default; set -Dsirix.compression=lz4 for storage-size A/Bs that re-enable the legacy pipeline.
     private ByteHandlerPipeline selectDefaultByteHandler() {
-      final String choice = System.getProperty("sirix.compression", "none").toLowerCase();
+      final String choice = System.getProperty("sirix.compression", "none").toLowerCase(Locale.ROOT);
       switch (choice) {
         case "none":
           return new ByteHandlerPipeline();

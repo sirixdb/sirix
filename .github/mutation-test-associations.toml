@@ -1101,3 +1101,37 @@ tests = ["io.sirix.query.FailedQueryReaderReleaseTest"]
 [[association]]
 class = "io.sirix.axis.temporal.RevisionPrefetcher"
 tests = ["io.sirix.access.ReadTransactionScopeTest"]
+
+# FMT-307/FMT-308: contents and write cost of a global value dictionary are tested through loads and
+# transactions, so these tests carry the name of the behaviour and not of the class.
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.index.projection.GlobalValueDictionaryTailCowTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryWriter"
+tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.index.projection.GlobalValueDictionaryHistoryTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionary"
+tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryHeldIndex"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.GlobalValueDictionaryProbeFront"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHeldIndexTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexBuilder"
+tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionBulkLoad"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
