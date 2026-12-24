@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathsummaryloadfailuretest.anunreadablerecordfailstheopenandleavesnopartialsummarybehind",
+      "kind": "fail-before",
+      "commit": "d725ff023fdafa6b69cf9d6a0a82968c4768e51a",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.index.path.summary.PathSummaryLoadFailureTest.anUnreadableRecordFailsTheOpenAndLeavesNoPartialSummaryBehind",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 6,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 4,
+      "base_failed": 3
+    }
+  ]
+}
