@@ -16,16 +16,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * The unpackers that take several narrow codes from one load agree with
- * {@link ProjectionIndexRowGroupCodec#unpackInto(byte[], int, int, int, long, long[], int)} for every
- * width and count, also where the run ends with the array, and leave the cells around their output
- * alone.
+ * {@link ProjectionIndexRowGroupCodec#unpackInto(byte[], int, int, int, long, long[], int)} for
+ * every width and count, also where the run ends with the array, and leave the cells around their
+ * output alone.
  */
 final class NarrowCodeUnpackTest {
 
   private static final long UNTOUCHED = 0x5A5A5A5A5A5A5A5AL;
   /** Every remainder of eight, both sides of a block, and runs shorter than one load. */
-  private static final int[] COUNTS =
-      {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 23, 31, 64, 100, 1_019, 1_023, 1_024};
+  private static final int[] COUNTS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 23, 31, 64, 100, 1_019, 1_023, 1_024};
   private static final int[] PADDING = {0, 1, 7, 8, 40};
 
   private interface Unpacker {
@@ -86,6 +85,21 @@ final class NarrowCodeUnpackTest {
   }
 
   @Test
+  void pairedSumOfEveryWidth() {
+    final Random random = new Random(56);
+    for (int width = 1; width <= ProjectionIndexRowGroupCodec.MAX_PAIRED_WIDTH; width++) {
+      for (final int count : COUNTS) {
+        for (final int padding : PADDING) {
+          final byte[] src = randomRun(random, 5, count, width, padding);
+          assertEquals(Arrays.stream(codes(src, 5, count, width)).sum(),
+              ProjectionIndexRowGroupCodec.sumPaired(src, 5, count, width),
+              "width " + width + ", count " + count + ", padding " + padding);
+        }
+      }
+    }
+  }
+
+  @Test
   void mappedCodesAndTheirSumOfEveryWidth() {
     final Random random = new Random(8);
     for (int width = 1; width <= ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH; width++) {
@@ -93,14 +107,12 @@ final class NarrowCodeUnpackTest {
         for (final int padding : PADDING) {
           final byte[] src = randomRun(random, 3, count, width, padding);
           final long[] table = random.longs(1L << width).toArray();
-          final long[] expected =
-              Arrays.stream(codes(src, 3, count, width)).map(code -> table[(int) code]).toArray();
+          final long[] expected = Arrays.stream(codes(src, 3, count, width)).map(code -> table[(int) code]).toArray();
           final int w = width;
           final String what = "width " + width + ", count " + count + ", padding " + padding;
           check(src, 3, count, width, expected, (bytes, pos, n, heap, slab) -> {
             final int end = ProjectionIndexRowGroupCodec.unpackMappedInto(bytes, pos, n, w, table, heap, 1);
-            assertEquals(end,
-                ProjectionIndexRowGroupCodec.unpackMappedInto(bytes, pos, n, w, table, slab, Long.BYTES));
+            assertEquals(end, ProjectionIndexRowGroupCodec.unpackMappedInto(bytes, pos, n, w, table, slab, Long.BYTES));
             return end;
           }, what);
           assertEquals(Arrays.stream(expected).sum(),
@@ -116,6 +128,7 @@ final class NarrowCodeUnpackTest {
     final long[] out = {UNTOUCHED};
     assertEquals(0, ProjectionIndexRowGroupCodec.unpackScaledInto(none, 0, 0, 5, 1, 1, out, 0));
     assertEquals(0, ProjectionIndexRowGroupCodec.unpackMappedInto(none, 0, 0, 5, new long[32], out, 0));
+    assertEquals(0, ProjectionIndexRowGroupCodec.sumPaired(none, 0, 0, 5));
     assertEquals(0, ProjectionIndexRowGroupCodec.sumMapped(none, 0, 0, 5, new long[32]));
     assertArrayEquals(new long[] {UNTOUCHED}, out);
   }

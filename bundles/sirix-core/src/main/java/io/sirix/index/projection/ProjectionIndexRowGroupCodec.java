@@ -1820,6 +1820,35 @@ final class ProjectionIndexRowGroupCodec {
   }
 
   /**
+   * Wrapped sum of {@code count} codes of {@code width} bits, 1 to {@value #MAX_PAIRED_WIDTH}, two
+   * from each load: {@link #sumPacked} spends more instructions on a value the wider it is.
+   */
+  static long sumPaired(final byte[] src, final int pos, final int count, final int width) {
+    final long mask = (1L << width) - 1L;
+    final int safeBytes = src.length - Long.BYTES;
+    final int step = 2 * width;
+    long bitPos = 0;
+    int bytePos = pos;
+    int i = 0;
+    long sum = 0L;
+    while (i < count - 1 && bytePos <= safeBytes) {
+      final long window = getLongLE(src, bytePos) >>> (bitPos & 7);
+      sum += (window & mask) + ((window >>> width) & mask);
+      bitPos += step;
+      bytePos = pos + (int) (bitPos >>> 3);
+      i += 2;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos) >>> (bitPos & 7)
+        : 0L;
+    for (; i < count; i++) {
+      sum += rest & mask;
+      rest >>>= width;
+    }
+    return sum;
+  }
+
+  /**
    * Unpack {@code count} codes of {@code width} bits, 1 to {@value #MAX_GROUPED_WIDTH}, as
    * {@code table[code]}. Eight codes share one load. The table has an entry for every value of
    * {@code width} bits; the packed run has to lie inside {@code src}.
