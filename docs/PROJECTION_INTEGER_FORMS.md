@@ -154,10 +154,11 @@ column, grows by six fields (36 bytes).
 
 ## Mutation of the changed lines
 
-Mutants that give the same result and differ in cost at one boundary at most have an entry in
-[mutation-dispositions.toml](../.github/mutation-dispositions.toml). Five mutants changed only the
-work done, and [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) does not
-call that equivalent. None of them needed an entry:
+549 mutants, 531 detected, none without a test. The other 18 have an entry in
+[mutation-dispositions.toml](../.github/mutation-dispositions.toml): they give the same result and
+differ in cost at one boundary at most. Five more had changed only the work done, and
+[CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) does not call that
+equivalent. None of them needed an entry:
 
 - *Which loop sums divisor codes* (two): the choice stays, since the table above shows that it pays.
   Two counters show how many codes each loop took, and
