@@ -1,13 +1,13 @@
-<p align="center"><img src="Circuit%20Technology%20Logo.png" width="320" alt="SirixDB"/></p>
+<p align="center"><img src="images/sirix-logo.svg" width="140" alt="SirixDB logo"/></p>
 
-<h1 align="center">SirixDB - The Bitemporal Database System</h1>
+<h1 align="center">SirixDB: the open-source bitemporal database for JSON and XML</h1>
 <h3 align="center">Query current and historical revisions directly</h3>
 
 <p align="center">
 <a href="https://github.com/sirixdb/sirix/actions"><img src="https://github.com/sirixdb/sirix/workflows/Java%20CI%20with%20Gradle/badge.svg" alt="CI Build Status"/></a>
 <a href="https://central.sonatype.com/artifact/io.sirix/sirix-core"><img src="https://img.shields.io/maven-central/v/io.sirix/sirix-core.svg" alt="Maven Central"/></a>
 <a href="http://makeapullrequest.com"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square" alt="PRs Welcome"/></a>
-<a href="#contributors-"><img src="https://img.shields.io/badge/all_contributors-23-orange.svg?style=flat-square" alt="All Contributors"/></a>
+<a href="#contributors"><img src="https://img.shields.io/badge/all_contributors-27-orange.svg?style=flat-square" alt="All Contributors"/></a>
 </p>
 
 <p align="center">
@@ -17,6 +17,97 @@
 <p align="center"><i>Status: <b>1.0.0-beta</b> — usable today and actively developed. The on-disk format and public APIs are stabilizing toward a 1.0 release; feedback from real use is exactly what we're looking for.</i></p>
 
 ---
+
+<a id="quick-start"></a>
+<a id="using-docker-and-the-rest-api"></a>
+
+## Time travel in 60 seconds
+
+Most databases keep only the latest value, so "what did this record say last month, and what
+changed since?" needs history tables that you had to build in advance. SirixDB keeps every version
+of your JSON and XML by itself: you can read any past state and see exactly which fields changed.
+
+You need Docker and `curl` on Linux x86-64.
+
+**1. Start the server.** Leave this terminal open, and open a second one for the next steps.
+Authentication is off, so keep the port on `127.0.0.1`.
+
+```bash
+docker run --rm --name sirix-first-run \
+  -p 127.0.0.1:9443:9443 \
+  -e SIRIX_AUTH_MODE=none \
+  sirixdb/sirix@sha256:76cb3ec3f8c1efa2d62b526962ff5fed1f7b3f7436bb34db4685abc7320ad33a
+```
+
+**2. Store a document.** This is revision 1. If `curl` cannot connect, the first terminal is still
+downloading the image or starting the server: try again when it has finished.
+
+```bash
+curl -X PUT localhost:9443/shop/doc \
+  -H 'Content-Type: application/json' \
+  -d '{"price":999}'
+```
+
+```json
+{"price":999}
+```
+
+**3. Change the price.** This commits revision 2. The answer is empty because an update returns no
+items.
+
+```bash
+curl -X POST localhost:9443/ \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"replace json value of jn:doc(\"shop\",\"doc\").price with 899"}'
+```
+
+```json
+{"rest":[]}
+```
+
+**4. Travel back, and see what changed.** Revision 1 still has the old price:
+
+```bash
+curl 'localhost:9443/shop/doc?revision=1'
+```
+
+```json
+{"price":999}
+```
+
+The diff between the two revisions names the field and its new value (one line in your terminal,
+wrapped here):
+
+```bash
+curl 'localhost:9443/shop/doc/diff?first-revision=1&second-revision=2'
+```
+
+```json
+{"database":"shop","resource":"doc",
+ "old-revision":1,"new-revision":2,
+ "diffs":[{"update":{"nodeKey":2,
+   "path":"/price","type":"number",
+   "value":899}}]}
+```
+
+Stop the server with `docker stop sirix-first-run`. The data lives inside this disposable container
+and is removed with it.
+
+**Where to go next:** [`docs/QUICKSTART.md`](docs/QUICKSTART.md) continues with queries, more
+updates, history and diffs. For grouped JSON revision comparisons and subtree navigation, see the
+[diff-annotated read guide](docs/DIFF_READ.md) (newer than the image above: build from source). The
+[OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml) defines the endpoint
+contract of the current source, which is newer than the image above; the source file carries a
+placeholder for its version, and a running server serves the document with the version of its build
+at `GET /openapi.yaml`. The [agent quickstart](docs/AGENT_QUICKSTART.md) also covers reversible
+JVM, REST and JSONiq edits. To use SirixDB without Docker, see
+[CLI, MCP server and embedded library](#cli-mcp-server-and-embedded-library).
+
+> **For local development only:** authentication is disabled and every request has administrator
+> access, so the port is bound to loopback. The command pins the image rather than relying on a
+> changing `latest` tag. For persistent storage and OAuth2, see
+> [Everything in Docker](docs/QUICKSTART.md#option-c--everything-in-docker) and
+> [`docker-compose.yml`](docker-compose.yml).
 
 ## The Problem
 
@@ -145,53 +236,18 @@ unchanged pages are referenced from the new revision, and the old revision remai
 by timestamp; each page read combines at most N fragments. The full strategy walkthrough is in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#mvcc--versioning).
 
-## Quick Start
+## CLI, MCP Server and Embedded Library
+
+The fastest start is the Docker walkthrough in [Time travel in 60 seconds](#time-travel-in-60-seconds).
 
 > **Platform support:** Linux (x86-64 and arm64), macOS, and Windows are CI-tested on every pull request.
-> Linux x86-64 additionally gets native binaries and the Docker images; known limitations are
-> listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
-
-### Using Docker and the REST API
-
-Requires Docker and `curl`, on Linux x86-64. Start a local development server in one command:
-
-```bash
-docker run --rm --name sirix-first-run -p 127.0.0.1:9443:9443 -e SIRIX_AUTH_MODE=none sirixdb/sirix@sha256:76cb3ec3f8c1efa2d62b526962ff5fed1f7b3f7436bb34db4685abc7320ad33a
-```
-
-Leave that terminal open. This pins the image rather than relying on a changing `latest`
-tag. Authentication is disabled and every request has administrator access; the port is
-bound to loopback for local development. The data lives inside this disposable container
-and is removed when it exits. For persistent storage and OAuth2, see
-[`docs/operations.md`](docs/operations.md) and [`docker-compose.yml`](docker-compose.yml).
-
-In a second terminal, wait for readiness, write a JSON document, and read revision 1:
-
-```bash
-# Retry for up to two minutes; stop here if readiness fails.
-curl --fail --silent --show-error --retry 60 --retry-connrefused --retry-delay 2 --retry-max-time 120 http://localhost:9443/health
-# Expected: {"status":"UP"}
-
-curl --fail-with-body -X PUT http://localhost:9443/first-run/message \
-  -H 'Content-Type: application/json' -d '{"message":"hello"}'
-
-curl --fail-with-body 'http://localhost:9443/first-run/message?revision=1'
-# The returned document contains "message":"hello".
-```
-
-Stop it with `docker stop sirix-first-run` in the second terminal. For queries, updates,
-time-travel reads and diffs, continue with [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
-For grouped JSON revision comparisons and subtree navigation, see
-the [diff-annotated read guide](docs/DIFF_READ.md).
-The [OpenAPI specification](bundles/sirix-rest-api/src/main/resources/openapi.yaml)
-defines the endpoint contract; the source file carries a placeholder for its version, and a
-running server serves the document with the version of its build at `GET /openapi.yaml`.
-The [agent quickstart](docs/AGENT_QUICKSTART.md) also covers reversible JVM, REST and
-JSONiq edits.
+> Linux x86-64 additionally gets published Docker images; native binaries you build yourself for
+> now. Known limitations are listed in [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ### Using the CLI (Native Binaries)
 
-SirixDB provides two CLI tools, both available as instant-startup native binaries:
+SirixDB provides two CLI tools. Both can be built as instant-startup native binaries; there are no
+prebuilt downloads yet:
 
 | Binary | Module | Description |
 |--------|--------|-------------|
@@ -724,8 +780,8 @@ precisely and guarded by a test.
 | Query past state | Direct page access | Scan audit log | Checkout + parse | Replay events | Direct segment access |
 | Storage overhead | O(changes) | O(all writes) | O(file × revs) | O(all events) | O(changes) |
 | Granularity | Node-level | Row-level | File-level | Event-level | Fact-level |
-| Bitemporal | Built-in | Manual | No | Manual | Built-in |
-| Embeddable | Yes | No | Yes | Varies | No |
+| Bitemporal | Built-in | Manual | No | Manual | Transaction time only |
+| Embeddable | Yes | No | Yes | Varies | Yes (Datomic Local) |
 | Query language | JSONiq/XQuery | SQL | None | Varies | Datalog |
 
 ## Building from Source

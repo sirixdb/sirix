@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -33,6 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * at microsecond precision, and a supplied sub-millisecond instant round trips unchanged.
  */
 @Isolated
+@Verifies("VER-201")
+@Verifies("TXN-310")
 final class CommitTimestampPrecisionConformanceTest {
 
   private static final String RESOURCE = "history";

@@ -30,6 +30,7 @@ import io.sirix.io.fault.FaultInjectingWriter;
 import io.sirix.io.fault.FaultInjectingWriter.Point;
 import io.sirix.io.fault.FaultInjectingWriter.SimulatedCrashException;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -81,6 +82,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 @Isolated
 @Timeout(30)
+@Verifies("TXN-307")
 final class PostDurableCleanupFailureTest {
 
   private static final String RESOURCE = "resource";
