@@ -1,0 +1,51 @@
+# HOT leaf sections
+
+The layout of a HOT leaf (page kind 12) is owned by
+[FMT-210, FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope) and
+[FMT-227 to FMT-230](../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections). This page explains the
+layout with one example and lists the choices behind it.
+
+## One leaf
+
+The leaf of a value index holds the keys of one path in key order. All start with the same bytes,
+which the page stores once. What is left of each key differs in few bits: for an integer index the
+low bits of the value and, rarely, the chunk number. The key section stores two bit masks, which
+bits differ and what the others are, and then only the differing bits of each key, side by side in
+one packed column. Because the kept bits stay in their order, comparing two such codes as numbers
+gives the order of the keys. A lookup reduces the probe to its code once and searches the column.
+
+The value section stores how many node keys each entry has and then all node keys of the leaf in one
+packed column. Bitmaps and side-page markers stay byte for byte as they were.
+
+## Limits
+
+| Quantity | Limit | At the limit |
+|---|---|---|
+| entries per leaf | 512 | the writer splits; a reader refuses more |
+| ordinary size of a leaf | 65,536 bytes | the writer splits; a reader refuses to copy a larger one |
+| suffix in bit columns | 64 bytes | a longer suffix in the leaf selects suffix bytes for that leaf |
+| bits of one code group | 64 | the next word starts another column |
+| node keys of one plain posting | 64 | the index code writes a bitmap, which is carried as bytes |
+| ordinal | 65,535 | the chunk number in the key counts on |
+| suffix bytes, value bytes, ordinals of one leaf | 65,535 | follows from the ordinary size |
+
+## Open choices
+
+Each row can be decided differently before the freeze. The sizes are counted on the stores of the
+[leaf census](../bundles/sirix-query/bench/hot-leaf-bytes/README.md): "SH1" is the contracts
+resource of tier t100k, "JSON" the order log with times of day. They hold for these data only.
+
+| # | Choice taken | Alternative | What the alternative costs or brings |
+|---|---|---|---|
+| 1 | Keys keep their differing bits | Byte runs with a base and a width per run | No `Long.expand`, which is a loop on machines without BMI2. Value-index keys grow from 4.8 to 5.4 MB (SH1) and from 19.1 to 23.7 MB (JSON) |
+| 2 | Bit widths | Whole-byte widths for ordinals | Plain loads instead of shift and mask. Value-index postings grow from 8.34 to 8.43 MB (SH1) and from 7.55 to 7.70 MB (JSON) |
+| 3 | Ends, so that any entry is found in constant time | Lengths only | Saves 1.3 MB of the value index (SH1) and 1.9 MB (JSON), but an entry needs the sum of all lengths before it |
+| 4 | Spans and ordinals are checked when they are read | Check the whole leaf on load | Refuses a damaged leaf at once instead of at the damaged entry, but costs work per entry on every cold leaf. That work was the largest part of the cold-read loss in November |
+| 5 | Values carried as bytes are listed by entry number | A span column over all entries | Finds a bitmap without a binary search in the list. The directory grows from 23 to 132 kB (SH1) |
+| 6 | The width of a column follows from its header fields | A width byte per column | One byte per column, and a reader could take wider columns than needed. It would allow a writer to switch to byte widths later without a format change |
+| 7 | No common step of the values is taken out | Store a step and divide | SH1 has valid times at midnight only: valid-time keys would shrink from 1.33 to about 0.69 MB. With times of day nothing is saved (1.27 MB either way), and every lookup would divide |
+| 8 | A leaf merged from several fragments stays in ordinary slots in the cache | Encode it after merging | Less memory per cached leaf, but encoding work on a cold read |
+| 9 | Bit columns end at 64 suffix bytes | A higher limit | More words per probe; the suffixes in the three stores are shorter |
+
+Recommendation: take all nine as they are. Number 1 is the one to reconsider first if machines
+without BMI2 become a target, number 6 if a paired timing shows that byte widths scan faster.

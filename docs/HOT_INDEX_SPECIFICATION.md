@@ -730,7 +730,7 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 
 - Ordinary leaf fields: `recordPageKey`, `revision`, `indexType` (final); `slotMemory`,
   `char[] slotOffsets` (512 entries for ordinary leaves), `entryCount`, `usedSlotMemorySize` (`hot/page/HOTLeafPage.java#recordPageKey` through `#usedSlotMemorySize`).
-  Packed read images retain the wire directory in `HOTLeafBody` instead of a separate offset array.
+  A stored leaf has a `HOTLeafBody` instead of slots and offsets (§3.2.3).
   Compact images follow the [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 - Entries are appended at `usedSlotMemorySize`; order is carried only by `slotOffsets`, which an
   insert shifts with `System.arraycopy` (`#insertAtSuffix`).
@@ -780,27 +780,27 @@ dirtyBitmap[8 longs]         bit i = entry i changed since this page was copied
 #### 3.2.3 Serialized layout (`PageKind.HOT_LEAF_PAGE`)
 
 The authoritative wire layout and validation rules are
-[FMT-210, FMT-211, FMT-212 and FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
-writer selection is
-[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance): the 1.0 writer
-emits every leaf in mode zero.
+[FMT-210 and FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope) for the frame and
+[FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-227--hot-leaf-sections) for the key and value
+sections; writer selection is
+[FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
 `PageKind.serializeHOTLeaf` and `PageKind.deserializeHOTLeaf` implement that contract.
 
-- Full-image packing changes only the serialized offsets and payload; the source leaf's offsets,
+- Encoding reads the ordinary slots of the source leaf; its offsets,
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
 - **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
   (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
   copied from its previous image. Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).
-- Mode-zero materialization reads the u16 directory directly into a `char[]` with writable
-  capacity. Packed materialization retains a `HOTLeafBody` with its wire directory, metadata and
-  slots. Compact decoding follows the
+- A loaded leaf keeps the stored image: a `HOTLeafBody` describes the sections and reads single
+  entries from them ([FMT-230](../spec/FMT-disk-format.md#fmt-230--hot-leaves-are-read-as-stored)).
+  Compact decoding follows the
   [projection slot-read contract](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
-- Ordinary decoding may transfer ownership of a `DecompressionResult` without copying. Parsing uses
+- Decoding may take over the ownership of a `DecompressionResult` without copying. Parsing uses
   its bounded `segment()`; the page records `backingBuffer()` for stamp binding and retains the
-  releaser for the whole allocation. Without that handoff, mode-zero decoding allocates a writable
-  frame and packed decoding requests storage for the packed body. Mutable copies restore ordinary
-  slots with independently owned values (§3.4); a mode-zero slice promotes on first mutation.
+  releaser for the whole allocation. Without that handoff, decoding allocates a frame of the size of
+  the sections and copies them as one block. Mutable copies restore ordinary slots with independently
+  owned values (§3.4).
 - There is no checksum in the body; see §3.6 for what is and is not hashed.
 
 ### 3.3 HOTIndirectPage
@@ -858,8 +858,8 @@ staged in the intent log (`#commit`).
 
 `copyForRead()` preserves the page key, revision and completeness boundary without a CoW
 dependency. It and the writable copies above allocate a 64 KiB frame: ordinary sources copy
-`[0, usedSlotMemorySize)` including dead bytes, while packed sources expand into independent ordinary
-slots, so the leaf page cache only ever holds mode-zero leaves (FMT-210). Cache charges follow
+`[0, usedSlotMemorySize)` including dead bytes, while a stored leaf is decoded into independent
+ordinary slots. Cache charges follow
 the [retained-allocation rule](PROJECTION_READ_PERFORMANCE.md#versioned-hot-projection-slot-reads).
 All copies deep-copy side references except those whose page write is still pending, which remain
 shared (`HOTLeafPage.copyInternal`).
@@ -944,9 +944,9 @@ The serialized result is sparse unless FULL, no `completePageRef`, or no dirty e
 Additional HOT details owned by this specification, beyond the scope of `docs/DISK_FORMAT.md`:
 
 1. The indirect-page body layout (§3.3.2); the leaf wire contract is owned by
-   [FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+   [FMT-210, FMT-211 and FMT-227 to FMT-229](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
 2. The side-map's in-memory representation and ownership (§3.2.2); its wire framing is owned by
-   [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
+   [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-framing).
 3. Sparse leaf images, the `completeDump` bit and HOT fragment chains (§3.5).
 4. The logical page key in HOT headers vs. the disk key in references (§1.2).
 5. `NamePage` also serializes the HOT allocator map (`page/PageKind.java#NAMEPAGE` (`maxHotPageKeys` in `deserializePage` and `serializePage`)); the document
@@ -990,9 +990,9 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
    cached source. Otherwise use `pageReader.read(reference, resourceConfig)`. An indirect page is
    swizzled and returned without any cache. A leaf goes through `loadHOTLeafPageWithVersioning`:
    FULL adopts the image; otherwise the chain is loaded (§4.1.1) and combined (§3.5.2);
-   a packed result is first expanded into ordinary slots (`expandForCache`, FMT-210) and then
+   the result is
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired
-   (`#loadHOTLeafPageWithVersioning`, `#expandForCache`, `#adoptCompleteHOTLeaf`).
+   (`#loadHOTLeafPageWithVersioning`, `#adoptCompleteHOTLeaf`).
 6. `SirixIOException` → null, which `HOTTrieReader` turns into
    `IllegalStateException("HOT structural corruption: ...")` (`hot/reader/HOTTrieReader.java#structuralCorruption`, `#getFirstKeyOfChild`).
 

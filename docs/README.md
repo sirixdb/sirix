@@ -54,6 +54,7 @@ reports help readers understand and use those contracts.
 | [TEMPORAL_FUNCTIONS_SPEC.md](TEMPORAL_FUNCTIONS_SPEC.md) | Spec | The temporal navigation functions (`jn:first`, `jn:last`, `jn:previous`, `jn:next`, `jn:past`, `jn:future`, `jn:all-times`). |
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
+| [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
 | [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |
 | [PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md) | Reference | Normative contract for the V0 storage format: exact record lookup, document-order routing, and local update/delete/insert/move maintenance. |
