@@ -8,6 +8,12 @@
   reference count is the number of records naming the class, and the summary equals the one a fresh
   import of the same document builds. A rename that splits or merges path classes re-attributes the
   whole renamed subtree.
+- Add [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary) and
+  [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary). The first writes
+  down what a column's string dictionary promises in every revision. The second bounds what a
+  transaction writes for it: the values added count, the number of flushes does not. No stored byte
+  changes its form.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
   no target class and no test. It is defined by equal token sequences, stays listed in the lane's

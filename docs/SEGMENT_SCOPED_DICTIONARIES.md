@@ -51,11 +51,18 @@ A 100 k-row segment holds ≈ 31,000 distinct URLs ≈ 3.8 MB at 1M; at 100M the
 ## Why the existing incremental machinery becomes affordable at this scope
 
 The streaming dictionary was rejected at 1,650 B/entry. That figure is **superlinear in D**, and the code
-says why: it *"persists a forward radix … 0.81 radix nodes per entry, each carrying a 256-slot child
+said why: it *"persists a forward radix … 0.81 radix nodes per entry, each carrying a 256-slot child
 array"* and *"each bounded append writes a fresh set of forward radix nodes at new keys and copy-on-write
 retains every one of them"* — measured 64.7 B/entry at D = 275 K, 173 at 2.62 M, 1,650 at 18 M.
 
-At D ≈ 31 k–231 k per segment we are far below the knee (the measured points are 64.7 B/entry at 275 K). Better: a segment sorted at freeze is **rank-ordered
+**Those figures are superseded and must be re-measured before they decide anything.** The superlinearity
+was the lookup index being rewritten at *every flush of the load*, not a property of the index: a
+transaction now writes it once
+([FMT-308](../spec/FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary),
+[write-up](postmortems/dictionary-lookup-index-rewritten-per-flush.md)). The rest of this section's
+argument — that a frozen segment needs no forward index at all — does not depend on them.
+
+At D ≈ 31 k–231 k per segment we are far below the knee. Better: a segment sorted at freeze is **rank-ordered
 within itself**, and `GlobalValueDictionaryRadix.append` already takes `buildForwardIndex=false` for that
 case, because *"which id holds this value is a binary search over the reverse index, which is already
 sorted by value"*. So the forward radix — the whole cost — disappears.
@@ -276,9 +283,10 @@ measured trade is only that smaller segments capture less dedup while paying one
    appending each new value to the segment's dictionary — the existing streaming path, scoped.
 2. **Close** the segment at the boundary: flush its final generation and record its anchor in
    `SegmentDictionaryAnchors`. A forward index IS written (correction 2); the mid-load shape to copy is
-   `ProjectionIndexBuilder.flushStreamingDictionaryGeneration`, which already appends a generation bound
-   to the LOAD's writer without committing — the primitive `PrePassDictionaryBuilder` cannot provide,
-   because it commits per generation.
+   `ProjectionIndexBuilder.finishStreamingDictionaries` (formerly `flushStreamingDictionaryGeneration`),
+   which already appends a dictionary's generations and its lookup index to the LOAD's writer without
+   committing — the primitive `PrePassDictionaryBuilder` cannot provide, because it commits per
+   generation.
 3. **Anchor**: each record page names its segment's dictionary instead of the resource-wide one.
    `KeyValueLeafPage.globalStringDictionaries` is the existing injection point, and
    `PageKind.serializeKeyValueLeafPage` already carries the per-page tag the lane uses.

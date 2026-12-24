@@ -4,6 +4,13 @@ Written 2026-08-31 after D3/D4 of the ingestion-HFT campaign, so the next sessio
 profile instead of reconstructing it. **Not implemented. Deliberately deferred by the lead**: high
 risk, a redesign, and it was on a collision course with the P2 work that was stopped.
 
+**Superseded on 2026-12-23 — re-measure before acting on any number below.** The load that produced
+this profile rewrote the dictionary's whole lookup index at every flush; a transaction now writes it
+once ([FMT-308](../spec/FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary),
+[write-up](postmortems/dictionary-lookup-index-rewritten-per-flush.md)). Most of the radix allocation
+tabulated here was that repetition, so the site's share of a load is now far smaller and may no longer
+rank first.
+
 ## The measurement (already done — do not re-derive, only re-confirm)
 
 1M ClickBench load, `-Xms4g -Xmx8g`, G1. JFR `settings=profile`, `ObjectAllocationSample`,

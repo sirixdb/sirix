@@ -411,5 +411,8 @@ needs `-Dclickbench.expectedRows=99997497` (the file has 99,997,497 rows, not 10
 
 The previous agent's notes (per-lever mechanisms, refuted ideas, measurements) live outside the repo
 in its memory directory; the durable ones are summarised above. Refuted and not worth retrying: JVM
-warm-up as the cold cost (twice), three group-hash-table probe levers, a streaming global dictionary
-(costs 9× its dictionary), a value pre-pass in any form.
+warm-up as the cold cost (twice), three group-hash-table probe levers, a value pre-pass in any form.
+The streaming global dictionary was refuted here as costing 9× its dictionary; that was the lookup index
+being rewritten at every flush, fixed on 2026-12-23
+([FMT-308](../spec/FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary),
+[write-up](postmortems/dictionary-lookup-index-rewritten-per-flush.md)), so the refutation no longer holds.
