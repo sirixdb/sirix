@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
+  [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
+  [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place), proposed.
+  A leaf page of the record-to-revisions index has a page kind of its own, `21`, and stores runs of
+  neighbouring nodes with the same history instead of one record per node. It is read in place.
+  Record pages (page kind 1) with index type 3 are refused; [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)
+  lists the removed form.
 - Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
   [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
   [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).
