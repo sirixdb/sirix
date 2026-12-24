@@ -1747,6 +1747,191 @@ final class ProjectionIndexRowGroupCodec {
     return sum;
   }
 
+  /** Widest code of which one 8-byte load always holds two, whatever bit the first one starts at. */
+  static final int MAX_PAIRED_WIDTH = 28;
+
+  /** Widest code of which one 8-byte load holds eight; eight of them end on a byte boundary. */
+  static final int MAX_GROUPED_WIDTH = Byte.SIZE;
+
+  /**
+   * Unpack {@code count} codes of {@code width} bits, 1 to {@value #MAX_PAIRED_WIDTH}, as
+   * {@code base + scale * code}. Two codes share one load, which is what pays for the
+   * multiplication: {@link #unpackInto(byte[], int, int, int, long, long[], int)} loads once per
+   * value. The packed run has to lie inside {@code src}.
+   *
+   * @return the byte position behind the run
+   */
+  static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long scale, final long[] out,
+      final int outOff) {
+    final long mask = (1L << width) - 1L;
+    final int safeBytes = src.length - Long.BYTES;
+    final int step = 2 * width;
+    long bitPos = 0;
+    int bytePos = pos;
+    int i = 0;
+    while (i < count - 1 && bytePos <= safeBytes) {
+      final long window = getLongLE(src, bytePos) >>> (bitPos & 7);
+      out[outOff + i] = base + scale * (window & mask);
+      out[outOff + i + 1] = base + scale * ((window >>> width) & mask);
+      bitPos += step;
+      bytePos = pos + (int) (bitPos >>> 3);
+      i += 2;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos) >>> (bitPos & 7)
+        : 0L;
+    for (; i < count; i++) {
+      out[outOff + i] = base + scale * (rest & mask);
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * {@link #unpackScaledInto(byte[], int, int, int, long, long, long[], int)} into a segment, eight
+   * bytes per value from {@code outBase} on.
+   */
+  static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long scale, final MemorySegment out,
+      final long outBase) {
+    final long mask = (1L << width) - 1L;
+    final int safeBytes = src.length - Long.BYTES;
+    final int step = 2 * width;
+    long bitPos = 0;
+    int bytePos = pos;
+    int i = 0;
+    while (i < count - 1 && bytePos <= safeBytes) {
+      final long window = getLongLE(src, bytePos) >>> (bitPos & 7);
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), base + scale * (window & mask));
+      SegmentAccess.putLong(out, outBase + ((long) (i + 1) << 3), base + scale * ((window >>> width) & mask));
+      bitPos += step;
+      bytePos = pos + (int) (bitPos >>> 3);
+      i += 2;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos) >>> (bitPos & 7)
+        : 0L;
+    for (; i < count; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), base + scale * (rest & mask));
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * Unpack {@code count} codes of {@code width} bits, 1 to {@value #MAX_GROUPED_WIDTH}, as
+   * {@code table[code]}. Eight codes share one load. The table has an entry for every value of
+   * {@code width} bits; the packed run has to lie inside {@code src}.
+   *
+   * @return the byte position behind the run
+   */
+  static int unpackMappedInto(final byte[] src, final int pos, final int count, final int width, final long[] table,
+      final long[] out, final int outOff) {
+    final int mask = (1 << width) - 1;
+    final int safeBytes = src.length - Long.BYTES;
+    int bytePos = pos;
+    int i = 0;
+    while (i <= count - 8 && bytePos <= safeBytes) {
+      final long word = getLongLE(src, bytePos);
+      final int at = outOff + i;
+      out[at] = table[(int) word & mask];
+      out[at + 1] = table[(int) (word >>> width) & mask];
+      out[at + 2] = table[(int) (word >>> 2 * width) & mask];
+      out[at + 3] = table[(int) (word >>> 3 * width) & mask];
+      out[at + 4] = table[(int) (word >>> 4 * width) & mask];
+      out[at + 5] = table[(int) (word >>> 5 * width) & mask];
+      out[at + 6] = table[(int) (word >>> 6 * width) & mask];
+      out[at + 7] = table[(int) (word >>> 7 * width) & mask];
+      bytePos += width;
+      i += 8;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos)
+        : 0L;
+    for (; i < count; i++) {
+      out[outOff + i] = table[(int) rest & mask];
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * {@link #unpackMappedInto(byte[], int, int, int, long[], long[], int)} into a segment, eight bytes
+   * per value from {@code outBase} on.
+   */
+  static int unpackMappedInto(final byte[] src, final int pos, final int count, final int width, final long[] table,
+      final MemorySegment out, final long outBase) {
+    final int mask = (1 << width) - 1;
+    final int safeBytes = src.length - Long.BYTES;
+    int bytePos = pos;
+    int i = 0;
+    while (i <= count - 8 && bytePos <= safeBytes) {
+      final long word = getLongLE(src, bytePos);
+      final long at = outBase + ((long) i << 3);
+      SegmentAccess.putLong(out, at, table[(int) word & mask]);
+      SegmentAccess.putLong(out, at + 8, table[(int) (word >>> width) & mask]);
+      SegmentAccess.putLong(out, at + 16, table[(int) (word >>> 2 * width) & mask]);
+      SegmentAccess.putLong(out, at + 24, table[(int) (word >>> 3 * width) & mask]);
+      SegmentAccess.putLong(out, at + 32, table[(int) (word >>> 4 * width) & mask]);
+      SegmentAccess.putLong(out, at + 40, table[(int) (word >>> 5 * width) & mask]);
+      SegmentAccess.putLong(out, at + 48, table[(int) (word >>> 6 * width) & mask]);
+      SegmentAccess.putLong(out, at + 56, table[(int) (word >>> 7 * width) & mask]);
+      bytePos += width;
+      i += 8;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos)
+        : 0L;
+    for (; i < count; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), table[(int) rest & mask]);
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * Wrapped sum of {@code table[code]} over a run that
+   * {@link #unpackMappedInto(byte[], int, int, int, long[], long[], int)} could unpack.
+   */
+  static long sumMapped(final byte[] src, final int pos, final int count, final int width, final long[] table) {
+    final int mask = (1 << width) - 1;
+    final int safeBytes = src.length - Long.BYTES;
+    int bytePos = pos;
+    int i = 0;
+    long sum = 0L;
+    while (i <= count - 8 && bytePos <= safeBytes) {
+      final long word = getLongLE(src, bytePos);
+      sum += table[(int) word & mask] + table[(int) (word >>> width) & mask] + table[(int) (word >>> 2 * width) & mask]
+          + table[(int) (word >>> 3 * width) & mask] + table[(int) (word >>> 4 * width) & mask]
+          + table[(int) (word >>> 5 * width) & mask] + table[(int) (word >>> 6 * width) & mask]
+          + table[(int) (word >>> 7 * width) & mask];
+      bytePos += width;
+      i += 8;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos)
+        : 0L;
+    for (; i < count; i++) {
+      sum += table[(int) rest & mask];
+      rest >>>= width;
+    }
+    return sum;
+  }
+
+  /**
+   * The bytes from {@code pos} on, at most eight and only those inside {@code src}, as one
+   * little-endian word: the end of a packed run without a load behind the array.
+   */
+  private static long lastWord(final byte[] src, final int pos) {
+    final int bytes = Math.min(Long.BYTES, src.length - pos);
+    long word = 0L;
+    for (int i = 0; i < bytes; i++) {
+      word |= (src[pos + i] & 0xFFL) << (i << 3);
+    }
+    return word;
+  }
+
   /** {@link #unpackInto(Cursor, int, int, long, long[], int)} for int outputs (dict ids). */
   static void unpackIntsInto(final Cursor in, final int count, final int width, final int[] out) {
     if (width == 0) {
