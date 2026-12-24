@@ -115,15 +115,15 @@ tests = ["io.sirix.io.ram.RAMStorageContractTest"]
 # VER-201 ISO timestamp precision is asserted through the public output boundaries.
 [[association]]
 class = "io.sirix.service.json.serialize.JsonSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerQueryIdentityTest"]
+tests = ["io.sirix.service.json.serialize.JsonReadTableTest", "io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerQueryIdentityTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonLimitedSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
+tests = ["io.sirix.service.json.serialize.JsonReadTableTest", "io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonRecordSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonRecordSubtreeScopeTest", "io.sirix.service.json.serialize.JsonEmptyDocumentSerializationTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
+tests = ["io.sirix.service.json.serialize.JsonReadTableTest", "io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonRecordSubtreeScopeTest", "io.sirix.service.json.serialize.JsonEmptyDocumentSerializationTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest"]
 
 [[association]]
 class = "io.sirix.service.xml.serialize.XmlSerializer"

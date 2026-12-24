@@ -418,50 +418,38 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
             }
             appendObjectEnd(innerHasChildren).appendSeparator();
             appendObjectKey(JsonLiterals.QUOTED_VALUE);
-            // iter#32 P2 metadata-mode shape — match legacy OBJECT/ARRAY body behavior:
-            // OBJECT_NAMED_OBJECT (parent of OBJECT_KEY-shaped children) emits `[{` so the
-            // first OBJECT_KEY-shaped child does NOT open its own wrapper (matches legacy OBJECT).
-            // OBJECT_NAMED_ARRAY (parent of STRING_VALUE/etc array elements) emits `[`, and
-            // each child element opens its own `{` via emitMetaData (matches legacy ARRAY).
-            appendArrayStart(innerEmitChildren);
-            if (isNamedObject) {
-              appendObjectStart(innerEmitChildren);
+            // The members of an object are an array of member records: `[{` opens the array and the
+            // first record, whose own case therefore opens none. An object without members has no
+            // record and is the bare `{}` (REST-224). The elements of an array open their own `{`
+            // in emitMetaData.
+            if (isNamedObject && innerEmitChildren) {
+              appendArrayStart(true);
             }
           } else {
             appendQuotedObjectKey(rtx);
             appendColon();
-            // Emit the OBJECT/ARRAY start in the no-metadata path.
-            if (isNamedObject) {
-              appendObjectStart(innerEmitChildren);
-            } else {
-              appendArrayStart(innerEmitChildren);
-            }
+          }
+          if (isNamedObject) {
+            appendObjectStart(innerEmitChildren);
+          } else {
+            appendArrayStart(innerEmitChildren);
           }
 
           if (!innerHasChildren || (visitor != null && ((!hasToSkipSiblings && currentLevel() + 1 > maxLevel())
               || (hasToSkipSiblings && currentLevel() > maxLevel())))) {
+            if (isNamedObject) {
+              appendObjectEnd(false);
+            } else {
+              appendArrayEnd(false);
+            }
+            // Close the wrapper `{` opened above — childless fused records are leaves, so
+            // emitEndNode (which closes it for the with-children case) never runs.
             if (withMetaDataField) {
-              if (isNamedObject) {
-                // Close placeholder first-child `{`, then array-`]`, then outer wrapper `}`.
-                appendObjectEnd(false).appendArrayEnd(false);
-              } else {
-                // Close array-`]`, then outer wrapper `}`.
-                appendArrayEnd(false);
-              }
               if (!isSuppressedStartNodeWrapper(rtx)) {
                 appendObjectEnd(true);
               }
-            } else {
-              if (isNamedObject) {
-                appendObjectEnd(false);
-              } else {
-                appendArrayEnd(false);
-              }
-              // Close the start-node wrapper `{` opened above — childless fused records are
-              // leaves, so emitEndNode (which closes it for the with-children case) never runs.
-              if (hadToAddBracket && rtx.getNodeKey() == startNodeKey) {
-                appendObjectEnd(false);
-              }
+            } else if (hadToAddBracket && rtx.getNodeKey() == startNodeKey) {
+              appendObjectEnd(false);
             }
             printCommaIfNeeded(rtx);
           }

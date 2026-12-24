@@ -183,7 +183,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     }
 
     // Emit the start node
-    boolean willVisitChildren = shouldVisitChildren(rtx) && !hasExceededNodeLimit();
+    final boolean willVisitChildren = shouldVisitChildren(rtx) && firstChildFits(rtx);
     emitNode(rtx, willVisitChildren);
 
     if (willVisitChildren) {
@@ -279,11 +279,18 @@ public final class JsonLimitedSerializer implements Callable<Void> {
       // Check if we should visit this node's children
       boolean willVisitChildren = shouldVisitChildren(rtx);
 
+      // A container whose first child does not fit is written like an empty one, and the answer
+      // ends there: it is a prefix of the document order (REST-224).
+      if (willVisitChildren && !firstChildFits(rtx)) {
+        willVisitChildren = false;
+        shouldTerminate = true;
+      }
+
       // Emit the node (without commas - we handle them above)
       emitNodeWithoutTrailingComma(rtx, willVisitChildren);
 
-      // Recursively visit children if allowed (and not terminated)
-      if (willVisitChildren && !shouldTerminate) {
+      // Recursively visit children if allowed
+      if (willVisitChildren) {
         final long currentKey = rtx.getNodeKey();
         boolean childTerminated = visitChildren(rtx);
         rtx.moveTo(currentKey);
@@ -297,9 +304,6 @@ public final class JsonLimitedSerializer implements Callable<Void> {
         boolean isLastEmittedChild =
             !rtx.hasRightSibling() || (maxChildren > 0 && childIndex >= maxChildren) || shouldTerminate;
         emitEndNode(rtx, isLastEmittedChild);
-      } else if (willVisitChildren) {
-        // We were going to visit children but terminated - still need to emit end node
-        emitEndNode(rtx, true);
       }
 
       // Stop if we should terminate
@@ -320,15 +324,15 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   }
 
   /**
-   * Check if we've exceeded the maxNodes limit. With maxNodes=N, we should emit exactly N nodes (not
-   * counting ObjectKeys). The check happens AFTER incrementing nodeCount and emitting the node.
+   * Determine if the first child of the current container still fits into {@code maxNodes}. The
+   * brackets a container opens depend on whether a child follows, so this has to be known before the
+   * container is written. Asked of the container itself: its kind tells what a child counts (a member
+   * of an object 2, an element of an array 1), so the cursor does not move and no record is read.
    */
-  private boolean hasExceededNodeLimit() {
-    if (maxNodes <= 0) {
-      return false; // No limit
-    }
-    // nodeCount > maxNodes means we've exceeded the limit
-    return nodeCount > maxNodes;
+  private boolean firstChildFits(final JsonNodeReadOnlyTrx rtx) {
+    return maxNodes <= 0 || nodeCount + (rtx.isObject()
+        ? 2
+        : 1) <= maxNodes;
   }
 
   /**
