@@ -206,7 +206,7 @@ public final class NumberRegion {
 
   /** Bytes a tag's byte-aligned packed run occupies. */
   public static int packedBytes(final int valueCount, final int bitWidth) {
-    return (int) (((long) valueCount * bitWidth + 7L) >>> 3);
+    return BitUnpackSimd.packedBytes(valueCount, bitWidth);
   }
 
   /**
