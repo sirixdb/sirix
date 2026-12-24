@@ -53,26 +53,28 @@ holds the span column and, for postings, the entry numbers and ends of the value
 
 | Lane | SH1 CAS | SH1 VALIDTIME | SH1 PROJECTION | SH1 CHANGE_LOG | JSON CAS | JSON VALIDTIME | XML CAS |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| header | 228,895 | 67,903 | 107,407 | 161,805 | 304,914 | 52,601 | 104,275 |
-| prefix | 283,706 | 48,804 | 36,871 | 76,556 | 393,644 | 43,315 | 99,449 |
-| key section start | 270,702 | 87,080 | 40,724 | 101,816 | 453,810 | 48,274 | 137,362 |
-| key lengths | 234,014 | 81,637 | 0 | 269 | 653,401 | 708 | 96,532 |
-| keys | 4,465,541 | 1,273,966 | 1,324,085 | 7,461,017 | 17,924,007 | 1,213,568 | 4,437,201 |
-| value section start | 108,256 | 32,088 | 25,512 | 38,148 | 146,392 | 24,768 | 49,944 |
-| value lengths | 1,623,618 | 476,018 | 837,219 | 2,003,757 | 946,050 | 11,970 | 182,467 |
+| header | 228,895 | 67,903 | 107,407 | 149,752 | 304,914 | 52,601 | 104,275 |
+| prefix | 283,706 | 48,804 | 36,871 | 68,847 | 393,644 | 43,315 | 99,449 |
+| key section start | 270,674 | 87,066 | 40,242 | 96,760 | 387,522 | 48,080 | 117,290 |
+| key lengths | 234,014 | 81,637 | 0 | 0 | 895,958 | 708 | 184,667 |
+| keys | 5,086,626 | 1,288,888 | 1,326,774 | 7,495,235 | 22,319,483 | 1,214,061 | 5,457,488 |
+| value section start | 108,256 | 32,088 | 25,512 | 35,312 | 146,392 | 24,768 | 49,944 |
+| value lengths | 1,623,618 | 476,018 | 837,219 | 2,014,461 | 946,050 | 11,970 | 182,467 |
 | posting ordinals | 6,555,010 | 4,021,554 | 0 | 0 | 5,127,512 | 687,456 | 1,839,633 |
-| other values | 584,735 | 149,459 | 6,684,212 | 38,354,042 | 1,366,534 | 2,499 | 0 |
+| other values | 584,735 | 149,459 | 6,684,212 | 37,404,260 | 1,366,534 | 2,499 | 0 |
 | side references | 170,669 | 171,721 | 620,429 | 0 | 3,092 | 5,029 | 0 |
-| **leaf bytes** | **14,525,146** | **6,410,230** | **9,676,459** | **48,197,410** | **27,319,356** | **2,090,188** | **6,946,863** |
-| part of the bytes before | 24.8 % | 27.2 % | 65.8 % | 88.3 % | 37.5 % | 24.0 % | 27.0 % |
-| entries | 1,834,503 | 373,678 | 900,865 | 1,408,139 | 2,489,151 | 363,604 | 941,166 |
-| leaves | 13,532 | 4,011 | 6,378 | 9,537 | 18,299 | 3,096 | 6,243 |
-| of them with bit columns | 13,491 | 3,889 | 6,238 | 7,345 | 16,523 | 2,977 | 5,724 |
+| **leaf bytes** | **15,146,203** | **6,425,138** | **9,678,666** | **47,264,627** | **31,891,101** | **2,090,487** | **8,035,213** |
+| part of the bytes before | 25.9 % | 27.3 % | 65.8 % | 86.6 % | 43.8 % | 24.0 % | 31.2 % |
+| entries | 1,834,503 | 373,678 | 900,865 | 1,412,709 | 2,489,151 | 363,604 | 941,166 |
+| leaves | 13,532 | 4,011 | 6,378 | 8,828 | 18,299 | 3,096 | 6,243 |
+| of them with bit columns | 13,489 | 3,888 | 5,997 | 6,657 | 14,328 | 2,961 | 5,040 |
 
 Data files in total: SH1 389,799,936 bytes (82.3 % of before), JSON 59,113,472 (54.0 %), XML
 17,170,432 (50.6 %). Files grow in steps of 8 MiB. PATH and NAME leaves keep their folded payloads
 and their size (JSON 3,759,181 and 3,354,023 bytes; XML 1,215,956 and 1,166,161). TEMPORAL_AGGREGATE
-leaves of SH1 take 105,356,670 bytes.
+leaves of SH1 take 108,096,660 bytes. Both SH1 loads wrote the same number of leaves and entries here;
+another load of the same events wrote 9,537 leaves of the change log instead of 8,828, so compare
+its bytes only between loads with equal counts.
 
 ## One small change per commit
 
@@ -85,9 +87,9 @@ java <flags> -cp <classpath> --source 25 HotLeafStores.java json /var/tmp/hotlea
 
 | Index | JSON before | JSON after | XML before | XML after | Leaves per commit, JSON / XML |
 |---|---:|---:|---:|---:|---:|
-| CAS | 16,771 | 12,862 | 1,302 | 318 | 8.15 / 2 |
+| CAS | 16,771 | 13,376 | 1,302 | 362 | 8.15 / 2 |
 | VALIDTIME | 3,082 | 1,017 | none | none | 3 / none |
-| PROJECTION | 38,351 | 35,925 | none | none | 7.05 / none |
+| PROJECTION | 38,351 | 36,140 | none | none | 7.05 / none |
 | PATH | 165,400 | 165,419 | 39,728 | 39,742 | 8 / 3 |
 | NAME | 165,367 | 165,386 | 39,713 | 39,727 | 8 / 3 |
 
