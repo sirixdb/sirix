@@ -93,13 +93,11 @@ final class HOTLeafCacheAdmissionTest {
   @Verifies("FMT-230")
   void aColdReadLeavesTheStoredLeavesInTheCache(final VersioningType versioning) {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(directory)));
-    final IndexDef definition = IndexDefs.createCASIdxDef(false, Type.INR,
-        Set.of(parse("/[]/n", PathParser.Type.JSON)), 0, IndexDef.DbType.JSON);
+    final IndexDef definition = IndexDefs.createCASIdxDef(false, Type.INR, Set.of(parse("/[]/n", PathParser.Type.JSON)),
+        0, IndexDef.DbType.JSON);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
-                                                   .versioningApproach(versioning)
-                                                   .buildPathSummary(true)
-                                                   .build());
+      database.createResource(
+          ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(versioning).buildPathSummary(true).build());
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx writer = session.beginNodeTrx()) {
         final StringBuilder text = new StringBuilder("[{\"n\":0}");
@@ -119,8 +117,8 @@ final class HOTLeafCacheAdmissionTest {
       final JsonIndexController controller = session.getRtxIndexController(1);
       for (int i = 0; i < 2000; i += 7) {
         final var found = controller.openCASIndex(reader.getStorageEngineReader(),
-            controller.getIndexes().getIndexDef(0, IndexType.CAS), controller.createCASFilter(Set.of("/[]/n"),
-                new Int32(i), SearchMode.EQUAL, new JsonPCRCollector(reader)));
+            controller.getIndexes().getIndexDef(0, IndexType.CAS),
+            controller.createCASFilter(Set.of("/[]/n"), new Int32(i), SearchMode.EQUAL, new JsonPCRCollector(reader)));
         assertTrue(found.hasNext(), "value " + i);
         assertEquals(1, found.next().getNodeKeys().getLongCardinality());
       }

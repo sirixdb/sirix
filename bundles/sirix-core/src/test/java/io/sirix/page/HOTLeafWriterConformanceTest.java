@@ -70,7 +70,7 @@ final class HOTLeafWriterConformanceTest {
 
   @Test
   @Verifies("FMT-217")
-  void theImageDependsOnTheLiveEntriesOnly() {
+  void retiredSlotBytesAreNotWritten() {
     final List<Entry> expected = new ArrayList<>();
     try (HOTLeafPage leaf = new HOTLeafPage(7, 3, IndexType.CAS)) {
       for (int i = 0; i < 120; i++) {
@@ -89,7 +89,8 @@ final class HOTLeafWriterConformanceTest {
       }
       for (int i = 118; i > 0; i -= 11) {
         assertTrue(leaf.deleteAt(i));
-        expected.remove(i);
+        // A deleted key stays as a tombstone, so that it hides the value of an older fragment.
+        expected.set(i, new Entry(expected.get(i).key(), bytes(0xfe)));
       }
       leaf.setCompleteDump(true);
       final byte[] slots = leaf.slots().toArray(ValueLayout.JAVA_BYTE);
@@ -114,13 +115,13 @@ final class HOTLeafWriterConformanceTest {
         HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 1, before, true, new long[0], KeyForm.CHOSEN);
     final List<Entry> after = new ArrayList<>(before);
     after.set(10, new Entry(before.get(10).key(), posting(65535)));
-    after.remove(50);
+    after.set(50, new Entry(before.get(50).key(), bytes(0xfe)));
     after.add(0, new Entry(bytes(0, 0), bytes(0xff, 1, 2)));
     after.add(new Entry(bytes(2), posting(4)));
     for (final Reader reader : Reader.values()) {
       try (HOTLeafPage stored = reader.read(image)) {
         try (HOTLeafPage copy = stored.copy()) {
-          assertTrue(copy.updateValue(10, after.get(11).value()));
+          assertTrue(copy.updateValue(10, posting(65535)));
           assertTrue(copy.deleteAt(50));
           assertTrue(copy.put(after.getFirst().key(), after.getFirst().value()));
           assertTrue(copy.put(after.getLast().key(), after.getLast().value()));

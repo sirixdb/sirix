@@ -43,7 +43,6 @@ import io.sirix.cache.Allocators;
 import io.sirix.index.hot.DiscriminativeBitComputer;
 import io.sirix.index.hot.ByteLaneSearch;
 import io.sirix.index.hot.HOTIncrementalInsert;
-import io.sirix.index.hot.HOTPostingFrame;
 import io.sirix.index.hot.NodeReferencesSerializer;
 import io.sirix.index.hot.PathKeySerializer;
 import io.sirix.index.hot.PostingDeltas;
@@ -126,9 +125,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * generic leaf-page facility used by projection segments and referenced posting chunks).
    */
   public static final byte FLAG_OVERFLOW_PAGE_REFS = 0x01;
-  public static final byte FLAG_NARROW_SLOT_OFFSETS = 0x04;
-  public static final byte SLOT_DIRECTORY_FLAGS =
-      FLAG_OVERFLOW_PAGE_REFS | FLAG_NARROW_SLOT_OFFSETS | HOTLeafBody.FLAG_BODY_MODE;
 
   /** Maximum sub-id in a side-map composite key (occupies the low 16 bits). */
   public static final int MAX_OVERFLOW_PAGE_REF_SUB_ID = 0xFFFF;
@@ -679,7 +675,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // Eagerly build PEXT index so read-only lookups after deserialization use PEXT-accelerated
     // search immediately (no first-search latency spike). Ownership of caller-supplied memory stays
     // with the caller until this constructor returns; copy/deserialization cleanup relies on that.
-    if (!binarySearchOnly) {
+    // Bit columns are searched by comparing codes, so an index over them would only repeat them.
+    if (!binarySearchOnly && (packedBody == null || packedBody.hasSuffixBytes())) {
       buildPextIndex();
     }
   }
@@ -999,7 +996,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
 
     // --- PEXT fast path (for ≤PEXT_MAX_ENTRIES entries) ---
-    if (useRoutingIndex && !pextValid && entryCount >= 2 && entryCount <= PEXT_MAX_ENTRIES) {
+    // A stored leaf is immutable: it built its index when it was loaded, or has none.
+    if (useRoutingIndex && !pextValid && packedBody == null && entryCount >= 2 && entryCount <= PEXT_MAX_ENTRIES) {
       buildPextIndex();
     }
 
@@ -1009,7 +1007,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
     return packedBody == null
         ? binarySearchSuffix(key, keyLen)
-        : packedBinarySearch(key, keyLen);
+        : packedBody.find(key, commonPrefixLen, keyLen);
   }
 
   /**
@@ -1054,17 +1052,11 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (valueLength < 0) {
       throw new IllegalStateException("HOT leaf " + older.recordPageKey + " has an unreadable value at slot " + row);
     }
-    final int from = (int) (value >>> Integer.SIZE);
-    final boolean postingFrame = older.isPostingFrame(value);
-    final int length = postingFrame
-        ? HOTPostingFrame.ordinaryLength(older.slotMemory, from)
-        : valueLength;
-    if (!handlePrefixForInsert(key, key.length, length)) {
+    if (!handlePrefixForInsert(key, key.length, valueLength)) {
       return false;
     }
     // The caller guards the older image. Emit each value directly into the private result.
-    return insertAtSuffixSegmentRange(-position - 1, key, commonPrefixLen, key.length - commonPrefixLen,
-        older.slotMemory, from, length, postingFrame);
+    return insertAtSuffixSegmentRange(-position - 1, key, commonPrefixLen, key.length - commonPrefixLen, older, value);
   }
 
   /**
@@ -1114,7 +1106,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     // Not found — compute insertion point via binary search
     return packedBody == null
         ? binarySearchSuffix(key, keyLen)
-        : packedBinarySearch(key, keyLen);
+        : packedBody.find(key, commonPrefixLen, keyLen);
   }
 
   /**
@@ -1221,32 +1213,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
     return true;
-  }
-
-  /**
-   * Binary search over a packed body. Kept apart from {@link #binarySearchSuffix} and
-   * {@link #compareSuffixWithKey} so a raw leaf runs main's search code unchanged. With the packed
-   * arm inside those methods, C2 chose the slower register allocation of the raw warm lookup (8-byte
-   * keys) in 8 of 10 forks of the leaf gate, against 3 of 10 for main.
-   */
-  private int packedBinarySearch(final byte[] key, final int keyLen) {
-    if (keyLen == Long.BYTES && commonPrefixLen < Long.BYTES) {
-      return packedBody.findLongSuffix(key, commonPrefixLen);
-    }
-    int low = 0;
-    int high = entryCount;
-    while (low < high) {
-      final int mid = (low + high) >>> 1;
-      final int cmp = packedCompareSuffixWithKey(mid, key, keyLen);
-      if (cmp < 0) {
-        low = mid + 1;
-      } else if (cmp > 0) {
-        high = mid;
-      } else {
-        return mid;
-      }
-    }
-    return -(low + 1);
   }
 
   /**
@@ -1451,8 +1417,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /**
    * Resolve entry {@code index}'s stored value ONCE into a packed {@code (startOffset, length)}
    * handle, or {@link #NO_VALUE_REF} when the slot table does not address a readable value. Unlike
-   * {@link #getValueSlice}, this keeps frame-of-reference postings encoded without allocating a slice
-   * or expanding their bytes.
+   * {@link #getValueSlice}, this allocates no slice, and it leaves a posting of a stored leaf in its
+   * ordinal column: the accessors below answer for the bytes of its ordinary form (FMT-229).
    *
    * <p>
    * <b>Why a packed long and not a slice.</b> A scan that reads a value's size plus a header byte or
@@ -1504,6 +1470,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** One byte of the value {@code ref} resolves, at {@code offsetInValue}. */
   public byte refByteAt(long ref, int offsetInValue) {
     Objects.checkIndex(offsetInValue, refLength(ref));
+    if (HOTLeafBody.isPostingRef(ref)) {
+      return packedBody.postingByte(ref, offsetInValue);
+    }
     return SegmentAccess.getByte(slotMemory, (ref >>> 32) + offsetInValue);
   }
 
@@ -1518,6 +1487,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public int refIntLEAt(long ref, int offsetInValue) {
     checkRefRange(ref, offsetInValue, Integer.BYTES);
+    if (HOTLeafBody.isPostingRef(ref)) {
+      int word = 0;
+      for (int i = Integer.BYTES - 1; i >= 0; i--) {
+        word = word << Byte.SIZE | packedBody.postingByte(ref, offsetInValue + i) & 0xff;
+      }
+      return word;
+    }
     return SegmentAccess.getIntLE(slotMemory, (ref >>> 32) + offsetInValue);
   }
 
@@ -1527,6 +1503,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public long refLongLEAt(long ref, int offsetInValue) {
     checkRefRange(ref, offsetInValue, Long.BYTES);
+    if (HOTLeafBody.isPostingRef(ref)) {
+      return Long.reverseBytes(packedBody.postingLongBE(ref, offsetInValue));
+    }
     return SegmentAccess.getLongLE(slotMemory, (ref >>> 32) + offsetInValue);
   }
 
@@ -1542,13 +1521,45 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public long refLongBEAt(long ref, int offsetInValue) {
     checkRefRange(ref, offsetInValue, Long.BYTES);
+    if (HOTLeafBody.isPostingRef(ref)) {
+      return packedBody.postingLongBE(ref, offsetInValue);
+    }
     return SegmentAccess.getLongBE(slotMemory, (ref >>> 32) + offsetInValue);
   }
 
   /** Bulk-copy {@code len} bytes of the value {@code ref} resolves into {@code dst}. */
   public void copyRefInto(long ref, int offsetInValue, byte[] dst, int dstOff, int len) {
     checkRefRange(ref, offsetInValue, len);
+    if (HOTLeafBody.isPostingRef(ref)) {
+      packedBody.copyPosting(ref, offsetInValue, dst, dstOff, len);
+      return;
+    }
     MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, (ref >>> 32) + offsetInValue, dst, dstOff, len);
+  }
+
+  /** Copy the whole value {@code ref} resolves into the slots of a leaf. */
+  private void copyRefInto(final long ref, final MemorySegment destination, final long at) {
+    if (HOTLeafBody.isPostingRef(ref)) {
+      packedBody.copyPosting(ref, destination, at);
+    } else {
+      MemorySegment.copy(slotMemory, ref >>> Integer.SIZE, destination, at, refLength(ref));
+    }
+  }
+
+  /**
+   * Ordinals of the value {@code ref} resolves when it is a plain posting read from the ordinal
+   * column (FMT-229), whose bytes nobody has to look at; -1 for any other value and for a tombstone.
+   */
+  public static int postingOrdinalCount(final long ref) {
+    return ref >= 0 && HOTLeafBody.isPostingRef(ref) && refLength(ref) > 1
+        ? HOTLeafBody.ordinalCount(ref)
+        : -1;
+  }
+
+  /** Ordinal {@code position} below {@link #postingOrdinalCount(long)}. */
+  public int postingOrdinal(final long ref, final int position) {
+    Objects.checkIndex(position, postingOrdinalCount(ref));
+    return packedBody.ordinal(ref, position);
   }
 
   private static void checkRefRange(long ref, int offsetInValue, int width) {
@@ -1560,16 +1571,15 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Return the ordinary value representation. Opaque values and ordinary postings can stay on the
-   * slot segment. A frame-of-reference posting is exported as the ordinary byte representation.
-   * Posting readers that can consume its encoded representation use {@link #valueRef(int)}.
+   * Return the ordinary value representation. A posting of a stored leaf has no bytes to slice and is
+   * copied; posting readers use {@link #valueRef(int)}.
    */
   public MemorySegment getValueSlice(int index) {
     Objects.checkIndex(index, entryCount);
     if (packedBody != null) {
       final long value = packedBody.valueRef(index);
-      if (isPostingFrame(value)) {
-        return MemorySegment.ofArray(copyStoredValue(index));
+      if (HOTLeafBody.isPostingRef(value)) {
+        return MemorySegment.ofArray(packedBody.copyValue(value));
       }
       return slotMemory.asSlice(value >>> Integer.SIZE, refLength(value));
     }
@@ -1599,8 +1609,10 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public byte[] getKey(int index) {
     Objects.checkIndex(index, entryCount);
     if (packedBody != null) {
-      final byte[] key = Arrays.copyOf(commonPrefix, commonPrefixLen + packedBody.keyTailLength(index));
-      packedBody.copyKeyTail(index, MemorySegment.ofArray(key), commonPrefixLen);
+      final int tailLength = packedBody.keyTailLength(index);
+      final byte[] key = new byte[commonPrefixLen + tailLength];
+      System.arraycopy(commonPrefix, 0, key, 0, commonPrefixLen);
+      packedBody.copyKeyTail(index, tailLength, key, commonPrefixLen);
       return key;
     }
     final int offset = slotOffsets[index];
@@ -1854,19 +1866,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     Objects.requireNonNull(other, "other");
     Objects.checkFromIndexSize(0, otherLen, other.length);
     if (packedBody != null) {
-      final int keyLength = keyLength(index);
-      for (int i = 0, end = Math.max(keyLength, otherLen); i < end; i++) {
-        final int difference = (i < keyLength
-            ? packedKeyByte(index, i)
-            : 0)
-            ^ (i < otherLen
-                ? Byte.toUnsignedInt(other[i])
-                : 0);
-        if (difference != 0) {
-          return i * Byte.SIZE + Integer.numberOfLeadingZeros(difference) - 24;
-        }
-      }
-      throw new IllegalStateException("msdb of equal keys at index " + index);
+      return packedMsdbWith(index, other, otherLen);
     }
     final int offset = slotOffsets[index];
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
@@ -1885,6 +1885,26 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       final int x = leafByte ^ otherByte;
       if (x != 0) {
         return i * 8 + (Integer.numberOfLeadingZeros(x) - 24);
+      }
+    }
+    throw new IllegalStateException("msdb of equal keys at index " + index);
+  }
+
+  private int packedMsdbWith(final int index, final byte[] other, final int otherLen) {
+    for (int i = 0; i < commonPrefixLen; i++) {
+      final int difference = Byte.toUnsignedInt(commonPrefix[i]) ^ (i < otherLen
+          ? Byte.toUnsignedInt(other[i])
+          : 0);
+      if (difference != 0) {
+        return i * Byte.SIZE + Integer.numberOfLeadingZeros(difference) - (Integer.SIZE - Byte.SIZE);
+      }
+    }
+    final int end = Math.max(packedBody.keyTailLength(index), otherLen - commonPrefixLen);
+    for (int pos = 0; pos < end; pos += Long.BYTES) {
+      final long difference = packedBody.keyTailWord(index, pos)
+          ^ HOTLeafBody.probeWord(other, commonPrefixLen + pos, otherLen - commonPrefixLen - pos);
+      if (difference != 0) {
+        return (commonPrefixLen + pos) * Byte.SIZE + Long.numberOfLeadingZeros(difference);
       }
     }
     throw new IllegalStateException("msdb of equal keys at index " + index);
@@ -2034,12 +2054,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (length < 0) {
       throw new IllegalStateException("HOT leaf " + recordPageKey + " has an unreadable value at slot " + index);
     }
-    if (isPostingFrame(ref)) {
-      final int start = (int) (ref >>> Integer.SIZE);
-      final byte[] ordinary = new byte[HOTPostingFrame.ordinaryLength(slotMemory, start)];
-      HOTPostingFrame.copyOrdinary(slotMemory, start, MemorySegment.ofArray(ordinary), 0);
-      return ordinary;
-    }
     final byte[] value = new byte[length];
     if (length > 0) {
       copyRefInto(ref, 0, value, 0, length);
@@ -2049,35 +2063,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   public boolean hasPackedBody() {
     return packedBody != null;
-  }
-
-  public boolean isPostingFrame(final long ref) {
-    return packedBody != null && packedBody.hasPostingFrames() && refLength(ref) > 0
-        && refByteAt(ref, 0) == HOTPostingFrame.TAG;
-  }
-
-  /**
-   * Byte length of a value in its ordinary representation. A frame-of-reference posting (FMT-214)
-   * counts as its expanded posting, so size-dependent decisions such as posting-delta hotness do not
-   * change when a leaf is stored packed.
-   */
-  public int ordinaryValueLength(final long ref) {
-    return isPostingFrame(ref)
-        ? HOTPostingFrame.ordinaryLength(slotMemory, (int) (ref >>> Integer.SIZE))
-        : refLength(ref);
-  }
-
-  /**
-   * Copy a value's ordinary representation, {@link #ordinaryValueLength(long)} bytes, into
-   * {@code dst}; a frame-of-reference posting is expanded.
-   */
-  public void copyOrdinaryValueInto(final long ref, final MemorySegment dst, final long dstOffset) {
-    if (isPostingFrame(ref)) {
-      HOTPostingFrame.copyOrdinary(slotMemory, (int) (ref >>> Integer.SIZE), dst, Math.toIntExact(dstOffset));
-    } else {
-      // The ref is this leaf's own value ref; MemorySegment.copy bounds-checks both ranges.
-      MemorySegment.copy(slotMemory, ref >>> 32, dst, dstOffset, refLength(ref));
-    }
   }
 
   // ===== Insert/Update operations =====
@@ -2239,16 +2224,37 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return insertAtSuffixSegmentRange(insertPos, key, commonPrefixLen, suffixLen, valueSrc, valueOff, valueLen);
   }
 
-  private boolean insertAtSuffixSegmentRange(int pos, byte[] keyBuf, int suffixOffset, int suffixLen,
-      MemorySegment valueSrc, long valueOff, int valueLen) {
-    return insertAtSuffixSegmentRange(pos, keyBuf, suffixOffset, suffixLen, valueSrc, valueOff, valueLen, false);
+  private boolean insertAtSuffixSegmentRange(final int pos, final byte[] keyBuf, final int suffixOffset,
+      final int suffixLen, final MemorySegment valueSrc, final long valueOff, final int valueLen) {
+    final int valueStart = insertSlot(pos, keyBuf, suffixOffset, suffixLen, valueLen);
+    if (valueStart < 0) {
+      return false;
+    }
+    if (valueLen > 0) {
+      MemorySegment.copy(valueSrc, valueOff, slotMemory, valueStart, valueLen);
+    }
+    return true;
   }
 
-  private boolean insertAtSuffixSegmentRange(int pos, byte[] keyBuf, int suffixOffset, int suffixLen,
-      MemorySegment valueSrc, long valueOff, int valueLen, final boolean postingFrame) {
+  /** Insert an entry whose value is the one {@code ref} resolves in {@code source}. */
+  private boolean insertAtSuffixSegmentRange(final int pos, final byte[] keyBuf, final int suffixOffset,
+      final int suffixLen, final HOTLeafPage source, final long ref) {
+    final int valueStart = insertSlot(pos, keyBuf, suffixOffset, suffixLen, refLength(ref));
+    if (valueStart < 0) {
+      return false;
+    }
+    source.copyRefInto(ref, slotMemory, valueStart);
+    return true;
+  }
+
+  /**
+   * Make room for an entry, write its key and value length, and return where its value goes, or -1.
+   */
+  private int insertSlot(final int pos, final byte[] keyBuf, final int suffixOffset, final int suffixLen,
+      final int valueLen) {
     requireStorableLengths(suffixLen, valueLen);
     if (entryCount >= MAX_ENTRIES) {
-      return false;
+      return -1;
     }
 
     ensureMutableSlotMemory();
@@ -2258,7 +2264,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (usedSlotMemorySize + entrySize > slotMemory.byteSize()) {
       compact();
       if (usedSlotMemorySize + entrySize > slotMemory.byteSize()) {
-        return false;
+        return -1;
       }
     }
 
@@ -2278,18 +2284,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     offset += suffixLen;
     slotMemory.set(JAVA_SHORT_UNALIGNED, offset, (short) valueLen);
     offset += 2;
-    if (postingFrame) {
-      HOTPostingFrame.copyOrdinary(valueSrc, (int) valueOff, slotMemory, offset);
-    } else if (valueLen > 0) {
-      MemorySegment.copy(valueSrc, valueOff, slotMemory, offset, valueLen);
-    }
 
     usedSlotMemorySize += entrySize;
     entryCount++;
     markEntryDirty(pos);
     pextValid = false;
 
-    return true;
+    return offset;
   }
 
   /**
@@ -3537,7 +3538,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         MemorySegment.copy(slotMemory, 0, newSlotMemory, 0, usedSlotMemorySize);
         used = usedSlotMemorySize;
       } else {
-        // A packed image is expanded into ordinary slots: copies and cached leaves are mode zero.
+        // Stored sections are expanded: a leaf that can change keeps ordinary slots.
         used = writeOrdinarySlots(newSlotMemory, newSlotOffsets);
       }
 
@@ -3608,28 +3609,26 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private int writeOrdinarySlots(final MemorySegment destination, final char[] offsets) {
     int used = 0;
     for (int index = 0; index < entryCount; index++) {
+      final int keyLength = packedBody.keyTailLength(index);
+      final long value = packedBody.valueRef(index);
+      if (2 * Short.BYTES + keyLength + refLength(value) > DEFAULT_SIZE - used) {
+        throw new IllegalStateException(
+            "HOT leaf " + recordPageKey + " does not fit " + DEFAULT_SIZE + " bytes of ordinary slots");
+      }
       offsets[index] = slotStart(used);
-      used += writeOrdinarySlot(index, destination, used);
+      used += writeOrdinarySlot(index, keyLength, value, destination, used);
     }
     return used;
   }
 
-  private int writeOrdinarySlot(final int index, final MemorySegment destination, final int start) {
-    final int keyLength = packedBody.keyTailLength(index);
+  private int writeOrdinarySlot(final int index, final int keyLength, final long value, final MemorySegment destination,
+      final int start) {
     destination.set(JAVA_SHORT_UNALIGNED, start, (short) keyLength);
-    packedBody.copyKeyTail(index, destination, start + Short.BYTES);
-    final long value = packedBody.valueRef(index);
+    packedBody.copyKeyTail(index, keyLength, destination, start + (long) Short.BYTES);
     final int to = start + 2 * Short.BYTES + keyLength;
-    final int from = (int) (value >>> Integer.SIZE);
-    final int length;
-    if (isPostingFrame(value)) {
-      length = HOTPostingFrame.copyOrdinary(slotMemory, from, destination, to);
-    } else {
-      length = refLength(value);
-      MemorySegment.copy(slotMemory, from, destination, to, length);
-    }
-    destination.set(JAVA_SHORT_UNALIGNED, to - (long) Short.BYTES, (short) length);
-    return to + length - start;
+    destination.set(JAVA_SHORT_UNALIGNED, to - (long) Short.BYTES, (short) refLength(value));
+    copyRefInto(value, destination, to);
+    return to + refLength(value) - start;
   }
 
   /**
@@ -5040,7 +5039,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
     if (packedBody != null) {
       final MemorySegment ordinary = MemorySegment.ofArray(new byte[getSlotSize(slotNumber)]);
-      writeOrdinarySlot(slotNumber, ordinary, 0);
+      writeOrdinarySlot(slotNumber, packedBody.keyTailLength(slotNumber), packedBody.valueRef(slotNumber), ordinary, 0);
       return ordinary;
     }
     final int offset = slotOffsets[slotNumber];
@@ -5051,8 +5050,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public int getSlotSize(final int slotNumber) {
     Objects.checkIndex(slotNumber, entryCount);
     if (packedBody != null) {
-      return 2 * Short.BYTES + packedBody.keyTailLength(slotNumber)
-          + ordinaryValueLength(packedBody.valueRef(slotNumber));
+      return 2 * Short.BYTES + packedBody.keyTailLength(slotNumber) + refLength(packedBody.valueRef(slotNumber));
     }
     final int offset = slotOffsets[slotNumber];
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
@@ -5317,7 +5315,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private long estimatedRetainedHeapBytesUnderSideReferenceRead() {
     long bytes = ESTIMATED_FIXED_HEAP_BYTES + (packedBody == null
         ? 0
-        : 128);
+        : packedBody.heapBytes());
     bytes += estimatedArrayHeapBytes(commonPrefix.length, Byte.BYTES);
     bytes += estimatedArrayHeapBytes(ancestorOwnedBits.length, Integer.BYTES);
     bytes += estimatedArrayHeapBytes(ancestorOwnedValues.length, Byte.BYTES);
@@ -5496,11 +5494,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    *
    * @param index the entry index
    * @return the offset into slotMemory
+   * @throws IllegalStateException on a stored leaf, which has no slots
    */
   public int getSlotOffset(int index) {
-    return packedBody == null
-        ? slotOffsets[index]
-        : packedBody.slotOffset(index);
+    if (packedBody != null) {
+      throw new IllegalStateException("A stored HOT leaf has no slot directory");
+    }
+    return slotOffsets[index];
   }
 
   // ===== Utility methods =====

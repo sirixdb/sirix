@@ -27,13 +27,13 @@ final class HOTLeafLayoutConformanceTest {
   private static final HexFormat HEX = HexFormat.of();
   static final byte[] EMPTY = HEX.parseHex("0c000007030000000a000000000000");
   static final byte[] PROJECTION = HEX.parseHex("0c000007030000000a0000020000000101010e012301000200" + "2a33");
-  static final byte[] POSTINGS = HEX.parseHex("0c0000070300000006" + "0100aa" + "04000080" + "11"
-      + "01020300000002e5" + "0003000500090100fd00009c0403000200ff01");
+  static final byte[] POSTINGS = HEX.parseHex("0c0000070300000006" + "0100aa" + "04000080" + "11" + "01020300000002e5"
+      + "0003000500090100fd00009c0403000200ff01");
   static final List<Entry> PROJECTION_ENTRIES =
       List.of(new Entry(bytes(7), bytes(0x2a)), new Entry(bytes(9), bytes(0x33)));
-  static final List<Entry> POSTING_ENTRIES = List.of(new Entry(bytes(0xaa, 1), posting(5)),
-      new Entry(bytes(0xaa, 1, 0), posting(5, 300)), new Entry(bytes(0xaa, 2), bytes(0xfe)),
-      new Entry(bytes(0xaa, 3), bytes(0xff, 1)));
+  static final List<Entry> POSTING_ENTRIES =
+      List.of(new Entry(bytes(0xaa, 1), posting(5)), new Entry(bytes(0xaa, 1, 0), posting(5, 300)),
+          new Entry(bytes(0xaa, 2), bytes(0xfe)), new Entry(bytes(0xaa, 3), bytes(0xff, 1)));
 
   @BeforeAll
   static void allocator() {
@@ -63,10 +63,10 @@ final class HOTLeafLayoutConformanceTest {
   void theFrozenImagesAreWhatTheSpecificationSaysAndWhatTheWriterEmits() {
     assertArrayEquals(EMPTY,
         HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, List.of(), false, new long[0], KeyForm.CHOSEN));
-    assertArrayEquals(PROJECTION, HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, PROJECTION_ENTRIES,
-        false, new long[0], KeyForm.CHOSEN));
-    assertArrayEquals(POSTINGS, HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 1, POSTING_ENTRIES, true,
+    assertArrayEquals(PROJECTION, HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, PROJECTION_ENTRIES, false,
         new long[0], KeyForm.CHOSEN));
+    assertArrayEquals(POSTINGS,
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 1, POSTING_ENTRIES, true, new long[0], KeyForm.CHOSEN));
     try (HOTLeafPage leaf = HOTLeafFrames.leaf(IndexType.PROJECTION, List.of())) {
       leaf.setCompleteDump(false);
       assertArrayEquals(EMPTY, HOTLeafFrames.write(HOTLeafFrames.FULL, leaf));
@@ -190,8 +190,8 @@ final class HOTLeafLayoutConformanceTest {
   @Verifies("FMT-211")
   void theSideReferenceMapFollowsTheSections() throws Exception {
     final long[] pairs = {-5, 0, 9, 1234567890123L};
-    final byte[] image = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, PROJECTION_ENTRIES, true, pairs,
-        KeyForm.CHOSEN);
+    final byte[] image =
+        HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, PROJECTION_ENTRIES, true, pairs, KeyForm.CHOSEN);
     try (HOTLeafPage leaf = HOTLeafFrames.leaf(IndexType.PROJECTION, PROJECTION_ENTRIES)) {
       leaf.setPageReference(9, new PageReference().setKey(1234567890123L));
       leaf.setPageReference(-5, new PageReference().setKey(0));
@@ -234,8 +234,8 @@ final class HOTLeafLayoutConformanceTest {
         HOTLeafFrames.assertReads(copy, List.of(entries), "exactly full");
       }
     }
-    final byte[] tooLarge = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 5, List.of(entries), true, new long[0],
-        KeyForm.CHOSEN);
+    final byte[] tooLarge =
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 5, List.of(entries), true, new long[0], KeyForm.CHOSEN);
     try (HOTLeafPage leaf = reader.read(tooLarge)) {
       assertThrows(IllegalStateException.class, leaf::copyForRead);
     }

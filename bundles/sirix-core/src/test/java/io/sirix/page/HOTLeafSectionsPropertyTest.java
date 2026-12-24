@@ -126,8 +126,8 @@ final class HOTLeafSectionsPropertyTest {
           sorted.put(key, bytes(i));
         }
         final List<Entry> entries = toEntries(sorted);
-        final byte[] image =
-            HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, entries, true, new long[0], KeyForm.BIT_COLUMNS);
+        final byte[] image = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, entries, true, new long[0],
+            KeyForm.BIT_COLUMNS);
         for (final Reader reader : List.of(Reader.HEAP, Reader.FRAGMENT)) {
           try (HOTLeafPage leaf = reader.read(image)) {
             HOTLeafFrames.assertReads(leaf, entries, "width " + width);
@@ -229,8 +229,8 @@ final class HOTLeafSectionsPropertyTest {
         sorted.put(key.array(), bytes(i));
       }
       final List<Entry> entries = toEntries(sorted);
-      final byte[] image = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, entries, true, new long[0],
-          KeyForm.BIT_COLUMNS);
+      final byte[] image =
+          HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, entries, true, new long[0], KeyForm.BIT_COLUMNS);
       for (final Reader reader : Reader.values()) {
         try (HOTLeafPage leaf = reader.read(image)) {
           HOTLeafFrames.assertReads(leaf, entries, Arrays.toString(shape));
@@ -326,8 +326,8 @@ final class HOTLeafSectionsPropertyTest {
   @Verifies("FMT-229")
   void damagedEntriesAreRefusedWhenTheyAreRead() throws Exception {
     // Three values of lengths 1, 2 and 3: the ends 1, 3 and 6 minus 1, 2 and 3 are 0, 1 and 3.
-    final List<Entry> entries = List.of(new Entry(bytes(1), bytes(1)), new Entry(bytes(2), bytes(2, 2)),
-        new Entry(bytes(3), bytes(3, 3, 3)));
+    final List<Entry> entries =
+        List.of(new Entry(bytes(1), bytes(1)), new Entry(bytes(2), bytes(2, 2)), new Entry(bytes(3), bytes(3, 3, 3)));
     final byte[] image =
         HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN);
     final int ends = image.length - 7;
@@ -389,8 +389,7 @@ final class HOTLeafSectionsPropertyTest {
     final IndexType type = KINDS[kind];
     final List<Entry> all = entries(random, type, shape);
     final List<Entry> entries = all.subList(0, Math.min(all.size(), 24));
-    final byte[] image =
-        HOTLeafReferenceCodec.encode(type, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN);
+    final byte[] image = HOTLeafReferenceCodec.encode(type, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN);
     for (int round = 0; round < 200; round++) {
       final byte[] damaged = image.clone();
       damaged[9 + random.nextInt(image.length - 9)] ^= (byte) (1 << random.nextInt(8));

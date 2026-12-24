@@ -221,13 +221,6 @@ public final class NodeReferencesSerializer {
     if (isTombstone(leaf, ref)) {
       return -1;
     }
-    if (leaf.isPostingFrame(ref)) {
-      final int start = (int) (ref >>> Integer.SIZE);
-      if (HOTPostingFrame.count(leaf.slots(), start) != 1) {
-        throw new IllegalArgumentException("a posting delta must contain exactly one packed chunk bit");
-      }
-      return HOTPostingFrame.ordinalAt(leaf.slots(), start, 0);
-    }
     if (HOTLeafPage.refLength(ref) != 2 + Long.BYTES || leaf.refByteAt(ref, 0) != PACKED_FORMAT
         || leaf.refByteAt(ref, 1) != 1) {
       throw new IllegalArgumentException("a posting delta must contain exactly one packed chunk bit");
@@ -882,6 +875,19 @@ public final class NodeReferencesSerializer {
       if (length == 0) {
         throw new IllegalArgumentException("Posting-list chunk payload must not be empty");
       }
+      final int ordinals = HOTLeafPage.postingOrdinalCount(ref);
+      if (ordinals >= 0) {
+        long previous = -1;
+        for (int i = 0; i < ordinals; i++) {
+          final long bit16 = leaf.postingOrdinal(ref, i);
+          if (bit16 <= previous) {
+            throw new IllegalArgumentException("Posting ordinals must be strictly increasing at " + i);
+          }
+          add(high | bit16);
+          previous = bit16;
+        }
+        return true;
+      }
       if (length > leaf.slotCapacity()) {
         // A payload no slot can hold: on a torn read the wrapper's validation fails and the caller
         // retries; on stable bytes this escapes as the storage corruption it is.
@@ -919,16 +925,6 @@ public final class NodeReferencesSerializer {
           }
           add(high | bit16);
           previousBit16 = bit16;
-        }
-        return true;
-      }
-      if (format == HOTPostingFrame.TAG && leaf.isPostingFrame(ref)) {
-        final MemorySegment bytes = leaf.slots();
-        final int start = (int) (ref >>> Integer.SIZE);
-        final int chunkCount = HOTPostingFrame.count(bytes, start);
-        final int shape = HOTPostingFrame.shape(bytes, start);
-        for (int i = 0; i < chunkCount; i++) {
-          add(high | HOTPostingFrame.ordinalAt(bytes, start, shape, i));
         }
         return true;
       }

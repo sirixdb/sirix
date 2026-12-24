@@ -46,12 +46,12 @@ public final class HOTLeafFrames {
 
     public HOTLeafPage read(final byte[] image) throws IOException {
       return switch (this) {
-        case HEAP -> (HOTLeafPage) new PagePersister().deserializePage(FULL, new ByteArrayBytesIn(image),
-            SerializationType.DATA);
+        case HEAP ->
+          (HOTLeafPage) new PagePersister().deserializePage(FULL, new ByteArrayBytesIn(image), SerializationType.DATA);
         case NATIVE -> {
           try (Arena arena = Arena.ofConfined()) {
-            yield (HOTLeafPage) new PagePersister().deserializePage(FULL,
-                new MemorySegmentBytesIn(copy(arena, image)), SerializationType.DATA);
+            yield (HOTLeafPage) new PagePersister().deserializePage(FULL, new MemorySegmentBytesIn(copy(arena, image)),
+                SerializationType.DATA);
           }
         }
         case TRANSFERRED -> {
@@ -60,8 +60,7 @@ public final class HOTLeafFrames {
           final AtomicBoolean transferred = new AtomicBoolean();
           try {
             yield (HOTLeafPage) new PagePersister().deserializePage(FULL, new MemorySegmentBytesIn(frame),
-                SerializationType.DATA,
-                new ByteHandler.DecompressionResult(frame, frame, arena::close, transferred));
+                SerializationType.DATA, new ByteHandler.DecompressionResult(frame, frame, arena::close, transferred));
           } catch (final IOException | RuntimeException failure) {
             if (arena.scope().isAlive()) {
               arena.close();

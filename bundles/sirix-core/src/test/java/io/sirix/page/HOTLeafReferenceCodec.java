@@ -14,8 +14,7 @@ import java.util.List;
 public final class HOTLeafReferenceCodec {
   /** Forms of a written frame, as the forms byte names them. */
   public enum KeyForm {
-    SUFFIX_BYTES,
-    BIT_COLUMNS,
+    SUFFIX_BYTES, BIT_COLUMNS,
     /** The rule of FMT-217: bit columns up to 64 suffix bytes unless suffix bytes are smaller. */
     CHOSEN
   }
@@ -188,8 +187,7 @@ public final class HOTLeafReferenceCodec {
     final int[] ordinals = new int[count];
     for (int i = 0; i < count; i++) {
       final BigInteger ordinal = new BigInteger(slice(value, 2 + 8 * i, 10 + 8 * i));
-      if (ordinal.signum() < 0 || ordinal.bitLength() > 16
-          || (i > 0 && ordinal.intValue() <= ordinals[i - 1])) {
+      if (ordinal.signum() < 0 || ordinal.bitLength() > 16 || (i > 0 && ordinal.intValue() <= ordinals[i - 1])) {
         return null;
       }
       ordinals[i] = ordinal.intValue();

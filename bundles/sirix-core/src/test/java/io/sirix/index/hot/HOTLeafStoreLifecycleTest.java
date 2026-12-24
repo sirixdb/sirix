@@ -75,8 +75,7 @@ final class HOTLeafStoreLifecycleTest {
   @EnumSource(VersioningType.class)
   @Verifies("FMT-210")
   @Verifies("FMT-230")
-  void indexesAgreeWithTheDocumentThroughChangesRevertReopenAndCrash(final VersioningType versioning)
-      throws Exception {
+  void indexesAgreeWithTheDocumentThroughChangesRevertReopenAndCrash(final VersioningType versioning) throws Exception {
     final Path store = directory.resolve("store");
     final SplittableRandom random = new SplittableRandom(versioning.ordinal());
     create(store, versioning, random);
@@ -160,8 +159,7 @@ final class HOTLeafStoreLifecycleTest {
     }
   }
 
-  private static void create(final Path store, final VersioningType versioning,
-      final SplittableRandom random) {
+  private static void create(final Path store, final VersioningType versioning, final SplittableRandom random) {
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(store)));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
@@ -184,8 +182,10 @@ final class HOTLeafStoreLifecycleTest {
                .createIndexes(new LinkedHashSet<>(List.of(cas("customer", Type.INR, 0), cas("status", Type.STR, 1),
                    cas("amount", Type.DBL, 2), IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON),
                    IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
-                   IndexDefs.createValidTimeIdxDef(new LinkedHashSet<>(List.of(parse("/[]/from", PathParser.Type.JSON), parse("/[]/to", PathParser.Type.JSON))), VALID_TIME,
-                       IndexDef.DbType.JSON))),
+                   IndexDefs.createValidTimeIdxDef(
+                       new LinkedHashSet<>(
+                           List.of(parse("/[]/from", PathParser.Type.JSON), parse("/[]/to", PathParser.Type.JSON))),
+                       VALID_TIME, IndexDef.DbType.JSON))),
                    writer);
         writer.commit();
       }
@@ -193,7 +193,8 @@ final class HOTLeafStoreLifecycleTest {
   }
 
   private static IndexDef cas(final String field, final Type type, final int id) {
-    return IndexDefs.createCASIdxDef(false, type, Set.of(parse("/[]/" + field, PathParser.Type.JSON)), id, IndexDef.DbType.JSON);
+    return IndexDefs.createCASIdxDef(false, type, Set.of(parse("/[]/" + field, PathParser.Type.JSON)), id,
+        IndexDef.DbType.JSON);
   }
 
   private static String order(final SplittableRandom random, final int id) {
@@ -255,9 +256,10 @@ final class HOTLeafStoreLifecycleTest {
           above.addAll(keys);
         }
       });
-      assertEquals(above, collect(controller.openCASIndex(reader.getStorageEngineReader(),
-          controller.getIndexes().getIndexDef(2, IndexType.CAS), controller.createCASFilter(Set.of("/[]/amount"),
-              new Dbl(250), SearchMode.GREATER_OR_EQUAL, new JsonPCRCollector(reader)))),
+      assertEquals(above,
+          collect(controller.openCASIndex(reader.getStorageEngineReader(),
+              controller.getIndexes().getIndexDef(2, IndexType.CAS), controller.createCASFilter(Set.of("/[]/amount"),
+                  new Dbl(250), SearchMode.GREATER_OR_EQUAL, new JsonPCRCollector(reader)))),
           at + ", amounts from 250");
       final TreeSet<Long> named = collect(controller.openNameIndex(reader.getStorageEngineReader(),
           definition(controller, IndexType.NAME), controller.createNameFilter(Set.of("customer"))));
@@ -290,8 +292,8 @@ final class HOTLeafStoreLifecycleTest {
   private static TreeSet<Long> equal(final JsonIndexController controller, final JsonNodeReadOnlyTrx reader,
       final String field, final int index, final Atomic value) {
     return collect(controller.openCASIndex(reader.getStorageEngineReader(),
-        controller.getIndexes().getIndexDef(index, IndexType.CAS), controller.createCASFilter(Set.of("/[]/" + field),
-            value, SearchMode.EQUAL, new JsonPCRCollector(reader))));
+        controller.getIndexes().getIndexDef(index, IndexType.CAS),
+        controller.createCASFilter(Set.of("/[]/" + field), value, SearchMode.EQUAL, new JsonPCRCollector(reader))));
   }
 
   /** A NAME index gets the next free id behind the name dictionaries of the resource. */

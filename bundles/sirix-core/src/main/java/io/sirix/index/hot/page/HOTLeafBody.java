@@ -1,11 +1,11 @@
 package io.sirix.index.hot.page;
 
 import io.sirix.index.IndexType;
-import io.sirix.index.hot.HOTPostingFrame;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.SegmentAccess;
+import io.sirix.page.pax.BitUnpackSimd;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -15,85 +15,103 @@ import java.nio.ByteOrder;
 import java.util.Arrays;
 import org.jspecify.annotations.Nullable;
 
-/** Offsets and bounded access over the packed wire bytes of a nonzero HOT leaf mode. */
+/**
+ * The key section and the value section of a stored HOT leaf, read in place (FMT-227 to FMT-230).
+ *
+ * <p>
+ * Loading reads the fixed-size start of both sections and nothing per entry. Each entry read is a
+ * constant number of packed-column reads; its span is checked there. A value is handed out as a
+ * <em>ref</em>, {@code (start << 32) | ordinary length}. Values stored as bytes are addressed in
+ * the section region. A plain posting and its tombstone have no bytes of their own: their ref
+ * carries {@link #POSTING_REF} and the first ordinal, and the accessors here answer for the
+ * ordinary bytes it stands for.
+ */
 public final class HOTLeafBody {
-  public static final byte FLAG_BODY_MODE = 0x08;
-  public static final int KEY_U8 = 1;
-  public static final int VALUE_U8 = 2;
-  public static final int POSTING_FRAMES = 16;
   /** A leaf has at most 512 owners, each with an unsigned 16-bit sub-id namespace. */
   public static final int MAX_SIDE_REFERENCES =
       HOTLeafPage.MAX_ENTRIES * (HOTLeafPage.MAX_OVERFLOW_PAGE_REF_SUB_ID + 1);
-  /**
-   * FMT-210 assigns these body-mode bits; 0x04 and 0x08 belonged to the retired FMT-215 and FMT-213.
-   */
-  public static final int KNOWN_MODES = KEY_U8 | VALUE_U8 | POSTING_FRAMES;
+
+  /** FMT-227: the key form is the low nibble of the forms byte, the value form the high one. */
+  static final int KEY_BYTES = 0;
+  static final int KEY_BITS = 1;
+  static final int VALUE_OPAQUE = 0;
+  static final int VALUE_POSTINGS = 1;
+  static final int VALUE_FORM_SHIFT = 4;
+
+  /** FMT-228: longest suffix in bit columns, and the words it is cut into. */
+  static final int MAX_BIT_KEY_LENGTH = 64;
+  private static final int MAX_WORDS = MAX_BIT_KEY_LENGTH / Long.BYTES;
+
+  /** FMT-229: ordinals of one plain posting, its bytes in front of them, and the largest ordinal. */
+  static final int MAX_POSTING_COUNT = 64;
+  static final int POSTING_HEADER_BYTES = 2;
+  static final int MAX_ORDINAL = 0xffff;
+  static final int MAX_ORDINAL_WIDTH = 16;
+  static final byte POSTING_TAG = 0;
+  static final byte TOMBSTONE = (byte) 0xfe;
+  static final int POSTING_SECTION_HEADER = 8;
+  /** Marks a ref whose ordinary bytes are computed from the ordinal column. */
+  private static final long POSTING_REF = 1L << 62;
+  private static final int REF_START_MASK = 0x3fff_ffff;
+
+  /** Ints kept per word: offset and width of its code group, and the bits of the group behind it. */
+  private static final int WORD_INTS = 3;
+  /** Ints kept per code group: offset, width, first word, first word behind it. */
+  private static final int GROUP_INTS = 4;
+
   private static final VarHandle ARRAY_LONG_BE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
   private static final VarHandle ARRAY_SHORT_LE =
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
-  private static final VarHandle ARRAY_SHORT_BE =
-      MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
-  private static final VarHandle ARRAY_INT_LE =
-      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.LITTLE_ENDIAN);
-  private static final VarHandle ARRAY_INT_BE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final ValueLayout.OfLong SEGMENT_LONG_BE =
+      ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
+  private static final long[] NO_LONGS = new long[0];
+  private static final int[] NO_INTS = new int[0];
+
   // Borrowed selectors keep only a synchronous, thread-confined view. They clear the backing
   // before returning the copied result, so a query retains neither its bytes nor its allocator frame.
   @SuppressWarnings("java:S5164") // Backing references are cleared in selectBorrowed's finally block.
   private static final ThreadLocal<HOTLeafBody> BORROWED = ThreadLocal.withInitial(HOTLeafBody::new);
 
-  // All source coordinates are relative to the directory start. Once published a body is immutable.
+  // All offsets are relative to the first byte of the key section. Once published a body is
+  // immutable.
   private @Nullable MemorySegment image;
   private byte @Nullable [] array;
   private long base;
   private int count;
-  private int used;
-  private int mode;
-  private int slots;
+  private int size;
+
+  // Key section. A suffix-bytes section has a span column and a pool, bit columns have words.
+  private boolean bitKeys;
+  private int leastKey;
+  private int longestKey;
+  private int keyTotal;
+  private int keyColumn;
   private int keyWidth;
+  private int keyPool;
+  private int words;
+  private int groups;
+  /** Per word its varying bits and its constant bits. */
+  private long[] masks = NO_LONGS;
+  /** {@link #WORD_INTS} per word, then {@link #GROUP_INTS} per group. */
+  private int[] columns = NO_INTS;
+
+  // Value section. Postings span ordinals, opaque values span bytes.
+  private boolean postings;
+  private int leastValue;
+  private int valueTotal;
+  private int valueColumn;
   private int valueWidth;
-  private int uniformSuffixLength = -1;
+  private int valuePool;
+  private int ordinalBase;
+  private int ordinalWidth;
+  private long ordinalMask;
+  private int carried;
+  private int carriedIndexes;
+  private int carriedEnds;
+  private int carriedPool;
 
   private HOTLeafBody() {}
-
-  private void setLayout(final int count, final int used, final int mode) {
-    this.count = count;
-    this.used = used;
-    this.mode = mode;
-    // FMT-211: the slot region follows the u16 directory directly.
-    this.slots = count * Short.BYTES;
-    keyWidth = (mode & KEY_U8) == 0
-        ? Short.BYTES
-        : 1;
-    valueWidth = (mode & VALUE_U8) == 0
-        ? Short.BYTES
-        : 1;
-  }
-
-  /** Consume the mode byte before any index-specific page body is read. */
-  public static int readMode(final BytesIn<?> source, final int flags) {
-    if ((flags & FLAG_BODY_MODE) == 0) {
-      return 0;
-    }
-    // A body without the narrow directory is refused by requireDirectory (entries) or by the body
-    // dimensions (no entries), which every reader applies before reading the body.
-    if (source.remaining() == 0) {
-      throw new IllegalStateException("Missing packed HOT leaf mode");
-    }
-    final int mode = Byte.toUnsignedInt(source.readByte());
-    if (mode == 0 || (mode & ~KNOWN_MODES) != 0) {
-      throw new IllegalStateException("Unknown packed HOT leaf mode " + mode);
-    }
-    return mode;
-  }
-
-  /** Only the empty V0 leaf omits the unsigned-short directory flag. */
-  public static void requireDirectory(final int flags, final int count, final int used, final long remaining) {
-    if (((flags & HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS) != 0) != (count != 0) || count > HOTLeafPage.MAX_ENTRIES
-        || used < 0 || used > HOTLeafPage.DEFAULT_SIZE || (long) count * Short.BYTES + used > remaining) {
-      throw new IllegalStateException("Invalid HOT leaf directory or dimensions");
-    }
-  }
 
   public static long readPageKey(final BytesIn<?> source) {
     return readStopBit(source, 63, 1);
@@ -136,118 +154,355 @@ public final class HOTLeafBody {
     return result | (long) next << lastShift;
   }
 
-  public static boolean supportsPostingFrames(final IndexType indexType) {
-    return indexType == IndexType.CAS || indexType == IndexType.VALIDTIME;
+  /** The value form FMT-227 assigns to an index kind, or -1 for a kind that has no HOT leaves. */
+  static int valueForm(final IndexType type) {
+    return switch (type) {
+      case PATH, CAS, NAME, VALIDTIME -> VALUE_POSTINGS;
+      case PROJECTION, TEMPORAL_AGGREGATE, CHANGE_LOG -> VALUE_OPAQUE;
+      default -> -1;
+    };
   }
 
-  public static void requireIndexMode(final int mode, final IndexType indexType) {
-    if ((mode & POSTING_FRAMES) != 0 && !supportsPostingFrames(indexType)) {
-      throw new IllegalStateException("Frame-of-reference postings require a CAS or VALIDTIME HOT leaf");
+  /** Check the entry-count word's count before anything is sized by it. */
+  public static int requireCount(final int count) {
+    if (count > HOTLeafPage.MAX_ENTRIES) {
+      throw malformed("entry count " + count);
     }
+    return count;
   }
 
-  /** Consume a body region. Input owners must keep these bytes intact while any view is live. */
-  public static HOTLeafBody read(final BytesIn<?> source, final int mode, final int count, final int used) {
+  /**
+   * Consume the forms byte and both sections of a leaf with {@code count > 0} entries. Input owners
+   * must keep these bytes intact while the view is live.
+   */
+  public static HOTLeafBody read(final BytesIn<?> source, final IndexType type, final int count) {
     final HOTLeafBody body = new HOTLeafBody();
-    body.readRegion(source, mode, count, used);
+    body.readSections(source, type, count);
     return body;
   }
 
-  public static byte @Nullable [] selectBorrowed(final BytesIn<?> source, final int mode, final int count,
-      final int used, final byte[] key, final int prefixLength, final boolean prefixMatches) {
-    // Thread-confined and cleared below; a foreign source gets its own copied array in readRegion.
+  /** Copy the value of {@code key} out of a borrowed image, or return null when it holds none. */
+  public static byte @Nullable [] selectBorrowed(final BytesIn<?> source, final IndexType type, final int count,
+      final byte[] key, final int prefixLength, final boolean prefixMatches) {
+    // Thread-confined and cleared below; a foreign source gets its own copied array in readSections.
     final HOTLeafBody body = BORROWED.get();
     try {
-      body.readRegion(source, mode, count, used);
-      final long ref = prefixMatches
-          ? body.findValueRef(key, prefixLength)
-          : HOTLeafPage.NO_VALUE_REF;
-      return ref == HOTLeafPage.NO_VALUE_REF
+      body.readSections(source, type, count);
+      final int index = prefixMatches
+          ? body.find(key, prefixLength, key.length)
+          : -1;
+      return index < 0
           ? null
-          : body.copyValue(ref);
+          : body.copyValue(body.valueRef(index));
     } finally {
       body.image = null;
       body.array = null;
     }
   }
 
-  private void readRegion(final BytesIn<?> source, final int mode, final int count, final int used) {
-    uniformSuffixLength = -1;
-    final int bytes = requireRegionSize(count, used, source.remaining());
+  private void readSections(final BytesIn<?> source, final IndexType type, final int entries) {
+    if (entries <= 0 || entries > HOTLeafPage.MAX_ENTRIES) {
+      throw malformed("entry count " + entries);
+    }
+    if (source.remaining() == 0) {
+      throw malformed("truncated forms");
+    }
+    final int forms = Byte.toUnsignedInt(source.readByte());
+    final int keyForm = forms & (1 << VALUE_FORM_SHIFT) - 1;
+    final int valueForm = forms >>> VALUE_FORM_SHIFT;
+    if (keyForm > KEY_BITS || valueForm != valueForm(type)) {
+      throw malformed("forms " + forms + " for index kind " + type);
+    }
     final long start = source.position();
+    final int available = (int) Math.min(source.remaining(), Integer.MAX_VALUE);
+    image = null;
+    array = null;
+    base = start;
     if (source instanceof MemorySegmentBytesIn nativeSource) {
       image = nativeSource.getSource();
-      base = start;
-      source.skip(bytes);
     } else if (source instanceof ByteArrayBytesIn arraySource) {
       array = arraySource.getSource();
-      base = start;
-      source.skip(bytes);
     } else {
-      array = new byte[bytes];
+      array = new byte[available];
       base = 0;
       source.read(array);
     }
-    setLayout(count, used, mode);
-    requireInitialOffset();
+    count = entries;
+    bitKeys = keyForm == KEY_BITS;
+    postings = valueForm == VALUE_POSTINGS;
+    final int values = bitKeys
+        ? readBitColumns(available)
+        : readSuffixBytes(available);
+    size = postings
+        ? readPostings(values, available)
+        : readOpaque(values, available);
+    source.position(start + size);
   }
 
-  private static int requireRegionSize(final int count, final int used, final long remaining) {
-    if (count <= 0 || count > HOTLeafPage.MAX_ENTRIES || used <= 0 || used > HOTLeafPage.DEFAULT_SIZE) {
-      throw malformed("dimensions");
-    }
-    final int bytes = count * Short.BYTES + used;
-    if (bytes > remaining) {
-      throw malformed("truncated directory or slots");
-    }
-    return bytes;
-  }
-
-  private void requireInitialOffset() {
-    if (slotOffset(0) != 0) {
-      throw malformed("initial slot offset");
+  private static void require(final int end, final int available) {
+    // Every end is a sum of terms below 2^20, so it cannot overflow.
+    if (end > available) {
+      throw malformed("truncated section");
     }
   }
 
+  private int readSuffixBytes(final int available) {
+    require(2 * Short.BYTES, available);
+    leastKey = u16(0);
+    keyTotal = u16(Short.BYTES);
+    keyColumn = 2 * Short.BYTES;
+    keyWidth = spanWidth(leastKey, keyTotal);
+    keyPool = keyColumn + BitUnpackSimd.packedBytes(count, keyWidth);
+    require(keyPool + keyTotal, available);
+    requireLastEnd(leastKey, keyTotal, keyColumn, keyWidth);
+    return keyPool + keyTotal;
+  }
+
+  private int readBitColumns(final int available) {
+    require(2, available);
+    leastKey = unsignedByte(0);
+    longestKey = unsignedByte(1);
+    if (longestKey > MAX_BIT_KEY_LENGTH || leastKey > longestKey) {
+      throw malformed("suffix lengths " + leastKey + " to " + longestKey);
+    }
+    keyColumn = 2 + 2 * longestKey;
+    require(keyColumn, available);
+    keyWidth = Integer.SIZE - Integer.numberOfLeadingZeros(longestKey - leastKey);
+    words = longestKey + Long.BYTES - 1 >>> 3;
+    if (masks.length < 2 * words) {
+      masks = new long[2 * words];
+    }
+    final int firstGroup = WORD_INTS * words;
+    if (columns.length < firstGroup + GROUP_INTS * words) {
+      columns = new int[firstGroup + GROUP_INTS * words];
+    }
+    int column = keyColumn + BitUnpackSimd.packedBytes(count, keyWidth);
+    groups = 0;
+    for (int from = 0; from < words;) {
+      int to = from;
+      int bits = 0;
+      do {
+        final int at = 2 + to * Long.BYTES;
+        final int length = Math.min(Long.BYTES, longestKey - to * Long.BYTES);
+        final long varying = wordBE(at, length);
+        final long constant = wordBE(at + longestKey, length);
+        final int more = Long.bitCount(varying);
+        if (bits + more > Long.SIZE) {
+          break;
+        }
+        if ((varying & constant) != 0) {
+          throw malformed("constant key bits");
+        }
+        masks[2 * to] = varying;
+        masks[2 * to + 1] = constant;
+        bits += more;
+        to++;
+      } while (to < words);
+      int behind = bits;
+      for (int word = from; word < to; word++) {
+        behind -= Long.bitCount(masks[2 * word]);
+        columns[WORD_INTS * word] = column;
+        columns[WORD_INTS * word + 1] = bits;
+        columns[WORD_INTS * word + 2] = behind;
+      }
+      if (bits != 0) {
+        final int group = firstGroup + GROUP_INTS * groups++;
+        columns[group] = column;
+        columns[group + 1] = bits;
+        columns[group + 2] = from;
+        columns[group + 3] = to;
+        column += BitUnpackSimd.packedBytes(count, bits);
+      }
+      from = to;
+    }
+    require(column, available);
+    return column;
+  }
+
+  private int readOpaque(final int from, final int available) {
+    require(from + 2 * Short.BYTES, available);
+    leastValue = u16(from);
+    valueTotal = u16(from + Short.BYTES);
+    valueColumn = from + 2 * Short.BYTES;
+    valueWidth = spanWidth(leastValue, valueTotal);
+    valuePool = valueColumn + BitUnpackSimd.packedBytes(count, valueWidth);
+    require(valuePool + valueTotal, available);
+    requireLastEnd(leastValue, valueTotal, valueColumn, valueWidth);
+    return valuePool + valueTotal;
+  }
+
+  private int readPostings(final int from, final int available) {
+    require(from + POSTING_SECTION_HEADER, available);
+    leastValue = unsignedByte(from);
+    valueTotal = u16(from + 1);
+    ordinalBase = u16(from + 3);
+    ordinalWidth = unsignedByte(from + 5);
+    carried = u16(from + 6);
+    if (ordinalWidth > MAX_ORDINAL_WIDTH || carried > count) {
+      throw malformed("ordinal width " + ordinalWidth + " or carried count " + carried);
+    }
+    ordinalMask = BitUnpackSimd.maskFor(ordinalWidth);
+    valueColumn = from + POSTING_SECTION_HEADER;
+    valueWidth = spanWidth(leastValue, valueTotal);
+    valuePool = valueColumn + BitUnpackSimd.packedBytes(count, valueWidth);
+    carriedIndexes = valuePool + BitUnpackSimd.packedBytes(valueTotal, ordinalWidth);
+    carriedEnds = carriedIndexes + carried * Short.BYTES;
+    carriedPool = carriedEnds + carried * Short.BYTES;
+    require(carriedPool, available);
+    requireLastEnd(leastValue, valueTotal, valueColumn, valueWidth);
+    if (carried == 0) {
+      return carriedPool;
+    }
+    if (u16(carriedEnds - Short.BYTES) >= count) {
+      throw malformed("carried entry");
+    }
+    final int end = carriedPool + u16(carriedPool - Short.BYTES);
+    require(end, available);
+    return end;
+  }
+
+  /** Bytes of both sections. */
   public int byteSize() {
-    return slots + used;
+    return size;
+  }
+
+  /**
+   * Bytes the entries take in ordinary slots, at most: exact unless bit columns hold suffixes of
+   * different lengths. Decisions by size use this, so that they do not depend on the stored form.
+   */
+  public int ordinaryBytes() {
+    final int keys = bitKeys
+        ? count * longestKey
+        : keyTotal;
+    final int values = postings
+        ? count * POSTING_HEADER_BYTES + valueTotal * Long.BYTES + size - carriedPool
+        : valueTotal;
+    return Math.min(HOTLeafPage.DEFAULT_SIZE, count * 2 * Short.BYTES + keys + values);
+  }
+
+  /** Conservative heap bytes of this object and its arrays. */
+  long heapBytes() {
+    return 192L + (long) masks.length * Long.BYTES + (long) columns.length * Integer.BYTES;
   }
 
   /** Rebase an unpublished view to memory its leaf can retain. */
   public HOTLeafBody retainIn(final MemorySegment destination) {
-    copyRange(0, destination, 0, byteSize());
+    copyRange(0, destination, 0, size);
     image = destination;
     array = null;
     base = 0;
     return this;
   }
 
-  public MemorySegment slots() {
-    return image.asSlice(base + slots, used);
+  /** The bytes of both sections; refs without {@link #POSTING_REF} address them. */
+  public MemorySegment region() {
+    return image.asSlice(base, size);
   }
 
-  public boolean hasPostingFrames() {
-    return (mode & POSTING_FRAMES) != 0;
+  /** Whether the suffixes are stored as bytes, where a routing index of few entries saves work. */
+  boolean hasSuffixBytes() {
+    return !bitKeys;
   }
 
-  public int slotOffset(final int index) {
-    return u16(index * Short.BYTES);
+  // ------------------------------------------------------------------ span columns
+
+  private int spanWidth(final int least, final int total) {
+    final int spread = total - count * least;
+    if (spread < 0) {
+      throw malformed("total length " + total);
+    }
+    return Integer.SIZE - Integer.numberOfLeadingZeros(spread);
   }
 
-  public int suffixStart(final int index) {
-    return slotOffset(index) + keyWidth;
+  private void requireLastEnd(final int least, final int total, final int column, final int width) {
+    if (width != 0 && count * least + (int) decode(column, width, BitUnpackSimd.maskFor(width), count - 1) != total) {
+      throw malformed("last end");
+    }
   }
+
+  /**
+   * Begin and length of entry {@code index}, as {@code (begin << 32) | length}. Two neighbouring
+   * residuals of at most 16 bits always lie in one word.
+   */
+  private long span(final int index, final int least, final int total, final int column, final int width) {
+    if (width == 0) {
+      return (long) (index * least) << Integer.SIZE | least;
+    }
+    final long mask = (1L << width) - 1L;
+    int begin = 0;
+    final int end;
+    if (index == 0) {
+      end = least + (int) (wordLE(column) & mask);
+    } else {
+      final int bit = (index - 1) * width;
+      final long word = wordLE(column + (bit >>> 3)) >>> (bit & 7);
+      begin = index * least + (int) (word & mask);
+      end = (index + 1) * least + (int) (word >>> width & mask);
+    }
+    if (begin > end || end > total) {
+      throw malformed("span of entry " + index);
+    }
+    return (long) begin << Integer.SIZE | end - begin;
+  }
+
+  // ------------------------------------------------------------------ keys
 
   public int keyTailLength(final int index) {
-    return suffixLength(index);
+    if (!bitKeys) {
+      return (int) span(index, leastKey, keyTotal, keyColumn, keyWidth);
+    }
+    if (keyWidth == 0) {
+      return longestKey;
+    }
+    final int length = leastKey + (int) decode(keyColumn, keyWidth, BitUnpackSimd.maskFor(keyWidth), index);
+    if (length > longestKey) {
+      throw malformed("suffix length " + length);
+    }
+    return length;
   }
 
-  private int suffixLength(final int index) {
-    return lengthAt(slots + slotOffset(index), keyWidth);
+  /** Common length of every key tail, or -1. */
+  int uniformSuffixLength() {
+    return keyWidth == 0
+        ? leastKey
+        : -1;
   }
 
-  public int keyTailByte(final int index, final int pos) {
-    return unsignedByte(slots + suffixStart(index) + pos);
+  /** Eight key bytes from {@code word * 8} on, continued by zeros behind the key. */
+  private long bitWord(final int index, final int word) {
+    final long varying = masks[2 * word];
+    final long constant = masks[2 * word + 1];
+    if (varying == 0) {
+      return constant;
+    }
+    final int at = WORD_INTS * word;
+    final int width = columns[at + 1];
+    final long code = decode(columns[at], width, BitUnpackSimd.maskFor(width), index) >>> columns[at + 2];
+    return Long.expand(code, varying) | constant;
+  }
+
+  /** High-aligned bytes of a key tail, padding only beyond the end of the key. */
+  public long keyTailWord(final int index, final int pos) {
+    if (!bitKeys) {
+      final long span = span(index, leastKey, keyTotal, keyColumn, keyWidth);
+      return wordBE(keyPool + (int) (span >>> Integer.SIZE) + pos, (int) span - pos);
+    }
+    final int word = pos >>> 3;
+    if (word >= words) {
+      return 0;
+    }
+    final int shift = (pos & 7) << 3;
+    final long high = bitWord(index, word);
+    return shift == 0
+        ? high
+        : high << shift | (word + 1 < words
+            ? bitWord(index, word + 1) >>> (Long.SIZE - shift)
+            : 0);
+  }
+
+  /** One key-tail byte; zero behind the end of the key. */
+  int keyTailByte(final int index, final int pos) {
+    return (int) (keyTailWord(index, pos) >>> (Long.SIZE - Byte.SIZE));
   }
 
   /** Big-endian int of four key-tail bytes starting at {@code pos}; the caller checks the range. */
@@ -255,32 +510,8 @@ public final class HOTLeafBody {
     return (int) (keyTailWord(index, pos) >>> Integer.SIZE);
   }
 
-  /** High-aligned bytes of a key tail, padding only beyond the end of the key. */
-  public long keyTailWord(final int index, final int pos) {
-    return readWord(slots + suffixStart(index) + pos, suffixLength(index) - pos);
-  }
-
-  private long readWord(final int start, final int length) {
-    if (length >= Long.BYTES) {
-      return longBE(start);
-    }
-    long word = 0;
-    int i = 0;
-    if (length >= Integer.BYTES) {
-      word = Integer.toUnsignedLong(intBE(start)) << Integer.SIZE;
-      i = Integer.BYTES;
-    }
-    if (length - i >= Short.BYTES) {
-      word |= (long) Short.toUnsignedInt(shortBE(start + i)) << (48 - i * Byte.SIZE);
-      i += Short.BYTES;
-    }
-    if (i < length) {
-      word |= (long) unsignedByte(start + i) << (56 - i * Byte.SIZE);
-    }
-    return word;
-  }
-
-  public int differingBit(final int left, final int right) {
+  /** First bit in which two key tails differ, or -1; a tail that ends first differs at its end. */
+  int differingBit(final int left, final int right) {
     final int a = keyTailLength(left);
     final int b = keyTailLength(right);
     final int end = Math.min(a, b);
@@ -295,58 +526,68 @@ public final class HOTLeafBody {
         : end * Byte.SIZE;
   }
 
-  public void copyKeyTail(final int index, final MemorySegment destination, final int at) {
-    copyRange(slots + suffixStart(index), destination, at, suffixLength(index));
-  }
-
-  int findLongSuffix(final byte[] key, final int commonPrefixLength) {
-    final int wanted = Long.BYTES - commonPrefixLength;
-    final long probe = (long) ARRAY_LONG_BE.get(key, 0) << (commonPrefixLength * Byte.SIZE);
-    final int maxWordStart = slots + used - Long.BYTES;
-    int low = 0;
-    int high = count;
-    while (low < high) {
-      final int middle = (low + high) >>> 1;
-      final int offset = slots + slotOffset(middle);
-      final int suffixLength = lengthAt(offset, keyWidth);
-      final int comparison;
-      if (suffixLength == wanted) {
-        final int start = offset + keyWidth;
-        final int shift = commonPrefixLength * Byte.SIZE;
-        final long stored;
-        if (start <= maxWordStart) {
-          HOTLeafPage.countSuffixProbe();
-          stored = longBE(start) & (-1L << shift);
-        } else if (start - commonPrefixLength >= slots) {
-          // End the word at the end of the suffix when a forward load would cross the region.
-          HOTLeafPage.countSuffixProbe();
-          stored = longBE(start - commonPrefixLength) << shift;
-        } else {
-          stored = readWord(start, wanted);
-          HOTLeafPage.countSuffixProbes(Integer.bitCount(wanted));
-        }
-        comparison = Long.compareUnsigned(stored, probe);
+  /** Copy a key tail behind {@code at} of a heap key. */
+  void copyKeyTail(final int index, final int length, final byte[] destination, final int at) {
+    if (!bitKeys) {
+      final int from = keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE);
+      if (array == null) {
+        MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base + from, destination, at, length);
       } else {
-        final int prefixComparison =
-            compareRange(offset + keyWidth, key, commonPrefixLength, Math.min(suffixLength, wanted));
-        comparison = prefixComparison == 0
-            ? suffixLength - wanted
-            : prefixComparison;
+        System.arraycopy(array, (int) base + from, destination, at, length);
       }
-      if (comparison < 0) {
-        low = middle + 1;
-      } else if (comparison > 0) {
-        high = middle;
-      } else {
-        return middle;
+      return;
+    }
+    int pos = 0;
+    for (; pos <= length - Long.BYTES; pos += Long.BYTES) {
+      ARRAY_LONG_BE.set(destination, at + pos, bitWord(index, pos >>> 3));
+    }
+    if (pos < length) {
+      long word = bitWord(index, pos >>> 3);
+      for (; pos < length; pos++) {
+        destination[at + pos] = (byte) (word >>> (Long.SIZE - Byte.SIZE));
+        word <<= Byte.SIZE;
       }
     }
-    return -low - 1;
   }
 
-  /** Compare the requested prefix of a key's suffix. */
-  public int compareKeyTail(final int index, final byte[] key, final int keyStart, final int length) {
-    return compareRange(slots + suffixStart(index), key, keyStart, length);
+  /** Copy a key tail into the ordinary slots of a leaf. */
+  void copyKeyTail(final int index, final int length, final MemorySegment destination, final long at) {
+    if (!bitKeys) {
+      copyRange(keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE), destination,
+          at, length);
+      return;
+    }
+    int pos = 0;
+    for (; pos <= length - Long.BYTES; pos += Long.BYTES) {
+      destination.set(SEGMENT_LONG_BE, at + pos, bitWord(index, pos >>> 3));
+    }
+    if (pos < length) {
+      long word = bitWord(index, pos >>> 3);
+      for (; pos < length; pos++) {
+        destination.set(ValueLayout.JAVA_BYTE, at + pos, (byte) (word >>> (Long.SIZE - Byte.SIZE)));
+        word <<= Byte.SIZE;
+      }
+    }
+  }
+
+  /** Compare the first {@code length} bytes of a key tail; the caller checked the tail's length. */
+  int compareKeyTail(final int index, final byte[] key, final int keyStart, final int length) {
+    if (!bitKeys) {
+      return compareRange(keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE), key,
+          keyStart, length);
+    }
+    for (int pos = 0; pos < length; pos += Long.BYTES) {
+      long stored = bitWord(index, pos >>> 3);
+      final int left = length - pos;
+      if (left < Long.BYTES) {
+        stored &= -1L << (Long.BYTES - left) * Byte.SIZE;
+      }
+      final long probe = probeWord(key, keyStart + pos, left);
+      if (stored != probe) {
+        return Long.compareUnsigned(stored, probe);
+      }
+    }
+    return 0;
   }
 
   private int compareRange(final int sourceStart, final byte[] key, final int keyStart, final int length) {
@@ -359,196 +600,284 @@ public final class HOTLeafBody {
         return Long.compareUnsigned(actual, expected);
       }
     }
-    for (; i < length; i++) {
+    if (i < length) {
       HOTLeafPage.countSuffixProbe();
-      final int delta = unsignedByte(sourceStart + i) - Byte.toUnsignedInt(key[keyStart + i]);
-      if (delta != 0) {
-        return delta;
-      }
+      return Long.compareUnsigned(wordBE(sourceStart + i, length - i), probeWord(key, keyStart + i, length - i));
     }
     return 0;
   }
 
-  private int checkedSuffixLength(final int offset, final int end) {
-    if (offset > end - keyWidth - valueWidth) {
-      throw malformed("slot header");
+  /** Up to eight bytes of a key from {@code from}, of which {@code left} belong to it. */
+  static long probeWord(final byte[] key, final int from, final int left) {
+    if (left <= 0) {
+      return 0;
     }
-    final int suffixLength = lengthAt(slots + offset, keyWidth);
-    if (suffixLength > end - offset - keyWidth - valueWidth) {
-      throw malformed("slot suffix length");
+    if (from <= key.length - Long.BYTES) {
+      final long word = (long) ARRAY_LONG_BE.get(key, from);
+      return left >= Long.BYTES
+          ? word
+          : word & -1L << (Long.BYTES - left) * Byte.SIZE;
     }
-    return suffixLength;
-  }
-
-  public long valueRef(final int index) {
-    final int slot = slotOffset(index);
-    return valueRef(slot, lengthAt(slots + slot, keyWidth));
-  }
-
-  private long valueRef(final int slot, final int suffixLength) {
-    final int from = slot + keyWidth + suffixLength + valueWidth;
-    final int length = lengthAt(slots + from - valueWidth, valueWidth);
-    return ((long) from << Integer.SIZE) | length;
-  }
-
-  public long checkedValueRef(final int index) {
-    final int offset = slotOffset(index);
-    final int end = slotEnd(index, offset);
-    return checkedValueRef(offset, end, checkedSuffixLength(offset, end));
-  }
-
-  private long checkedValueRef(final int offset, final int end, final int suffixLength) {
-    final int at = offset + keyWidth + suffixLength + valueWidth;
-    final int length = lengthAt(slots + at - valueWidth, valueWidth);
-    if (length != end - at) {
-      throw malformed("value length");
+    long word = 0;
+    for (int i = 0, end = Math.min(left, Long.BYTES); i < end; i++) {
+      word |= (key[from + i] & 0xffL) << (Long.SIZE - Byte.SIZE - (i << 3));
     }
-    return ((long) at << Integer.SIZE) | length;
+    return word;
   }
 
-  public void validate(final int commonPrefixLength, final IndexType indexType) {
-    final boolean postingIndex = supportsPostingFrames(indexType);
-    int ordinaryUsed = 0;
-    int offset = 0;
-    int firstLength = -1;
-    boolean uniform = true;
-    MemorySegment postingSource = image;
-    for (int index = 0; index < count; index++) {
-      final int end = slotEnd(index, offset);
-      final int suffixLength = checkedSuffixLength(offset, end);
-      if (index == 0) {
-        firstLength = suffixLength;
-      }
-      uniform &= suffixLength == firstLength;
-      if (commonPrefixLength + suffixLength > 0xffff) {
-        throw malformed("reconstructed key length");
-      }
-      final long ref = checkedValueRef(offset, end, suffixLength);
-      int valueLength = (int) ref;
-      if (postingIndex && valueLength != 0
-          && unsignedByte(slots + (int) (ref >>> Integer.SIZE)) == HOTPostingFrame.TAG) {
-        if (!hasPostingFrames()) {
-          throw malformed("undeclared posting mode");
-        }
-        if (postingSource == null) {
-          postingSource = MemorySegment.ofArray(array);
-        }
-        final int start = Math.toIntExact(base + slots + (ref >>> Integer.SIZE));
-        HOTPostingFrame.validate(postingSource, start, valueLength);
-        valueLength = HOTPostingFrame.ordinaryLength(postingSource, start);
-      }
-      ordinaryUsed += 2 * Short.BYTES + suffixLength + valueLength;
-      if (ordinaryUsed > HOTLeafPage.DEFAULT_SIZE) {
-        throw malformed("ordinary slot capacity");
-      }
-      offset = end;
-    }
-    uniformSuffixLength = uniform
-        ? firstLength
-        : -1;
+  /** Index of the key {@code key[0..keyLength)}, or {@code -(insertion point) - 1}. */
+  int find(final byte[] key, final int prefixLength, final int keyLength) {
+    return bitKeys
+        ? findBits(key, prefixLength, keyLength - prefixLength)
+        : findBytes(key, prefixLength, keyLength - prefixLength);
   }
 
-  public long findValueRef(final byte[] key, final int commonPrefixLength) {
-    final int wanted = key.length - commonPrefixLength;
-    final byte[] bytes = array;
-    if (bytes != null && wanted == 1) {
-      return findSingleByteValueRef(bytes, Byte.toUnsignedInt(key[commonPrefixLength]));
-    }
+  private int findBytes(final byte[] key, final int prefixLength, final int wanted) {
     int low = 0;
-    int high = count - 1;
-    while (low <= high) {
+    int high = count;
+    while (low < high) {
       final int middle = (low + high) >>> 1;
-      final int offset = slotOffset(middle);
-      final int end = slotEnd(middle, offset);
-      final int suffixLength = checkedSuffixLength(offset, end);
-      int comparison = compareRange(slots + offset + keyWidth, key, commonPrefixLength, Math.min(wanted, suffixLength));
+      final long span = span(middle, leastKey, keyTotal, keyColumn, keyWidth);
+      final int length = (int) span;
+      int comparison =
+          compareRange(keyPool + (int) (span >>> Integer.SIZE), key, prefixLength, Math.min(wanted, length));
       if (comparison == 0) {
-        comparison = suffixLength - wanted;
+        comparison = length - wanted;
       }
       if (comparison < 0) {
         low = middle + 1;
       } else if (comparison > 0) {
-        high = middle - 1;
+        high = middle;
       } else {
-        return checkedValueRef(offset, end, suffixLength);
+        return middle;
       }
     }
-    return HOTLeafPage.NO_VALUE_REF;
+    return -low - 1;
   }
 
-  private long findSingleByteValueRef(final byte[] bytes, final int wanted) {
-    final int directoryBase = (int) base;
-    final int suffixBase = directoryBase + slots + keyWidth;
-    final int last = count - 1;
-    int low = 0;
-    int high = last;
-    while (low <= high) {
-      final int middle = (low + high) >>> 1;
-      final int at = directoryBase + middle * Short.BYTES;
-      final int offset;
-      final int end;
-      if (middle == last) {
-        offset = Short.toUnsignedInt((short) ARRAY_SHORT_LE.get(bytes, at));
-        end = used;
-      } else {
-        // The bounded directory already contains both complete entries.
-        final int adjacent = (int) ARRAY_INT_LE.get(bytes, at);
-        offset = adjacent & 0xffff;
-        end = adjacent >>> Short.SIZE;
-      }
-      requireSlotOrder(offset, end);
-      final int suffixLength = checkedSuffixLength(offset, end);
-      int comparison = -1;
-      if (suffixLength != 0) {
-        HOTLeafPage.countSuffixProbe();
-        comparison = Byte.toUnsignedInt(bytes[suffixBase + offset]) - wanted;
-        if (comparison == 0) {
-          comparison = suffixLength - 1;
+  /**
+   * FMT-228 search. The probe is reduced to its codes once; each step compares one code of the leaf.
+   * A probe that differs from the constant bits is in no entry: its bits behind the first such
+   * position are set to all ones or all zeros, which places it behind or in front of every key that
+   * agrees with it so far, and {@code tie} decides an equal code.
+   */
+  private int findBits(final byte[] key, final int from, final int wanted) {
+    int differing = words;
+    long fixed = 0;
+    int tie = 0;
+    for (int word = 0; word < words; word++) {
+      final int pos = word << 3;
+      final long probe = probeWord(key, from + pos, Math.min(wanted, longestKey) - pos);
+      final long difference = (probe ^ masks[2 * word + 1]) & ~masks[2 * word];
+      if (difference != 0) {
+        final long bit = Long.highestOneBit(difference);
+        differing = word;
+        if ((probe & bit) != 0) {
+          fixed = probe | bit - 1;
+          tie = -1;
+        } else {
+          fixed = probe & -bit;
+          tie = 1;
         }
+        break;
+      }
+    }
+    final int firstGroup = WORD_INTS * words;
+    final int column = groups == 0
+        ? 0
+        : columns[firstGroup];
+    final int width = groups == 0
+        ? 0
+        : columns[firstGroup + 1];
+    final long mask = BitUnpackSimd.maskFor(width);
+    final long code = groups == 0
+        ? 0
+        : probeCode(0, key, from, wanted, differing, fixed, tie);
+    int low = 0;
+    int high = count;
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      HOTLeafPage.countSuffixProbe();
+      int comparison = width == 0
+          ? 0
+          : Long.compareUnsigned(decode(column, width, mask, middle), code);
+      for (int group = 1; comparison == 0 && group < groups; group++) {
+        final int at = firstGroup + GROUP_INTS * group;
+        final int groupWidth = columns[at + 1];
+        comparison = Long.compareUnsigned(decode(columns[at], groupWidth, BitUnpackSimd.maskFor(groupWidth), middle),
+            probeCode(group, key, from, wanted, differing, fixed, tie));
+      }
+      if (comparison == 0) {
+        comparison = tie != 0
+            ? tie
+            : keyTailLength(middle) - wanted;
       }
       if (comparison < 0) {
         low = middle + 1;
       } else if (comparison > 0) {
-        high = middle - 1;
+        high = middle;
       } else {
-        return checkedValueRef(offset, end, suffixLength);
+        return middle;
       }
     }
-    return HOTLeafPage.NO_VALUE_REF;
+    return -low - 1;
   }
 
-  int uniformSuffixLength() {
-    return uniformSuffixLength;
+  private long probeCode(final int group, final byte[] key, final int from, final int wanted, final int differing,
+      final long fixed, final int tie) {
+    final int at = WORD_INTS * words + GROUP_INTS * group;
+    long code = 0;
+    for (int word = columns[at + 2], to = columns[at + 3]; word < to; word++) {
+      final long probe;
+      if (word < differing) {
+        final int pos = word << 3;
+        probe = probeWord(key, from + pos, Math.min(wanted, longestKey) - pos);
+      } else if (word == differing) {
+        probe = fixed;
+      } else {
+        // Behind the difference: all ones for a probe above its neighbours, else all zeros.
+        probe = tie >> 31;
+      }
+      final long varying = masks[2 * word];
+      final int bits = Long.bitCount(varying);
+      code = bits == Long.SIZE
+          ? probe
+          : code << bits | Long.compress(probe, varying);
+    }
+    return code;
   }
 
-  /** Select from an immutable cache image after the whole body was validated. */
-  long findValidatedValueRef(final byte[] key, final int commonPrefixLength) {
-    final int wanted = key.length - commonPrefixLength;
+  // ------------------------------------------------------------------ values
+
+  static boolean isPostingRef(final long ref) {
+    return (ref & POSTING_REF) != 0;
+  }
+
+  /** Ref of entry {@code index}; its low word is the ordinary length. */
+  public long valueRef(final int index) {
+    final long span = span(index, leastValue, valueTotal, valueColumn, valueWidth);
+    if (!postings) {
+      return span + ((long) valuePool << Integer.SIZE);
+    }
+    final int ordinals = (int) span;
+    if (ordinals == 0) {
+      return carriedRef(index);
+    }
+    if (ordinals > MAX_POSTING_COUNT) {
+      throw malformed("posting of " + ordinals + " ordinals");
+    }
+    return POSTING_REF | span & (long) REF_START_MASK << Integer.SIZE | POSTING_HEADER_BYTES + ordinals * Long.BYTES;
+  }
+
+  /** An entry without ordinals: a value carried as bytes when it is listed, else the tombstone. */
+  private long carriedRef(final int index) {
     int low = 0;
-    int high = count - 1;
+    int high = carried - 1;
     while (low <= high) {
       final int middle = (low + high) >>> 1;
-      final int offset = slotOffset(middle);
-      final int suffixLength = lengthAt(slots + offset, keyWidth);
-      final int prefix =
-          compareRange(slots + offset + keyWidth, key, commonPrefixLength, Math.min(wanted, suffixLength));
-      final int comparison = prefix == 0
-          ? suffixLength - wanted
-          : prefix;
-      if (comparison < 0) {
+      final int entry = u16(carriedIndexes + middle * Short.BYTES);
+      if (entry < index) {
         low = middle + 1;
-      } else if (comparison > 0) {
+      } else if (entry > index) {
         high = middle - 1;
       } else {
-        return valueRef(offset, suffixLength);
+        final int begin = middle == 0
+            ? 0
+            : u16(carriedEnds + (middle - 1) * Short.BYTES);
+        final int end = u16(carriedEnds + middle * Short.BYTES);
+        if (begin > end || end > size - carriedPool) {
+          throw malformed("carried value of entry " + index);
+        }
+        return (long) (carriedPool + begin) << Integer.SIZE | end - begin;
       }
     }
-    return HOTLeafPage.NO_VALUE_REF;
+    return POSTING_REF | 1;
   }
 
-  public byte[] copyValue(final long ref) {
+  /** Ordinal {@code position} of the plain posting {@code ref}; the caller stays below its count. */
+  int ordinal(final long ref, final int position) {
+    final int at = ((int) (ref >>> Integer.SIZE) & REF_START_MASK) + position;
+    final int ordinal = ordinalBase + (ordinalWidth == 0
+        ? 0
+        : (int) decode(valuePool, ordinalWidth, ordinalMask, at));
+    if (ordinal > MAX_ORDINAL) {
+      throw malformed("ordinal " + ordinal);
+    }
+    return ordinal;
+  }
+
+  /** Ordinals of the plain posting {@code ref}; zero for the tombstone. */
+  static int ordinalCount(final long ref) {
+    return (int) ref >>> 3;
+  }
+
+  /** Byte {@code offset} of the ordinary value a posting ref stands for; the caller checks it. */
+  byte postingByte(final long ref, final int offset) {
+    if (offset < POSTING_HEADER_BYTES) {
+      if ((int) ref == 1) {
+        return TOMBSTONE;
+      }
+      return offset == 0
+          ? POSTING_TAG
+          : (byte) ordinalCount(ref);
+    }
+    final int at = offset - POSTING_HEADER_BYTES;
+    // An ordinal is a big-endian long of which only the last two bytes can be set.
+    final int shift = Long.BYTES - 1 - (at & 7) << 3;
+    return shift > Byte.SIZE
+        ? 0
+        : (byte) (ordinal(ref, at >>> 3) >>> shift);
+  }
+
+  /** Big-endian long at {@code offset} of the ordinary value a posting ref stands for. */
+  long postingLongBE(final long ref, final int offset) {
+    final int at = offset - POSTING_HEADER_BYTES;
+    if (at >= 0 && (at & 7) == 0) {
+      return ordinal(ref, at >>> 3);
+    }
+    long word = 0;
+    for (int i = 0; i < Long.BYTES; i++) {
+      word = word << Byte.SIZE | postingByte(ref, offset + i) & 0xffL;
+    }
+    return word;
+  }
+
+  /** Copy a range of the ordinary value a posting ref stands for. */
+  void copyPosting(final long ref, final int offset, final byte[] destination, final int at, final int length) {
+    int i = 0;
+    while (i < length) {
+      final int pos = offset + i;
+      if (pos >= POSTING_HEADER_BYTES && (pos - POSTING_HEADER_BYTES & 7) == 0 && length - i >= Long.BYTES) {
+        ARRAY_LONG_BE.set(destination, at + i, (long) ordinal(ref, pos - POSTING_HEADER_BYTES >>> 3));
+        i += Long.BYTES;
+      } else {
+        destination[at + i++] = postingByte(ref, pos);
+      }
+    }
+  }
+
+  /** Copy the whole ordinary value a posting ref stands for. */
+  void copyPosting(final long ref, final MemorySegment destination, final long at) {
+    destination.set(ValueLayout.JAVA_BYTE, at, postingByte(ref, 0));
+    if ((int) ref == 1) {
+      return;
+    }
+    final int ordinals = ordinalCount(ref);
+    destination.set(ValueLayout.JAVA_BYTE, at + 1, (byte) ordinals);
+    for (int i = 0; i < ordinals; i++) {
+      destination.set(SEGMENT_LONG_BE, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, ordinal(ref, i));
+    }
+  }
+
+  /** The ordinary value of {@code ref} as an array of its own. */
+  byte[] copyValue(final long ref) {
     final int length = (int) ref;
-    final long from = base + slots + (ref >>> Integer.SIZE);
+    if (isPostingRef(ref)) {
+      final byte[] result = new byte[length];
+      copyPosting(ref, 0, result, 0, length);
+      return result;
+    }
+    final long from = base + (ref >>> Integer.SIZE);
     if (array != null) {
       return Arrays.copyOfRange(array, (int) from, (int) from + length);
     }
@@ -557,28 +886,21 @@ public final class HOTLeafBody {
     return result;
   }
 
-  private int slotEnd(final int index, final int offset) {
-    final int end = index + 1 == count
-        ? used
-        : slotOffset(index + 1);
-    requireSlotOrder(offset, end);
-    return end;
+  // ------------------------------------------------------------------ bytes
+
+  private long decode(final int column, final int width, final long mask, final int index) {
+    return array == null
+        ? BitUnpackSimd.decodeAt(image, base + column, width, mask, index)
+        : BitUnpackSimd.decodeAt(array, (int) base + column, width, mask, index);
   }
 
-  /** An empty or inverted slot is refused by checkedSuffixLength, which every caller runs next. */
-  private void requireSlotOrder(final int offset, final int end) {
-    if (end > used) {
-      throw malformed("slot order");
-    }
+  private long wordLE(final int at) {
+    return array == null
+        ? BitUnpackSimd.readWordSafe(image, base + at)
+        : BitUnpackSimd.readWordSafe(array, (int) base + at);
   }
 
-  private int lengthAt(final int at, final int width) {
-    return width == 1
-        ? unsignedByte(at)
-        : u16(at);
-  }
-
-  private void copyRange(final int start, final MemorySegment to, final int offset, final int length) {
+  private void copyRange(final int start, final MemorySegment to, final long offset, final int length) {
     if (array == null) {
       MemorySegment.copy(image, base + start, to, offset, length);
     } else {
@@ -598,25 +920,23 @@ public final class HOTLeafBody {
         : array[(int) base + at]);
   }
 
-  private short shortBE(final int at) {
-    return array == null
-        ? SegmentAccess.getShortBE(image, base + at)
-        : (short) ARRAY_SHORT_BE.get(array, (int) base + at);
-  }
-
-  private int intBE(final int at) {
-    return array == null
-        ? SegmentAccess.getIntBE(image, base + at)
-        : (int) ARRAY_INT_BE.get(array, (int) base + at);
-  }
-
   private long longBE(final int at) {
     return array == null
         ? SegmentAccess.getLongBE(image, base + at)
         : (long) ARRAY_LONG_BE.get(array, (int) base + at);
   }
 
+  /** Up to eight big-endian bytes, high-aligned; {@code length} of them exist. */
+  private long wordBE(final int at, final int length) {
+    if (length >= Long.BYTES) {
+      return longBE(at);
+    }
+    return length <= 0
+        ? 0
+        : Long.reverseBytes(wordLE(at)) & -1L << (Long.BYTES - length) * Byte.SIZE;
+  }
+
   private static IllegalStateException malformed(final String description) {
-    return new IllegalStateException("Invalid packed HOT leaf " + description);
+    return new IllegalStateException("Invalid HOT leaf: " + description);
   }
 }
