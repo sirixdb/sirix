@@ -596,8 +596,9 @@ public final class HOTTrieReader implements AutoCloseable {
       if (isLowerBound) {
         return new LowerBoundResult(candidateLeaf, exact);
       }
-      // upper_bound: step past the exact match.
-      return advanceOneFrom(candidateLeaf, exact, candidateEntryCount);
+      // upper_bound: step past the exact match, onto a leaf the seek has not seen — a step the
+      // cursor's read-ahead window belongs to, exactly as before the §4.3.1 repair.
+      return advanceOneFrom(candidateLeaf, exact, candidateEntryCount, true);
     }
 
     // Phase 2b: insertion point strictly inside the candidate. Sirix's HOT leaves are multi-entry
@@ -745,14 +746,17 @@ public final class HOTTrieReader implements AutoCloseable {
         if (found >= 0) {
           return isLowerBound
               ? new LowerBoundResult(leaf, found)
-              : advanceOneFrom(leaf, found, entryCount);
+              : advanceOneFrom(leaf, found, entryCount, false);
         }
         final int insertionPoint = -(found + 1);
         if (insertionPoint < entryCount) {
           return new LowerBoundResult(leaf, insertionPoint);
         }
         if (successorStartsAbove) {
-          return firstEntryOfNextLeaf(); // a later child on the path is known to exist
+          // A later child on the path is known to exist. Stepping back out of the subtree this seek
+          // examined is positioning, not scanning: the siblings beyond the successor are hinted by
+          // the first step a cursor really takes, not by every seek that passes a spent subtree.
+          return firstEntryOfNextLeaf(false);
         }
         // searchKey sorts above the whole subtree this descent started in, and that subtree is the
         // last child of its node: continue to the right of it by key order.
@@ -802,19 +806,23 @@ public final class HOTTrieReader implements AutoCloseable {
 
   /**
    * Entry 0 of the leaf after the path stack's current position, or exhaustion past the last leaf.
+   *
+   * @param readAhead whether the step may schedule the cursor's sibling window — see
+   *        {@link #advanceToNextLeaf(boolean)}
    */
-  private LowerBoundResult firstEntryOfNextLeaf() {
-    final HOTLeafPage next = advanceToNextLeaf();
+  private LowerBoundResult firstEntryOfNextLeaf(final boolean readAhead) {
+    final HOTLeafPage next = advanceToNextLeaf(readAhead);
     return next == null
         ? LowerBoundResult.EXHAUSTED
         : new LowerBoundResult(next, 0);
   }
 
   /** Step past an exact match using the count from the same validated leaf read. */
-  private LowerBoundResult advanceOneFrom(final HOTLeafPage leaf, final int index, final int entryCount) {
+  private LowerBoundResult advanceOneFrom(final HOTLeafPage leaf, final int index, final int entryCount,
+      final boolean readAhead) {
     return index + 1 < entryCount
         ? new LowerBoundResult(leaf, index + 1)
-        : firstEntryOfNextLeaf();
+        : firstEntryOfNextLeaf(readAhead);
   }
 
   /**
@@ -1106,6 +1114,19 @@ public final class HOTTrieReader implements AutoCloseable {
    * @return the next leaf, or null if no more leaves
    */
   public @Nullable HOTLeafPage advanceToNextLeaf() {
+    return advanceToNextLeaf(true);
+  }
+
+  /**
+   * {@link #advanceToNextLeaf()}, with the cursor's read-ahead left to the caller.
+   *
+   * @param readAhead whether to schedule the sibling window beyond the leaf this steps to. A scan
+   *        reads that window next, so it pays for itself; a bound seek that only steps back out of a
+   *        subtree it examined returns here, so its window would be one advisory batch per seek for
+   *        pages nobody asked for.
+   * @return the next leaf, or null if no more leaves
+   */
+  private @Nullable HOTLeafPage advanceToNextLeaf(final boolean readAhead) {
     // Pop back up the tree until we find an unvisited sibling
     final TraversalPath path = traversalPath();
     while (pathDepth > 0) {
@@ -1126,7 +1147,9 @@ public final class HOTTrieReader implements AutoCloseable {
         // hands the window to the kernel as one readahead batch (or, opted in, each
         // fires on a separate virtual thread). The per-level watermark makes this
         // one batch per window of leaves, not one per leaf.
-        prefetchSiblingWindow(parent, nextChildIdx + 1, numChildren, parentIdx);
+        if (readAhead) {
+          prefetchSiblingWindow(parent, nextChildIdx + 1, numChildren, parentIdx);
+        }
 
         return descendToLeftmostLeaf(nextChildRef);
       }

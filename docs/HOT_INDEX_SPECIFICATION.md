@@ -1208,9 +1208,10 @@ children from the binary search, including on a writer with no memo.
   frame-of-reference posting; encoded posting consumers use the leaf's `valueRef` accessors.
 
 **Leaf to leaf** (`hot/reader/HOTTrieReader.java#advanceToNextLeaf`): from the deepest stack entry
-upwards, take the next child of the parent, hint the sibling window, descend to its leftmost leaf
-(pushing each level); pop levels whose children are exhausted; an empty stack ends the scan.
-Amortized O(1) stack work per leaf plus the popped levels.
+upwards, take the next child of the parent, hint the sibling window (a bound seek stepping out of a
+subtree it checked suppresses that hint, §4.4.2), descend to its leftmost leaf (pushing each level);
+pop levels whose children are exhausted; an empty stack ends the scan. Amortized O(1) stack work per
+leaf plus the popped levels.
 
 #### 4.4.2 Sibling windows and the per-level watermark
 
@@ -1234,6 +1235,14 @@ Amortized O(1) stack work per leaf plus the popped levels.
   (`hot/reader/HOTTrieReader.java#PREFETCH_PARALLELISM_DEFAULT`, `#PREFETCH_LIMIT`, `#prefetchPage`).
 - **Point descents do not hint** on the advisory route: "a point descent has no evidence that the sibling
   is needed next" (`hot/reader/HOTTrieReader.java#navigateToLeafUnchecked`).
+- **A bound seek's step out of a checked subtree does not hint** either, for the same reason: when
+  §4.3.1's end-position walk finds every key of the subtree it descended into below `searchKey`, it
+  steps to the first entry after that subtree with the window suppressed
+  (`hot/reader/HOTTrieReader.java#firstEntryOfNextLeaf`, `#advanceToNextLeaf(boolean)`). The seek
+  returns there; a cursor that walks on hints its window from the first advance it really takes, as
+  it did before the §4.3.1 repair. Bounded by `HOTBoundSeekAllocationBudgetTest`: 24 bytes per seek
+  (the answer object), against 160 with the window scheduled. Every other hint stands — the leftmost
+  descent's, and the cursor's own advances.
 - `prefetchLeafPaths(root, keys, keyLen, count)` (`hot/reader/HOTTrieReader.java#prefetchLeafPaths`): for `count ≥ 2` keys on an advisory
   backend, descend all keys level-synchronously; at each level hint all not-yet-resident children of
   the whole frontier in batches of 128, then load them and route each key one level down. Loads use
