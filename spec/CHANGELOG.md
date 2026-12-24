@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [REST-224](REST-api.md#rest-224--value-and-extent-of-a-json-resource-read). A read of a JSON
+  resource answers one valid JSON value under every combination of its parameters, an empty or
+  cut-off object is `{}` and an array `[]` in the plain and the metadata form, and `maxLevel`,
+  `maxChildren` and `numberOfNodes` say exactly which nodes the answer holds. Drop the two
+  serializer defects from the gap note of
+  [REST-101](REST-api.md#rest-101--one-rest-schema-baseline).
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
