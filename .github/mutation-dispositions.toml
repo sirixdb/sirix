@@ -1615,3 +1615,335 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# CONV-310: the width decision of the HOT search. Its forms return the same mask, so only the lookup
+# budget in a JVM of the narrower width can tell which one ran.
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchBytes"
+descriptor = "(B)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [20]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the 128-bit loop. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -196,7 +196,7 @@
+       return ByteLaneSearch.subset(byteEntries, numEntries, densePartialKey);
+     }
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       // Full SIMD path: compare all 32 entries at once
+       ByteVector searchReg = ByteVector.broadcast(BYTE_SPECIES, densePartialKey);
+       ByteVector haystack = ByteVector.fromArray(BYTE_SPECIES, byteEntries, 0);
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 8 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchShorts"
+descriptor = "(S)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the 128-bit loop. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -226,7 +226,7 @@
+    */
+   private int searchShorts(short densePartialKey) {
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       // Process 16 entries at a time
+       ShortVector searchReg = ShortVector.broadcast(SHORT_SPECIES, densePartialKey);
+ 
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 13s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.SparsePartialKeys"
+method = "searchInts"
+descriptor = "(I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_256 is negated: a processor with 128-bit vectors runs the search in the pinned
+256-bit species, which allocates in the Vector API's Java code on every lookup, and a wider processor runs
+the 128-bit loop. Every form returns the same mask (SubsetSearchPropertyTest), so only allocation shows the
+mutant. The budget runs in a clean JVM with 16-byte vectors, which the lane's instrumented JVM is not, and
+fails there (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java
+@@ -265,7 +265,7 @@
+    */
+   private int searchInts(int densePartialKey) {
+     final int matching;
+-    if (NativeVectors.WIDTH_256) {
++    if (!NativeVectors.WIDTH_256) {
+       IntVector searchReg = IntVector.broadcast(INT_SPECIES, densePartialKey);
+       int result = 0;
+ 
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotLeafNarrowVectorAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotLeafNarrowVectorAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotLeafNarrowVectorAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java"
+sha256 = "b5ebff9a1721bddfedd0582e3c171c2684f9df7aa7ee9f95ef25de7a0473c1f3"
+
+[[mutant]]
+class = "io.sirix.index.hot.NarrowSubsetSearch"
+method = "search"
+descriptor = "([BIB)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_128 is negated: a processor without 128-bit vectors runs the search in the pinned
+128-bit species, which allocates in the Vector API's Java code on every lookup, and a wider one runs the
+plain loop. Both return the same mask (SubsetSearchPropertyTest), so only allocation shows the mutant. The
+budget runs in a clean JVM with 8-byte vectors, which the lane's instrumented JVM is not, and fails there
+(evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java
+@@ -28,7 +28,7 @@
+   private NarrowSubsetSearch() {}
+ 
+   static int search(final byte[] entries, final int count, final byte key) {
+-    return NativeVectors.WIDTH_128
++    return !NativeVectors.WIDTH_128
+         ? vectorSearch(entries, count, key)
+         : scalarSearch(entries, count, key);
+   }
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotScalarAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 8 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotScalarAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotScalarAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java"
+sha256 = "baff7ee1bbe67f22dc2f195b7a6f4180421660eae4c163d808ba439fa3f5c572"
+
+[[mutant]]
+class = "io.sirix.index.hot.NarrowSubsetSearch"
+method = "search"
+descriptor = "([SIS)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_128 is negated: a processor without 128-bit vectors runs the search in the pinned
+128-bit species, which allocates in the Vector API's Java code on every lookup, and a wider one runs the
+plain loop. Both return the same mask (SubsetSearchPropertyTest), so only allocation shows the mutant. The
+budget runs in a clean JVM with 8-byte vectors, which the lane's instrumented JVM is not, and fails there
+(evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java
+@@ -34,7 +34,7 @@
+   }
+ 
+   static int search(final short[] entries, final int count, final short key) {
+-    return NativeVectors.WIDTH_128
++    return !NativeVectors.WIDTH_128
+         ? vectorSearch(entries, count, key)
+         : scalarSearch(entries, count, key);
+   }
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotScalarAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotScalarAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotScalarAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java"
+sha256 = "baff7ee1bbe67f22dc2f195b7a6f4180421660eae4c163d808ba439fa3f5c572"
+
+[[mutant]]
+class = "io.sirix.index.hot.NarrowSubsetSearch"
+method = "search"
+descriptor = "([III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [4]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "b5452a93c43fd6a584270ca7bc7f426c7b1467fd"
+test = "io.sirix.index.hot.page.HOTNodeLookupAllocationTest#aLookupInOneMaskAllocatesNothing"
+justification = """NativeVectors.WIDTH_128 is negated: a processor without 128-bit vectors runs the search in the pinned
+128-bit species, which allocates in the Vector API's Java code on every lookup, and a wider one runs the
+plain loop. Both return the same mask (SubsetSearchPropertyTest), so only allocation shows the mutant. The
+budget runs in a clean JVM with 8-byte vectors, which the lane's instrumented JVM is not, and fails there
+(evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java
+@@ -40,7 +40,7 @@
+   }
+ 
+   static int search(final int[] entries, final int count, final int key) {
+-    return NativeVectors.WIDTH_128
++    return !NativeVectors.WIDTH_128
+         ? vectorSearch(entries, count, key)
+         : scalarSearch(entries, count, key);
+   }
+'''
+command = ["./gradlew", "--max-workers=1", "-q", ":sirix-core:hotScalarAllocationTest", "--tests", "io.sirix.index.hot.page.HOTNodeLookupAllocationTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+warning: [incubating] using incubating module(s): jdk.incubator.vector
+1 warning
+WARNING: Using incubator modules: jdk.incubator.vector
+
+36 tests completed, 12 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:hotScalarAllocationTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:hotScalarAllocationTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java"
+sha256 = "baff7ee1bbe67f22dc2f195b7a6f4180421660eae4c163d808ba439fa3f5c572"
