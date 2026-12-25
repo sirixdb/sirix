@@ -4,18 +4,18 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.page.recordpagefragmentrevisionchecktest",
       "kind": "fail-before",
-      "commit": "b21d6b766159398e3b4d24eb35d28d27b324c8cc",
-      "base": "c8c4e0537cdeebcb84ce0624bc3b1074c50840c0",
+      "commit": "044e808d17ffbae195472f693122dda715537118",
+      "base": "9229574299e888f7997dd435121506c040ce0331",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.page.RecordPageFragmentRevisionCheckTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 9,
+      "head_tests": 66,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 9,
-      "base_failed": 6
+      "base_tests": 66,
+      "base_failed": 63
     }
   ]
 }
