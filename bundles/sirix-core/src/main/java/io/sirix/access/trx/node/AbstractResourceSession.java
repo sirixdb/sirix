@@ -7,6 +7,7 @@ import io.sirix.access.ResourceAccessScope;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 import java.util.function.Consumer;
 
 import com.github.benmanes.caffeine.cache.Cache;
@@ -892,6 +893,45 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   protected abstract void invalidateIndexControllers(int firstRevision);
+
+  /**
+   * The read-only index controller of {@code revision}: the kept one, or a new one, which is kept
+   * only for a revision that exists and only if no truncation ran while it was built. Without the
+   * second condition a controller built from a removed revision would describe the revision that
+   * later reuses its number (TXN-404). A revision that does not exist yet, which a writer asks about,
+   * answers with the definitions of the most recent one.
+   */
+  protected final <C> C rtxIndexController(final ConcurrentMap<Integer, C> controllers, final int revision,
+      final IntFunction<C> factory) {
+    final Integer key = revision;
+    // First, so that a controller kept from before a truncation is not handed out during it.
+    final TruncationFence.Admission admission = truncationFence.admit(revision);
+    final C kept = controllers.get(key);
+    return kept == null
+        ? newRtxIndexController(admission, controllers, key, factory)
+        : kept;
+  }
+
+  private <C> C newRtxIndexController(final TruncationFence.Admission admitted,
+      final ConcurrentMap<Integer, C> controllers, final Integer revision, final IntFunction<C> factory) {
+    TruncationFence.Admission admission = admitted;
+    for (;;) {
+      // Not getMostRecentRevisionNumber(): a cached query executor may ask through a closed session.
+      final boolean exists = revision <= lastCommittedUberPage.get().getRevisionNumber();
+      final C created = factory.apply(revision);
+      TruncationFence.notifyTestHook("controller.created");
+      if (!exists) {
+        return created;
+      }
+      if (truncationFence.publishIfCurrent(admission, () -> controllers.putIfAbsent(revision, created))) {
+        final C published = controllers.get(revision);
+        return published == null
+            ? created
+            : published;
+      }
+      admission = truncationFence.admit(revision);
+    }
+  }
 
   /**
    * Number of index-catalogue directory listings since the JVM started.
@@ -2105,6 +2145,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
+  public long getIncarnationId() {
+    return resourceConfig.getIncarnationId();
+  }
+
+  @Override
   public ResourceConfiguration getResourceConfig() {
     assertNotClosed();
 
@@ -2423,8 +2468,15 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public synchronized R getOrCreateSharedReadOnlyTrx(final int revision) {
     assertNotClosed();
     final var key = new SharedTrxKey(Thread.currentThread().threadId(), revision);
+    final R shared = sharedTrxMap.get(key);
+    // Its caller may have closed it, for example to let a truncation proceed (TXN-404).
+    if (shared != null && !shared.isClosed()) {
+      return shared;
+    }
     // Shared by every query that reads this revision on this thread, so it outlives any one of them.
-    return sharedTrxMap.computeIfAbsent(key, k -> ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision)));
+    final R opened = ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision));
+    sharedTrxMap.put(key, opened);
+    return opened;
   }
 
   @Override

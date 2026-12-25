@@ -89,7 +89,10 @@ public final class SirixRevisionInUseException extends SirixRuntimeException {
     if (listed < readers.size()) {
       message.append(" and ").append(readers.size() - listed).append(" more");
     }
-    return message.append(". Nothing was changed; close them and repeat the call.").toString();
+    return message.append(
+        ". Nothing was changed. Close them, or the sessions and query compile chains that opened them, ")
+                  .append("and repeat the call.")
+                  .toString();
   }
 
   /** The revision the resource was to be truncated to. */

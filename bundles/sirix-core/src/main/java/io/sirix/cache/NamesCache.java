@@ -6,6 +6,7 @@ import io.sirix.index.name.Names;
 import java.util.Map;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 public final class NamesCache implements Cache<NamesCacheKey, Names> {
 
@@ -72,6 +73,11 @@ public final class NamesCache implements Cache<NamesCacheKey, Names> {
   @Override
   public void remove(NamesCacheKey key) {
     cache.invalidate(key);
+  }
+
+  /** Remove every entry whose key {@code matches}. */
+  void removeIf(final Predicate<? super NamesCacheKey> matches) {
+    cache.asMap().keySet().removeIf(matches);
   }
 
   @Override

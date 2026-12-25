@@ -8,6 +8,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.sirix.access.trx.node.IndexController;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.HeapCacheBudget;
 import io.sirix.cache.HeapCacheBudget.Pool;
@@ -88,8 +89,8 @@ import java.util.stream.IntStream;
  *
  * <p>
  * Resource lifecycle: {@link #invalidateUnder(String)} drops all cached state for a
- * database/resource path prefix — wired into database/resource removal so a recreation at the same
- * path can never see the old store's decoded columns.
+ * database/resource path prefix — wired into database/resource removal and truncation. The
+ * incarnation id in every key is what keeps the removed history from being served.
  *
  * <h2>Access</h2> The uniform, controller-mediated entry point is
  * {@code IndexController#openProjectionIndex(reader, sourcePath, fields)} — the projection sibling
@@ -120,10 +121,11 @@ public final class ProjectionIndexCatalog {
   private record DefEntry(IndexDef def, String rootPath, String[] fieldNames, String[] fieldChains) {
   }
 
-  private record DefsKey(String resourceKey, int revision) {
+  /** The incarnation id tells a revision from a destroyed one whose number it reuses (TXN-404). */
+  private record DefsKey(String resourceKey, long incarnationId, int revision) {
   }
 
-  private record ProbeKey(String resourceKey, int indexDefId, int revision) {
+  private record ProbeKey(String resourceKey, long incarnationId, int indexDefId, int revision) {
   }
 
   /** Slot-0 probe result: usable build revision and access shape, or {@link #UNUSABLE}. */
@@ -132,7 +134,8 @@ public final class ProjectionIndexCatalog {
 
   private static final Probe UNUSABLE = new Probe(-1, 0, ProjectionSlotLayout.ROW_GROUP_MAJOR);
 
-  private record DataKey(String resourceKey, int indexDefId, int buildRevision, boolean maskedRows) {
+  private record DataKey(String resourceKey, long incarnationId, int indexDefId, int buildRevision,
+      boolean maskedRows) {
   }
 
   /** Negative decode entry: probed and not decodable at this build revision. */
@@ -223,7 +226,8 @@ public final class ProjectionIndexCatalog {
    */
   public static long countRowsFromDescriptors(final ResourceSession<?, ?> session, final String resourceKey,
       final int revision, final String[] sourcePath) {
-    final DefEntry[] entries = defEntries(session, resourceKey, revision);
+    final long incarnationId = incarnationId(session);
+    final DefEntry[] entries = defEntries(session, resourceKey, incarnationId, revision);
     if (entries.length == 0) {
       return -1;
     }
@@ -234,14 +238,14 @@ public final class ProjectionIndexCatalog {
     final DefEntry[] candidates = selectCandidates(entries, canonicalSourcePath, NO_FIELDS);
     for (final DefEntry candidate : candidates) {
       try {
-        final Probe probe = PROBES.get(new ProbeKey(resourceKey, candidate.def.getID(), revision),
+        final Probe probe = PROBES.get(new ProbeKey(resourceKey, incarnationId, candidate.def.getID(), revision),
             key -> probeMetadata(session, revision, candidate.def));
         if (probe == UNUSABLE || probe.buildRevision < 0) {
           continue;
         }
-        final DescriptorStats stats =
-            DESCRIPTOR_STATS.get(new DataKey(resourceKey, candidate.def.getID(), probe.buildRevision, false),
-                key -> readDescriptorStats(session, revision, candidate.def));
+        final DescriptorStats stats = DESCRIPTOR_STATS.get(
+            new DataKey(resourceKey, incarnationId, candidate.def.getID(), probe.buildRevision, false),
+            key -> readDescriptorStats(session, revision, candidate.def));
         if (stats == null || stats.totalRows() < 0) {
           continue;
         }
@@ -290,7 +294,7 @@ public final class ProjectionIndexCatalog {
   /** Whether the catalog of {@code revision} holds any projection definition. */
   public static boolean hasProjections(final ResourceSession<?, ?> session, final String resourceKey,
       final int revision) {
-    return defEntries(session, resourceKey, revision).length > 0;
+    return defEntries(session, resourceKey, incarnationId(session), revision).length > 0;
   }
 
   /**
@@ -308,9 +312,10 @@ public final class ProjectionIndexCatalog {
     if (root == null) {
       return false;
     }
-    for (final DefEntry candidate : selectCandidates(defEntries(session, resourceKey, revision), root,
+    final long incarnationId = incarnationId(session);
+    for (final DefEntry candidate : selectCandidates(defEntries(session, resourceKey, incarnationId, revision), root,
         requiredFields)) {
-      final Probe probe = PROBES.get(new ProbeKey(resourceKey, candidate.def.getID(), revision),
+      final Probe probe = PROBES.get(new ProbeKey(resourceKey, incarnationId, candidate.def.getID(), revision),
           key -> probeMetadata(session, revision, candidate.def));
       if (probe != null && probe != UNUSABLE && probe.buildRevision >= 0 && probe.buildRevision <= revision) {
         return true;
@@ -322,7 +327,7 @@ public final class ProjectionIndexCatalog {
   /** Whether any catalogued projection of {@code revision} carries {@code field} as a column. */
   public static boolean anyDefCoversField(final ResourceSession<?, ?> session, final String resourceKey,
       final int revision, final String field) {
-    for (final DefEntry entry : defEntries(session, resourceKey, revision)) {
+    for (final DefEntry entry : defEntries(session, resourceKey, incarnationId(session), revision)) {
       for (final String name : entry.fieldNames) {
         if (name.equals(field)) {
           return true;
@@ -349,7 +354,8 @@ public final class ProjectionIndexCatalog {
   public static ProjectionIndexRegistry.@Nullable Handle lookupCovering(final ResourceSession<?, ?> session,
       final String resourceKey, final int revision, final String[] sourcePath, final String[] requiredFields,
       final boolean maskedRows) {
-    final DefEntry[] entries = defEntries(session, resourceKey, revision);
+    final long incarnationId = incarnationId(session);
+    final DefEntry[] entries = defEntries(session, resourceKey, incarnationId, revision);
     if (entries.length == 0) {
       return null;
     }
@@ -362,7 +368,8 @@ public final class ProjectionIndexCatalog {
       System.err.println("[cat] " + candidates.length + " candidate(s) after filtering");
     }
     for (final DefEntry candidate : candidates) {
-      final ProjectionIndexRegistry.Handle handle = load(session, resourceKey, revision, candidate.def, maskedRows);
+      final ProjectionIndexRegistry.Handle handle =
+          load(session, resourceKey, incarnationId, revision, candidate.def, maskedRows);
       if (handle != null) {
         SERVED.increment();
         return handle;
@@ -384,8 +391,8 @@ public final class ProjectionIndexCatalog {
     if (root == null) {
       return null;
     }
-    final DefEntry[] candidates =
-        selectCandidates(defEntries(session, resourceKey, revision), root, new String[] {field});
+    final DefEntry[] candidates = selectCandidates(defEntries(session, resourceKey, incarnationId(session), revision),
+        root, new String[] {field});
     for (final DefEntry candidate : candidates) {
       final int column = columnOf(candidate, field);
       if (column < 0) {
@@ -450,7 +457,8 @@ public final class ProjectionIndexCatalog {
     for (final String field : equalities.keySet()) {
       required[at++] = field;
     }
-    for (final DefEntry candidate : selectCandidates(defEntries(session, resourceKey, revision), root, required)) {
+    for (final DefEntry candidate : selectCandidates(defEntries(session, resourceKey, incarnationId(session), revision),
+        root, required)) {
       final ProjectionSortedSpec sorted = candidate.def.getProjectionSortedSpec();
       if (sorted == null) {
         continue;
@@ -653,14 +661,15 @@ public final class ProjectionIndexCatalog {
   /** {@link #load(ResourceSession, int, IndexDef)} with a precomputed resource key. */
   public static ProjectionIndexRegistry.@Nullable Handle load(final ResourceSession<?, ?> session,
       final String resourceKey, final int revision, final IndexDef def) {
-    return load(session, resourceKey, revision, def, false);
+    return load(session, resourceKey, incarnationId(session), revision, def, false);
   }
 
   private static ProjectionIndexRegistry.@Nullable Handle load(final ResourceSession<?, ?> session,
-      final String resourceKey, final int revision, final IndexDef def, final boolean maskedRows) {
+      final String resourceKey, final long incarnationId, final int revision, final IndexDef def,
+      final boolean maskedRows) {
     try {
-      final Probe probe =
-          PROBES.get(new ProbeKey(resourceKey, def.getID(), revision), key -> probeMetadata(session, revision, def));
+      final Probe probe = PROBES.get(new ProbeKey(resourceKey, incarnationId, def.getID(), revision),
+          key -> probeMetadata(session, revision, def));
       if (probe == UNUSABLE || probe.buildRevision < 0) {
         return null;
       }
@@ -670,7 +679,7 @@ public final class ProjectionIndexCatalog {
           DIRECTORY_WINDOWS && probe.rowGroupCount >= 1024 && probe.slotLayout == ProjectionSlotLayout.ROW_GROUP_MAJOR;
       final ProjectionIndexRegistry.Handle handle = bounded
           ? decodeRowGroups(session, revision, def, maskedRows)
-          : DATA.get(new DataKey(resourceKey, def.getID(), probe.buildRevision, maskedRows),
+          : DATA.get(new DataKey(resourceKey, incarnationId, def.getID(), probe.buildRevision, maskedRows),
               key -> decodeRowGroups(session, revision, def, maskedRows));
       if (handle == NOT_USABLE) {
         if (DIAG) {
@@ -1488,12 +1497,29 @@ public final class ProjectionIndexCatalog {
     return handle;
   }
 
+  /**
+   * Read before anything that depends on it: a truncation publishes the next id before it removes a
+   * revision, so what is read under an id afterwards never describes the history before it.
+   */
+  private static long incarnationId(final ResourceSession<?, ?> session) {
+    return ((InternalResourceSession<?, ?>) session).getIncarnationId();
+  }
+
   private static DefEntry[] defEntries(final ResourceSession<?, ?> session, final String resourceKey,
-      final int revision) {
-    return DEFS.get(new DefsKey(resourceKey, revision), key -> {
-      final IndexController<?, ?> controller = session.getRtxIndexController(revision);
-      return resolveDescendantRoots(session, revision, defEntriesFrom(controller.getIndexes()));
-    });
+      final long incarnationId, final int revision) {
+    final DefsKey key = new DefsKey(resourceKey, incarnationId, revision);
+    final DefEntry[] cached = DEFS.getIfPresent(key);
+    if (cached != null) {
+      return cached;
+    }
+    final IndexController<?, ?> controller = session.getRtxIndexController(revision);
+    final DefEntry[] entries = resolveDescendantRoots(session, revision, defEntriesFrom(controller.getIndexes()));
+    // The session keeps no controller of a revision that does not exist yet, whose definitions may
+    // still change.
+    if (session.getRtxIndexController(revision) == controller) {
+      DEFS.put(key, entries);
+    }
+    return entries;
   }
 
   /**
@@ -1626,8 +1652,8 @@ public final class ProjectionIndexCatalog {
 
   /**
    * Drop all cached state whose resource path starts with {@code pathPrefix} — wired into
-   * database/resource removal so a store recreated at the same path can never be served the removed
-   * store's columns.
+   * database/resource removal and truncation. The incarnation id in the keys keeps the removed
+   * history from being served; this releases the memory it holds.
    */
   public static void invalidateUnder(final String pathPrefix) {
     DEFS.asMap().keySet().removeIf(key -> key.resourceKey.startsWith(pathPrefix));

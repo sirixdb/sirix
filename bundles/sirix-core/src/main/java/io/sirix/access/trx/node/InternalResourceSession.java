@@ -126,6 +126,12 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   boolean isHistoryRetirementOwner(InternalNodeTrx<?> owner);
 
+  /**
+   * The incarnation id of the resource's configuration, also of a closed session: what a cached query
+   * executor keeps stays usable when its session is closed.
+   */
+  long getIncarnationId();
+
   void assertAccess(int revision);
 
   StorageEngineWriter createPageTransaction(int trxID, int revision, int i, Abort no, boolean isBoundToNodeTrx);

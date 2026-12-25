@@ -27,7 +27,8 @@ final class SirixRevisionInUseExceptionTest {
     assertEquals(readers, refusal.getReaders());
     assertEquals("Cannot truncate to revision 2: open readers hold revisions it would remove: "
         + "node read transaction 7 at revision 3, storage engine reader 5 at revision 4. "
-        + "Nothing was changed; close them and repeat the call.", refusal.getMessage());
+        + "Nothing was changed. Close them, or the sessions and query compile chains that opened them, "
+        + "and repeat the call.", refusal.getMessage());
   }
 
   @Test

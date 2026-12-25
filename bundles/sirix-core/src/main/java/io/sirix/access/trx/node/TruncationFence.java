@@ -77,7 +77,10 @@ final class TruncationFence {
 
   private final Set<AbstractResourceSession<?, ?>> userSessions = ConcurrentHashMap.newKeySet();
 
-  /** Held only while the reader maps are walked: never across a wait, an I/O or a callback. */
+  /**
+   * Held while the reader maps are walked or state is published: never across a wait, an I/O or a
+   * callback.
+   */
   private final ReentrantLock checking = new ReentrantLock();
 
   // An admission has only final fields, so the volatile reference publishes all of it.
@@ -120,6 +123,26 @@ final class TruncationFence {
   /** Whether no truncation has started or ended since {@code admitted} was taken. */
   boolean isCurrent(final Admission admitted) {
     return admission == admitted;
+  }
+
+  /**
+   * Publish state computed for a revision under {@code admitted}, unless a truncation has started or
+   * ended since. A truncation takes the same lock before it changes the admission, so whatever it
+   * drops afterwards includes everything published before it.
+   *
+   * @return whether {@code publication} ran
+   */
+  boolean publishIfCurrent(final Admission admitted, final Runnable publication) {
+    checking.lock();
+    try {
+      if (!isCurrent(admitted)) {
+        return false;
+      }
+      publication.run();
+      return true;
+    } finally {
+      checking.unlock();
+    }
   }
 
   /**

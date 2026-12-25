@@ -502,7 +502,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
       private JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
         final JsonNodeReadOnlyTrx current = cursor;
-        if (current != null && cursorSession == session && cursorRevision == revision) {
+        // The owner of the session may close it, for example to let a truncation proceed (TXN-404).
+        if (current != null && cursorSession == session && cursorRevision == revision && !current.isClosed()) {
           return current;
         }
         return rebindCursor(session, revision);
@@ -584,6 +585,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private final int revision;
 
   /**
+   * The resource's incarnation when this executor was built. A truncation ends it and lets later
+   * commits reuse {@link #revision} for other content (TXN-404).
+   */
+  private final long incarnationId;
+
+  /**
    * QRY-801: the revision a source that names none reads. Set by the store-bound cache or the compile
    * chain before the executor is published; the most recent revision otherwise.
    */
@@ -607,6 +614,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** The revision this executor is pinned to; its caches are only valid for that revision. */
   public int getRevision() {
     return revision;
+  }
+
+  /**
+   * Whether this executor answers for {@code revision} of the resource {@code current} is open on.
+   * After a truncation the number may name another revision than the one this executor memoised
+   * (TXN-404). Asked of a session the caller has open: this executor's own may be closed, and a
+   * closed one no longer learns of a truncation.
+   */
+  public boolean answersFor(final JsonResourceSession current, final int revision) {
+    return this.revision == revision && incarnationId == current.getResourceConfig().getIncarnationId();
   }
 
   private final int threads;
@@ -1197,6 +1214,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (threads <= 0) {
       throw new IllegalArgumentException("threads must be positive: " + threads);
     }
+    this.incarnationId = session.getResourceConfig().getIncarnationId();
     this.revision = revision;
     this.threads = threads;
     this.wtx = wtx;
@@ -8238,8 +8256,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     /**
      * Merge the per-worker record buffers and publish the resulting bitmap to the page-skip registry
-     * under {@code anchorNameKey}. A no-op when the schedule wasn't recording. First publisher wins
-     * (see {@link PageSkipRegistry.Handle#record}); concurrent publishes of the same
+     * under {@code anchorNameKey}. A no-op when the schedule wasn't recording. The first publisher of a
+     * revision wins (see {@link PageSkipRegistry.Handle#record}); concurrent publishes of the same
      * {@code (resource, nameKey)} are safe and harmless.
      */
     void publish(final int anchorNameKey) {
@@ -8254,7 +8272,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (final RoaringBitmap b : recordBuffers)
         merged.or(b);
       merged.runOptimize();
-      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, merged, totalPages);
+      PageSkipRegistry.handleFor(projectionRegistryKey).record(anchorNameKey, merged, incarnationId, revision);
     }
   }
 
@@ -8301,7 +8319,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return new PageScanSchedule(null, null, totalPages);
     }
     final PageSkipRegistry.Handle handle = PageSkipRegistry.handleFor(projectionRegistryKey);
-    final int[] cached = handle.pagesForIfValid(anchorNameKey, totalPages);
+    final int[] cached = handle.pagesFor(anchorNameKey, incarnationId, revision);
     if (cached != null) {
       return new PageScanSchedule(cached, null, totalPages);
     }

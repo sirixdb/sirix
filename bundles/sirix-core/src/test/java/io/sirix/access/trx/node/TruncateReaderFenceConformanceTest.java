@@ -7,7 +7,11 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
 import io.sirix.access.trx.TransactionManagerImpl;
+import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.access.trx.node.xml.XmlIndexController;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
+import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
@@ -19,6 +23,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixPreconditionFailedException.Failure;
 import io.sirix.exception.SirixRevisionInUseException;
@@ -27,6 +32,9 @@ import io.sirix.exception.SirixRevisionInUseException.ReaderKind;
 import io.sirix.exception.TransactionCommitException;
 import io.sirix.exception.TransactionCommitException.Outcome;
 import io.sirix.index.ChangeListener;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -53,7 +61,9 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -559,6 +569,103 @@ final class TruncateReaderFenceConformanceTest {
     }
   }
 
+  /** Names and paths of a revision stay cached beyond its readers, and that by its number. */
+  @ParameterizedTest
+  @MethodSource("stores")
+  void namesAndPathsNeverComeFromADestroyedHistory(final Model model, final StorageType storage) {
+    try (Fixture fixture = new Fixture(model, storage)) {
+      fixture.commitField("old5");
+      assertEquals(Set.of("old5"), fixture.fieldNames(HEAD + 1));
+      assertEquals(Set.of("old5"), fixture.pathNames(HEAD + 1));
+
+      fixture.truncate(HEAD);
+      fixture.commitField("new5");
+
+      assertEquals(Set.of("new5"), fixture.fieldNames(HEAD + 1));
+      assertEquals(Set.of("new5"), fixture.pathNames(HEAD + 1));
+    }
+  }
+
+  /**
+   * The index definitions of a revision are kept for its number. Definitions read from a removed
+   * revision while it was being truncated away must not describe the one that reuses the number.
+   */
+  @ParameterizedTest
+  @MethodSource("stores")
+  void indexDefinitionsReadDuringATruncationAreThoseOfTheRevisionThatReusesTheNumber(final Model model,
+      final StorageType storage) {
+    try (Fixture fixture = new Fixture(model, storage)) {
+      fixture.truncate(TARGET);
+      fixture.commitWithNameIndex("indexed3");
+      assertEquals(1, fixture.indexDefinitions(TARGET + 1));
+      fixture.reopenCold();
+      onStage("controller.created", () -> {
+        fixture.truncate(TARGET);
+        fixture.commit("plain3");
+      });
+      assertEquals(0, fixture.indexDefinitions(TARGET + 1), "asked while the revision was replaced");
+      assertEquals(0, fixture.indexDefinitions(TARGET + 1), "asked again afterwards");
+    }
+  }
+
+  /**
+   * The number of a revision that does not exist yet can be asked about; the answer is not kept for
+   * it.
+   */
+  @ParameterizedTest
+  @MethodSource("stores")
+  void indexDefinitionsAskedForTooEarlyAreNotKept(final Model model, final StorageType storage) {
+    try (Fixture fixture = new Fixture(model, storage)) {
+      assertEquals(0, fixture.indexDefinitions(HEAD + 1));
+      fixture.commitWithNameIndex("indexed5");
+      assertEquals(1, fixture.indexDefinitions(HEAD + 1));
+      fixture.truncate(HEAD);
+      assertEquals(0, fixture.indexDefinitions(HEAD + 1));
+      fixture.commit("plain5");
+      assertEquals(0, fixture.indexDefinitions(HEAD + 1));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void indexDefinitionsOfARevisionBeingRemovedAreRefusedLikeItsReaders(final Model model) {
+    try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL)) {
+      final AtomicBoolean asked = new AtomicBoolean();
+      onStage("truncation.removing", () -> {
+        assertThrows(IllegalArgumentException.class, () -> fixture.session.getRtxIndexController(HEAD));
+        assertEquals(0, fixture.indexDefinitions(TARGET));
+        asked.set(true);
+      });
+      fixture.truncate(TARGET);
+      assertTrue(asked.get());
+    }
+  }
+
+  /** The caller closes the reader the refusal names; whoever kept that reader opens a new one. */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aSharedReaderClosedToAllowATruncationIsReplaced(final Model model) {
+    try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL);
+        NodeTrx writer = fixture.session.beginNodeTrx()) {
+      assertEquals("r4", label(fixture.session.getOrCreateSharedReadOnlyTrx(HEAD)));
+      final SirixRevisionInUseException refusal =
+          assertThrows(SirixRevisionInUseException.class, () -> writer.truncateTo(HEAD - 1));
+      fixture.session.getNodeReadTrxByTrxId(refusal.getReaders().getFirst().id()).orElseThrow().close();
+
+      final NodeReadOnlyTrx replaced = fixture.session.getOrCreateSharedReadOnlyTrx(HEAD);
+      assertFalse(replaced.isClosed());
+      assertEquals("r4", label(replaced));
+      assertSame(replaced, fixture.session.getOrCreateSharedReadOnlyTrx(HEAD));
+      replaced.close();
+
+      writer.truncateTo(HEAD - 1);
+      writer.rollback();
+      write(writer, "new4");
+      writer.commit();
+      assertEquals("new4", label(fixture.session.getOrCreateSharedReadOnlyTrx(HEAD)));
+    }
+  }
+
   @ParameterizedTest
   @EnumSource(Model.class)
   void compensationOutlastsTheViewsOfItsOwnCommits(final Model model) {
@@ -834,6 +941,87 @@ final class TruncateReaderFenceConformanceTest {
         writer.commit();
       }
       awaitIdle();
+    }
+
+    /** Commit a node with a name of its own below the root: a field, or an element. */
+    void commitField(final String name) {
+      try (NodeTrx writer = session.beginNodeTrx()) {
+        final NodeCursor cursor = (NodeCursor) writer;
+        cursor.moveToDocumentRoot();
+        assertTrue(cursor.moveToFirstChild());
+        if (writer instanceof JsonNodeTrx json) {
+          json.insertObjectAsFirstChild();
+          json.insertObjectRecordAsFirstChild(name, new NumberValue(1));
+        } else {
+          ((XmlNodeTrx) writer).insertElementAsFirstChild(new QNm(name));
+        }
+        writer.commit();
+      }
+      awaitIdle();
+    }
+
+    /** The names of the revision's nodes that {@link #commitField} wrote. */
+    Set<String> fieldNames(final int revision) {
+      final Set<String> names = new TreeSet<>();
+      try (NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+        reader.moveTo(0);
+        for (final var axis = new DescendantAxis((NodeCursor) reader); axis.hasNext();) {
+          axis.nextLong();
+          addField(names, reader.getName());
+        }
+      }
+      return names;
+    }
+
+    /** The same names, as the revision's path summary has them. */
+    Set<String> pathNames(final int revision) {
+      final Set<String> names = new TreeSet<>();
+      try (PathSummaryReader summary = session.openPathSummary(revision)) {
+        for (final var axis = new DescendantAxis(summary); axis.hasNext();) {
+          axis.nextLong();
+          addField(names, summary.getName());
+        }
+      }
+      return names;
+    }
+
+    /**
+     * Leaves out what the fixture's own revisions are made of: the root and {@code r1} to {@code r4}.
+     */
+    private static void addField(final Set<String> names, final QNm name) {
+      if (name != null && name.getLocalName().endsWith("5")) {
+        names.add(name.getLocalName());
+      } else if (name != null && name.getLocalName().isEmpty()) {
+        names.add("<empty>");
+      }
+    }
+
+    void commitWithNameIndex(final String label) {
+      try (NodeTrx writer = session.beginNodeTrx()) {
+        write(writer, label);
+        createNameIndex(writer);
+        writer.commit();
+      }
+      awaitIdle();
+    }
+
+    private void createNameIndex(final NodeTrx writer) {
+      final IndexDef.DbType type = model == Model.JSON
+          ? IndexDef.DbType.JSON
+          : IndexDef.DbType.XML;
+      if (writer instanceof JsonNodeTrx json) {
+        final JsonIndexController controller =
+            json.getResourceSession().getWtxIndexController(json.getRevisionNumber());
+        controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, type)), json);
+      } else {
+        final XmlNodeTrx xml = (XmlNodeTrx) writer;
+        final XmlIndexController controller = xml.getResourceSession().getWtxIndexController(xml.getRevisionNumber());
+        controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, type)), xml);
+      }
+    }
+
+    int indexDefinitions(final int revision) {
+      return session.getRtxIndexController(revision).getIndexes().getNrOfIndexDefsWithType(IndexType.NAME);
     }
 
     void truncate(final int revision) {

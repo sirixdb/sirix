@@ -86,6 +86,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.GlobalStringDictionaries;
+import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.SegmentScopedReadDictionaries;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.page.OverflowPage;
@@ -6872,6 +6873,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
     // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
     JsonPCRCollector.invalidateCache();
+    // The incarnation id already keeps the removed history's projections from being served; this
+    // releases the memory they hold.
+    ProjectionIndexCatalog.invalidateUnder(resourceSession.getResourceConfig().getResource().toString());
     JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
         resourceSession.getResourceConfig().getIncarnationId());
     return this;
