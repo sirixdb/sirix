@@ -82,6 +82,7 @@ final class XmlKeptDocumentPropertyTest {
     private final XmlResourceSession own;
     private final XmlResourceSession other;
     private final List<Revision> revisions = new ArrayList<>();
+    private final List<XmlDBNode> given = new ArrayList<>();
     private int written;
 
     History(final XmlDBCollection collection, final String resource, final XmlResourceSession own,
@@ -117,23 +118,37 @@ final class XmlKeptDocumentPropertyTest {
         }
         case TRUNCATE -> {
           if (revision < revisions.size()) {
-            XmlKeptDocumentTest.truncate(writing, revision, selectedAbove(revision));
+            XmlKeptDocumentTest.truncate(writing, revision, givenAbove(revision));
             revisions.subList(revision, revisions.size()).clear();
           }
         }
         case SELECT_REVISION -> checkRevision(revision);
         case SELECT_INSTANT -> checkInstant(revision);
         case SELECT_FUTURE -> checkFuture();
-        case CLOSE_READER -> collection.getDocument(resource, revision).getTrx().close();
+        case CLOSE_READER -> at(revision).getTrx().close();
       }
     }
 
-    private XmlDBNode[] selectedAbove(final int revision) {
-      final XmlDBNode[] documents = new XmlDBNode[revisions.size() - revision];
-      for (int i = 0; i < documents.length; i++) {
-        documents[i] = collection.getDocument(resource, revision + 1 + i);
+    /** Every document of a later revision this test was given: it is their holder. */
+    private XmlDBNode[] givenAbove(final int revision) {
+      return given.stream()
+                  .filter(document -> !document.getTrx().isClosed() && document.getTrx().getRevisionNumber() > revision)
+                  .toArray(XmlDBNode[]::new);
+    }
+
+    private XmlDBNode at(final int revision) {
+      return give(collection.getDocument(resource, revision));
+    }
+
+    private XmlDBNode at(final Instant instant) {
+      return give(collection.getDocument(resource, instant));
+    }
+
+    private XmlDBNode give(final XmlDBNode document) {
+      if (document != null) {
+        given.add(document);
       }
-      return documents;
+      return document;
     }
 
     private void remember(final String text) {
@@ -141,16 +156,15 @@ final class XmlKeptDocumentPropertyTest {
     }
 
     private void checkRevision(final int revision) {
-      assertEquals(revisions.get(revision - 1).text(), textOf(collection.getDocument(resource, revision)),
-          () -> "revision " + revision);
+      assertEquals(revisions.get(revision - 1).text(), textOf(at(revision)), () -> "revision " + revision);
     }
 
     /** At the commit of a revision, and one microsecond before it, which is its predecessor's time. */
     private void checkInstant(final int revision) {
       final Instant committed = revisions.get(revision - 1).committed();
-      assertEquals(revisions.get(revision - 1).text(), textOf(collection.getDocument(resource, committed)),
+      assertEquals(revisions.get(revision - 1).text(), textOf(at(committed)),
           () -> "at the commit of revision " + revision);
-      final XmlDBNode before = collection.getDocument(resource, committed.minusNanos(1_000));
+      final XmlDBNode before = at(committed.minusNanos(1_000));
       if (revision == 1) {
         assertNull(before);
       } else {
@@ -159,7 +173,7 @@ final class XmlKeptDocumentPropertyTest {
     }
 
     private void checkFuture() {
-      assertEquals(revisions.getLast().text(), textOf(collection.getDocument(resource, FAR_FUTURE)));
+      assertEquals(revisions.getLast().text(), textOf(at(FAR_FUTURE)));
     }
 
     private static String textOf(final XmlDBNode document) {

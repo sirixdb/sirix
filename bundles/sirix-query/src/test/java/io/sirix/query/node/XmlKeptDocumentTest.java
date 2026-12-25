@@ -221,7 +221,10 @@ final class XmlKeptDocumentTest {
         writer.truncateTo(revision);
       } catch (final RuntimeException refusal) {
         for (final XmlDBNode document : open) {
-          document.getTrx().close();
+          // A kept document may have been given out more than once.
+          if (!document.getTrx().isClosed()) {
+            document.getTrx().close();
+          }
         }
         writer.truncateTo(revision);
       }
