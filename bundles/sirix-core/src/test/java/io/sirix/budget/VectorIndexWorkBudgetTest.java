@@ -101,6 +101,25 @@ final class VectorIndexWorkBudgetTest {
   }
 
   @Test
+  void aCopyOfAVectorDisplacesNoneOfTheOthers() {
+    final CountingStore store = new CountingStore();
+    final HnswGraph graph = new HnswGraph(store, params);
+    final float[] vector = vector();
+    for (int i = 0; i < 500; i++) {
+      final long key = store.createNode(i, vector.clone(), 0);
+      store.reset();
+      graph.insert(key);
+      if (i > params.mMax0()) {
+        assertTrue(store.listsChanged <= 2, "lists changed by copy " + i + ": " + store.listsChanged);
+      }
+    }
+
+    store.reset();
+    assertEquals(10, graph.searchKnn(vector, 10).length);
+    assertTrue(store.listsRead <= params.efSearch(), "lists read by a search: " + store.listsRead);
+  }
+
+  @Test
   void aVectorReadInARowIsAskedForOnce(@TempDir final Path directory) {
     final Path path = directory.resolve("vectors");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));

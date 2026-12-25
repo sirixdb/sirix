@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -57,6 +58,43 @@ final class VectorIndexRecallAfterChangesTest {
   @Test
   void aWiderSearchHoldsTheRecallOfALargerIndex() {
     changeAndVerify(VectorDistanceType.L2, Spread.EVEN, 128, 2_000, 100);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {32, 128})
+  void recallHoldsWhenEachVectorIsThereFiveTimes(final int dimension) {
+    final Vectors vectors = new Vectors(Spread.EVEN, dimension, 5);
+    final Index index =
+        new Index(new InMemoryVectorStore(dimension), VectorDistanceType.L2, dimension, 100, vectors.random);
+    final List<float[]> copies = new ArrayList<>();
+    for (int i = 0; i < 200; i++) {
+      copies.addAll(Collections.nCopies(5, vectors.next()));
+    }
+    Collections.shuffle(copies, vectors.random);
+    copies.forEach(index::insert);
+    verify(index, vectors, "of vectors that are there five times");
+  }
+
+  @ParameterizedTest
+  @EnumSource(Spread.class)
+  void deletionsDoNotWearAnIndexOut(final Spread spread) {
+    final int dimension = 32;
+    double afterDeletions = 0;
+    double newIndex = 0;
+    final int seeds = 5;
+    for (int seed = 1; seed <= seeds; seed++) {
+      final Vectors vectors = new Vectors(spread, dimension, seed);
+      final Index index =
+          new Index(new InMemoryVectorStore(dimension), VectorDistanceType.L2, dimension, 50, vectors.random);
+      index.insert(vectors, 1_500);
+      index.deleteUntilLeft(150);
+      final Index rebuilt =
+          new Index(new InMemoryVectorStore(dimension), VectorDistanceType.L2, dimension, 50, vectors.random);
+      index.left.values().forEach(rebuilt::insert);
+      afterDeletions += recall(index, vectors, "after deleting 90 percent") / seeds;
+      newIndex += recall(rebuilt, vectors, "of a new index") / seeds;
+    }
+    assertTrue(afterDeletions >= newIndex - 0.005, afterDeletions + " after deletions, " + newIndex + " when new");
   }
 
   private static void changeAndVerify(final VectorDistanceType distance, final Spread spread, final int dimension,
@@ -127,6 +165,11 @@ final class VectorIndexRecallAfterChangesTest {
   }
 
   private static void verify(final Index index, final Vectors vectors, final String when) {
+    final double recall = recall(index, vectors, when);
+    assertTrue(recall >= PROMISED, "recall " + recall + " " + when);
+  }
+
+  private static double recall(final Index index, final Vectors vectors, final String when) {
     int found = 0;
     for (int i = 0; i < QUERIES; i++) {
       final float[] query = vectors.next();
@@ -145,8 +188,7 @@ final class VectorIndexRecallAfterChangesTest {
         }
       }
     }
-    final double recall = found / (double) (QUERIES * K);
-    assertTrue(recall >= PROMISED, "recall " + recall + " " + when);
+    return found / (double) (QUERIES * K);
   }
 
   /** A graph and the vectors that are not deleted from it. */
@@ -169,13 +211,16 @@ final class VectorIndexRecallAfterChangesTest {
 
     private void insert(final Vectors vectors, final int count) {
       for (int i = 0; i < count; i++) {
-        final float[] vector = vectors.next();
-        // As HnswGraph.generateRandomLevel, from a fixed seed.
-        final int level = (int) (-Math.log(1 - random.nextDouble()) * params.mL());
-        final long key = store.createNode(0, vector, level);
-        graph.insert(key);
-        left.put(key, vector);
+        insert(vectors.next());
       }
+    }
+
+    private void insert(final float[] vector) {
+      // As HnswGraph.generateRandomLevel, from a fixed seed.
+      final int level = (int) (-Math.log(1 - random.nextDouble()) * params.mL());
+      final long key = store.createNode(0, vector, level);
+      graph.insert(key);
+      left.put(key, vector);
     }
 
     private void delete(final long key) {

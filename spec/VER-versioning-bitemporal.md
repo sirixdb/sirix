@@ -370,7 +370,11 @@ queries. With the default parameters (`M` 16, `efConstruction` 200, `efSearch` 5
 - after deleting 10, 50 and 90 percent,
 - after deleting everything and inserting again,
 - after replacing every vector,
-- when the changes are spread over many commits, and in each of the older revisions.
+- when the changes are spread over many commits, and in each of the older revisions,
+- with `efSearch` 100, when each vector is in the index five times.
+
+Deletions MUST NOT wear an index out: for 1,500 vectors of 32 dimensions, spread evenly or in clusters, the
+recall after deleting 90 percent MUST be at most 0.005 below that of a new index of the vectors left.
 
 The search is approximate, and these cases are outside the promise. More and higher-dimensional random
 vectors lower the recall. A group of vectors that is as large as `efSearch`, such as copies of one
@@ -399,6 +403,10 @@ Let `L` be the number of vectors on a layer that are not deleted and `B` the bou
   linked with, unless one of them finds no older vector there that has room; then it walks through older
   vectors to the nearest that has. With the default parameters, deleting all of 1,000 vectors MUST on
   average read at most 100 vectors to compare and change at most 100 lists for each.
+- A listed vector MUST NOT give way to another that is as far. So on a layer that holds more than `B`
+  copies of one vector and nothing else, an insertion of a further copy changes at most two lists: its
+  own and the one that links back. A search among copies MUST read at most `ef` lists on the lowest
+  layer.
 - The stores MUST ask the storage engine once for a vector whose properties are read in a row.
 
 ## Deferred work

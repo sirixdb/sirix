@@ -365,23 +365,23 @@ public final class HnswGraph {
   }
 
   /**
-   * Gives each of the vectors that were linked to a deleted one another of them in its place, the one
-   * nearest to the deleted vector that has room for a link back. What the deleted vector connected,
-   * such as two clusters, stays connected that way; the nearest to each other would only close ranks
-   * within their cluster.
+   * Links each of the vectors that were linked to a deleted one with another of them in its place,
+   * the one nearest to the deleted vector that has room. What the deleted vector connected, such as
+   * two clusters, stays connected that way; the nearest to each other would only close ranks within
+   * their cluster.
    *
    * @param standIns the vectors that were linked to the deleted one, nearest to it first
    */
   private void linkStandIns(final long[] standIns, final int level) {
     final int max = params.maxNeighbors(level);
     // The farthest first: they have the fewest other ways, and the room of the nearest is limited.
-    for (int i = standIns.length - 1; i >= 0; i--) {
+    for (int i = standIns.length; i-- > 0;) {
       final long key = standIns[i];
       if (store.getNeighborCount(key, level) < max) {
         final long standIn = standInFor(key, level, standIns);
         if (standIn != -1) {
           append(key, level, standIn);
-          if (store.getNeighborCount(standIn, level) < max && !hasLink(standIn, level, key)) {
+          if (!hasLink(standIn, level, key)) {
             append(standIn, level, key);
           }
         }
@@ -391,18 +391,13 @@ public final class HnswGraph {
 
   private long standInFor(final long key, final int level, final long[] standIns) {
     final int max = params.maxNeighbors(level);
-    long full = -1;
     for (final long standIn : standIns) {
-      if (standIn != key && !hasLink(key, level, standIn)) {
-        if (store.getNeighborCount(standIn, level) < max || hasLink(standIn, level, key)) {
-          return standIn;
-        }
-        if (full == -1) {
-          full = standIn;
-        }
+      if (standIn != key && !hasLink(key, level, standIn)
+          && (store.getNeighborCount(standIn, level) < max || hasLink(standIn, level, key))) {
+        return standIn;
       }
     }
-    return full;
+    return -1;
   }
 
   private long[] liveNeighbors(final long key, final int level) {
@@ -641,8 +636,10 @@ public final class HnswGraph {
   }
 
   /**
-   * Moves up to max of the candidates to the front, in their order, that are nearer to the owner than
-   * to each of those before them, as in algorithm 4 of the paper. The others follow, nearest first.
+   * Moves up to max of the candidates to the front, in their order, that are not nearer to one of
+   * those before them than to the owner, as in algorithm 4 of the paper. The others follow, nearest
+   * first. As near counts as diverse: else copies of the owner would keep other vectors out of its
+   * list.
    */
   private void preferDiverse(final int count, final int max) {
     int selected = 0;
@@ -652,7 +649,7 @@ public final class HnswGraph {
       final float[] vector = candidateVectors[i];
       boolean diverse = true;
       for (int j = 0; j < selected && diverse; j++) {
-        diverse = distanceFunction.distance(vector, candidateVectors[j]) > distance;
+        diverse = distanceFunction.distance(vector, candidateVectors[j]) >= distance;
       }
       if (diverse) {
         System.arraycopy(candidateKeys, selected, candidateKeys, selected + 1, i - selected);
