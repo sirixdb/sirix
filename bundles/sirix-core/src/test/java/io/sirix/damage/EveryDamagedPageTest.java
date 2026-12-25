@@ -81,9 +81,13 @@ final class EveryDamagedPageTest {
     final byte[] intact = Files.readAllBytes(data);
     final Map<String, Read> reads = reads();
     final Map<String, String> expected = new LinkedHashMap<>();
-    for (final Map.Entry<String, Read> read : reads.entrySet()) {
-      expected.put(read.getKey(), ask(database, read.getValue()));
+    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      for (final Map.Entry<String, Read> read : reads.entrySet()) {
+        expected.put(read.getKey(), ask(session, read.getValue()));
+      }
     }
+    Databases.clearGlobalCaches();
 
     final Map<String, Integer> refusals = new LinkedHashMap<>();
     for (final int kind : KINDS) {
@@ -94,18 +98,23 @@ final class EveryDamagedPageTest {
           } else {
             StoredPageDamage.overwrite(data, page, replacement);
           }
-          for (final Map.Entry<String, Read> read : reads.entrySet()) {
-            final String what = read.getKey() + " with " + page + " damaged, replacement " + replacement;
-            final String answer;
-            try {
-              answer = ask(database, read.getValue());
-            } catch (final RuntimeException failure) {
-              UnreadablePageConformanceTest.assertNames(failure, List.of(page));
-              refusals.merge(read.getKey(), 1, Integer::sum);
-              continue;
+          // One session answers all the reads, so each of them also meets what a failed one left.
+          try (Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+              JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+            for (final Map.Entry<String, Read> read : reads.entrySet()) {
+              final String answer;
+              try {
+                answer = ask(session, read.getValue());
+              } catch (final RuntimeException failure) {
+                UnreadablePageConformanceTest.assertNames(failure, List.of(page));
+                refusals.merge(read.getKey(), 1, Integer::sum);
+                continue;
+              }
+              assertEquals(expected.get(read.getKey()), answer,
+                  read.getKey() + " with " + page + " damaged, replacement " + replacement);
             }
-            assertEquals(expected.get(read.getKey()), answer, what);
           }
+          Databases.clearGlobalCaches();
           Files.write(data, intact);
         }
       }
@@ -198,12 +207,9 @@ final class EveryDamagedPageTest {
     return answer.toString();
   }
 
-  private static String ask(final Path database, final Read read) {
-    Databases.clearGlobalCaches();
-    try (Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
-      return read.answer(session);
-    }
+  private static String ask(final JsonResourceSession session, final Read read) {
+    Databases.getGlobalBufferManager().clearAllCaches();
+    return read.answer(session);
   }
 
   /** Three revisions with three indexes; each revision changes the document and all the indexes. */
