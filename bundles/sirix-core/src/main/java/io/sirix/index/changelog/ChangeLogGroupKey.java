@@ -170,11 +170,13 @@ public final class ChangeLogGroupKey {
    * cover each length without a loop: a commit writes the key of every changed row.
    */
   public static void putNumber(final byte[] key, final int offset, final long number, final int length) {
+    // The number at the upper end of a word: Java takes the shift modulo 64.
+    final long upper = number << -(length << 3);
     if (length >= Integer.BYTES) {
-      INT.set(key, offset, (int) (number >>> ((length - Integer.BYTES) << 3)));
+      INT.set(key, offset, (int) (upper >>> Integer.SIZE));
       INT.set(key, offset + length - Integer.BYTES, (int) number);
     } else if (length >= Short.BYTES) {
-      SHORT.set(key, offset, (short) (number >>> ((length - Short.BYTES) << 3)));
+      SHORT.set(key, offset, (short) (upper >>> Long.SIZE - Short.SIZE));
       key[offset + length - 1] = (byte) number;
     } else if (length != 0) {
       key[offset] = (byte) number;
