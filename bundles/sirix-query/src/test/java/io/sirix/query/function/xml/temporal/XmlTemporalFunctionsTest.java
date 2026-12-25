@@ -1,5 +1,6 @@
 package io.sirix.query.function.xml.temporal;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -254,8 +255,8 @@ final class XmlTemporalFunctionsTest {
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       XmlValidTimeFixture.evaluate(chain, context, "jn:store('db','prices','[]')");
-      json = assertThrows(QueryException.class, () -> XmlValidTimeFixture.evaluate(chain, context,
-          "jn:valid-at('db','prices',xs:dateTime('" + FEBRUARY + "'))")).getMessage();
+      json = requireNonNull(assertThrows(QueryException.class, () -> XmlValidTimeFixture.evaluate(chain, context,
+          "jn:valid-at('db','prices',xs:dateTime('" + FEBRUARY + "'))")).getMessage());
     }
     assertTrue(json.contains("valid time configuration"), json);
     assertEquals(json, assertThrows(QueryException.class, () -> fixture.validAt(FEBRUARY)).getMessage());
@@ -292,8 +293,8 @@ final class XmlTemporalFunctionsTest {
       final RuntimeException raised = assertThrows(RuntimeException.class, () -> fixture.query(call.formatted("xn")));
       final RuntimeException json = expected.get(i);
       assertEquals(json.getClass(), raised.getClass(), call);
-      assertEquals(withoutStoreLocation(json.getMessage(), jsonLocation),
-          withoutStoreLocation(raised.getMessage(), fixture.location()), call);
+      assertEquals(withoutStoreLocation(requireNonNull(json.getMessage()), jsonLocation),
+          withoutStoreLocation(requireNonNull(raised.getMessage()), fixture.location()), call);
     }
   }
 
@@ -328,7 +329,8 @@ final class XmlTemporalFunctionsTest {
     for (final Executable call : List.<Executable>of(() -> fixture.validAt(FEBRUARY),
         () -> fixture.openBitemporal(FEBRUARY))) {
       final QueryException refused = assertThrows(QueryException.class, call);
-      assertTrue(refused.getMessage().contains("'$.validFrom'"), refused.getMessage());
+      final String message = requireNonNull(refused.getMessage());
+      assertTrue(message.contains("'$.validFrom'"), message);
     }
     assertEquals("0", fixture.query("count(for $r in xn:doc('db','prices')/prices/price return sdb:valid-from($r))"));
     assertEquals("0", fixture.query("count(for $r in xn:doc('db','prices')/prices/price return sdb:valid-to($r))"));
@@ -341,7 +343,8 @@ final class XmlTemporalFunctionsTest {
         "xn:open-bitemporal('absent','prices',xs:dateTime('" + FEBRUARY + "'),")) {
       final QueryException refused =
           assertThrows(QueryException.class, () -> fixture.query(call + "xs:dateTime('" + FEBRUARY + "'))"));
-      assertTrue(refused.getMessage().contains("absent"), refused.getMessage());
+      final String message = requireNonNull(refused.getMessage());
+      assertTrue(message.contains("absent"), message);
     }
   }
 

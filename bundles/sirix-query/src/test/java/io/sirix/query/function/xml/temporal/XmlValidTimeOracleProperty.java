@@ -48,9 +48,14 @@ final class XmlValidTimeOracleProperty {
       List.of("", "soon", "2026-02-28", "2026-02-30T00:00:00Z", " 2026-02-28T23:59:59Z", "2026-02-28T23:59:59");
   private static final AtomicInteger RESOURCES = new AtomicInteger();
 
+  // jqwik invokes @BeforeContainer before the properties; NullAway does not recognize that lifecycle.
+  @SuppressWarnings("NullAway.Init")
   private static Path directory;
+  @SuppressWarnings("NullAway.Init")
   private static BasicXmlDBStore store;
+  @SuppressWarnings("NullAway.Init")
   private static SirixQueryContext context;
+  @SuppressWarnings("NullAway.Init")
   private static SirixCompileChain chain;
 
   /** What a record says about one bound: its text, or none, and the instant the text denotes. */
