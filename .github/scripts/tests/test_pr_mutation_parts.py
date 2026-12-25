@@ -187,8 +187,9 @@ class Checkout:
     @contextlib.contextmanager
     def tools(self, size=2):
         divide = mutation.divide
-        with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo', 'a.Other'], [])), \
-             patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})), \
+        with patch.object(mutation, 'resolve_targets',
+                          return_value=(['a.Foo', 'a.Other'], [])) as self.targets, \
+             patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})) as self.scope, \
              patch.object(mutation, 'execute', side_effect=self.pit), \
              patch.object(mutation, 'divide', side_effect=lambda selected, changed: divide(
                  selected, changed, size)):
@@ -271,6 +272,76 @@ class PartRunTest(unittest.TestCase):
             results = json.loads((work.evidence / 'pr-mutation-part-2/results.json').read_text())
             self.assertIsNone(results['dispositions'])
 
+    def test_a_part_selects_targets_and_tests_as_the_undivided_run_does(self):
+        def asked(work):
+            return [[tuple(map(repr, call.args[1:])) for call in mock.call_args_list]
+                    for mock in (work.targets, work.scope)]
+        with checkout() as work, work.tools():
+            output = work.root / 'one/pr-mutation'
+            work.select(output, CHANGED)
+            (output / mutation.REQUIREMENT_TESTS_FILE).write_text('{"a.Foo": ["a.RequirementTest"]}')
+            mutation.run(work.root, output, 60, True)
+            whole = asked(work)
+            self.assertIn('a.RequirementTest', str(whole))
+            work.targets.reset_mock()
+            work.scope.reset_mock()
+            for number in (1, 2, 3):
+                mutation.run_part(work.root, output, 60, True, (number, 3))
+            self.assertEqual(asked(work), [calls * 3 for calls in whole])
+
+    def two_modules(self, work):
+        work.mutants = FOUR
+        query = work.root / 'bundles/sirix-query'
+        shutil.copytree(work.root / 'bundles/sirix-core', query)
+        output = work.root / 'one/pr-mutation'
+        work.select(output, {SOURCE: [10, 11]})
+        manifest = json.loads((output / 'selection.json').read_text())
+        manifest['modules'][QUERY] = [OTHER]
+        manifest['changed_lines'][QUERY] = {OTHER: [20]}
+        (output / 'selection.json').write_text(json.dumps(manifest))
+        return output
+
+    def test_a_part_analyses_its_own_modules_only(self):
+        with checkout() as work, work.tools():
+            output = self.two_modules(work)
+            for number, module, sources in ((1, CORE, [SOURCE]), (2, QUERY, [OTHER])):
+                self.assertEqual(mutation.run_part(work.root, output, 60, True, (number, 2)), 0)
+                modules = json.loads((output / 'results.json').read_text())['modules']
+                self.assertEqual([(entry['module'], entry['sources']) for entry in modules],
+                                 [(module, sources)])
+
+    def test_a_part_belongs_to_the_modules_of_its_job(self):
+        with checkout() as work, work.tools():
+            output = self.two_modules(work)
+            self.assertEqual(mutation.run_part(work.root, output, 60, True, (1, 1), skip=[CORE]), 0)
+            modules = json.loads((output / 'results.json').read_text())['modules']
+            self.assertEqual([entry['module'] for entry in modules], [QUERY])
+
+    def test_a_part_that_is_stopped_leaves_the_modules_it_finished(self):
+        with checkout() as work, work.tools(size=3):
+            output = self.two_modules(work)
+            analysed = mutation.execute.side_effect
+
+            def stopped(command, *rest):
+                if work.commands:
+                    raise KeyboardInterrupt
+                return analysed(command, *rest)
+            with patch.object(mutation, 'execute', side_effect=stopped), \
+                    self.assertRaises(KeyboardInterrupt):
+                mutation.run_part(work.root, output, 60, True, (1, 1))
+            modules = json.loads((output / 'results.json').read_text())['modules']
+            self.assertEqual([(entry['module'], entry['state']) for entry in modules],
+                             [(CORE, 'complete')])
+
+    def test_the_identity_of_a_part_changes_with_the_selected_lines_only(self):
+        with checkout() as work:
+            def identity(selected, changed):
+                return mutation.part_identity(work.root, {CORE: selected}, {CORE: changed}, 1, 2)
+            first = identity([SOURCE, OTHER], {SOURCE: [1], OTHER: [2]})
+            self.assertEqual(identity([SOURCE, OTHER], {OTHER: [2], SOURCE: [1]}), first)
+            self.assertNotEqual(identity([SOURCE, OTHER], {SOURCE: [1], OTHER: [3]}), first)
+            self.assertNotEqual(identity([SOURCE], {SOURCE: [1], OTHER: [2]}), first)
+
     def test_a_part_of_another_division_is_refused(self):
         with checkout() as work, work.tools():
             output = work.root / 'one/pr-mutation'
@@ -352,6 +423,27 @@ class JudgePartsTest(unittest.TestCase):
             self.assertIn('divided into 3 parts of at most 2 changed lines', divided[2])
             self.assertIn('sirix-core (part 2 of 3): complete', divided[2])
             self.assertNotIn('division', whole[1])
+
+    def test_the_divided_result_lists_what_nobody_analysed_as_the_undivided_one(self):
+        def judged(work, name, judge):
+            output = work.root / name / 'pr-mutation'
+            work.select(output, CHANGED)
+            manifest = json.loads((output / 'selection.json').read_text())
+            manifest['modules'][CORE].remove(OTHER)  # a comment-only source
+            manifest['not_built'] = ['bundles/sirix-core/src/main/java/a/Left.java']
+            (output / 'selection.json').write_text(json.dumps(manifest))
+            judge(output)
+            document = json.loads((output / 'results.json').read_text())
+            return {key: value for key, value in document.items()
+                    if key not in ('modules', 'division')}
+        with checkout() as work, work.tools():
+            whole = judged(work, 'whole', lambda output: mutation.run(
+                work.root, output, 60, True, skip=[REST]))
+            divided = judged(work, 'judge', lambda output: mutation.judge(
+                work.root, output, work.evidence, True, skip=[REST]))
+            self.assertEqual(divided, whole)
+            self.assertEqual(whole['comment_only'], {CORE: {OTHER: 2}})
+            self.assertTrue(whole['not_built'] and whole['partition'])
 
     @settings(max_examples=25)
     @given(MUTANTS, st.booleans())

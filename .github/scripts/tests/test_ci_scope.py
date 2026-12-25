@@ -136,6 +136,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_analysis_needs_its_secrets_and_the_parts_a_divided_change(self):
         core = ['bundles/sirix-core/src/main/java/A.java']
+        self.assertFalse(ci_scope.decide('pull_request', core, MODULES)['MutationParts']['run'])
         self.assertEqual(running(core, sonar=False), EVERY - {'Sonar'})
         self.assertEqual(running(core, divided=True), EVERY | {'MutationParts'})
         self.assertEqual(running(['README.md'], divided=True), ALWAYS)
