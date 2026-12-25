@@ -7,8 +7,6 @@
 name: HOT kernel benchmark
 
 on:
-  push:
-    branches: ['claude/sirixdb-1-0-format-67o54v']
   workflow_dispatch:
     inputs:
       includes:
@@ -34,7 +32,7 @@ jobs:
           - { name: x86-64 Linux, id: x86-64-linux, runner: ubuntu-latest, jvm: '' }
           - { name: x86-64 Linux with 128-bit vectors, id: x86-64-linux-128, runner: ubuntu-latest, jvm: '-XX:MaxVectorSize=16' }
     env:
-      INCLUDES: ${{ inputs.includes || 'HotPartialKeyKernelBenchmark' }}
+      INCLUDES: ${{ inputs.includes }}
       KERNEL_JVM_ARGS: ${{ matrix.jvm }}
     steps:
       - name: Checkout
