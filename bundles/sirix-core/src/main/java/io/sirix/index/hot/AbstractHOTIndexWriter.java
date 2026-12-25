@@ -6180,6 +6180,15 @@ public abstract class AbstractHOTIndexWriter<K> {
       BRANCH_SPINE_ORDER_DELEGATED.incrementAndGet();
       return false; // K sorts into the half it does not join: complete frontier
     }
+    // Stranding guard: the affected children go on beta's (1-betaValue) side. A key among them with
+    // beta==betaValue would route to K's leaf without being in it.
+    final StrandVerdict strandVerdict = affectedKeyWithBitVerdict(node, info, beta, betaValue, keySlice);
+    if (strandVerdict != StrandVerdict.NONE) {
+      (strandVerdict == StrandVerdict.STRANDS
+          ? STRAND_COMPLETE_FRONTIER
+          : STRAND_GUARD_BUDGET_DECLINED).incrementAndGet();
+      return false; // a strand or an undecidable guard: complete structural frontier
+    }
     final HOTLeafPage keyLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
     putFreshSingleEntryOrThrow(keyLeaf, keySlice, valueSlice);
     boolean published = false;
@@ -6206,6 +6215,31 @@ public abstract class AbstractHOTIndexWriter<K> {
       closeSpeculativeLeaf(keyLeaf, failure);
       throw failure;
     }
+  }
+
+  /**
+   * Whether a key under the affected children has bit {@code beta} equal to {@code bitValue}. The
+   * children are neighbours in key order, so the two outer keys of the group decide the ordinary case
+   * for all of them; only when one of them does not is every child asked.
+   */
+  private StrandVerdict affectedKeyWithBitVerdict(final HOTIndirectPage node,
+      final HOTIncrementalInsert.InsertInfo info, final int beta, final int bitValue, final byte[] keySlice) {
+    final int first = info.firstAffected();
+    final int end = first + info.affectedCount();
+    final Page firstChild = resolveHOTPageForTraversal(node.getChildReference(first));
+    final Page lastChild = resolveHOTPageForTraversal(node.getChildReference(end - 1));
+    if (firstChild != null && lastChild != null
+        && extremeRelationToKeyAtBit(firstChild, false, keySlice, beta) == EXTREME_RELATION_OPPOSITE_AT_BETA
+        && extremeRelationToKeyAtBit(lastChild, true, keySlice, beta) == EXTREME_RELATION_OPPOSITE_AT_BETA) {
+      return StrandVerdict.NONE;
+    }
+    for (int slot = first; slot < end; slot++) {
+      final StrandVerdict verdict = subtreeKeyWithBitVerdict(node.getChildReference(slot), beta, bitValue, keySlice);
+      if (verdict != StrandVerdict.NONE) {
+        return verdict;
+      }
+    }
+    return StrandVerdict.NONE;
   }
 
   /**
