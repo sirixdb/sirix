@@ -31,6 +31,8 @@ final class ChangeLogFlagBlock {
   static final byte NOT_AN_OBJECT = 2;
   /** The row number of a record the block does not hold. */
   static final int ABSENT = -1;
+  /** For a block whose rows lie in part 0. */
+  static final Parts NO_PARTS = number -> null;
   /** Values packed at a time. A multiple of eight, so that every run but the last ends at a byte. */
   static final int LANE = 64;
 
@@ -68,12 +70,12 @@ final class ChangeLogFlagBlock {
     }
 
     /**
-     * The number of the flag row of the record at {@code offset}, or {@link #ABSENT}. The row is at
-     * {@link #rowAt} if {@link #rowsInside}, else in the group {@link ChangeLogFlagBlock#readGroup}
-     * returns.
+     * The number of the flag row of the record at {@code offset}, or {@link #ABSENT}. Part 0 has
+     * {@code size} bytes at {@code from}. The row is at {@link #rowAt} in the same segment if
+     * {@link #rowsInside}, else in the part {@link ChangeLogFlagBlock#partOfRow} names.
      */
-    int locate(final MemorySegment part0, final int offset) {
-      parse(part0);
+    int locate(final MemorySegment slots, final int from, final int size, final int offset) {
+      parse(slots, from, size);
       int low = 0;
       int high = records - 1;
       if (stride != 0) {
@@ -90,13 +92,13 @@ final class ChangeLogFlagBlock {
       }
       while (low <= high) {
         final int middle = (low + high) >>> 1;
-        final int found = offset(part0, middle);
+        final int found = offset(slots, middle);
         if (found < offset) {
           low = middle + 1;
         } else if (found > offset) {
           high = middle - 1;
         } else {
-          return row(part0, middle);
+          return row(slots, middle);
         }
       }
       return ABSENT;
@@ -111,14 +113,14 @@ final class ChangeLogFlagBlock {
       return rows;
     }
 
-    /** Where row {@code number} begins in part 0. */
+    /** Where row {@code number} begins in the segment that holds part 0. */
     int rowAt(final int number) {
       return rowsAt + number * rowBytes;
     }
 
-    private void parse(final MemorySegment part0) {
-      final long size = part0.byteSize();
-      int at = 0;
+    private void parse(final MemorySegment part0, final int from, final int size) {
+      final int end = from + size;
+      int at = from;
       try {
         final long storedRecords = VarInt.readUnsigned(part0, at);
         records = within(storedRecords, 1, RECORDS);
@@ -135,7 +137,8 @@ final class ChangeLogFlagBlock {
       } catch (final IllegalArgumentException malformed) {
         throw new IllegalStateException("Malformed change-log flag block", malformed);
       }
-      if (at == size) {
+      // Whatever follows the part in the segment was no part of these fields.
+      if (at >= end) {
         throw damaged();
       }
       width = within(part0.get(ValueLayout.JAVA_BYTE, at++), 0, MAX_WIDTH);
@@ -143,11 +146,11 @@ final class ChangeLogFlagBlock {
       residualsAt = at;
       numbersAt = at + NumberRegion.packedBytes(records, width);
       rowsAt = numbersAt + NumberRegion.packedBytes(records, numberWidth);
-      final long whole = rowsAt + (long) rows * rowBytes;
+      final long whole = rowsAt - from + (long) rows * rowBytes;
       rowsInside = whole <= SLOT;
       if (size != (rowsInside
           ? whole
-          : rowsAt)) {
+          : rowsAt - from)) {
         throw damaged();
       }
     }
@@ -227,6 +230,11 @@ final class ChangeLogFlagBlock {
     return NumberRegion.packedBytes(columns + 1, FLAG_BITS);
   }
 
+  /** Whether the rows of the block that was loaded lie in part 0. */
+  boolean storedRowsInside() {
+    return stored.rowsInside;
+  }
+
   /** Rows that share a part outside part 0. */
   static int rowsPerPart(final int columns) {
     return Math.max(1, SHARED_PART / rowBytes(columns));
@@ -235,6 +243,17 @@ final class ChangeLogFlagBlock {
   /** Parts of one flag row that lies outside part 0. */
   static int rowParts(final int columns) {
     return (rowBytes(columns) + SLOT - 1) / SLOT;
+  }
+
+  /** The first part of row {@code number} of a block whose rows lie outside part 0. */
+  static int partOfRow(final int number, final int columns) {
+    return 1 + number / rowsPerPart(columns) * rowParts(columns);
+  }
+
+  /** Bytes of the rows that share the parts of row {@code number} in a block of {@code rows} rows. */
+  static int groupBytes(final int number, final int rows, final int columns) {
+    final int rowsPerPart = rowsPerPart(columns);
+    return Math.min(rowsPerPart, rows - number / rowsPerPart * rowsPerPart) * rowBytes(columns);
   }
 
   /** Where row {@code number} begins in the bytes {@link #readGroup} returns for it. */
@@ -247,10 +266,8 @@ final class ChangeLogFlagBlock {
    * 0.
    */
   static byte[] readGroup(final Parts parts, final int number, final int rows, final int columns) {
-    final int rowsPerPart = rowsPerPart(columns);
-    final int group = number / rowsPerPart;
-    final int length = Math.min(rowsPerPart, rows - group * rowsPerPart) * rowBytes(columns);
-    final int first = 1 + group * rowParts(columns);
+    final int length = groupBytes(number, rows, columns);
+    final int first = partOfRow(number, columns);
     if (length <= SLOT) {
       return part(parts, first, length);
     }
@@ -334,7 +351,7 @@ final class ChangeLogFlagBlock {
    */
   void loadIndex(final MemorySegment part0) {
     clear();
-    stored.parse(part0);
+    stored.parse(part0, 0, Math.toIntExact(part0.byteSize()));
     int previous = -1;
     for (int record = 0; record < stored.records; record++) {
       final int offset = stored.offset(part0, record);

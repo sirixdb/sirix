@@ -130,13 +130,18 @@ final class ChangeLogFlagBlockPropertyTest {
     }
     final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index();
     index.reset(columns);
-    final int row = index.locate(ChangeLogTestData.nativeCopy(stored[0]), offset);
+    // In a leaf other slots lie around part 0. No field of it may be continued by their bytes.
+    final int from = 13;
+    final byte[] slots = new byte[from + stored[0].length + 24];
+    Arrays.fill(slots, (byte) 0xff);
+    System.arraycopy(stored[0], 0, slots, from, stored[0].length);
+    final int row = index.locate(ChangeLogTestData.nativeCopy(slots), from, stored[0].length, offset);
     if (row == ChangeLogFlagBlock.ABSENT) {
       return null;
     }
     final long[] lane = new long[ChangeLogFlagBlock.LANE];
     if (index.rowsInside()) {
-      return ChangeLogFlagBlock.decodeRow(stored[0], index.rowAt(row), columns, lane);
+      return ChangeLogFlagBlock.decodeRow(slots, index.rowAt(row), columns, lane);
     }
     return ChangeLogFlagBlock.decodeRow(ChangeLogFlagBlock.readGroup(part -> part < stored.length
         ? stored[part]

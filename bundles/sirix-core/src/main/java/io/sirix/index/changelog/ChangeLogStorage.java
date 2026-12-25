@@ -1,6 +1,7 @@
 package io.sirix.index.changelog;
 
 import io.sirix.index.hot.page.HOTLeafEntry;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.reader.HOTReadIntent;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.index.hot.reader.HOTRangeCursor;
@@ -41,7 +42,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
 
   private static final byte[] HEADER = {0};
   private static final byte FLAG_BLOCKS = 1;
-  private static final int FLAG_KEY_BYTES = 10;
+  static final int FLAG_KEY_BYTES = 10;
   private static final VarHandle KEY_LONG =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();
   /**
@@ -71,14 +72,11 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   private @Nullable ChangeLogFlagWork flagWork;
   private byte[] lastFlags = REMOVED;
   private long heldFlagBytes;
-  private final byte[] flagKey = new byte[FLAG_KEY_BYTES];
-  // The row readFlags read last: its bytes and where it begins in them.
-  private byte[] foundRow = {};
-  private int foundAt;
-  // The part outside part 0 that was read last, so that comparing and changing a row read it once.
+  // The part outside part 0 that the work area holds, so that comparing and changing a row read it
+  // once.
   private long heldBlock = -1;
   private int heldNumber;
-  private byte @Nullable [] heldPart;
+  private int heldBytes;
   private static volatile WriteWork lastWrite = new WriteWork(0, 0, 0);
 
   public record WriteWork(int records, int bytes, long slots) {
@@ -262,7 +260,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       return null;
     }
     readFlags(record, row);
-    return ChangeLogFlagBlock.decodeRow(foundRow, foundAt, columns, flagWork().lane);
+    return ChangeLogFlagBlock.decodeRow(flagWork().row, 0, columns, flagWork().lane);
   }
 
   /** The number of the flag row of {@code record}, or {@link ChangeLogFlagBlock#ABSENT}. */
@@ -271,36 +269,42 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
         (int) record & (ChangeLogFlagBlock.RECORDS - 1));
   }
 
-  /** Set {@link #foundRow} and {@link #foundAt} to the row that was located last. */
+  /** Copy the row that was located last to the work area, unless it is there already. */
   private void readFlags(final long record, final int row) {
     final ChangeLogFlagWork work = flagWork();
     final ChangeLogFlagBlock.Index index = work.index;
     if (index.rowsInside()) {
-      foundRow = work.row;
-      foundAt = 0;
-    } else {
-      final long block = record >>> ChangeLogFlagBlock.SHIFT;
-      foundRow = ChangeLogFlagBlock.readGroup(part -> flagPart(block, part), row, index.rows(), columns);
-      foundAt = ChangeLogFlagBlock.rowInGroup(row, columns);
+      return;
+    }
+    final long block = record >>> ChangeLogFlagBlock.SHIFT;
+    final int stored = ChangeLogFlagBlock.groupBytes(row, index.rows(), columns);
+    final int first = ChangeLogFlagBlock.partOfRow(row, columns);
+    // Either the rows share one part, or a row begins its parts and fills all but the last.
+    final int from = ChangeLogFlagBlock.rowInGroup(row, columns);
+    for (int at = 0, part = first; at < work.row.length; at += CHUNK_BYTES, part++) {
+      if (holdFlagPart(work, block, part) != Math.min(CHUNK_BYTES, stored - at)) {
+        throw new IllegalStateException("Malformed change-log flag block");
+      }
+      System.arraycopy(work.part, from, work.row, at, Math.min(CHUNK_BYTES, work.row.length - at));
     }
   }
 
   /** Search part 0 of a block in place. A row found inside it is copied to the work area. */
   private int locateFlags(final ChangeLogFlagWork work, final long block, final int offset) {
     final ChangeLogFlagBlock.Index index = work.index;
-    final byte[] key = flagKey(block);
+    final byte[] key = flagKey(block, 0);
     for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
       slotsRead++;
-      final MemorySegment part = reader.get(rootReference, key);
-      if (part == null) {
-        return ChangeLogFlagBlock.ABSENT;
-      }
+      final HOTLeafPage leaf = reader.navigateToLeaf(rootReference, key);
       try {
         int row = ChangeLogFlagBlock.ABSENT;
-        if (part.byteSize() != 0) {
-          row = index.locate(part, offset);
+        final long part = slot(leaf, key);
+        final int size = HOTLeafPage.refLength(part);
+        if (size > 0) {
+          final MemorySegment slots = leaf.slots();
+          row = index.locate(slots, (int) (part >>> Integer.SIZE), size, offset);
           if (row != ChangeLogFlagBlock.ABSENT && index.rowsInside()) {
-            MemorySegment.copy(part, ValueLayout.JAVA_BYTE, index.rowAt(row), work.row, 0, work.row.length);
+            MemorySegment.copy(slots, ValueLayout.JAVA_BYTE, index.rowAt(row), work.row, 0, work.row.length);
           }
         }
         if (reader.validateCurrentLeaf()) {
@@ -315,14 +319,55 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     throw new IllegalStateException("Change-log leaf did not stabilize");
   }
 
-  /** A part of a block outside part 0. Not to be modified. */
-  private byte @Nullable [] flagPart(final long block, final int number) {
-    if (block != heldBlock || number != heldNumber) {
-      heldPart = get(flagKey(block, number));
-      heldBlock = block;
-      heldNumber = number;
+  /**
+   * Where the value of {@code key} lies in the slots of its leaf, as {@link HOTLeafPage#valueRef}, or
+   * {@link HOTLeafPage#NO_VALUE_REF}. Unlike a slice this needs no object.
+   */
+  private static long slot(final HOTLeafPage leaf, final byte[] key) {
+    final int entry = leaf.findEntry(key);
+    return entry < 0
+        ? HOTLeafPage.NO_VALUE_REF
+        : leaf.valueRef(entry);
+  }
+
+  /** Copy a part of a block outside part 0 to the work area; its length, or -1 if there is none. */
+  private int holdFlagPart(final ChangeLogFlagWork work, final long block, final int number) {
+    if (block == heldBlock && number == heldNumber) {
+      return heldBytes;
     }
-    return heldPart;
+    final byte[] key = flagKey(block, number);
+    for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
+      slotsRead++;
+      final HOTLeafPage leaf = reader.navigateToLeaf(rootReference, key);
+      try {
+        final long part = slot(leaf, key);
+        final int size = HOTLeafPage.refLength(part);
+        // A longer one is damaged, which its length shows the caller.
+        if (size > 0 && size <= CHUNK_BYTES) {
+          MemorySegment.copy(leaf.slots(), ValueLayout.JAVA_BYTE, part >>> Integer.SIZE, work.part, 0, size);
+        }
+        if (reader.validateCurrentLeaf()) {
+          heldBlock = block;
+          heldNumber = number;
+          heldBytes = size;
+          return size;
+        }
+      } catch (final RuntimeException failure) {
+        if (reader.validateCurrentLeaf()) {
+          throw failure;
+        }
+      }
+    }
+    throw new IllegalStateException("Change-log leaf did not stabilize");
+  }
+
+  /** A copy of a part of a block outside part 0. */
+  private byte @Nullable [] flagPart(final long block, final int number) {
+    final ChangeLogFlagWork work = flagWork();
+    final int size = holdFlagPart(work, block, number);
+    return size < 0
+        ? null
+        : Arrays.copyOf(work.part, size);
   }
 
   /**
@@ -338,7 +383,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       }
       if (row != ChangeLogFlagBlock.ABSENT) {
         readFlags(records[i], row);
-        if (!Arrays.equals(foundRow, foundAt, foundAt + change.length, change, 0, change.length)) {
+        if (!Arrays.equals(flagWork().row, change)) {
           return false;
         }
       }
@@ -405,7 +450,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     if (exceptionalRows == 0) {
       return;
     }
-    final byte[] key = flagKey(block);
+    final byte[] key = flagKey(block, 0);
     for (int attempt = 0; attempt < STABLE_READ_ATTEMPTS; attempt++) {
       slotsRead++;
       final MemorySegment part = reader.get(rootReference, key);
@@ -419,7 +464,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
         }
         if (reader.validateCurrentLeaf()) {
           if (present) {
-            flags.loadRows(number -> flagPart(block, number));
+            flags.loadRows(flags.storedRowsInside()
+                ? ChangeLogFlagBlock.NO_PARTS
+                : number -> flagPart(block, number));
           }
           return;
         }
@@ -438,14 +485,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     }
   }
 
-  /** The key of part 0 in the array that every search for a part 0 uses. */
-  private byte[] flagKey(final long block) {
-    KEY_LONG.set(flagKey, 0, (long) FLAG_BLOCKS << 56 | block);
-    return flagKey;
-  }
-
-  private static byte[] flagKey(final long block, final int part) {
-    final byte[] key = new byte[FLAG_KEY_BYTES];
+  /** The key of a part in the array that every use of such a key shares. Index writes copy it. */
+  private byte[] flagKey(final long block, final int part) {
+    final byte[] key = flagWork().key;
     KEY_LONG.set(key, 0, (long) FLAG_BLOCKS << 56 | block);
     key[8] = (byte) (part >>> 8);
     key[9] = (byte) part;

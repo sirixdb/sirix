@@ -21,8 +21,12 @@ final class ChangeLogFlagWork {
   /** One packed flag row. */
   byte[] row = {};
   final long[] lane = new long[ChangeLogFlagBlock.LANE];
+  /** The key of a part of a flag block. */
+  final byte[] key = new byte[ChangeLogStorage.FLAG_KEY_BYTES];
   /** One slot. */
   final byte[] slot = new byte[ChangeLogStorage.CHUNK_BYTES];
+  /** The part outside part 0 that was read last. */
+  final byte[] part = new byte[ChangeLogStorage.CHUNK_BYTES];
   /** The packed flags of a changed record, or an empty array if it is no longer exceptional. */
   Long2ObjectOpenHashMap<byte[]> changes = new Long2ObjectOpenHashMap<>();
   private int largest;

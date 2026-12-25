@@ -1210,7 +1210,8 @@ its row is replaced outside part 0.
 
 *Reads.* Looking up one record MUST read part 0 and, only if the rows lie outside it, the parts of that
 record's row. It MUST decode in place, without expanding the block, and MUST NOT need more slot
-lookups than one directory slot and one slot per 2,048 columns. It MUST search only the records that base,
+lookups than one directory slot and one slot per 2,048 columns. Outside torn reads that are repeated, it MUST
+allocate nothing but the row it returns. It MUST search only the records that base,
 stride and width allow to have the offset: one record if the residuals have width 0.
 
 *Writes.* One maintenance MUST write each part at most once per 4,096 changed records or 1 MiB of
