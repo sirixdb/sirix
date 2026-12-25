@@ -642,6 +642,8 @@ The production criterion:
    `hot/page/HOTLeafPage.java#splitToWithInsert`). "Splitting on the MSDB rather than at the midpoint is what
    makes this safe to repeat: the parent BiNode routes on one bit" (`hot/page/HOTLeafPage.java#splitToWithInsert`).
    If a half does not fit one leaf it is built by `HOTBulkBuilder` (`hot/HOTIncrementalInsert.java#buildHalf`).
+   Such a half is a subtree, so the BiNode is taller than 1, and so can the node be it is folded into.
+   A union of two keys always splits: each key then has a page of its own.
 2. **Integration = Binna's insertion cases** (§4.5.3): the new BiNode is added to the parent if the
    parent is not full and the bit is new, merged at an existing bit if it is already in `D`, placed
    as an intermediate node if the parent is higher, or the parent is split on its own MSB and the
@@ -1352,7 +1354,11 @@ The thresholds and stored layout are owned by
    not, the operation ends without a copy. The copy enters the log only once it holds the entry.
 2. Otherwise `compact()` and retry once. A copy that still cannot take the entry is dropped and the
    reference's fragment chain put back.
-3. `!canSplit()` → `SirixIOException("single value exceeds page capacity")`.
+   Replacing a value repacks the leaf without the old value, in one pass, so old and new need not
+   fit the page together (`hot/page/HOTLeafPage.java#updateValue`, `#compactAndReplaceValueRange`).
+3. A value which does not fit a page of its own → `SirixIOException("single value exceeds page
+   capacity")` ([FMT-309](../spec/FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold)).
+   A leaf with one entry splits when `K` is a second key.
 4. `splitLeafPage(leaf ∪ {K})` (§2.7; the source leaf is not mutated; side references move to the half
    that owns them). When `K` alone parts from a stored leaf, that leaf keeps its page beside a new
    leaf for `K` (`splitOffNewKey`).
@@ -1370,8 +1376,10 @@ The thresholds and stored layout are owned by
    pre-checked first with `canIntegrateBiNodeCleanly` (§4.5.3) and a decline joins step 7. The first
    level of that walk is the parent itself, so a fold step 5 declined is refused there again, by the
    same predicate and before `integrate` can reach it; the handler takes no routing decision of its
-   own.
-7. A cascade the pre-check refuses — at the parent, or at any full level above it, from either entry
+   own. Fold and nesting alike first need a β which the parent admits (`leafSplitKeepsTrieCondition`,
+   §4.5.3 "Trie condition of a leaf split"); a decline joins step 7.
+7. A split bit the parent does not admit, or a cascade the pre-check refuses — at the parent, or at
+   any full level above it, from either entry
    → the two halves are retired and the overflow is discharged through the complete-frontier splice
    at the parent's own depth (`spliceOverflowThroughFrontier`), counted at the entry that refused it
    by `MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM` or `MERGE_OVERFLOW_ROUTED_FROM_FULL_PARENT`. The
@@ -1414,7 +1422,40 @@ The thresholds and stored layout are owned by
 | parent has < 32 children, β ∉ D | `addEntry`: add β to D and re-encode partial keys (rejects β ∈ D, `hot/HOTIncrementalInsert.java#addEntry`) |
 | parent has < 32 children, β ∈ D | `hot/HOTIncrementalInsert.java#mergeBiNodeAtExistingDiscBit` |
 | parent full, β ∈ D | `splitIndirectWithSlotReplaceAndInsertion` |
-| parent full, β ∉ D | check the trie condition (throws otherwise, `hot/HOTIncrementalInsert.java#integrate`, "trie condition violated"); `splitIndirect` on the parent's MSB (halves recompressed; a 1:31 lone child is pulled up bare, `hot/HOTIncrementalInsert.java#splitIndirect`); fold into the half; recurse one level up |
+| parent full, β ∉ D | check the trie condition (throws otherwise, `hot/HOTIncrementalInsert.java#integrate`, "trie condition violated"; for a leaf split the writer asks first, see below); `splitIndirect` on the parent's MSB (halves recompressed; a 1:31 lone child is pulled up bare, `hot/HOTIncrementalInsert.java#splitIndirect`); fold into the half; recurse one level up |
+
+After its one publication `integrateAt` compares the height of the new page with that of the page it
+replaces and carries a difference up the route
+(`hot/AbstractHOTIndexWriter.java#refreshHeightsAboveTouched`, FMT-306). The heights differ only when
+a half of the split leaf is a subtree.
+
+**Trie condition of a leaf split.** Binna's `integrateBiNodeIntoTree` asserts that the split bit β is
+less significant than the parent's MSB. The published leaves hold one key, so β is the first bit at which that
+key and `K` differ, and the insert depth was chosen below every node whose MSB comes later. A leaf
+page holds up to 512 keys and splits at the MSDB of all of them. That bit can be *more* significant
+than the parent's MSB: a Direction-1 sub-insert puts a key into a leaf whose column at β is zero or
+does not exist, and a zero column claims nothing. The leaf then *straddles* β, every invariant
+accepts it, and the question comes up only when it overflows. `leafSplitKeepsTrieCondition`
+(`hot/AbstractHOTIndexWriter.java`) answers it before anything is published, for the merge path and
+the strand discharge:
+
+| β against the parent's MSB | Parent taller than the BiNode (nest) | Otherwise (fold) |
+|---|---|---|
+| less significant | allowed; the case of the published algorithm | allowed |
+| equal | declined: the node would branch on its parent's bit | allowed: the parent has the bit already |
+| more significant | declined | allowed if the parent has room, since β becomes its MSB, and only if β is still less significant than the MSB of the node above; a full parent splits at its own MSB and declines |
+
+The branch path needs no such question: its β is a mismatch bit and its insert depth follows from it,
+as in the published algorithm. A decline hands the overflow to the complete-frontier splice, which
+splits the smallest complete frontier around `K` and copies one leaf.
+
+*Reachability.* The nested case was reached by 17 to 19 ordinary inserts with values of 8 to 32 KB,
+where a leaf overflows with four keys (`HOTLargeValueInsertTest`). In that shape the straddling leaf
+is the *first* child of its node. It can be no other child there: `K` with a 0 at β sorts before every
+key with a 1 at β, so a sub-insert that keeps the order puts it into the first child. The fold into a
+full parent throws only for a *last* child, because `freshBitLandsBesideSlot` declines the others.
+No insert sequence is known that builds it, and the search of the write-up looked for it after every
+operation; `HOTStraddlingLastChildTest` assembles it by hand.
 
 **Placement of a β ∈ D fold.** Both β ∈ D folds keep the slot's partial for the β = 0 half and insert
 the β = 1 half at `partial | βbit`, at that partial's ascending position. The two halves are one key
@@ -1550,7 +1591,8 @@ The arm is asked only where `integrate` would fold rather than nest — the leaf
 `parent.height <= biNode.height()` (`integrateWouldFoldIntoParent`). A taller parent takes
 `integrate`'s intermediate-node arm, which gives the halves a node of their own, touches no block
 and cascades nowhere; routing that case away would replace a correct nesting with a frontier splice
-for nothing.
+for nothing. The one question such a nesting has to pass is whether the parent admits the bit (the
+trie condition of a leaf split, above).
 
 At the full-parent entry one call answers for the whole handler. Its first level is N itself — N is
 full, so the walk decides the trie condition for both halves of the split the handler is about to
@@ -1718,6 +1760,15 @@ Cases, in order:
    resident key drops that key's stale entry, always copying the boundary leaf and retiring the
    source, so `K`'s fresh leaf is its only home. Not finding an entry the caller says is there fails
    closed rather than publishing the key twice.
+
+   The front slice starts at the node's first child and is a complete part of its Patricia trie. The
+   rear slice is not: Binna cuts a node only at its MSB, where both sides are complete, while this
+   split cuts at any child. A branch above the first retained child whose zero-side lies in front of
+   the cut is gone, yet the children behind it still carry its 1. `dropCutAwayBranches`
+   (`hot/HOTIncrementalInsert.java`) clears those bits: each child loses the 1s it shares with the
+   first retained child above the bit at which the two part. The first partial becomes zero (I4),
+   and order and routes stay, since every key below a cleared bit carries it. Left standing, the bits
+   made every candidate malformed at every level, and the splice ended in its refusal above.
 
    Each level of that boundary split compresses the two slices of the node's children around the
    replaced child, and a compressed slice keeps only the columns which vary across the partials it
@@ -2269,7 +2320,7 @@ Read by no `src/main` code, though documents or tests still mention them: `hot.s
 | Limit | Value | Source |
 |---|---|---|
 | entries per leaf | 512 | `hot/page/HOTLeafPage.java#MAX_ENTRIES` |
-| key suffix, value | 65 535 bytes each; a value that does not fit a 64 KiB leaf with its key throws "single value exceeds page capacity" | `hot/page/HOTLeafPage.java#MAX_KEY_VALUE_LENGTH`; `hot/AbstractHOTIndexWriter.java#splitLeafAndDischargeOverflow` |
+| key suffix, value | 65 535 bytes per length field; a value of more than 65 532 bytes does not fit a leaf of its own and is refused (FMT-309) | `hot/page/HOTLeafPage.java#MAX_KEY_VALUE_LENGTH`; `hot/AbstractHOTIndexWriter.java#splitLeafAndDischargeOverflow` |
 | children per indirect page | 32 | `hot/page/HOTIndirectPage.java#MAX_NODE_ENTRIES` |
 | discriminative bits per node | 32 (implied by int partial keys) | §2.6.3 |
 | tree height | 64 | `hot/reader/HOTTrieReader.java#MAX_TREE_HEIGHT` |

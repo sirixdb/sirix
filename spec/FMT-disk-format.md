@@ -1346,6 +1346,45 @@ Let a transaction add `n` values to a dictionary.
    discard them, and what they leave behind MUST satisfy FMT-307. A failed pass MUST make the
    transaction rollback-only.
 
+### FMT-309 — A HOT index takes every value a leaf page can hold
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`splitLeafAndDischargeOverflow`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`leafSplitKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshHeightsAboveTouched`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`dropCutAwayBranches`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`updateValue`
+- **Verified by:** [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. The bounded property test runs in the default lane; the search over 20 million operations which accompanied the change is recorded in its write-up and is not repeated in CI. No sequence of inserts is known that builds the shape of `HOTStraddlingLastChildTest`; it is assembled by hand.
+
+A leaf page has 65,536 bytes and stores two length fields of two bytes with each entry. A value of
+at most 65,532 bytes therefore fits a page of its own, and is called *storable* here.
+
+1. Inserting a storable value under a new key, and replacing the value of a stored key by a storable
+   one, MUST succeed whatever else the index holds: whatever the sizes of the other values, and
+   whatever the size of the value it replaces. The old and the new value of one key need not fit one
+   page together.
+2. A value which is not storable MUST be refused, and the index MUST then be as it was before.
+3. After every such operation the index MUST satisfy FMT-301 to FMT-306 and hold exactly the keys and
+   values of a sorted map to which the same operations were applied.
+4. Neither a refusal of clause 1 nor a shape which breaks clause 3 may be answered by rebuilding the
+   index or by skipping a check. A split which has no place in its parent MUST be discharged by
+   splitting the smallest part of the path which has one.
+
+Three rules follow for the writer. A published HOT keeps one key in a leaf, so it needs none of them;
+a leaf page with many keys does.
+
+- **Where a leaf split may go.** The keys of one leaf page can differ at a bit which is *more*
+  significant than the most significant bit of the leaf's parent node. The bit of a node MUST be less
+  significant than the bit of its parent (I11), so the split of such a leaf MUST NOT become a node
+  below that parent. Nor may its bit become the parent's own most significant bit unless it is still
+  less significant than the bit of the node above.
+- **What a cut leaves behind.** When a node is cut between two children, a branch whose zero-side
+  lies in front of the cut is no branch of the rear part any more. The rear part MUST NOT carry the
+  bit of such a branch in the partial keys of the children behind it. Its first partial key is then
+  zero, as in every node (I4).
+- **A half of several pages.** A half of a split leaf can be too large for one page and is then a
+  subtree. The heights of all nodes above MUST count it (FMT-306).
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -1614,6 +1653,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-304 | See [HOT mutation leaf lifetime](#fmt-304--hot-mutation-leaf-lifetime) for verification and remaining gaps. | partial |
 | FMT-305 | [Current evidence and planned conformance](#fmt-305--hot-routable-key-bound) | partial |
 | FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
+| FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java) | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
