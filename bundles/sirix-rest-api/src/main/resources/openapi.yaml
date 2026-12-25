@@ -84,7 +84,7 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404 (500 on the history and diff routes); stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     ## Cross-origin requests
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
@@ -325,7 +325,7 @@ paths:
               $ref: '#/components/schemas/TokenRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/TokenRequest'
+              $ref: '#/components/schemas/TokenFormRequest'
       responses:
         '200':
           description: |
@@ -340,7 +340,9 @@ paths:
                 $ref: '#/components/schemas/TokenResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '500':
-          description: Authentication failure (invalid credentials surface from the OAuth2 provider).
+          description: |
+            Authentication failure: the OAuth2 provider refuses the credentials,
+            or the body carries none that the configured flow reads.
           content:
             application/json:
               schema:
@@ -352,9 +354,9 @@ paths:
       summary: Revoke tokens
       security: []
       description: |
-        Revokes the access and refresh tokens of the user principal contained
-        in the request body (the JSON object previously returned by
-        `POST /token`).
+        Revokes the access token and the refresh token named in the request
+        body. The body is not the object `POST /token` returned: its members
+        are nested in `principal` and spelled with a hyphen.
       operationId: logout
       requestBody:
         required: true
@@ -362,7 +364,18 @@ paths:
           application/json:
             schema:
               type: object
-              description: The principal JSON returned by `POST /token`.
+              required: [principal]
+              properties:
+                principal:
+                  type: object
+                  required: [access-token, refresh-token]
+                  properties:
+                    access-token:
+                      type: string
+                      description: The `access_token` that `POST /token` returned.
+                    refresh-token:
+                      type: string
+                      description: The `refresh_token` that `POST /token` returned.
       responses:
         '200':
           description: Tokens revoked (empty body).
@@ -393,6 +406,10 @@ paths:
           description: Redirect to the Keycloak authorization endpoint (`Location` header).
         '400':
           description: Server is not configured for the authorization-code flow.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/ServerError' }
 
   /health:
     get:
@@ -468,6 +485,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceList'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -500,6 +518,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [database]
@@ -555,6 +574,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
@@ -858,6 +878,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '412':
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
@@ -1145,6 +1166,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/diff:
@@ -1197,6 +1219,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/pathSummary:
@@ -1588,8 +1611,18 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    NoSuchRoute:
+      description: |
+        No route takes this request: its `Content-Type` or `Accept` names no
+        media type the operation supports.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     ServerError:
-      description: Unexpected server-side failure (details are logged, not returned).
+      description: |
+        Unexpected server-side failure (details are logged, not returned). A
+        request body that is not well-formed is answered with this too, except
+        by `/token`, `/logout` and revert, which answer 400.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1765,14 +1798,9 @@ components:
           pattern: '^[0-9a-f]{16}$'
           description: |
             The node's stable hash as 16 lowercase hexadecimal digits, a string
-            because it does not fit in a double. The `ETag` response header
-            carries the same 64-bit value as a signed decimal integer, and only
-            that form is accepted where `If-Match` is read as a precondition: an
-            update of a resource that stores hashes whose document has content,
-            or a delete of a non-root node of it. On a resource with
-            `hashType=NONE`, on an update of an empty document root and on a
-            delete addressed at the document root, no `If-Match` value is read,
-            so neither form is a precondition there.
+            because it does not fit in a double. It is no conditional-write
+            token: `If-Match` takes the token of the `ETag` response header and
+            refuses a hash with 400.
             On a container node (an object, an array, a fused
             named object or array, or the document root) this is the stored
             subtree hash, and is present only when the resource stores hashes
@@ -2169,6 +2197,21 @@ components:
       properties:
         username: { type: string }
         password: { type: string }
+        refresh_token:
+          type: string
+          description: When present, the request refreshes instead of authenticating.
+        code:
+          type: string
+          description: Authorization code (AUTH_CODE flow).
+        redirect_uri: { type: string }
+        response_type: { type: string }
+
+    TokenFormRequest:
+      type: object
+      description: |
+        A refresh request or an authorization-code exchange. A form carries no
+        password credentials: send those as `application/json`.
+      properties:
         refresh_token:
           type: string
           description: When present, the request refreshes instead of authenticating.

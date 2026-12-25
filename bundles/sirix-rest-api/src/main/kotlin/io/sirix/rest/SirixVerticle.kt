@@ -172,7 +172,7 @@ class SirixVerticle : CoroutineVerticle() {
     }
 
     private suspend fun listen(server: HttpServer, router: Router) {
-        server.requestHandler { router.handle(it) }
+        server.requestHandler(router)
             .listen(config.getInteger("port", 9443)).coAwait()
     }
 
@@ -347,22 +347,24 @@ class SirixVerticle : CoroutineVerticle() {
 
         get("/user/authorize").coroutineHandler { rc ->
             if (oAuth2FlowType != OAuth2FlowType.AUTH_CODE) {
-                rc.response().statusCode = HttpURLConnection.HTTP_BAD_REQUEST
-            } else {
-                val redirectUri =
-                    rc.queryParam("redirect_uri").getOrElse(0) { config.getString("redirect.uri") }
-                val state = rc.queryParam("state").getOrElse(0) { UUID.randomUUID().toString() }
-
-                val authorizationUri = keycloak.authorizeURL(
-                    OAuth2AuthorizationURL()
-                        .setRedirectUri(redirectUri)
-                        .setState(state)
+                throw HttpException(
+                    HttpResponseStatus.BAD_REQUEST.code(),
+                    "The authorization-code flow requires the server setting oAuthFlowType=AUTH_CODE."
                 )
-
-                rc.response().putHeader("Location", authorizationUri)
-                    .setStatusCode(HttpURLConnection.HTTP_MOVED_TEMP)
-                    .end()
             }
+            val redirectUri =
+                rc.queryParam("redirect_uri").getOrElse(0) { config.getString("redirect.uri") }
+            val state = rc.queryParam("state").getOrElse(0) { UUID.randomUUID().toString() }
+
+            val authorizationUri = keycloak.authorizeURL(
+                OAuth2AuthorizationURL()
+                    .setRedirectUri(redirectUri)
+                    .setState(state)
+            )
+
+            rc.response().putHeader("Location", authorizationUri)
+                .setStatusCode(HttpURLConnection.HTTP_MOVED_TEMP)
+                .end()
         }
 
         post("/token").handler(BodyHandler.create()).coroutineHandler { rc ->

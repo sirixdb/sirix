@@ -2,6 +2,16 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [REST-101](REST-api.md#rest-101--one-rest-schema-baseline): the schema promises no more than the
+  server gives. The served routes equal the documented operations, every declared status has a live
+  request that is answered with it, and a request body schema names the members the operation reads.
+  Where no requirement decides a disagreement, the schema follows the server.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): every request that reaches a route
+  ends with a complete response, and `GET /user/authorize` outside the authorization-code flow is
+  refused with 400.
+- Amend [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path):
+  the server writes nothing to standard output. `sirix-rest-api` is built and checked like `sirix-cli`.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

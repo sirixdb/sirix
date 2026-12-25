@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.Context
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.json.JsonObject
@@ -8,6 +9,7 @@ import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.RoutingContext
+import io.vertx.ext.web.handler.HttpException
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
@@ -108,8 +110,7 @@ class GetHandler(
     private suspend fun listResourcesOfDatabase(ctx: RoutingContext, databaseName: String) {
         val databasePath = location.resolve(databaseName)
         if (!Databases.existsDatabase(databasePath)) {
-            ctx.response().setStatusCode(404).end()
-            return
+            throw HttpException(HttpResponseStatus.NOT_FOUND.code(), "Database '$databaseName' not found.")
         }
         Auth.checkIfAuthorized(ctx.get<User>("user")!!, databaseName, AuthRole.VIEW, authz)
         val buffer = StringBuilder()
