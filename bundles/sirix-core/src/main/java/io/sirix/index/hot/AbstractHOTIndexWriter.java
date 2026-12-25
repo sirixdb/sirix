@@ -548,8 +548,16 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * Whether the entry would take {@code leaf} past {@link #leafByteLimit}, garbage left aside. A key
-   * that does not share the whole prefix of the leaf gives the rest of it back to every slot.
+   * The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes. Asked
+   * only after {@link #limitLeafBytes}.
+   */
+  protected int leafByteLimit(final byte[] key, final int shared) {
+    return leafByteLimit;
+  }
+
+  /**
+   * Whether the entry would take {@code leaf} past its limit, garbage left aside. A key that does not
+   * share the whole prefix of the leaf gives the rest of it back to every slot.
    */
   private boolean exceedsLeafLimit(final HOTLeafPage leaf, final byte[] key, final int keyLen, final int valueLen) {
     if (leafByteLimit == HOTLeafPage.DEFAULT_SIZE || !leaf.canSplit()) {
@@ -560,7 +568,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final int shared = mismatch < 0
         ? prefix
         : mismatch;
-    final long free = leafByteLimit - (keyLen - shared + valueLen + 2L * Short.BYTES)
+    final long free = leafByteLimit(key, shared) - (keyLen - shared + valueLen + 2L * Short.BYTES)
         - (long) (prefix - shared) * leaf.getEntryCount();
     return leaf.getUsedSlotsSize() > free && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
   }

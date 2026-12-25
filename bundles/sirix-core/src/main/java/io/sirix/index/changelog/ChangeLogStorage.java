@@ -41,6 +41,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
 
   private static final byte[] HEADER = {0};
   private static final byte FLAG_BLOCKS = 1;
+  private static final byte SLABS = 2;
   static final int FLAG_KEY_BYTES = 10;
   private static final VarHandle KEY_LONG =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();
@@ -51,8 +52,17 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   private static final int FLAG_BUFFER_BYTES = 1 << 20;
   private static final int STABLE_READ_ATTEMPTS = 16;
   private static final byte[] REMOVED = {};
+  /** A full chunk with its lengths and the longest key. */
+  private static final int CHUNK_SLOT_BYTES = CHUNK_BYTES + 16;
   /** FMT-237: about as many slabs as a full page held as stored rows. */
-  static final int LEAF_BYTES = 16_384;
+  static final int LEAF_BYTES = 8 * CHUNK_SLOT_BYTES;
+  /**
+   * FMT-237: for a leaf that holds chunks of one slab only. No later commit adds a slot to it, and a
+   * reader needs all of them, as many as a leaf without a limit gets of full chunks.
+   */
+  static final int SLAB_LEAF_BYTES = 16 * CHUNK_SLOT_BYTES;
+  /** The kind and the revision that begin the keys of one slab. */
+  private static final int SLAB_PREFIX_BYTES = 1 + Integer.BYTES;
   /** The change log keeps nothing beside its leaves. */
   private static final long NO_SIDE_REFERENCE = -1;
   private static final byte[] NEXT_AGGREGATE_ID = {5, -1, -1, -1, -1};
@@ -486,7 +496,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   }
 
   static byte[] slabKey(final int revision, final int chunk) {
-    return ByteBuffer.allocate(9).put((byte) 2).putInt(revision).putInt(chunk).array();
+    return ByteBuffer.allocate(9).put(SLABS).putInt(revision).putInt(chunk).array();
   }
 
   public static ChangeLogSlab read(final StorageEngineReader storage, final int projection, final int revision) {
@@ -639,6 +649,13 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   @Override
   protected void setKeyBuffer(final byte[] buffer) {
     keyBuffer = buffer;
+  }
+
+  @Override
+  protected int leafByteLimit(final byte[] key, final int shared) {
+    return shared >= SLAB_PREFIX_BYTES && key[0] == SLABS
+        ? SLAB_LEAF_BYTES
+        : LEAF_BYTES;
   }
 
   @Override

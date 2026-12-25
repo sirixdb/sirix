@@ -11,10 +11,11 @@ import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.io.StorageType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -187,7 +188,7 @@ final class ChangeLogPassedLeafTest {
         final int revision = commit;
         commit(writer, log -> {
           slab(log, revision, revision == 30
-              ? 20
+              ? 8
               : 1);
           for (int length = 100; length < 2_000; length += 100) {
             put(log, ChangeLogStorage.slabKey(1, 0), bytes(length));
@@ -203,41 +204,79 @@ final class ChangeLogPassedLeafTest {
 
   /**
    * An entry that fills a leaf to the last byte of its limit stays in it, also when the bytes of
-   * replaced slots have to be given up for it; one byte more splits the leaf.
+   * replaced slots have to be given up for it; one byte more splits the leaf. The limit is larger if
+   * all slots are chunks of one slab.
    */
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void aLeafIsFilledToItsLimit(final boolean replaced, @TempDir final Path directory) throws IOException {
+  @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+  void aLeafIsFilledToItsLimit(final boolean oneSlab, final boolean replaced, @TempDir final Path directory)
+      throws IOException {
+    final int limit = oneSlab
+        ? ChangeLogStorage.SLAB_LEAF_BYTES
+        : ChangeLogStorage.LEAF_BYTES;
     final int part = 1_500;
-    final int exact =
-        part + ChangeLogStorage.LEAF_BYTES - largestAfterFilling(directory.resolve("part"), part, replaced);
+    final int exact = part + limit - largestAfterFilling(directory.resolve("part"), part, oneSlab, replaced);
     assertTrue(exact > part);
-    assertEquals(ChangeLogStorage.LEAF_BYTES, largestAfterFilling(directory.resolve("exact"), exact, replaced));
-    assertTrue(largestAfterFilling(directory.resolve("more"), exact + 1, replaced) < ChangeLogStorage.LEAF_BYTES);
+    assertEquals(limit, largestAfterFilling(directory.resolve("exact"), exact, oneSlab, replaced));
+    assertTrue(largestAfterFilling(directory.resolve("more"), exact + 1, oneSlab, replaced) < limit);
+  }
+
+  /** The full chunks of one slab lie in leaves of sixteen, as many as fit a page without a limit. */
+  @Test
+  void sixteenFullChunksOfASlabShareALeaf(@TempDir final Path directory) throws IOException {
+    final Path path = create(VersioningType.SLIDING_SNAPSHOT, directory);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      commit(writer, log -> {
+        for (int chunk = 0; chunk < 64; chunk++) {
+          put(log, ChangeLogStorage.slabKey(1, chunk), bytes(ChangeLogStorage.CHUNK_BYTES));
+        }
+      });
+    }
+    // Two lengths of two bytes and the last byte of the key go with each chunk.
+    assertEquals(16 * (ChangeLogStorage.CHUNK_BYTES + 5),
+        ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data")));
+    check(path);
   }
 
   /** The bytes of the largest leaf after a last slot of {@code last} bytes has come into it. */
-  private int largestAfterFilling(final Path directory, final int last, final boolean replaced) throws IOException {
+  private int largestAfterFilling(final Path directory, final int last, final boolean oneSlab, final boolean replaced)
+      throws IOException {
+    // The first half of the slots gets a leaf of its own, which the last slot leaves behind.
+    final int slots = oneSlab
+        ? 64
+        : 32;
+    final int length = oneSlab
+        ? 1_000
+        : 960;
     final Path path = create(VersioningType.FULL, directory);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("data");
         JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertObjectAsFirstChild();
       try (ChangeLogStorage log = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        // Chunks 0 to 15 get a leaf of their own; the others share a leaf and all but the last key byte.
-        for (int chunk = 0; chunk < 31; chunk++) {
-          log.put(ChangeLogStorage.slabKey(1, chunk), bytes(960));
+        for (int slot = 0; slot < slots - 1; slot++) {
+          log.put(slotKey(oneSlab, slot), bytes(length));
         }
         if (replaced) {
-          for (int length = 560; length <= 960; length += 100) {
-            log.put(ChangeLogStorage.slabKey(1, 30), bytes(length));
+          for (int before = 400; before >= 0; before -= 100) {
+            log.put(slotKey(oneSlab, slots - 2), bytes(length - before));
           }
         }
-        log.put(ChangeLogStorage.slabKey(1, 31), bytes(last));
+        log.put(slotKey(oneSlab, slots - 1), bytes(last));
       }
       writer.commit();
     }
     return ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data"));
+  }
+
+  /** A chunk of one slab, or the first chunk of one of many. */
+  private static byte[] slotKey(final boolean oneSlab, final int slot) {
+    return oneSlab
+        ? ChangeLogStorage.slabKey(1, slot)
+        : ChangeLogStorage.slabKey(slot, 0);
   }
 
   private static Map<Integer, List<String>> stored(final Path path) throws IOException {

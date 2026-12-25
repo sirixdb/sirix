@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -395,6 +396,37 @@ final class ChangeLogFlagBlockTest {
     changed.set(1, packed(row));
     assertChangedParts(changed, 4, part);
     assertArrayEquals(row, lookup(parts(changed), columns, 1));
+  }
+
+  /** A row that fills one part is handed on as it was read. */
+  @Test
+  void aRowOfOnePartIsNotCopied() {
+    final int columns = 5_460;
+    assertEquals(ChangeLogStorage.CHUNK_BYTES, ChangeLogFlagBlock.rowBytes(columns));
+    final byte[] row = new byte[ChangeLogStorage.CHUNK_BYTES];
+    assertSame(row, ChangeLogFlagBlock.readGroup((_, _) -> row, 0, 2, columns));
+  }
+
+  /** A lookup looks at the records whose offset can match, not at others, which may even be damaged. */
+  @Test
+  void aLookupLooksOnlyWhereTheRecordCanBe() {
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(2);
+    for (int i = 0; i < 100; i++) {
+      block.set(i * 9 + (i & 1), packed(new byte[] {OBJECT, ChangeLogSlab.NON_DOUBLE, 0}));
+    }
+    final byte[] stored = part(block, 0);
+    final int residuals = 5;
+    assertEquals(1, stored[residuals - 1], "one bit a residual");
+    // Another stride moves every record but the first ones, and most of them out of the block.
+    final int stride = residuals - 2;
+    assertEquals(9, stored[stride]);
+    stored[stride] = 100;
+    final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index();
+    index.reset(2);
+    final MemorySegment part0 = ChangeLogTestData.nativeCopy(stored);
+    assertEquals(0, index.locate(part0, 0, stored.length, 200));
+    assertEquals(ChangeLogFlagBlock.ABSENT, index.locate(part0, 0, stored.length, 202));
+    assertThrows(IllegalStateException.class, () -> load(new byte[][] {stored}, 2));
   }
 
   /** Three rows take two bits a number, which leaves room for a fourth that does not exist. */

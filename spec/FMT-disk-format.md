@@ -1131,13 +1131,16 @@ key order of those with the shortest value, as a fragment. The chain of fragment
 content it combines are those of a commit that replaced this slot by an equal one. Slots about to leave
 the versioning window are stored again as in every other commit.
 
-*Size of a leaf.* If a slot would make the slots of its change-log leaf take more than 16,384 bytes, key
-suffixes and lengths included, the insert MUST split the leaf first, unless the leaf has one slot only.
-A half that the new slot joins may be larger by that slot. A commit stores the slots
-of its leaves again that are about to leave the versioning window, so what a small commit stores grows with
-the leaf it ends in. Slab columns take about a quarter of the bytes that stored rows took, so a leaf of this
-size holds about as many slabs as one of 64 KiB did with stored rows. The limit is the writer's; a reader
-MUST accept every leaf that is a valid page.
+*Size of a leaf.* If a slot would make the slots of its change-log leaf take more than 16,512 bytes, key
+suffixes and lengths included, the insert MUST split the leaf first, unless the leaf has one slot only. If
+all slots of the leaf and the new one belong to one slab, the limit is 33,024 bytes instead. A half that the
+new slot joins may be larger by that slot. The limits are eight and sixteen times a full chunk with 16 bytes
+for its key and lengths. A commit stores the slots of its leaves again that are about to leave the versioning
+window, so what a small commit stores grows with the leaf it ends in. Slab columns take about a quarter of
+the bytes that stored rows took, so a leaf of the smaller size holds about as many slabs as one of 64 KiB did
+with stored rows. No later commit adds a slot to a leaf of one slab, and a reader of the slab needs all of it:
+sixteen full chunks are as many as a page of 64 KiB gets, because leaves split at a bit of the key. The limits
+are the writer's; a reader MUST accept every leaf that is a valid page.
 
 *Reading a slot.* A leaf of the change log holds the slots of many revisions, so most leaves have older
 fragments. Outside a write transaction, a read of one slot MUST take it from the newest fragment that

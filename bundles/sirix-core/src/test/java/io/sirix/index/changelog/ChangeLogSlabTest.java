@@ -1,5 +1,6 @@
 package io.sirix.index.changelog;
 
+import com.sun.management.ThreadMXBean;
 import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
 import io.sirix.spec.Verifies;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.management.ManagementFactory;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-237: frozen bytes, limits and damaged bytes of a slab. */
 @Verifies("FMT-237")
@@ -441,6 +444,28 @@ final class ChangeLogSlabTest {
       actual.numbers(values, values.length, 0);
       assertArrayEquals(expected.written(), actual.written());
     }
+  }
+
+  /** An output that is large enough stays, and one that is not grows in steps that double it. */
+  @Test
+  void anOutputGrowsSeldom() {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long filling = Long.MAX_VALUE;
+    long growing = Long.MAX_VALUE;
+    for (int round = 0; round < 20; round++) { // the first rounds load classes
+      final ChangeLogSlabEncoder.Output exact = new ChangeLogSlabEncoder.Output(10_000, 20_000);
+      final long before = threads.getCurrentThreadAllocatedBytes();
+      exact.zeros(10_000);
+      final long filled = threads.getCurrentThreadAllocatedBytes();
+      final ChangeLogSlabEncoder.Output small = new ChangeLogSlabEncoder.Output(16, 1 << 20);
+      for (int i = 0; i < 100_000; i++) {
+        small.zeros(1);
+      }
+      filling = Math.min(filling, filled - before);
+      growing = Math.min(growing, threads.getCurrentThreadAllocatedBytes() - filled);
+    }
+    assertEquals(0, filling);
+    assertTrue(growing < 400_000, growing + " bytes allocated for 100,000");
   }
 
   @Test

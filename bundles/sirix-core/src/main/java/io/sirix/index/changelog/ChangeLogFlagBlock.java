@@ -86,10 +86,7 @@ final class ChangeLogFlagBlock {
           return ABSENT;
         }
         high = Math.min(high, distance / stride);
-        final int least = distance - (1 << width);
-        if (least >= 0) {
-          low = least / stride + 1;
-        }
+        low = Math.max(0, (distance - (1 << width) + stride) / stride);
       }
       while (low <= high) {
         final int middle = (low + high) >>> 1;

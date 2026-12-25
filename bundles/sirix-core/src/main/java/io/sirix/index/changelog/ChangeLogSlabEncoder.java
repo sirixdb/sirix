@@ -120,16 +120,17 @@ final class ChangeLogSlabEncoder {
   private void writeShapes() {
     final int columns = kinds.length;
     // Row kinds, then a byte of flags per column, then a byte of masks per column.
-    byte[] shape = new byte[1 + 2 * columns];
+    byte[] shape = null;
     for (int i = 0; i < shapeOf.length; i++) {
+      if (shape == null) {
+        shape = new byte[1 + 2 * columns];
+      }
       describe(entries.get(i), shape);
       int number = shapeNumber(shape);
       if (number < 0) {
         number = shapes.size();
         shapes.add(shape);
-        if (i + 1 < shapeOf.length) {
-          shape = new byte[shape.length];
-        }
+        shape = null;
       }
       shapeOf[i] = number;
     }
@@ -458,10 +459,10 @@ final class ChangeLogSlabEncoder {
     /** The number whose product with {@code odd} is 1 modulo 2^64. */
     private static long inverse(final long odd) {
       long inverse = odd * 3 ^ 2; // right in the low five bits; each step doubles them
-      for (int bits = 5; bits < Long.SIZE; bits <<= 1) {
-        inverse *= 2 - odd * inverse;
-      }
-      return inverse;
+      inverse *= 2 - odd * inverse;
+      inverse *= 2 - odd * inverse;
+      inverse *= 2 - odd * inverse;
+      return inverse * (2 - odd * inverse);
     }
 
     /** Of two unsigned numbers; that of 0 and any number is the number. */

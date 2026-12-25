@@ -8,8 +8,8 @@
   its entries as columns and an unchanged cell once, and a leaf that a new slot only passes on its way
   is no longer stored again in full. The flags of exceptional records are kept in blocks of
   1,024 record keys with a dictionary of flag rows; rows that do not fit its first slot share slots of up to
-  256 bytes. An insert splits a change-log leaf before its slots exceed 16,384 bytes, and a read of one slot
-  takes it from the newest fragment that holds it. Both replace the forms of change-log format 4,
+  256 bytes. An insert splits a change-log leaf before its slots exceed 16,512 bytes, or 33,024 if all belong to
+  one slab, and a read of one slot takes it from the newest fragment that holds it. Both replace the forms of change-log format 4,
   which is no longer read (FMT-404). The third is proposed: it needs HOT leaves stored as lanes.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
