@@ -371,10 +371,13 @@ begin() { # <campaign>
 allocation_legs() {
   local arm
   for arm in baseline candidate; do
-    # The settings are those of CONV-302.
-    jmh "$arm" "$run/alloc-$arm.json" "-Xmx3g -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC \
+    # The settings are those of CONV-302. Compilation in the foreground and warm-up iterations as long
+    # as the measured ones (-wbs) make the figure the same in every process.
+    jmh "$arm" "$run/alloc-$arm.json" "-Xmx3g -Xbatch -XX:+UnlockExperimentalVMOptions -XX:+UseEpsilonGC \
 -XX:-DoEscapeAnalysis -XX:-UseJVMCICompiler" 'NodeHistoryBenchmark.pointRead$' -p "size=$size" \
-      -p versioning=SLIDING_SNAPSHOT -p "shape=$shape_list" -bm ss -bs 100000 -wi 3 -i 3 -prof gc
+      -p versioning=SLIDING_SNAPSHOT -p "shape=$shape_list" -bm ss -bs 100000 -wbs 100000 -wi 3 -i 3 -prof gc
+    python3 "$root/bundles/sirix-benchmarks/scripts/node_history_counts.py" --leg "$run/alloc-$arm.json" ||
+      fail "the allocation leg of $arm is not usable"
     python3 "$common/bench_ledger.py" import-jmh --run "$run" --json "$run/alloc-$arm.json" --arm "$arm" --process 1 \
       --allocation-leg
   done

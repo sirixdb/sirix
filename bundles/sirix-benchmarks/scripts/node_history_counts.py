@@ -3,6 +3,7 @@
 
     node_history_counts.py DIRECTORY          the files <operation>.<shape>.<round>.<arm>.{perf,txt}
     node_history_counts.py --pairs DIRECTORY  the files <pair>-<arm>.json and alloc-<arm>.json
+    node_history_counts.py --leg FILE         refuses an allocation leg that was measured without warm-up
 
 A count is per operation and the median over the rounds. Its spread is the largest distance between
 two rounds of one arm. A row is marked MORE when the candidate's median is above the baseline's by
@@ -145,14 +146,29 @@ def pair_table(directory: Path) -> Iterable[str]:
         yield f"{name:<60}{before:>14,.2f}{after:>14,.2f}{percent(before, after):>10}"
 
 
+def check_leg(path: Path) -> Iterable[str]:
+    """Every warm-up iteration must run as many operations as a measured one. JMH's `-bs` sets the
+    measured ones only, and then the first of them carries what the JIT compiler's warm-up allocates."""
+    results = json.loads(path.read_text())
+    if not results:
+        raise CountError(f"{path} holds no benchmark")
+    for result in results:
+        warm = result["warmupBatchSize"] if result["warmupIterations"] else 0
+        if warm < result["measurementBatchSize"]:
+            raise CountError(f"{result['benchmark']} was measured after warm-up iterations of {warm} operations, "
+                             f"not {result['measurementBatchSize']}: pass -wbs")
+    return ()
+
+
 def main(arguments: Sequence[str]) -> int:
-    pairs = arguments[:1] == ["--pairs"]
-    names = arguments[1:] if pairs else arguments
+    modes = {"--pairs": pair_table, "--leg": check_leg}
+    mode = modes.get(arguments[0]) if arguments else None
+    names = arguments[1:] if mode else arguments
     if len(names) != 1:
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        for line in (pair_table if pairs else count_table)(Path(names[0])):
+        for line in (mode or count_table)(Path(names[0])):
             print(line)
     except (CountError, OSError, ValueError, KeyError) as error:
         print(f"node_history_counts: {error}", file=sys.stderr)

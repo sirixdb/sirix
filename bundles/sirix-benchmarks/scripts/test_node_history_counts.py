@@ -34,6 +34,32 @@ class PerfReportTest(unittest.TestCase):
                 counts.perf_counts(report)
 
 
+class AllocationLegTest(unittest.TestCase):
+
+    def check(self, **changes):
+        result = {"benchmark": "pointRead", "warmupIterations": 3, "warmupBatchSize": 100000,
+                  "measurementBatchSize": 100000} | changes
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name, "alloc.json")
+            path.write_text(json.dumps([result]))
+            return list(counts.check_leg(path))
+
+    def test_a_leg_with_a_warm_up_as_long_as_the_measurement_is_taken(self):
+        self.assertEqual([], self.check())
+
+    def test_a_leg_that_only_seems_to_warm_up_is_refused(self):
+        # What `-bs 100000 -wi 3` without `-wbs` runs: three single operations.
+        for changes in ({"warmupBatchSize": 1}, {"warmupIterations": 0}):
+            with self.subTest(changes), self.assertRaisesRegex(counts.CountError, "-wbs"):
+                self.check(**changes)
+
+    def test_an_empty_leg_is_refused(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name, "alloc.json")
+            path.write_text("[]")
+            self.assertEqual(2, counts.main(["--leg", str(path)]))
+
+
 class CountTableTest(unittest.TestCase):
 
     def setUp(self):

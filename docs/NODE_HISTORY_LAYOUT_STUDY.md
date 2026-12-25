@@ -174,7 +174,7 @@ left. Instructions are single-stepped after JIT compilation, one operation on on
 | Merge three fragments, 1,024 lists of 10 | 1,104,259 | 1.28 × | 1.06 × | The same; the rest is below |
 | Bytes of a page in which each node has its own 11 revisions | 9,402 | 25,864 | 9,208 | Long lists are packed histories |
 | Bytes of a page with 200 nodes that change at regular intervals, each its own list, 3,000 commits | see [below](#long-histories) | up to 6.95 × | at most 0.81 × | A block of a packed history can say that its gaps repeat |
-| Read nodes with long lists that follow no rule, time | see [below](#reading-a-long-list) | 1.7 × | 0.9 to 1.0 × | A block is decoded in one pass with one load for eight gaps, and with vectors in lists of 64 revisions or more |
+| Read nodes with long lists that follow no rule, time | see [below](#reading-a-long-list) | 1.7 × | 0.88 to 1.02 × | A block is decoded in one pass with one load for eight gaps, and with vectors in lists of 64 revisions or more |
 
 ### Every page operation now
 
@@ -230,8 +230,10 @@ not replace the kit's verdict:
 
 | Read | Now, share of main |
 | --- | ---: |
-| `SHARED`, lookups of random nodes (up to about 400 revisions) | 0.97 |
-| `SHARED`, scan | 0.90 |
+| `SHARED`, lookups of random nodes (up to about 400 revisions) | 0.88 |
+| `SHARED`, scan | 0.88 |
+| `BURSTS`, lookups (about 140 revisions, the last row of the next table) | 1.02 |
+| `BURSTS`, scan | 1.01 |
 | `HISTORIES`, lookups (about 33 revisions) | 1.01 |
 | `HISTORIES`, scan | 0.88 |
 | `COUNTERS`, lookups (one in 200 nodes with 41 revisions) | 0.94 |
@@ -263,10 +265,11 @@ lookup around it about 180.
 | A page of 100 or more nodes that each have an own list of 32 to 128 revisions with equally wide, small gaps | At most 1.4 ×: 10,482 → 14,620 bytes for 1,024 lists of 32 revisions with gaps of 1 to 3. With gaps up to 100 at most 1.15 × | None in SH1 (no list has more than 6 revisions) or in the meter log. A store made of such lists by random halves takes 0.63 × | Main's block encoding stores 32 revisions in 8 bytes here, and its compression finds repeated words between the lists. The page needs a length and a code per list. Pages with 20 such nodes or fewer, which is what a commit of a few changes writes, take fewer bytes than on main |
 | A page of 20 or more nodes that joined at different times and then changed in the same irregular commits, some hundred of them | Up to 4.2 × the bytes of the page ([counts](#long-histories)). Below about 100 common changes, and with 1,024 such nodes, fewer bytes than on main. A commit in the kit's store writes 2.2 to 2.9 × ([counts](#long-histories)) | None in SH1 or in the meter log. The kit's store `SHARED` is made for it | Main's compression finds the common ends of the lists. The page could store an end once and let lists refer to it, but a lookup would then decode a second list, and the bytes of a list could no longer move between page, record and overflow page as they are. A read would pay for it, so it stays |
 | A page of 20 to 200 nodes whose regular changes fail now and then | Up to 1.66 × the bytes | The same | Each failure ends a repetition, and the next one begins with the next group of 32 gaps. Blocks that end anywhere were counted: 3 to 6 % fewer, 27 % for lists with a common end, but more for lists that repeat to their end |
-| Decoding a list in which many gaps are far wider than the others, or a repetition that breaks often | Up to 1.3 × main's time below 1,000 revisions and 1.5 × at 1,000: 15 ns more for 32 revisions, 180 ns for 380 ([times](#reading-a-long-list)) | None in SH1. The meter log's five hot readings change in every commit and have neither | Each such gap is stored apart from the others, which takes half the bytes, and is put back first. Storing none apart was tried: it reads like the other lists, but pages of nodes that change in bursts then take 4.8 × main's bytes. Allowing it only where it halves a block left this shape at 1.3 × and let lists outgrow main's |
+| Decoding a list in which many gaps are far wider than the others, or a repetition that breaks often | Up to 1.3 × main's time below 1,000 revisions and 1.5 × at 1,000: 15 ns more for 32 revisions, 180 ns for 380 ([times](#reading-a-long-list)). Whole reads of such a store take 1.01 to 1.02 × | None in SH1. The meter log's five hot readings change in every commit and have neither | Each such gap is stored apart from the others, which takes half the bytes, and is put back first. Storing none apart was tried: it reads like the other lists, but pages of nodes that change in bursts then take 4.8 × main's bytes. Allowing it only where it halves a block left this shape at 1.3 × and let lists outgrow main's |
 | Encoding a changed list of more than 10 revisions looks for a repetition | About 400 instructions for each group of 32 gaps. Together with the packing more than main needs in two of the shapes above: equal gaps with one other gap (1,400 instructions per list), and 300 revisions without a rule (4,900 per list; between 0.98 × and 1.21 × in two builds that differ in a few lines, by what the JIT compiler inlines) | Per changed node with such a history. None in SH1 | Without the search the bytes of regular histories grow without bound. The first form of the search took 2,600 instructions per group. Now two bits of each gap rule out most periods in one word, a group is not measured again when its repetition does not pay, and gaps below 4 are not packed a second time. Another loop for the packing was tried and gained nothing |
 | Merging three fragments of 1,024 lists of 10 | 1,104,259 → 1,172,043 instructions | None in SH1 | Each list is taken out and packed again. The same read decodes the page with 171,800 instructions fewer, so it does 0.94 × of main's work |
 | Unpacking a fragment with one entry | Up to 2,400 instructions more from three fragments when the code is compiled for nothing else; fewer than main in a mixed run | Every commit that changes one node of a page | The same commit saves 8,300 instructions in the encode and 3,800 in each fragment it decodes |
+| The first long lists that a process decodes with vectors | About 30 MB of short-lived objects until the vector code is compiled, and the compilation itself. After that a read allocates 0.65 to 0.83 × main's bytes | Once per process, when it has decoded half a million values and then meets a list of 64 or more revisions | Without vectors a read of `BURSTS` takes 1.24 × main's time and one of `SHARED` up to 1.06 ×. Main's column scans start vectors in the same way |
 | The first page that a thread writes or merges | About 180 KB of scratch memory, once per thread, reused for every later page | Once per thread | It is what keeps the encode free of garbage. Main keeps scratch buffers per thread for its compression too; they were not counted |
 
 **Cache lines that are missed.** 400,000 lookups of random nodes, the touched lines run through a
@@ -313,11 +316,14 @@ and of 40 larger ones after 100 others:
 | Five nodes per page with 40 revisions | 4,047 → 3,838 | 81,051 → 70,581 |
 | Every node its own long list | 11,312 → 9,545 | 28,645 → **28,918** |
 | Long lists with only their ends in common (`SHARED`) | 6,621 → **14,481** | 14,213 → **41,465** |
+| Long lists with wide gaps among narrow ones (`BURSTS`) | 41,726 → 30,568 | 97,230 → 74,933 |
 
 `SHARED` is the worst case found: a commit of one change writes 2.2 × and one of 200 changes 2.9 × the
-bytes of main. The store is made for the case, and no data set at hand has it. Whether the additional
-8 KB and 27 KB make such a commit measurably slower is what the stage `commit` of the timing kit has to
-show; if they do, the condition below is not met for data of this shape.
+bytes of main. The store is made for the case, and no data set at hand has it. It does not take more
+processor time: 1.02 × for one change (six rounds) and 1.01 × for 200 (three rounds after 600 commits;
+before that the compiler still works, longer for the new code). What is left is to write the additional
+8 KB and 27 KB. Whether that makes such a commit measurably slower is what the stage `commit` of the
+timing kit has to show; if it does, the condition below is not met for data of this shape.
 
 The same commits allocate between 16.9 % less and 0.2 % more than on main, a load 0.3 to 0.5 % less. Every read
 allocates less: a cached lookup 136 bytes instead of 176, a scan of all nodes about a third less.
