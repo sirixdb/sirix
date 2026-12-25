@@ -677,7 +677,9 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
             && RowGroupDescriptor.entryContentHash(priorDescriptor,
                 priorEntry) == RowGroupDescriptor.entryContentHash(next, nextEntry);
         if (!unchanged) {
-          putColumnSegmentSlot(segmentSlotKey(rowGroupId, ids[i]), segments[i]);
+          putColumnSegmentSlot(segmentSlotKey(rowGroupId, ids[i]), segments[i],
+              ProjectionIndexColumnSegmentCodec.placedLength(encodedColumn.columnKind(), segments[i],
+                  encodedColumn.rowCount()));
           written++;
         }
       }
@@ -991,7 +993,11 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
           continue;
         }
       }
-      putColumnSegmentSlot(segmentSlotKey(rowGroupId, columnSegmentId), segments[i]);
+      final int column = ProjectionIndexColumnSegmentCodec.columnOfColumnSegment(columnSegmentId);
+      putColumnSegmentSlot(segmentSlotKey(rowGroupId, columnSegmentId), segments[i], column < 0
+          ? segments[i].length
+          : ProjectionIndexColumnSegmentCodec.placedLength(RowGroupDescriptor.kind(descriptor, column), segments[i],
+              RowGroupDescriptor.rowCount(descriptor)));
     }
   }
 
@@ -1031,9 +1037,18 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
     if (bytes == null) {
       throw new IllegalArgumentException("segment bytes must not be null — use tombstoneRowGroupAsColumnSegmentSlots");
     }
+    putColumnSegmentSlot(slotKey, bytes, bytes.length);
+  }
+
+  /**
+   * {@link #putColumnSegmentSlot(long, byte[])} for a segment that is placed as if it had
+   * {@code placedLength} bytes: a leaf is written again with every commit that touches it, so a body
+   * whose integer form made it short stays out of it.
+   */
+  private void putColumnSegmentSlot(final long slotKey, final byte[] bytes, final int placedLength) {
     // Validate the side-map key precondition before any write (mirrors putBlob).
     HOTLeafPage.overflowPageRefKey(slotKey, BLOB_SEGMENT_ID);
-    if (bytes.length <= BLOB_INLINE_MAX) {
+    if (placedLength <= BLOB_INLINE_MAX) {
       final byte[] value = new byte[1 + bytes.length];
       value[0] = SEG_KIND_INLINE;
       System.arraycopy(bytes, 0, value, 1, bytes.length);

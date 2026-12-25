@@ -64,6 +64,7 @@ reports help readers understand and use those contracts.
 | [PROJECTION_INDEX_HYBRID_EXPLAINED.md](PROJECTION_INDEX_HYBRID_EXPLAINED.md) | Design | That layout in plain English, for a reader who wants the idea before the byte map. |
 | [PROJECTION_INDEX_WHY_NOT_SUBSLOT_SEGMENTS.md](PROJECTION_INDEX_WHY_NOT_SUBSLOT_SEGMENTS.md) | Design | Why a segment is not split across many HOT slots, and the measurements that settled it. |
 | [PROJECTION_READ_PERFORMANCE.md](PROJECTION_READ_PERFORMANCE.md) | Design | The projection read routes, the stored metadata and column encodings each of them depends on, and what they are not allowed to special-case. |
+| [PROJECTION_INTEGER_FORMS.md](PROJECTION_INTEGER_FORMS.md) | Report | Counted bytes and executed instructions of the integer forms of projection columns, and the open choices behind them. |
 | [PROJECTION_OPEN_ROW_GROUP_TAIL_VERIFICATION.md](PROJECTION_OPEN_ROW_GROUP_TAIL_VERIFICATION.md) | Report | The verification record for open row-group tails: the JSONBench replay and the earlier campaign evidence. |
 
 ## Storage engine internals

@@ -7,6 +7,7 @@ import io.sirix.node.SegmentAccess;
 
 import io.sirix.index.projection.ProjectionColumnStore.PackedDictionaryIds;
 import io.sirix.index.projection.ProjectionColumnStore.VerifiedBodyColumn;
+import io.sirix.index.projection.ProjectionIndexRowGroupCodec.SegmentOutput;
 import io.sirix.utils.FSSTCompressor;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.openhft.hashing.LongHashFunction;
@@ -334,7 +335,7 @@ public final class ProjectionIndexColumnSegmentCodec {
      * the next reset, so neither later segment writes nor later row-group encodes can mutate an
      * {@link EncodedRowGroup} that has already escaped this workspace.
      */
-    private final ByteArrayOutputStream segmentOutput = new ByteArrayOutputStream(256);
+    private final SegmentOutput segmentOutput = new SegmentOutput();
     private FSSTCompressor.Workspace fsstWorkspace;
 
     void claim() {
@@ -857,7 +858,7 @@ public final class ProjectionIndexColumnSegmentCodec {
               ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL,
               ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT, ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP,
               ProjectionIndexRowGroupPage.COLUMN_KIND_DATE ->
-            ProjectionIndexRowGroupCodec.encodeForBitPacked(body, page.numericColumn(c), rowCount);
+            ProjectionIntegerForms.encode(body, page.numericColumn(c), rowCount);
           case ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE ->
             ProjectionIndexRowGroupCodec.encodeForBitPackedDouble(body, page.numericColumn(c), rowCount);
           case ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN -> {
@@ -1673,7 +1674,7 @@ public final class ProjectionIndexColumnSegmentCodec {
           ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_GLOBAL, ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SEGMENT,
           ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP, ProjectionIndexRowGroupPage.COLUMN_KIND_DATE -> {
         final long[] values = new long[rowCount];
-        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body, rowCount, values);
+        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body.buffer(), body.position(), rowCount, values);
         return new ProjectionColumnStore.ColumnSlice(rowCount, flags, min, max, presence, values, null, null, null,
             null);
       }
@@ -1683,6 +1684,20 @@ public final class ProjectionIndexColumnSegmentCodec {
       }
       default -> throw new IllegalStateException("Column " + col + " (kind " + kind + ") is not body-only sliceable");
     }
+  }
+
+  /**
+   * The length that decides whether a segment lies in its HOT leaf or in a page of its own. An
+   * integer body counts as its plain form (FMT-240), any other segment with its own bytes.
+   */
+  static int placedLength(final byte columnKind, final byte[] segment, final int rowCount) {
+    if (rowCount == 0 || !bodyLongLane(columnKind) || segment[SEGMENT_HEADER_BYTES - 1] != SEG_KIND_BODY) {
+      return segment.length;
+    }
+    final int presenceBytes = segment[BODY_PRESENCE_MARKER_OFFSET] == 2
+        ? (rowCount + 63 >>> 6) * Long.BYTES
+        : 0;
+    return ProjectionIntegerForms.leastPlainLength(segment, BODY_PRESENCE_MARKER_OFFSET + 1 + presenceBytes, rowCount);
   }
 
   /**
@@ -1745,7 +1760,7 @@ public final class ProjectionIndexColumnSegmentCodec {
     final long min = body.readLong();
     final long max = body.readLong();
     ProjectionIndexRowGroupCodec.decodePresenceInto(body, presence, presWords, rowCount);
-    ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body, rowCount, slab, laneBase);
+    ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(body.buffer(), body.position(), rowCount, slab, laneBase);
     return new ProjectionColumnStore.ColumnSlice(rowCount, flags, min, max, presence,
         new NumericLane(slab, laneBase, rowCount));
   }

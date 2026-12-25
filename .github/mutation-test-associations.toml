@@ -1154,6 +1154,11 @@ tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest"]
 
+# FMT-240: where a column segment lies is tested through slots written one by one.
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexHOTStorage"
+tests = ["io.sirix.index.projection.ProjectionIndexDescriptorStorageTest"]
+
 # TXN-311 / JAPI-111 / REST-204: the conditional-write check is specified by conformance suites
 # named after the contract, not after the classes that carry it.
 [[association]]

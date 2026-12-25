@@ -1254,6 +1254,131 @@ FMT-211 about order, limits and exact consumption applies.
 the bound; every slot reads back after commit and reopen under every versioning strategy; the cached
 leaf is not larger than its stored image plus its fixed header.
 
+### FMT-240 — Integer lane of a projection column body
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionIntegerForms.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIntegerForms.java):`encode`, `decodeInto`, `translate`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeForBitPacked`, `decodeForBitPackedColumnInto`, `unpackInto`, `unpackScaledInto`, `unpackMappedInto`, `sumPacked`, `sumMapped`, `SegmentOutput`; [ProjectionColumnSegmentFoldScan.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java); [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putColumnSegmentSlot`
+- **Verified by:** [ProjectionIntegerFormsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsTest.java); [ProjectionIntegerFormsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsPropertyTest.java); [ProjectionIntegerFormsStoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsStoreTest.java); [ProjectionIntegerFormsAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsAllocationTest.java); [NarrowCodeUnpackTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/NarrowCodeUnpackTest.java); [ProjectionIntegerFormsScanTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsScanTest.java); [ProjectionIntegerFormsPlacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsPlacementTest.java); [ProjectionIntegerFormsWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsWorkBudgetTest.java); [LaneDecoderEquivalenceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/LaneDecoderEquivalenceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The forms, their limits and the placement were decided by the maintainer on 2026-12-24: all eight choices of [PROJECTION_INTEGER_FORMS.md](../docs/PROJECTION_INTEGER_FORMS.md#choices-decided-by-the-maintainer), as recommended there; they can still change until the 1.0 format is frozen. That document also counts the bytes each form saves. On 2026-12-25 the maintainer added a condition for every part of the 1.0 format: no measurable slowdown of a read or a commit. [What costs more than before](../docs/PROJECTION_INTEGER_FORMS.md#what-costs-more-than-before) lists the counted differences, and [the timing plan](../docs/PROJECTION_INTEGER_FORMS.md#timing-plan) names the kit that decides. Gaps: instructions are counted by hand, and a standing test sees only which loop runs, what is allocated and how far a search goes; the timed comparison has not run.
+
+The BODY segment of a projection column whose cells are integers (long, timestamp in epoch
+seconds, date in epoch days, global string identifier, per-segment string identifier) ends with
+one *integer lane*. The lane follows the flags, bounds and presence of the segment and holds one
+cell for each of the row group's `n` rows, 1 to 1,024, rows without a value included. It starts
+with a nine-byte head and has one of three forms, chosen by the selector.
+
+| Offset | Bytes | Field |
+|---:|---:|---|
+| 0 | 8 | base: i64 LE, the smallest cell |
+| 8 | 1 | selector: u8 |
+| 9 | | the rest of the selected form |
+
+| Selector | Form | Rest of the lane | Cell |
+|---|---|---|---|
+| 0 to 56, 64 | plain | `n` codes of *selector* bits | base + code |
+| 66 | common divisor | divisor: i64 LE; width: u8; `n` codes of *width* bits | base + divisor × code |
+| 67 | dictionary | count − 1: u8; entries 1 to count − 1: i64 LE each; `n` codes of `bits(count − 1)` bits | entry[code], entry[0] = base |
+
+`bits(x)` is the number of significant bits of `x`. Codes are packed without gaps, the first code
+in the lowest bits of the first byte, and the run is filled with zero bits to a whole byte. Plain
+codes are unsigned; the sum is taken modulo 2^64. Selector 65 is the decimal form of double
+columns and does not occur in an integer column. 57 to 63 and 68 to 255 are not assigned.
+
+**Limits.** A lane of fewer than 64 rows is plain. The divisor is at least 2. Its codes have 1 to
+28 bits. A dictionary has 2 to 256 entries, and at most one for every four rows, in strictly
+ascending signed order, so its codes have 1 to 8 bits and order as the cells do. A 1.0 writer
+MUST NOT emit a form outside these limits.
+
+**Selection.** The writer MUST choose from the cells alone, so equal cells give equal bytes:
+
+1. Take the plain form, with the smallest width that holds the range and 64 in place of 57 to 63.
+2. If the plain width is 64, or a new form would exceed a limit, that form is not a candidate.
+3. The divisor is the greatest common divisor of all differences to the base. The dictionary holds
+   exactly the distinct cells.
+4. Take the shorter candidate, the divisor on a tie, if the whole BODY segment then has at most
+   nine tenths of its plain length. Otherwise keep the plain form.
+
+What happens at a limit is therefore always the same: the plain form, with the bytes it had before
+this requirement. No cell value, count of distinct cells or divisor makes a write fail.
+
+The limits come from the reads. A code of at most 28 bits leaves room for two codes in one 8-byte
+load, and one of at most 8 bits for eight, which pays for the multiplication or the table load. The
+divisor and the entries are read once per row group, which 64 rows, and four rows for each entry,
+pay for. A 64-bit lane is read without unpacking, so no other form reads it as cheaply.
+
+**Reading.** The forms MUST give the same cells, bounds, presence and query answers as the plain
+form of the same cells. Every read route that serves a plain lane MUST serve the new forms; none
+may decline for them. A scan that filters straight from the segment MUST compare codes with the
+literal translated once per row group, not decode the cells first:
+
+| Comparison with `v` | Divisor: `q = (v − base) / divisor` | Dictionary |
+|---|---|---|
+| `> v`, `<= v` | code compared with `floor(q)` | code compared with the last entry `<= v` |
+| `>= v`, `< v` | code compared with `ceil(q)` | code compared with the first entry `>= v` |
+| `= v`, `!= v` | the exact quotient, or no code | the position of `v`, or no code |
+
+A read MUST NOT execute more instructions per value, touch more cache lines per value, read more
+pages or allocate more than the plain form does. A thread MAY keep one table of 256 entries.
+
+**Work.** These costs change no result and are therefore bounded here. "Before" is the plain form
+alone, as it was written and read before this requirement.
+
+- *Sum.* A sum over plain or divisor codes MUST load each word of the run once, or once per code of
+  32 bits and more where one instruction loads it. It MUST add up codes of up to 31 bits in blocks
+  of eight, four or two within a word, whichever is the most that 63 bits hold. Sums and extremes of
+  a lane without codes MUST come from its base and the number of rows, not from its cells.
+- *Decoding.* The codes of a plain run and of a divisor form of up to 28 bits MUST be taken two from
+  one load. A plain run of wider codes MUST load each of its words once, not once per code, where
+  eight bytes are put together one by one, as on the JVM by default. Where one instruction loads
+  them, as in a native image, it MUST load once per code. A sum of blocks MUST look for the end of
+  the bytes only for those that end behind the last whole word. A run that ends behind its segment
+  MUST be refused before the first cell is written. A decoder of a lane MUST take the bytes and a
+  position and MUST NOT need an object to give back the next one.
+- *Pruned row groups.* A scan that skips a row group by its bounds MUST read nothing else of its
+  segment, and one that skips it by its presence nothing of its lane.
+- *Literals.* A filter over a dictionary MUST read the entries of a row group once, also for a range:
+  the first bound reads them in order and checks them, the second MUST look at no more than nine.
+- *State of a scan.* A scan MUST NOT allocate for the lanes it reads: a thread keeps one state per
+  column of a scan and uses it again. A scan without a filter allocates nothing.
+- *Search for a divisor.* A writer MUST stop as soon as the divisor of the cells it has seen is too
+  small for the form to be chosen, and MUST divide no cell by it: a division takes longer than all
+  other work on a cell.
+- *Search for entries.* A writer MUST look for the dictionary entry of a cell once, at no more than
+  two places on average, however many entries there are, and MUST stop when the entries are too many
+  for the form to be chosen.
+
+**Refusals.** A reader MUST refuse a lane with an unassigned selector, a divisor below 2, a code
+width of 0 or above 28 in the divisor form, a dictionary count byte of 0, entries not strictly
+ascending from the base, or a run of codes or entries that ends behind the segment. It MUST do so
+before it returns a cell. Damage inside a run of codes is not visible in the lane; the length and
+XXH3-64 of the segment in the row-group descriptor refuse it, as they do for the plain form. A
+dictionary code beyond the last entry MUST NOT read outside the table or deliver a value of another
+segment.
+
+**Placement.** A segment of at most 512 bytes lies in the HOT leaf, a longer one in a page of its own.
+A BODY segment in a new form counts with the least length its plain form can have: for a dictionary
+that of the range from the first to the last entry, for a divisor that of the range
+`divisor × 2^(width − 1)`. A leaf is written again with every commit that touches it, so without this
+rule a small commit would write bodies that the plain form keeps out of it. No body gets a page that
+its plain form does without. A reader follows the slot's own marker and does not apply the rule.
+
+An outer codec (FMT-216) stays possible for the segment as a whole and is not part of this
+requirement.
+
+**Acceptance criteria.** Round-trip generated cells against a plain array for all plain widths 0
+to 64 and code widths 1 to 28 and 1 to 8, with extreme values, one row, a full row group and
+missing rows. Pin the bytes of one lane of each form. Pin the selection on both sides of each
+limit: divisor 1 and 2, code width 28 and 29, 256 and 257 distinct cells, a quarter of the rows
+and one more, 63 and 64 rows, plain width 56 and 64, a saving just at and just below a tenth.
+Compare every comparison, sum and extreme of the direct scan with the plain form. Refuse each
+damaged head, and each flipped bit through the descriptor. Compare the place of each body with
+that of its plain form. Repeat updates, deletes, revert, reopen and an interrupted commit under
+all four versioning strategies against a model. Count allocations, page reads and executed
+instructions against the plain form.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -1809,6 +1934,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-237 | See [FMT-237 evidence and remaining gaps](#fmt-237--change-log-slab-columns). | partial |
 | FMT-238 | See [FMT-238 evidence and remaining gaps](#fmt-238--change-log-flag-blocks). | partial |
 | FMT-239 | No existing test mapped. **Planned:** ChangeLogLeafLaneTest, disabled until HOT leaves can be stored as lanes. | proposed |
+| FMT-240 | See [FMT-240 evidence and remaining gaps](#fmt-240--integer-lane-of-a-projection-column-body). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

@@ -9,6 +9,7 @@ import io.sirix.index.projection.ProjectionColumnStore.ColumnSlice;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec.EncodedRowGroup;
 import io.sirix.index.projection.ProjectionIndexRowGroupCodec.Cursor;
 import io.sirix.node.SegmentAccess;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * without exceptions, and for every long-lane column kind through the body-slice decoder, the lane
  * written into a slab equals the heap array word for word, and both cursors stop at the same byte.
  */
+@Verifies("FMT-240")
 final class LaneDecoderEquivalenceTest {
 
   private static final int[] COUNTS = {1, 7, 63, 64, 65, 1000, 2047};
@@ -69,7 +71,8 @@ final class LaneDecoderEquivalenceTest {
           slab.fill((byte) 0x5A);
           final Cursor laneCursor = new Cursor(bytes, 0);
           ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(laneCursor, count, slab, 64L);
-          assertEquals(heapCursor.position(), laneCursor.position(), "width " + width + " count " + count);
+          assertEquals(bytes.length, heapCursor.position(), "width " + width + " count " + count);
+          assertEquals(bytes.length, laneCursor.position(), "width " + width + " count " + count);
           assertLaneEquals(heap, slab, 64L, "width " + width + " count " + count);
           assertEquals(0x5A5A5A5A5A5A5A5AL, SegmentAccess.getLong(slab, 56L), "nothing written before the lane");
           assertEquals(0x5A5A5A5A5A5A5A5AL, SegmentAccess.getLong(slab, 64L + 8L * count), "nor after it");
@@ -86,14 +89,19 @@ final class LaneDecoderEquivalenceTest {
   void alpLanesAgree() {
     final Random rnd = new Random(2211L);
     boolean alpTaken = false;
+    boolean exceptionsTaken = false;
     try (Arena arena = Arena.ofConfined()) {
       for (int round = 0; round < 40; round++) {
         final int count = COUNTS[round % COUNTS.length];
         final long[] values = new long[count];
         final int scale = 1 + rnd.nextInt(4);
         final double unit = Math.pow(10, -scale);
+        // Few enough exceptions for ALP to win over plain FOR in every second round.
+        final int kindsOfCells = round % 2 == 0
+            ? 12
+            : 120;
         for (int i = 0; i < count; i++) {
-          final double d = switch (rnd.nextInt(12)) {
+          final double d = switch (rnd.nextInt(kindsOfCells)) {
             case 0 -> Double.NaN; // exceptions
             case 1 -> 1e300;
             case 2 -> -0.0;
@@ -105,19 +113,25 @@ final class LaneDecoderEquivalenceTest {
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         ProjectionIndexRowGroupCodec.encodeForBitPackedDouble(out, values, count);
         final byte[] bytes = out.toByteArray();
-        alpTaken |= (bytes[8] & 0xFF) == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP;
+        if ((bytes[8] & 0xFF) == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
+          alpTaken = true;
+          // The number of exceptions stands behind the head of the lane and the two exponents.
+          exceptionsTaken |= count > 1 && ProjectionIndexRowGroupCodec.getIntLE(bytes, 11) > 0;
+        }
         final long[] heap = new long[count];
         final Cursor heapCursor = new Cursor(bytes, 0);
         ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(heapCursor, count, heap);
         assertArrayEquals(values, heap, "round " + round);
-        final MemorySegment slab = arena.allocate(8L * count + 64, 64);
+        final MemorySegment slab = arena.allocate(8L * count + 128, 64);
         final Cursor laneCursor = new Cursor(bytes, 0);
-        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(laneCursor, count, slab, 0L);
-        assertEquals(heapCursor.position(), laneCursor.position());
-        assertLaneEquals(heap, slab, 0L, "round " + round);
+        ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(laneCursor, count, slab, 64L);
+        assertEquals(bytes.length, heapCursor.position());
+        assertEquals(bytes.length, laneCursor.position());
+        assertLaneEquals(heap, slab, 64L, "round " + round);
       }
     }
     assertTrue(alpTaken, "the fixture must exercise the ALP escape, not only plain FOR");
+    assertTrue(exceptionsTaken, "and ALP lanes with exceptions");
   }
 
   @Test

@@ -10,6 +10,8 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.Objects;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Shared primitive encoders and decoders for the canonical segmented projection format.
@@ -118,7 +120,14 @@ final class ProjectionIndexRowGroupCodec {
       if (values[i] > max)
         max = values[i];
     }
-    final int width = rangeWidth(min, max);
+    encodeForBitPacked(out, values, rowCount, min, rangeWidth(min, max));
+  }
+
+  /**
+   * {@link #encodeForBitPacked} for a caller that knows the least value and the width of the range.
+   */
+  static void encodeForBitPacked(final ByteArrayOutputStream out, final long[] values, final int rowCount,
+      final long min, final int width) {
     putLongLE(out, min);
     out.write(width);
     if (width > 0) {
@@ -1130,9 +1139,8 @@ final class ProjectionIndexRowGroupCodec {
    * Inverse of {@link #encodeForBitPacked}/{@link #encodeForBitPackedDouble}: FOR base + width +
    * packed values, where width byte {@link ProjectionAlpEncoding#WIDTH_ESCAPE_ALP} selects the ALP
    * branch (double columns only ever WRITE it, but decode is safe unconditionally — no other encoder
-   * emits it). Width bytes 66..255 remain RESERVED escapes for future numeric encodings — rejecting
-   * them loudly keeps those additive (old readers fail attributably instead of misparsing packed
-   * bits), with no version machinery.
+   * emits it) and the two selectors of {@link ProjectionIntegerForms} the forms of an integer lane.
+   * Every other byte above 56 except 64 is unassigned and refused.
    */
   static long[] decodeForBitPackedColumn(final Cursor in, final int rowCount) {
     final long[] values = new long[rowCount];
@@ -1147,19 +1155,38 @@ final class ProjectionIndexRowGroupCodec {
    * assume nothing about the array's prior contents.
    */
   static void decodeForBitPackedColumnInto(final Cursor in, final int rowCount, final long[] out) {
+    in.pos = decodeForBitPackedColumnInto(in.buf, in.pos, rowCount, out);
+  }
+
+  /**
+   * {@link #decodeForBitPackedColumnInto(Cursor, int, long[])} from position {@code pos}. A read of a
+   * segment calls this one: a cursor that it passed on would be an object for each segment whenever
+   * the JIT does not inline the decoder.
+   *
+   * @return the position behind the lane
+   */
+  static int decodeForBitPackedColumnInto(final byte[] src, final int pos, final int rowCount, final long[] out) {
     if (out.length != rowCount) {
       throw new IllegalArgumentException("values array of " + out.length + " for rowCount " + rowCount);
     }
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
+    final long base = getLongLE(src, pos);
+    final int width = src[pos + Long.BYTES] & 0xFF;
+    final int body = pos + Long.BYTES + 1;
+    if (width == 0) {
+      Arrays.fill(out, 0, rowCount, base);
+      return body;
+    }
+    if (width <= 56 || width == Long.SIZE) {
+      ProjectionIntegerForms.requireBytes(src, body, ProjectionIntegerForms.runBytes(rowCount, width));
+      return unpackInto(src, body, rowCount, width, base, out, 0);
+    }
     if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
-      ProjectionAlpEncoding.decodeInto(in, rowCount, out);
-      return;
+      return ProjectionAlpEncoding.decodeInto(src, body, rowCount, out);
     }
-    if (width > 64) {
-      throw new IllegalStateException("Reserved numeric-encoding escape " + width + " — written by a newer version");
+    if (ProjectionIntegerForms.isForm(width)) {
+      return ProjectionIntegerForms.decodeInto(src, body, width, base, rowCount, out);
     }
-    unpackInto(in, rowCount, width, base, out, 0);
+    throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
   }
 
   /**
@@ -1168,42 +1195,66 @@ final class ProjectionIndexRowGroupCodec {
    */
   static void decodeForBitPackedColumnInto(final Cursor in, final int rowCount, final MemorySegment out,
       final long outBase) {
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
-    if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
-      ProjectionAlpEncoding.decodeInto(in, rowCount, out, outBase);
-      return;
-    }
-    if (width > 64) {
-      throw new IllegalStateException("Reserved numeric-encoding escape " + width + " — written by a newer version");
-    }
-    in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
+    in.pos = decodeForBitPackedColumnInto(in.buf, in.pos, rowCount, out, outBase);
   }
 
-  /** {@link #decodePlainForBitPackedInto(Cursor, int, long[])} into a segment at {@code outBase}. */
-  static void decodePlainForBitPackedInto(final Cursor in, final int rowCount, final MemorySegment out,
+  /**
+   * {@link #decodeForBitPackedColumnInto(byte[], int, int, long[])} into a segment at
+   * {@code outBase}.
+   */
+  static int decodeForBitPackedColumnInto(final byte[] src, final int pos, final int rowCount, final MemorySegment out,
       final long outBase) {
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
-    if (width > 64) {
-      throw new IllegalStateException("Corrupt nested numeric-encoding escape " + width);
+    final long base = getLongLE(src, pos);
+    final int width = src[pos + Long.BYTES] & 0xFF;
+    final int body = pos + Long.BYTES + 1;
+    if (width == 0) {
+      fill(out, outBase, rowCount, base);
+      return body;
     }
-    in.pos = unpackInto(in.buf, in.pos, rowCount, width, base, out, outBase);
+    if (width <= 56 || width == Long.SIZE) {
+      ProjectionIntegerForms.requireBytes(src, body, ProjectionIntegerForms.runBytes(rowCount, width));
+      return unpackInto(src, body, rowCount, width, base, out, outBase);
+    }
+    if (width == ProjectionAlpEncoding.WIDTH_ESCAPE_ALP) {
+      return ProjectionAlpEncoding.decodeInto(src, body, rowCount, out, outBase);
+    }
+    if (ProjectionIntegerForms.isForm(width)) {
+      return ProjectionIntegerForms.decodeInto(src, body, width, base, rowCount, out, outBase);
+    }
+    throw new IllegalStateException("Unassigned selector " + width + " of a numeric lane");
+  }
+
+  /**
+   * {@link #decodePlainForBitPackedInto(byte[], int, int, long[])} into a segment at {@code outBase}.
+   */
+  static int decodePlainForBitPackedInto(final byte[] src, final int pos, final int rowCount, final MemorySegment out,
+      final long outBase) {
+    final long base = getLongLE(src, pos);
+    return unpackInto(src, pos + Long.BYTES + 1, rowCount, plainWidth(src, pos), base, out, outBase);
+  }
+
+  private static void fill(final MemorySegment out, final long outBase, final int count, final long cell) {
+    for (int i = 0; i < count; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), cell);
+    }
   }
 
   /**
    * Segment twin of {@link #unpackInto(byte[], int, int, int, long, long[], int)}: the same bit walk,
    * each value stored through the typed handle at {@code outBase + 8 * i}.
    */
-  // Sonar S3776: a hot loop kept as one compiled unit. Splitting it changes what the compiler inlines
-  // and holds in registers.
-  @SuppressWarnings("java:S3776")
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final MemorySegment out, final long outBase) {
+    return unpackInto(src, pos, count, width, base, out, outBase, NARROWEST_NOT_LOADED);
+  }
+
+  /** Segment twin of {@link #unpackInto(byte[], int, int, int, long, long[], int, int)}. */
+  // Sonar S3776: the loops belong into one compiled unit of their own.
+  @SuppressWarnings("java:S3776")
+  static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final MemorySegment out, final long outBase, final int narrowestNotLoaded) {
     if (width == 0) {
-      for (int i = 0; i < count; i++) {
-        SegmentAccess.putLong(out, outBase + ((long) i << 3), base);
-      }
+      fill(out, outBase, count, base);
       return pos;
     }
     if (width == 64) {
@@ -1213,64 +1264,90 @@ final class ProjectionIndexRowGroupCodec {
       return pos + (count << 3);
     }
     final int end = pos + ((count * width + 7) >>> 3);
+    // The words below hold zeros behind the end of the array, so a cut run is refused here.
+    Objects.checkFromToIndex(pos, end, src.length);
     final long mask = (1L << width) - 1L;
     int i = 0;
-    if (width <= 57) {
-      long bitPos = 0;
-      final int safeBytes = src.length - 8;
-      while (i < count) {
-        final int bytePos = pos + (int) (bitPos >>> 3);
-        if (bytePos > safeBytes) {
-          break;
-        }
-        SegmentAccess.putLong(out, outBase + ((long) i << 3),
-            base + ((getLongLE(src, bytePos) >>> (bitPos & 7)) & mask));
-        bitPos += width;
-        i++;
+    if (width <= MAX_PAIRED_WIDTH) {
+      if (ProjectionColumnStore.segmentDiagEnabled()) {
+        CODES_DECODED_IN_PAIRS.add(count);
       }
+      final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
+      int bitPos = 0;
+      for (; i < pairs; i += 2) {
+        final long window = getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7);
+        SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (window & mask));
+        SegmentAccess.putLong(out, outBase + ((long) (i + 1) << 3), base + ((window >>> width) & mask));
+        bitPos += 2 * width;
+      }
+      long rest = i < count
+          ? lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)
+          : 0L;
+      for (; i < count; i++) {
+        SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (rest & mask));
+        rest >>>= width;
+      }
+      return end;
     }
-    if (i < count) {
-      long bitPos = (long) i * width;
-      int bytePos = pos + (int) (bitPos >>> 3);
-      long acc = 0L;
-      int avail = 0;
-      final int skew = (int) (bitPos & 7);
-      if (skew != 0) {
-        acc = (src[bytePos++] & 0xFFL) >>> skew;
-        avail = 8 - skew;
+    if (width < narrowestNotLoaded) {
+      unpackLoaded(src, pos, count, width, base, out, outBase);
+      return end;
+    }
+    int bytePos = pos;
+    long word = wordAt(src, bytePos);
+    int used = 0;
+    for (; i < count; i++) {
+      long code = word >>> used;
+      used += width;
+      if (used >= Long.SIZE) {
+        bytePos += Long.BYTES;
+        word = wordAt(src, bytePos);
+        used -= Long.SIZE;
+        code |= word << (width - used);
       }
-      while (i < count) {
-        while (avail < width) {
-          acc |= (long) (src[bytePos++] & 0xFF) << avail;
-          avail += 8;
-        }
-        SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (acc & mask));
-        acc >>>= width;
-        avail -= width;
-        i++;
-      }
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (code & mask));
     }
     return end;
   }
 
-  /**
-   * Plain-FOR decode with NO escape handling — ALP's digits stream decoder (an escape byte inside an
-   * ALP payload is corruption, not nesting).
-   */
-  static long[] decodePlainForBitPacked(final Cursor in, final int rowCount) {
-    final long[] values = new long[rowCount];
-    decodePlainForBitPackedInto(in, rowCount, values);
-    return values;
+  /** Segment twin of {@link #unpackLoaded(byte[], int, int, int, long, long[], int)}. */
+  private static void unpackLoaded(final byte[] src, final int pos, final int count, final int width, final long base,
+      final MemorySegment out, final long outBase) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_LOADED_ONE_BY_ONE.add(count);
+    }
+    final long mask = (1L << width) - 1L;
+    final int loadable = loadable(src.length - pos, count, width);
+    int bitPos = 0;
+    int i = 0;
+    for (; i < loadable; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3),
+          base + ((getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask));
+      bitPos += width;
+    }
+    if (i < count) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3),
+          base + ((lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask));
+    }
   }
 
-  /** {@link #decodePlainForBitPacked} into a caller-owned array of length {@code rowCount}. */
-  static void decodePlainForBitPackedInto(final Cursor in, final int rowCount, final long[] out) {
-    final long base = in.readLong();
-    final int width = in.readByte() & 0xFF;
+  /**
+   * Plain-FOR decode with NO escape handling — ALP's digits stream decoder (an escape byte inside an
+   * ALP payload is corruption, not nesting) into a caller-owned array of length {@code rowCount}.
+   *
+   * @return the position behind the lane
+   */
+  static int decodePlainForBitPackedInto(final byte[] src, final int pos, final int rowCount, final long[] out) {
+    final long base = getLongLE(src, pos);
+    return unpackInto(src, pos + Long.BYTES + 1, rowCount, plainWidth(src, pos), base, out, 0);
+  }
+
+  private static int plainWidth(final byte[] src, final int pos) {
+    final int width = src[pos + Long.BYTES] & 0xFF;
     if (width > 64) {
       throw new IllegalStateException("Corrupt nested numeric-encoding escape " + width);
     }
-    unpackInto(in, rowCount, width, base, out, 0);
+    return width;
   }
 
   /** Boolean column body: packed words verbatim. */
@@ -1441,6 +1518,29 @@ final class ProjectionIndexRowGroupCodec {
     putIntLEAt(b, off + 4, (int) (v >>> 32));
   }
 
+  /**
+   * The staging stream of a segment, which takes a whole word at once: the inherited stream takes
+   * single bytes, each behind a monitor. Confined to one thread.
+   */
+  static final class SegmentOutput extends ByteArrayOutputStream {
+
+    private static final byte[] NO_WORD = new byte[Long.BYTES];
+
+    SegmentOutput() {
+      super(256);
+    }
+
+    private void putWord(final long word) {
+      if (buf.length - count < Long.BYTES) {
+        // Grows as the inherited stream does; the word then takes the place of the zeros.
+        write(NO_WORD, 0, Long.BYTES);
+        count -= Long.BYTES;
+      }
+      putLongLEAt(buf, count, word);
+      count += Long.BYTES;
+    }
+  }
+
   static void putIntLE(final ByteArrayOutputStream out, final int v) {
     out.write(v);
     out.write(v >>> 8);
@@ -1449,6 +1549,10 @@ final class ProjectionIndexRowGroupCodec {
   }
 
   static void putLongLE(final ByteArrayOutputStream out, final long v) {
+    if (out instanceof final SegmentOutput segment) {
+      segment.putWord(v);
+      return;
+    }
     putIntLE(out, (int) v);
     putIntLE(out, (int) (v >>> 32));
   }
@@ -1583,9 +1687,27 @@ final class ProjectionIndexRowGroupCodec {
    * {@code width}-bit values starting at BYTE-ALIGNED position {@code pos}, returning the byte
    * position after the consumed run. The chunked fold kernels call this per value block — block
    * starts stay byte-aligned because 1024·width bits is a whole number of bytes for every width.
+   *
+   * <p>
+   * Codes of up to {@value #MAX_PAIRED_WIDTH} bits come two from each load. Of a run of wider ones
+   * each word is loaded once: a load per code would read most bytes twice. One method for every
+   * width, for the reason given at {@link #sumPacked(byte[], int, int, int)}.
+   *
+   * @throws IndexOutOfBoundsException if the run ends behind {@code src}; nothing is written then
    */
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final long[] out, final int outOff) {
+    return unpackInto(src, pos, count, width, base, out, outOff, NARROWEST_NOT_LOADED);
+  }
+
+  /**
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} with a load for each code wider
+   * than {@value #MAX_PAIRED_WIDTH} and narrower than {@code narrowestNotLoaded} bits.
+   */
+  // Sonar S3776: the loops belong into one compiled unit of their own.
+  @SuppressWarnings("java:S3776")
+  static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long[] out, final int outOff, final int narrowestNotLoaded) {
     if (width == 0) {
       Arrays.fill(out, outOff, outOff + count, base);
       return pos;
@@ -1597,45 +1719,76 @@ final class ProjectionIndexRowGroupCodec {
       return pos + (count << 3);
     }
     final int end = pos + ((count * width + 7) >>> 3);
+    // The words below hold zeros behind the end of the array, so a cut run is refused here.
+    Objects.checkFromToIndex(pos, end, src.length);
     final long mask = (1L << width) - 1L;
     int i = 0;
-    if (width <= 57) {
-      long bitPos = 0;
-      // Windowed loads must stay inside src: stop where an 8-byte read would over-run.
-      final int safeBytes = src.length - 8;
-      while (i < count) {
-        final int bytePos = pos + (int) (bitPos >>> 3);
-        if (bytePos > safeBytes) {
-          break;
-        }
-        out[outOff + i] = base + ((getLongLE(src, bytePos) >>> (bitPos & 7)) & mask);
-        bitPos += width;
-        i++;
+    if (width <= MAX_PAIRED_WIDTH) {
+      if (ProjectionColumnStore.segmentDiagEnabled()) {
+        CODES_DECODED_IN_PAIRS.add(count);
       }
+      final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
+      int bitPos = 0;
+      for (; i < pairs; i += 2) {
+        final long window = getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7);
+        out[outOff + i] = base + (window & mask);
+        out[outOff + i + 1] = base + ((window >>> width) & mask);
+        bitPos += 2 * width;
+      }
+      long rest = i < count
+          ? lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)
+          : 0L;
+      for (; i < count; i++) {
+        out[outOff + i] = base + (rest & mask);
+        rest >>>= width;
+      }
+      return end;
     }
-    if (i < count) {
-      // Scalar tail (and the width > 57 case): classic accumulator from the exact bit offset.
-      long bitPos = (long) i * width;
-      int bytePos = pos + (int) (bitPos >>> 3);
-      long acc = 0L;
-      int avail = 0;
-      final int skew = (int) (bitPos & 7);
-      if (skew != 0) {
-        acc = (src[bytePos++] & 0xFFL) >>> skew;
-        avail = 8 - skew;
+    if (width < narrowestNotLoaded) {
+      unpackLoaded(src, pos, count, width, base, out, outOff);
+      return end;
+    }
+    // Unlike the sum, no loop of its own for the words that lie whole in the array: with one, codes of
+    // 50 to 56 bits took up to a sixth longer.
+    int bytePos = pos;
+    long word = wordAt(src, bytePos);
+    int used = 0;
+    for (; i < count; i++) {
+      long code = word >>> used;
+      used += width;
+      if (used >= Long.SIZE) {
+        bytePos += Long.BYTES;
+        word = wordAt(src, bytePos);
+        used -= Long.SIZE;
+        code |= word << (width - used);
       }
-      while (i < count) {
-        while (avail < width) {
-          acc |= (long) (src[bytePos++] & 0xFF) << avail;
-          avail += 8;
-        }
-        out[outOff + i] = base + (acc & mask);
-        acc >>>= width;
-        avail -= width;
-        i++;
-      }
+      out[outOff + i] = base + (code & mask);
     }
     return end;
+  }
+
+  /**
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} for codes of 29 to 56 bits with a
+   * load for each. Where a load is one instruction, that takes fewer of them than to carry the rest
+   * of a word from code to code. The run has to lie inside {@code src}.
+   */
+  private static void unpackLoaded(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long[] out, final int outOff) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_LOADED_ONE_BY_ONE.add(count);
+    }
+    final long mask = (1L << width) - 1L;
+    final int loadable = loadable(src.length - pos, count, width);
+    int bitPos = 0;
+    int i = 0;
+    for (; i < loadable; i++) {
+      out[outOff + i] = base + ((getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask);
+      bitPos += width;
+    }
+    // The first code that is not loadable has 56 bits or fewer behind its start: room for one.
+    if (i < count) {
+      out[outOff + i] = base + ((lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask);
+    }
   }
 
   /**
@@ -1648,103 +1801,396 @@ final class ProjectionIndexRowGroupCodec {
    * addition is associative).
    *
    * <p>
-   * Widths up to 32 stream through a 64-bit rolling buffer refilled one little-endian {@code int} at
-   * a time — {@code avail < width ≤ 32} leaves at least 32 free high bits, so a refill never
-   * overflows the buffer; per value that is a mask, a shift, a subtract and one add, with a refill
-   * every {@code 32/width} values instead of one 8-byte window load per value. Wider widths take the
-   * windowed loads of {@link #unpackInto(byte[], int, int, int, long, long[], int)}: they are the
-   * 64-bit id columns, whose sums the pre-flight declines far more often than it admits.
+   * Codes of up to 31 bits are taken in blocks of eight, four or two, whichever is the most that 63
+   * bits hold, and a block is added up within its word. The words are each loaded once: the JVM puts
+   * a load together from bytes, and a second one of the same bytes takes longer than the arithmetic
+   * it saves.
+   *
+   * <p>
+   * One method for every width, on purpose: it is too large for the JIT to inline. Inlined into the
+   * fold, a loop shares its registers with it, and a sum then took up to half as many instructions
+   * more in some processes than in others.
    */
   static long sumPacked(final byte[] src, final int pos, final int count, final int width) {
+    return sumPacked(src, pos, count, width, NARROWEST_NOT_LOADED);
+  }
+
+  /**
+   * {@link #sumPacked(byte[], int, int, int)} with a load for each code wider than
+   * {@value #WIDEST_IN_BLOCKS} and narrower than {@code narrowestNotLoaded} bits.
+   */
+  static long sumPacked(final byte[] src, final int pos, final int count, final int width,
+      final int narrowestNotLoaded) {
     if (width == 0 || count <= 0) {
       return 0L;
     }
     long sum = 0L;
-    if (width == 64) {
+    if (width == Long.SIZE) {
       for (int i = 0; i < count; i++) {
         sum += getLongLE(src, pos + (i << 3));
       }
       return sum;
     }
+    if (width > WIDEST_IN_BLOCKS) {
+      return width < narrowestNotLoaded
+          ? sumLoaded(src, pos, count, width)
+          : sumWide(src, pos, count, width);
+    }
+    final int codes = codesOfBlock(width);
+    final int bits = codes * width;
+    // Every second code of a block, every second sum of two, and the lower sum of four.
+    long single = (1L << width) - 1L;
+    long pair = 0L;
+    long four = 0L;
+    if (codes > 2) {
+      single |= single << 2 * width;
+      pair = (1L << 2 * width) - 1L;
+    }
+    if (codes > 4) {
+      single |= single << 4 * width;
+      pair |= pair << 4 * width;
+      four = (1L << 4 * width) - 1L;
+    }
+    final int whole = codesBeforeLastWord(src.length - pos, count / codes, bits);
+    int bytePos = pos;
+    long word = wordAt(src, bytePos);
+    int used = 0;
+    for (int i = 0; i < whole; i++) {
+      long block = word >>> used;
+      used += bits;
+      if (used >= Long.SIZE) {
+        bytePos += Long.BYTES;
+        word = getLongLE(src, bytePos);
+        used -= Long.SIZE;
+        block |= word << (bits - used);
+      }
+      sum += sumOfBlock(block, width, codes, single, pair, four);
+    }
+    int left = count - whole * codes;
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      BLOCKS_SUMMED.add(whole + (left + codes - 1) / codes);
+      CODES_READ_AT_END.add(left);
+    }
+    for (; left > 0; left -= codes) {
+      long block = word >>> used;
+      used += bits;
+      if (used >= Long.SIZE) {
+        bytePos += Long.BYTES;
+        word = wordAt(src, bytePos);
+        used -= Long.SIZE;
+        block |= word << (bits - used);
+      }
+      if (left < codes) {
+        block &= (1L << left * width) - 1L;
+      }
+      sum += sumOfBlock(block, width, codes, single, pair, four);
+    }
+    return sum;
+  }
+
+  /**
+   * {@link #sumPacked(byte[], int, int, int)} code by code. Unlike there, no loop of its own for the
+   * words that lie whole in the array: with one, codes of 48 bits and more took a tenth longer than
+   * with a load for each.
+   */
+  private static long sumWide(final byte[] src, final int pos, final int count, final int width) {
     final long mask = (1L << width) - 1L;
-    int i = 0;
-    if (width <= 32) {
-      long acc = 0L;
-      int avail = 0;
-      int p = pos;
-      // An int refill must stay inside src; the last few values drain byte-wise below.
-      final int safeInt = src.length - 4;
-      while (i < count) {
-        if (avail < width) {
-          if (p > safeInt) {
-            break;
-          }
-          acc |= (getIntLE(src, p) & 0xFFFFFFFFL) << avail;
-          p += 4;
-          avail += 32;
-        }
-        sum += acc & mask;
-        acc >>>= width;
-        avail -= width;
-        i++;
+    long sum = 0L;
+    int bytePos = pos;
+    long word = wordAt(src, bytePos);
+    int used = 0;
+    for (int i = 0; i < count; i++) {
+      long code = word >>> used;
+      used += width;
+      if (used >= Long.SIZE) {
+        bytePos += Long.BYTES;
+        word = wordAt(src, bytePos);
+        used -= Long.SIZE;
+        code |= word << (width - used);
       }
-      // Byte-wise tail from the exact bit offset (the buffer's pending bits are re-read).
-      long bitPos = (long) i * width;
-      int bytePos = pos + (int) (bitPos >>> 3);
-      acc = 0L;
-      avail = 0;
-      final int skew = (int) (bitPos & 7);
-      if (skew != 0 && i < count) {
-        acc = (src[bytePos++] & 0xFFL) >>> skew;
-        avail = 8 - skew;
-      }
-      while (i < count) {
-        while (avail < width) {
-          acc |= (long) (src[bytePos++] & 0xFF) << avail;
-          avail += 8;
-        }
-        sum += acc & mask;
-        acc >>>= width;
-        avail -= width;
-        i++;
-      }
-      return sum;
+      sum += code & mask;
     }
-    if (width <= 57) {
-      long bitPos = 0L;
-      final int safeBytes = src.length - 8;
-      while (i < count) {
-        final int bytePos = pos + (int) (bitPos >>> 3);
-        if (bytePos > safeBytes) {
-          break;
-        }
-        sum += (getLongLE(src, bytePos) >>> (bitPos & 7)) & mask;
-        bitPos += width;
-        i++;
-      }
+    return sum;
+  }
+
+  /** The sum that goes with {@link #unpackLoaded(byte[], int, int, int, long, long[], int)}. */
+  private static long sumLoaded(final byte[] src, final int pos, final int count, final int width) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_LOADED_ONE_BY_ONE.add(count);
     }
-    if (i < count) {
-      long bitPos = (long) i * width;
-      int bytePos = pos + (int) (bitPos >>> 3);
-      long acc = 0L;
-      int avail = 0;
-      final int skew = (int) (bitPos & 7);
-      if (skew != 0) {
-        acc = (src[bytePos++] & 0xFFL) >>> skew;
-        avail = 8 - skew;
-      }
-      while (i < count) {
-        while (avail < width) {
-          acc |= (long) (src[bytePos++] & 0xFF) << avail;
-          avail += 8;
-        }
-        sum += acc & mask;
-        acc >>>= width;
-        avail -= width;
-        i++;
+    final long mask = (1L << width) - 1L;
+    final int loadable = loadable(src.length - pos, count, width);
+    long sum = 0L;
+    int bitPos = 0;
+    for (int i = 0; i < loadable; i++) {
+      sum += (getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask;
+      bitPos += width;
+    }
+    if (loadable < count) {
+      sum += (lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask;
+    }
+    return sum;
+  }
+
+  /** How many codes of {@code width} bits, 1 to {@value #WIDEST_IN_BLOCKS}, a sum adds up at once. */
+  private static int codesOfBlock(final int width) {
+    return Integer.highestOneBit(Math.min(8, (Long.SIZE - 1) / width));
+  }
+
+  /**
+   * The sum of the {@code codes} lowest codes of {@code block}: neighbours are added until one sum is
+   * left. The sum of two codes needs one bit more than a code, and the place of two codes has it.
+   */
+  private static long sumOfBlock(final long block, final int width, final int codes, final long single, final long pair,
+      final long four) {
+    long sum = (block & single) + (block >>> width & single);
+    if (codes > 2) {
+      sum = (sum & pair) + (sum >>> 2 * width & pair);
+      if (codes > 4) {
+        sum = sum + (sum >>> 4 * width) & four;
       }
     }
     return sum;
+  }
+
+  /**
+   * How many of the first {@code count} codes of {@code width} bits start in a byte from which eight
+   * bytes can be loaded, when {@code bytes} bytes follow the start of the run.
+   */
+  private static int loadable(final int bytes, final int count, final int width) {
+    final int lastStart = bytes - Long.BYTES;
+    return lastStart < 0
+        ? 0
+        : (int) Math.min(count, (8L * lastStart + 7) / width + 1);
+  }
+
+  /** Widest code of which 63 bits hold two. */
+  static final int WIDEST_IN_BLOCKS = 31;
+
+  /** Widest code of which one 8-byte load always holds two, whatever bit the first one starts at. */
+  static final int MAX_PAIRED_WIDTH = 28;
+
+  /**
+   * Plain codes too wide for pairs and narrower than this are loaded one by one: up to 56 bits, of
+   * which a load always holds one whatever bit it starts at, but none where a load is put together
+   * from bytes. A constant, so that the JIT keeps only the loop in use.
+   */
+  private static final int NARROWEST_NOT_LOADED = MANUAL_LE
+      ? 0
+      : 57;
+
+  /** Counted only where {@link ProjectionColumnStore#segmentDiagEnabled()}. */
+  private static final LongAdder BLOCKS_SUMMED = new LongAdder();
+  private static final LongAdder CODES_LOADED_ONE_BY_ONE = new LongAdder();
+  private static final LongAdder CODES_DECODED_IN_PAIRS = new LongAdder();
+  /** By a loop that looks for the end of the segment before each load. */
+  private static final LongAdder CODES_READ_AT_END = new LongAdder();
+
+  static long codesLoadedOneByOne() {
+    return CODES_LOADED_ONE_BY_ONE.sum();
+  }
+
+  static long codesDecodedInPairs() {
+    return CODES_DECODED_IN_PAIRS.sum();
+  }
+
+  static long codesReadAtEnd() {
+    return CODES_READ_AT_END.sum();
+  }
+
+  static long blocksSummed() {
+    return BLOCKS_SUMMED.sum();
+  }
+
+  /** Widest code of which one 8-byte load holds eight; eight of them end on a byte boundary. */
+  static final int MAX_GROUPED_WIDTH = Byte.SIZE;
+
+  /**
+   * Unpack {@code count} codes of {@code width} bits, 1 to {@value #MAX_PAIRED_WIDTH}, as
+   * {@code base + scale * code}. Two codes share one load, which is what pays for the multiplication:
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} loads once per value. The packed
+   * run has to lie inside {@code src}.
+   *
+   * @return the byte position behind the run
+   */
+  static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long scale, final long[] out, final int outOff) {
+    final long mask = (1L << width) - 1L;
+    final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
+    int bitPos = 0;
+    int i = 0;
+    for (; i < pairs; i += 2) {
+      final long window = getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7);
+      out[outOff + i] = base + scale * (window & mask);
+      out[outOff + i + 1] = base + scale * ((window >>> width) & mask);
+      bitPos += 2 * width;
+    }
+    long rest = i < count
+        ? lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)
+        : 0L;
+    for (; i < count; i++) {
+      out[outOff + i] = base + scale * (rest & mask);
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * {@link #unpackScaledInto(byte[], int, int, int, long, long, long[], int)} into a segment, eight
+   * bytes per value from {@code outBase} on.
+   */
+  static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long scale, final MemorySegment out, final long outBase) {
+    final long mask = (1L << width) - 1L;
+    final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
+    int bitPos = 0;
+    int i = 0;
+    for (; i < pairs; i += 2) {
+      final long window = getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7);
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), base + scale * (window & mask));
+      SegmentAccess.putLong(out, outBase + ((long) (i + 1) << 3), base + scale * ((window >>> width) & mask));
+      bitPos += 2 * width;
+    }
+    long rest = i < count
+        ? lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)
+        : 0L;
+    for (; i < count; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), base + scale * (rest & mask));
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * Unpack {@code count} codes of {@code width} bits, 1 to {@value #MAX_GROUPED_WIDTH}, as
+   * {@code table[code]}. Eight codes share one load. The table has an entry for every value of
+   * {@code width} bits; the packed run has to lie inside {@code src}.
+   *
+   * @return the byte position behind the run
+   */
+  static int unpackMappedInto(final byte[] src, final int pos, final int count, final int width, final long[] table,
+      final long[] out, final int outOff) {
+    final int mask = (1 << width) - 1;
+    final int safeBytes = src.length - Long.BYTES;
+    int bytePos = pos;
+    int i = 0;
+    while (i <= count - 8 && bytePos <= safeBytes) {
+      final long word = getLongLE(src, bytePos);
+      final int at = outOff + i;
+      out[at] = table[(int) word & mask];
+      out[at + 1] = table[(int) (word >>> width) & mask];
+      out[at + 2] = table[(int) (word >>> 2 * width) & mask];
+      out[at + 3] = table[(int) (word >>> 3 * width) & mask];
+      out[at + 4] = table[(int) (word >>> 4 * width) & mask];
+      out[at + 5] = table[(int) (word >>> 5 * width) & mask];
+      out[at + 6] = table[(int) (word >>> 6 * width) & mask];
+      out[at + 7] = table[(int) (word >>> 7 * width) & mask];
+      bytePos += width;
+      i += 8;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos)
+        : 0L;
+    for (; i < count; i++) {
+      out[outOff + i] = table[(int) rest & mask];
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * {@link #unpackMappedInto(byte[], int, int, int, long[], long[], int)} into a segment, eight bytes
+   * per value from {@code outBase} on.
+   */
+  static int unpackMappedInto(final byte[] src, final int pos, final int count, final int width, final long[] table,
+      final MemorySegment out, final long outBase) {
+    final int mask = (1 << width) - 1;
+    final int safeBytes = src.length - Long.BYTES;
+    int bytePos = pos;
+    int i = 0;
+    while (i <= count - 8 && bytePos <= safeBytes) {
+      final long word = getLongLE(src, bytePos);
+      final long at = outBase + ((long) i << 3);
+      SegmentAccess.putLong(out, at, table[(int) word & mask]);
+      SegmentAccess.putLong(out, at + 8, table[(int) (word >>> width) & mask]);
+      SegmentAccess.putLong(out, at + 16, table[(int) (word >>> 2 * width) & mask]);
+      SegmentAccess.putLong(out, at + 24, table[(int) (word >>> 3 * width) & mask]);
+      SegmentAccess.putLong(out, at + 32, table[(int) (word >>> 4 * width) & mask]);
+      SegmentAccess.putLong(out, at + 40, table[(int) (word >>> 5 * width) & mask]);
+      SegmentAccess.putLong(out, at + 48, table[(int) (word >>> 6 * width) & mask]);
+      SegmentAccess.putLong(out, at + 56, table[(int) (word >>> 7 * width) & mask]);
+      bytePos += width;
+      i += 8;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos)
+        : 0L;
+    for (; i < count; i++) {
+      SegmentAccess.putLong(out, outBase + ((long) i << 3), table[(int) rest & mask]);
+      rest >>>= width;
+    }
+    return pos + ((count * width + 7) >>> 3);
+  }
+
+  /**
+   * Wrapped sum of {@code table[code]} over a run that
+   * {@link #unpackMappedInto(byte[], int, int, int, long[], long[], int)} could unpack.
+   */
+  static long sumMapped(final byte[] src, final int pos, final int count, final int width, final long[] table) {
+    final int mask = (1 << width) - 1;
+    final int safeBytes = src.length - Long.BYTES;
+    int bytePos = pos;
+    int i = 0;
+    long sum = 0L;
+    while (i <= count - 8 && bytePos <= safeBytes) {
+      final long word = getLongLE(src, bytePos);
+      sum += table[(int) word & mask] + table[(int) (word >>> width) & mask] + table[(int) (word >>> 2 * width) & mask]
+          + table[(int) (word >>> 3 * width) & mask] + table[(int) (word >>> 4 * width) & mask]
+          + table[(int) (word >>> 5 * width) & mask] + table[(int) (word >>> 6 * width) & mask]
+          + table[(int) (word >>> 7 * width) & mask];
+      bytePos += width;
+      i += 8;
+    }
+    long rest = i < count
+        ? lastWord(src, bytePos)
+        : 0L;
+    for (; i < count; i++) {
+      sum += table[(int) rest & mask];
+      rest >>>= width;
+    }
+    return sum;
+  }
+
+  /**
+   * How many of the first {@code count} codes end before the last bit of the whole words that {@code
+   * bytes} bytes hold, so that the word a code ends in, or the one behind it, can be loaded.
+   */
+  private static int codesBeforeLastWord(final int bytes, final int count, final int width) {
+    return bytes < Long.BYTES
+        ? 0
+        : (int) Math.min(count, ((bytes >>> 3) * (long) Long.SIZE - 1) / width);
+  }
+
+  /**
+   * The little-endian word at {@code pos}, of which the bytes behind the end of {@code src} are zero.
+   */
+  private static long wordAt(final byte[] src, final int pos) {
+    return pos <= src.length - Long.BYTES
+        ? getLongLE(src, pos)
+        : lastWord(src, pos);
+  }
+
+  /**
+   * The bytes from {@code pos} on, at most eight and only those inside {@code src}, as one
+   * little-endian word: the end of a packed run without a load behind the array.
+   */
+  private static long lastWord(final byte[] src, final int pos) {
+    final int bytes = Math.min(Long.BYTES, src.length - pos);
+    long word = 0L;
+    for (int i = 0; i < bytes; i++) {
+      word |= (src[pos + i] & 0xFFL) << (i << 3);
+    }
+    return word;
   }
 
   /** {@link #unpackInto(Cursor, int, int, long, long[], int)} for int outputs (dict ids). */

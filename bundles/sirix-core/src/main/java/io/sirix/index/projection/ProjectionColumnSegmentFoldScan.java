@@ -6,6 +6,7 @@ package io.sirix.index.projection;
 import io.sirix.index.projection.ProjectionColumnStore.ColumnSegmentFetcher;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.ProjectionIndexScan.PredicateTree;
+import io.sirix.index.projection.ProjectionIntegerForms.Bound;
 
 import java.util.Arrays;
 
@@ -34,9 +35,10 @@ import java.util.Arrays;
  * the slice kernels over randomized stores.
  *
  * <p>
- * <b>Eligibility.</b> Only plain-FOR numeric streams (width 0–56 or 64) and boolean streams are
- * foldable; an ALP-escaped double stream ({@code width == 65}) or any reserved escape routes the
- * query to the slice kernels via {@link #eligible} — never an error.
+ * <b>Eligibility.</b> Integer lanes in each of their forms (FMT-240) and boolean streams are
+ * foldable; an ALP-escaped double stream ({@code width == 65}) or an unassigned selector routes the
+ * query to the slice kernels via {@link #eligible} — never an error. A predicate over a lane with a
+ * divisor or a dictionary compares its codes with the literal translated once per row group.
  *
  * <p>
  * <b>Exactness contract.</b> A numeric aggregate that includes {@link #AGG_SUM} is gated by
@@ -69,7 +71,30 @@ public final class ProjectionColumnSegmentFoldScan {
     final long[] aggVals = new long[BLOCK_VALUES];
     /** Mask stack for {@link PredicateTree} programs — depth bounded by the tree contract. */
     final long[][] stack = new long[PredicateTree.MAX_LEAVES][BLOCK_WORDS];
+    /** Entries of the dictionary the aggregate column's current row group is coded in. */
+    final long[] table = new long[ProjectionIntegerForms.MAX_ENTRIES];
+    final Stream aggregate = new Stream();
+    /** One for each predicate; grows with the widest filter this thread has run. */
+    Stream[] predicates = {};
+
+    /**
+     * The states of {@code n} predicate columns, used again by the next scan of this thread. They keep
+     * the last segment they were opened on.
+     */
+    Stream[] predicateStreams(final int n) {
+      if (predicates.length < n) {
+        final int before = predicates.length;
+        predicates = Arrays.copyOf(predicates, n);
+        for (int i = before; i < n; i++) {
+          predicates[i] = new Stream();
+        }
+      }
+      return predicates;
+    }
   }
+
+  private static final byte[][][] NO_BYTES = {};
+  private static final boolean[] NO_KINDS = {};
 
   private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
@@ -77,7 +102,7 @@ public final class ProjectionColumnSegmentFoldScan {
    * Per-leaf parsed view over one column's BODY segment bytes — a mutable flyweight reused across
    * leaves (thread-confined to one kernel invocation). Wire form after the 6-byte PIXS header:
    * {@code flags; [rowCount > 0] min, max; presence marker [+ words];} then
-   * {@code NUMERIC: base, width, packed values | BOOLEAN: words verbatim}.
+   * {@code NUMERIC: an integer lane (FMT-240) | BOOLEAN: words verbatim}.
    */
   private static final class Stream {
     byte[] seg;
@@ -86,21 +111,33 @@ public final class ProjectionColumnSegmentFoldScan {
     int presenceMode;
     int presenceBase;
     long base;
+    /** Selector of the lane; one of the two forms of {@link ProjectionIntegerForms}, or plain. */
+    int selector;
+    /** Bits of one code. */
     int width;
     int valuesBase;
+    /** Divisor form only. */
+    long divisor;
+    /** Dictionary form only: where its count byte is, and the number of its entries. */
+    int dictionaryBase;
+    int entries;
+    /** The predicate's literals as this lane's codes are compared with them, see {@link #aim}. */
+    long lit;
+    long high;
     int boolBase;
-    boolean numeric;
-    boolean plainWidth;
+    boolean foldable;
 
-    void open(final byte[] segment, final int rowCount, final boolean numericKind) {
+    /** Read the bounds, which is all that a row group they prune costs. */
+    void open(final byte[] segment) {
       this.seg = segment;
-      this.numeric = numericKind;
-      this.plainWidth = true;
-      if (rowCount <= 0) {
-        return;
-      }
       this.min = ProjectionIndexRowGroupCodec.getLongLE(segment, 7);
       this.max = ProjectionIndexRowGroupCodec.getLongLE(segment, 15);
+    }
+
+    /** Read the presence marker and, of a numeric column, the selector of its lane. */
+    void openBody(final int rowCount, final boolean numericKind) {
+      final byte[] segment = seg;
+      this.foldable = true;
       int pos = 23;
       this.presenceMode = segment[pos] & 0xFF;
       pos++;
@@ -109,13 +146,70 @@ public final class ProjectionColumnSegmentFoldScan {
         pos += ((rowCount + 63) >>> 6) << 3;
       }
       if (numericKind) {
-        this.base = ProjectionIndexRowGroupCodec.getLongLE(segment, pos);
-        this.width = segment[pos + 8] & 0xFF;
-        this.valuesBase = pos + 9;
-        this.plainWidth = width <= 56 || width == 64;
+        this.selector = segment[pos + 8] & 0xFF;
+        this.width = selector;
+        this.valuesBase = pos + ProjectionIntegerForms.HEAD_BYTES;
+        this.foldable = selector <= 56 || selector == 64 || ProjectionIntegerForms.isForm(selector);
       } else {
         this.boolBase = pos;
       }
+    }
+
+    /** Read the base of the lane, and what a new form has between its head and its codes. */
+    void openLane(final int rowCount) {
+      final int at = valuesBase;
+      this.base = ProjectionIndexRowGroupCodec.getLongLE(seg, at - ProjectionIntegerForms.HEAD_BYTES);
+      if (!ProjectionIntegerForms.isForm(selector)) {
+        return;
+      }
+      if (selector == ProjectionIntegerForms.SELECTOR_DIVISOR) {
+        this.divisor = ProjectionIntegerForms.readDivisor(seg, at);
+        this.width = ProjectionIntegerForms.requireDivisorForm(seg, at, rowCount, divisor);
+        this.valuesBase = at + ProjectionIntegerForms.DIVISOR_BYTES;
+      } else {
+        this.entries = ProjectionIntegerForms.requireDictionaryForm(seg, at, rowCount);
+        this.width = ProjectionIntegerForms.codeWidth(entries);
+        this.dictionaryBase = at;
+        this.valuesBase = ProjectionIntegerForms.codesOf(at, entries);
+      }
+    }
+
+    /**
+     * Take the literals of {@code p} for this row group, as the codes that {@link #unpackCodes}
+     * delivers are compared with them. A plain lane delivers its cells, so there they stay as they are.
+     */
+    void aim(final ColumnPredicate p, final int rowCount) {
+      openLane(rowCount);
+      if (!ProjectionIntegerForms.isForm(selector)) {
+        this.lit = p.longLit;
+        this.high = p.highLit;
+        return;
+      }
+      this.lit = codeOf(p.longLit, switch (p.op) {
+        case GT, LE, BETWEEN_GT_LT, BETWEEN_GT_LE -> Bound.FLOOR;
+        case GE, LT, BETWEEN_GE_LT, BETWEEN_GE_LE -> Bound.CEILING;
+        case EQ, NE -> Bound.EXACT;
+        case STR_LT, STR_LE, STR_GT, STR_GE, STR_CONTAINS, KEY_IN ->
+          throw new IllegalStateException("no integer comparison in the fold-scan kernel: " + p.op);
+      });
+      switch (p.op) {
+        case BETWEEN_GT_LT, BETWEEN_GE_LT -> this.high = codeOfUpper(p.highLit, Bound.CEILING);
+        case BETWEEN_GT_LE, BETWEEN_GE_LE -> this.high = codeOfUpper(p.highLit, Bound.FLOOR);
+        default -> this.high = 0L;
+      }
+    }
+
+    private long codeOf(final long literal, final Bound bound) {
+      return selector == ProjectionIntegerForms.SELECTOR_DIVISOR
+          ? ProjectionIntegerForms.translate(literal, bound, base, divisor)
+          : ProjectionIntegerForms.translate(literal, bound, seg, dictionaryBase, entries, base);
+    }
+
+    /** {@link #codeOf} for the upper literal of a range, whose lower one has checked the entries. */
+    private long codeOfUpper(final long literal, final Bound bound) {
+      return selector == ProjectionIntegerForms.SELECTOR_DIVISOR
+          ? ProjectionIntegerForms.translate(literal, bound, base, divisor)
+          : ProjectionIntegerForms.search(literal, bound, seg, dictionaryBase, entries, base);
     }
 
     /** Presence word {@code w} (leaf-global index) with tail semantics identical to decode. */
@@ -135,22 +229,56 @@ public final class ProjectionColumnSegmentFoldScan {
 
     /**
      * Wrapped sum of {@code count} values from value {@code valueStart} straight off the packed bits —
-     * {@code count · base + Σ packed}; exact whenever the true total fits a long, which the caller's
-     * zone-map pre-flight guarantees.
+     * {@code count · base + divisor · Σ packed}, or the entries of the codes; exact whenever the true
+     * total fits a long, which the caller's zone-map pre-flight guarantees.
+     *
+     * @param table where the entries of a dictionary may be put
      */
-    long sumBlock(final int valueStart, final int count) {
-      final int byteOff = valuesBase + (width == 64
-          ? valueStart << 3
-          : (valueStart >>> 3) * width);
+    long sumBlock(final int valueStart, final int count, final long[] table) {
+      final int byteOff = blockBase(valueStart);
+      if (selector == ProjectionIntegerForms.SELECTOR_DICTIONARY) {
+        ProjectionIntegerForms.loadTable(seg, dictionaryBase, entries, base, table);
+        return ProjectionIndexRowGroupCodec.sumMapped(seg, byteOff, count, width, table);
+      }
+      if (selector == ProjectionIntegerForms.SELECTOR_DIVISOR) {
+        return base * count + divisor * ProjectionIndexRowGroupCodec.sumPacked(seg, byteOff, count, width);
+      }
       return base * count + ProjectionIndexRowGroupCodec.sumPacked(seg, byteOff, count, width);
     }
 
-    /** Unpack {@code count} values of the block starting at value {@code valueStart}. */
-    void unpackBlock(final int valueStart, final int count, final long[] out) {
-      final int byteOff = valuesBase + (width == 64
+    /**
+     * Unpack {@code count} values of the block starting at value {@code valueStart}.
+     *
+     * @param table where the entries of a dictionary may be put
+     */
+    void unpackBlock(final int valueStart, final int count, final long[] out, final long[] table) {
+      final int byteOff = blockBase(valueStart);
+      switch (selector) {
+        case ProjectionIntegerForms.SELECTOR_DIVISOR ->
+          ProjectionIndexRowGroupCodec.unpackScaledInto(seg, byteOff, count, width, base, divisor, out, 0);
+        case ProjectionIntegerForms.SELECTOR_DICTIONARY -> {
+          ProjectionIntegerForms.loadTable(seg, dictionaryBase, entries, base, table);
+          ProjectionIndexRowGroupCodec.unpackMappedInto(seg, byteOff, count, width, table, out, 0);
+        }
+        default -> ProjectionIndexRowGroupCodec.unpackInto(seg, byteOff, count, width, base, out, 0);
+      }
+    }
+
+    /**
+     * Unpack what {@link #lit} and {@link #high} are compared with: the codes of the block, which are
+     * the values themselves in the plain form.
+     */
+    void unpackCodes(final int valueStart, final int count, final long[] out) {
+      final int byteOff = blockBase(valueStart);
+      ProjectionIndexRowGroupCodec.unpackInto(seg, byteOff, count, width, ProjectionIntegerForms.isForm(selector)
+          ? 0L
+          : base, out, 0);
+    }
+
+    private int blockBase(final int valueStart) {
+      return valuesBase + (width == 64
           ? valueStart << 3
           : (valueStart >>> 3) * width);
-      ProjectionIndexRowGroupCodec.unpackInto(seg, byteOff, count, width, base, out, 0);
     }
   }
 
@@ -158,9 +286,9 @@ public final class ProjectionColumnSegmentFoldScan {
 
   /**
    * Whether the fused kernels can serve this query shape: every predicate column sliceable and
-   * non-string, and every involved NUMERIC stream plain-FOR in every leaf (no ALP or reserved width
-   * escapes). Fetches (and caches) the involved columns' bytes — so a {@code true} answer means the
-   * kernels' substrate is already resident.
+   * non-string, and every involved NUMERIC stream an integer lane in every leaf (no ALP and no
+   * unassigned selector). Fetches (and caches) the involved columns' bytes — so a {@code true} answer
+   * means the kernels' substrate is already resident.
    *
    * @throws IllegalStateException on corrupt/missing segments (same contract as
    *         {@link ProjectionColumnStore#columnBytes(int)}) — callers decline through the established
@@ -189,7 +317,7 @@ public final class ProjectionColumnSegmentFoldScan {
         && !ProjectionIndexRowGroupPage.isTemporalKind(store.columnKind(aggColOrNegative))) {
       return false;
     }
-    final Stream probe = new Stream();
+    final Stream probe = SCRATCH.get().aggregate;
     for (int i = 0; i <= predicates.length; i++) {
       final int col = i < predicates.length
           ? predicates[i].column
@@ -197,7 +325,7 @@ public final class ProjectionColumnSegmentFoldScan {
       if (col < 0) {
         continue;
       }
-      // Long-lane columns are the ones the plain-width probe applies to — the same set
+      // Long-lane columns are the ones the selector probe applies to — the same set
       // predicateNumeric will send down the unpacking arm, so the probe must cover exactly them.
       final boolean longLaneKind = ProjectionIndexRowGroupPage.isLongLaneKind(store.columnKind(col));
       if (!longLaneKind) {
@@ -209,8 +337,9 @@ public final class ProjectionColumnSegmentFoldScan {
         if (rowCount <= 0) {
           continue;
         }
-        probe.open(segments[leaf], rowCount, true);
-        if (!probe.plainWidth) {
+        probe.open(segments[leaf]);
+        probe.openBody(rowCount, true);
+        if (!probe.foldable) {
           return false;
         }
       }
@@ -229,8 +358,8 @@ public final class ProjectionColumnSegmentFoldScan {
       final int fromRowGroup, final int toRowGroup, final ColumnSegmentFetcher fetcher) {
     final byte[][][] predBytes = resolvePredicateBytes(store, predicates, fetcher);
     final boolean[] predNumeric = predicateNumeric(store, predicates);
-    final Stream[] streams = newStreams(predicates.length);
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(predicates.length);
     long total = 0;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
@@ -332,15 +461,19 @@ public final class ProjectionColumnSegmentFoldScan {
     if ((aggMask & AGG_SUM) != 0) {
       requireSumFitsLong(store, numericColumn, aggBytes, fromRowGroup, toRowGroup, acc);
     }
-    final Stream[] streams = newStreams(predicates.length);
-    final Stream aggStream = new Stream();
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(predicates.length);
+    final Stream aggStream = s.aggregate;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
       if (rowCount <= 0 || !openRowGroup(streams, predBytes, predNumeric, predicates, leaf, rowCount)) {
         continue;
       }
       openAggregateColumn(aggStream, aggBytes[leaf], rowCount, numericColumn);
+      if (predicates.length == 0 && aggStream.width == 0 && aggStream.presenceMode == 0) {
+        foldConstant(rowCount, aggStream.base, acc, aggMask);
+        continue;
+      }
       final int presWords = (rowCount + 63) >>> 6;
       for (int blockStart = 0; blockStart < rowCount; blockStart += BLOCK_VALUES) {
         final int rows = Math.min(BLOCK_VALUES, rowCount - blockStart);
@@ -431,11 +564,13 @@ public final class ProjectionColumnSegmentFoldScan {
    */
   private static void openAggregateColumn(final Stream aggStream, final byte[] segment, final int rowCount,
       final int numericColumn) {
-    aggStream.open(segment, rowCount, true);
-    if (!aggStream.plainWidth) {
-      throw new IllegalStateException("Aggregate column " + numericColumn
-          + " has a non-plain width escape — kernel dispatched without eligibility check");
+    aggStream.open(segment);
+    aggStream.openBody(rowCount, true);
+    if (!aggStream.foldable) {
+      throw new IllegalStateException(
+          "Aggregate column " + numericColumn + " has no integer lane — kernel dispatched without eligibility check");
     }
+    aggStream.openLane(rowCount);
   }
 
   /**
@@ -465,6 +600,10 @@ public final class ProjectionColumnSegmentFoldScan {
   private static void foldMaskedBlock(final long[] maskWords, final Stream aggStream, final Scratch s,
       final int blockStart, final int rows, final int words, final int wordBase, final int presWords,
       final int rowCount, final long[] acc, final int aggMask) {
+    if (aggStream.width == 0) {
+      foldConstantBlock(maskWords, aggStream, words, wordBase, presWords, rowCount, acc, aggMask);
+      return;
+    }
     // Dispatched once per block, never per row: each arm is then a single fixed loop shape.
     if ((aggMask & AGG_EXTREMA) == 0) {
       foldMaskedBlockSum(maskWords, aggStream, s, blockStart, rows, words, wordBase, presWords, rowCount, acc);
@@ -473,6 +612,29 @@ public final class ProjectionColumnSegmentFoldScan {
     } else {
       foldMaskedBlockOneExtremum(maskWords, aggStream, s, blockStart, rows, words, wordBase, presWords, rowCount, acc,
           (aggMask & AGG_MIN) != 0);
+    }
+  }
+
+  /** A lane without codes holds its base in every row, so counting the surviving rows is enough. */
+  private static void foldConstantBlock(final long[] maskWords, final Stream aggStream, final int words,
+      final int wordBase, final int presWords, final int rowCount, final long[] acc, final int aggMask) {
+    long count = 0L;
+    for (int w = 0; w < words; w++) {
+      count += Long.bitCount(maskWords[w] & aggStream.presenceWord(wordBase + w, presWords, rowCount));
+    }
+    if (count > 0L) {
+      foldConstant(count, aggStream.base, acc, aggMask);
+    }
+  }
+
+  private static void foldConstant(final long count, final long cell, final long[] acc, final int aggMask) {
+    acc[0] += count;
+    acc[1] += count * cell;
+    if ((aggMask & AGG_MIN) != 0) {
+      acc[2] = Math.min(acc[2], cell);
+    }
+    if ((aggMask & AGG_MAX) != 0) {
+      acc[3] = Math.max(acc[3], cell);
     }
   }
 
@@ -510,7 +672,7 @@ public final class ProjectionColumnSegmentFoldScan {
         : acc[3];
     final long[] vals = s.aggVals;
     if (blockDense(maskWords, aggStream, rows, words, wordBase, presWords, rowCount)) {
-      aggStream.unpackBlock(blockStart, rows, vals);
+      aggStream.unpackBlock(blockStart, rows, vals, s.table);
       count += rows;
       sum += sumDense(vals, 0, rows);
       final long e = wantMin
@@ -529,7 +691,7 @@ public final class ProjectionColumnSegmentFoldScan {
           continue;
         }
         if (!unpacked) {
-          aggStream.unpackBlock(blockStart, rows, vals);
+          aggStream.unpackBlock(blockStart, rows, vals, s.table);
           unpacked = true;
         }
         final int rowBase = w << 6;
@@ -580,7 +742,7 @@ public final class ProjectionColumnSegmentFoldScan {
     long sum = acc[1];
     if (blockDense(maskWords, aggStream, rows, words, wordBase, presWords, rowCount)) {
       acc[0] = count + rows;
-      acc[1] = sum + aggStream.sumBlock(blockStart, rows);
+      acc[1] = sum + aggStream.sumBlock(blockStart, rows, s.table);
       return;
     }
     final long[] vals = s.aggVals;
@@ -591,7 +753,7 @@ public final class ProjectionColumnSegmentFoldScan {
         continue;
       }
       if (!unpacked) {
-        aggStream.unpackBlock(blockStart, rows, vals);
+        aggStream.unpackBlock(blockStart, rows, vals, s.table);
         unpacked = true;
       }
       final int rowBase = w << 6;
@@ -620,7 +782,7 @@ public final class ProjectionColumnSegmentFoldScan {
     long max = acc[3];
     final long[] vals = s.aggVals;
     if (blockDense(maskWords, aggStream, rows, words, wordBase, presWords, rowCount)) {
-      aggStream.unpackBlock(blockStart, rows, vals);
+      aggStream.unpackBlock(blockStart, rows, vals, s.table);
       count += rows;
       sum += sumDense(vals, 0, rows);
       min = Math.min(min, minDense(vals, 0, rows));
@@ -635,7 +797,7 @@ public final class ProjectionColumnSegmentFoldScan {
         if (!unpacked) {
           // Unpack the aggregate block only once a bit actually survives the mask AND —
           // fully filtered/absent blocks never touch the packed values at all.
-          aggStream.unpackBlock(blockStart, rows, vals);
+          aggStream.unpackBlock(blockStart, rows, vals, s.table);
           unpacked = true;
         }
         final int rowBase = w << 6;
@@ -745,9 +907,9 @@ public final class ProjectionColumnSegmentFoldScan {
     final ColumnPredicate[] leaves = tree.leaves;
     final byte[][][] leafBytes = resolvePredicateBytes(store, leaves, fetcher);
     final boolean[] leafNumeric = predicateNumeric(store, leaves);
-    final Stream[] streams = newStreams(leaves.length);
-    final boolean[] leafLive = new boolean[leaves.length];
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(leaves.length);
+    final boolean[] leafLive = new boolean[leaves.length];
     long total = 0;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
@@ -811,10 +973,10 @@ public final class ProjectionColumnSegmentFoldScan {
     if ((aggMask & AGG_SUM) != 0) {
       requireSumFitsLong(store, numericColumn, aggBytes, fromRowGroup, toRowGroup, acc);
     }
-    final Stream[] streams = newStreams(leaves.length);
-    final boolean[] leafLive = new boolean[leaves.length];
-    final Stream aggStream = new Stream();
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(leaves.length);
+    final boolean[] leafLive = new boolean[leaves.length];
+    final Stream aggStream = s.aggregate;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
       if (rowCount <= 0 || !openTreeRowGroup(streams, leafLive, leafBytes, leafNumeric, leaves, tree, leaf, rowCount)) {
@@ -843,20 +1005,9 @@ public final class ProjectionColumnSegmentFoldScan {
   private static boolean openTreeRowGroup(final Stream[] streams, final boolean[] leafLive, final byte[][][] leafBytes,
       final boolean[] leafNumeric, final ColumnPredicate[] leaves, final PredicateTree tree, final int leaf,
       final int rowCount) {
-    for (int i = 0; i < streams.length; i++) {
+    for (int i = 0; i < leaves.length; i++) {
       final Stream st = streams[i];
-      st.open(leafBytes[i][leaf], rowCount, leafNumeric[i]);
-      boolean live = st.presenceMode != 1;
-      if (leafNumeric[i]) {
-        if (!st.plainWidth) {
-          throw new IllegalStateException("Predicate column " + leaves[i].column
-              + " has a non-plain width escape — kernel dispatched without eligibility check");
-        }
-        if (st.min > st.max || ProjectionIndexByteScan.zoneSkip(leaves[i], st.min, st.max)) {
-          live = false;
-        }
-      }
-      leafLive[i] = live;
+      leafLive[i] = openPredicate(st, leafBytes[i][leaf], leafNumeric[i], leaves[i], rowCount);
     }
     // Program over liveness: can the root match at all?
     final boolean[] canMatch = new boolean[PredicateTree.MAX_LEAVES];
@@ -898,7 +1049,7 @@ public final class ProjectionColumnSegmentFoldScan {
         }
         fillAllTrue(slot, rows, words);
         if (leafNumeric[insn]) {
-          st.unpackBlock(blockStart, rows, s.vals);
+          st.unpackCodes(blockStart, rows, s.vals);
           evalNumericBlock(s.vals, leaves[insn], st, words, wordBase, presWords, rowCount, slot);
         } else {
           for (int w = 0; w < words; w++) {
@@ -941,18 +1092,13 @@ public final class ProjectionColumnSegmentFoldScan {
 
   // ==================== shared evaluation ====================
 
-  private static Stream[] newStreams(final int n) {
-    final Stream[] streams = new Stream[n];
-    for (int i = 0; i < n; i++) {
-      streams[i] = new Stream();
-    }
-    return streams;
-  }
-
   private static byte[][][] resolvePredicateBytes(final ProjectionColumnStore store, final ColumnPredicate[] predicates,
       final ColumnSegmentFetcher fetcher) {
     if (predicates == null) {
       throw new IllegalArgumentException("predicates must not be null");
+    }
+    if (predicates.length == 0) {
+      return NO_BYTES;
     }
     final byte[][][] bytes = new byte[predicates.length][][];
     for (int i = 0; i < predicates.length; i++) {
@@ -978,6 +1124,9 @@ public final class ProjectionColumnSegmentFoldScan {
    * the literal was resolved to an id before the predicate was built.
    */
   private static boolean[] predicateNumeric(final ProjectionColumnStore store, final ColumnPredicate[] predicates) {
+    if (predicates.length == 0) {
+      return NO_KINDS;
+    }
     final boolean[] numeric = new boolean[predicates.length];
     for (int i = 0; i < predicates.length; i++) {
       numeric[i] = ProjectionIndexRowGroupPage.isLongLaneKind(store.columnKind(predicates[i].column));
@@ -992,22 +1141,35 @@ public final class ProjectionColumnSegmentFoldScan {
    */
   private static boolean openRowGroup(final Stream[] streams, final byte[][][] predBytes, final boolean[] predNumeric,
       final ColumnPredicate[] predicates, final int leaf, final int rowCount) {
-    for (int i = 0; i < streams.length; i++) {
-      final Stream st = streams[i];
-      st.open(predBytes[i][leaf], rowCount, predNumeric[i]);
-      if (predNumeric[i]) {
-        if (!st.plainWidth) {
-          throw new IllegalStateException("Predicate column " + predicates[i].column
-              + " has a non-plain width escape — kernel dispatched without eligibility check");
-        }
-        // Zone-map prune — numeric predicate columns only (byte-kernel policy).
-        if (st.min > st.max || ProjectionIndexByteScan.zoneSkip(predicates[i], st.min, st.max)) {
-          return false;
-        }
-      }
-      if (st.presenceMode == 1) {
+    for (int i = 0; i < predicates.length; i++) {
+      if (!openPredicate(streams[i], predBytes[i][leaf], predNumeric[i], predicates[i], rowCount)) {
         return false;
       }
+    }
+    return true;
+  }
+
+  /**
+   * Whether {@code predicate} can keep a row of the row group; {@code st} is then ready to be
+   * compared.
+   */
+  private static boolean openPredicate(final Stream st, final byte[] segment, final boolean numeric,
+      final ColumnPredicate predicate, final int rowCount) {
+    st.open(segment);
+    // Zone-map prune — numeric predicate columns only (byte-kernel policy).
+    if (numeric && (st.min > st.max || ProjectionIndexByteScan.zoneSkip(predicate, st.min, st.max))) {
+      return false;
+    }
+    st.openBody(rowCount, numeric);
+    if (numeric && !st.foldable) {
+      throw new IllegalStateException("Predicate column " + predicate.column
+          + " has no integer lane — kernel dispatched without eligibility check");
+    }
+    if (st.presenceMode == 1) {
+      return false;
+    }
+    if (numeric) {
+      st.aim(predicate, rowCount);
     }
     return true;
   }
@@ -1019,10 +1181,10 @@ public final class ProjectionColumnSegmentFoldScan {
   private static boolean evaluateBlock(final Stream[] streams, final ColumnPredicate[] predicates,
       final boolean[] predNumeric, final Scratch s, final int blockStart, final int rows, final int words,
       final int wordBase, final int presWords, final int rowCount) {
-    for (int i = 0; i < streams.length; i++) {
+    for (int i = 0; i < predicates.length; i++) {
       final Stream st = streams[i];
       if (predNumeric[i]) {
-        st.unpackBlock(blockStart, rows, s.vals);
+        st.unpackCodes(blockStart, rows, s.vals);
         evalNumericBlock(s.vals, predicates[i], st, words, wordBase, presWords, rowCount, s.mask);
       } else {
         for (int w = 0; w < words; w++) {
@@ -1049,8 +1211,8 @@ public final class ProjectionColumnSegmentFoldScan {
 
   private static void evalNumericBlock(final long[] vals, final ColumnPredicate p, final Stream st, final int words,
       final int wordBase, final int presWords, final int rowCount, final long[] mask) {
-    final long lit = p.longLit;
-    final long high = p.highLit;
+    final long lit = st.lit;
+    final long high = st.high;
     for (int w = 0; w < words; w++) {
       final long m = mask[w] & st.presenceWord(wordBase + w, presWords, rowCount);
       if (m == 0L) {

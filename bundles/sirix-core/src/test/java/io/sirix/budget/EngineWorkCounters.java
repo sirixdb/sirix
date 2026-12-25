@@ -217,6 +217,32 @@ public final class EngineWorkCounters {
       "one row visited by dense row-mask construction", ProjectionRecordKeySet::denseRowsVisited,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
+  public static final WorkCounter PROJECTION_BLOCKS_SUMMED = WorkCounter.gated("projection.blocksSummed",
+      "one block of two to eight packed codes added up at once", ProjectionColumnStore::blocksSummed,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_LOADED_ONE_BY_ONE =
+      WorkCounter.gated("projection.codesLoadedOneByOne", "one packed code decoded with a load of its own",
+          ProjectionColumnStore::codesLoadedOneByOne, "-Dsirix.projection.segmentDiag=true",
+          ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_DECODED_IN_PAIRS =
+      WorkCounter.gated("projection.codesDecodedInPairs", "one packed code decoded from a load that holds two",
+          ProjectionColumnStore::codesDecodedInPairs, "-Dsirix.projection.segmentDiag=true",
+          ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_READ_AT_END = WorkCounter.gated("projection.codesReadAtEnd",
+      "one packed code summed behind a look for the end of the segment", ProjectionColumnStore::codesReadAtEnd,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_DICTIONARY_ENTRIES = WorkCounter.gated("projection.dictionaryEntries",
+      "one entry of an integer dictionary read from its segment", ProjectionColumnStore::dictionaryEntriesRead,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_DICTIONARY_SLOTS = WorkCounter.gated("projection.dictionarySlots",
+      "one place looked at for the integer dictionary entry of a cell", ProjectionColumnStore::dictionarySlotsProbed,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
   public static final WorkCounter PROJECTION_KEY_SEGMENTS = WorkCounter.gated("projection.keySegments",
       "one projection KEYS segment requested", ProjectionColumnStore::keySegmentsFetched,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);

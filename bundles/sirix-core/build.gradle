@@ -402,6 +402,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.cache.ScratchLeaseTest'
         includeTestsMatching 'io.sirix.diff.JsonDiffSidecarIdentityAllocationBudgetTest'
         includeTestsMatching 'io.sirix.io.bytepipe.JavaLz4BlockDecoderAllocationTest'
+        includeTestsMatching 'io.sirix.index.projection.ProjectionIntegerFormsAllocationTest'
     }
 }
 
@@ -500,6 +501,17 @@ def cleanerStartupTest = tasks.register('cleanerStartupTest', Test) {
     filter { includeTestsMatching 'io.sirix.utils.CleanerStartupTest' }
 }
 
+// A native image loads eight bytes with one instruction and then decodes wide codes by another loop
+// than the JVM (FMT-240). The property is read once per process.
+def projectionDirectLoadTest = tasks.register('projectionDirectLoadTest', Test) {
+    group = 'verification'
+    description = 'Checks the unpacking of projection codes with the loads of a native image.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.sirix.index.projection.NarrowCodeUnpackTest' }
+}
+
 def sharedArenaPolicyCases = [
     'shared-strategy': ['shared', 'false', 'false'],
     'diagnostic-global': ['global', 'false', 'true'],
@@ -559,7 +571,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest, projectionDirectLoadTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -579,6 +591,11 @@ gradle.projectsEvaluated {
         minHeapSize = '128m'
         systemProperty 'sirix.allocator.maxSize', '128M'
         systemProperty 'sirix.cache.page.max.entries', '7'
+    }
+    projectionDirectLoadTest.configure {
+        maxHeapSize = '256m'
+        minHeapSize = '128m'
+        systemProperty 'sirix.projection.manualLE', 'false'
     }
     cleanerStartupTest.configure {
         maxHeapSize = '256m'
@@ -641,7 +658,7 @@ tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
             descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
-            allocatorColdStartupTest.get(), cleanerStartupTest.get()
+            allocatorColdStartupTest.get(), cleanerStartupTest.get(), projectionDirectLoadTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
     executionData lz4OwnershipTests.collect { it.get() }
 }
@@ -680,7 +697,7 @@ tasks.register('jacocoMergedReport', JacocoReport) {
 }
 
 tasks.named('test', Test).configure {
-    dependsOn configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest
+    dependsOn configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest, projectionDirectLoadTest
     dependsOn sharedArenaPolicyTests
     dependsOn lz4OwnershipTests
     exclude 'io/sirix/utils/CleanerStartupTest*.class'
@@ -693,6 +710,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/projection/GlobalValueDictionaryReadViewMissPathTest*.class'
     exclude 'io/sirix/budget/InlineSlotCopyAllocationBudgetTest*.class'
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
+    exclude 'io/sirix/index/projection/ProjectionIntegerFormsAllocationTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
