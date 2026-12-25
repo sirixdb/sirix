@@ -20,8 +20,9 @@ import java.util.Set;
  *
  * <p>
  * The stage also refuses, before the query runs, what cannot be combined with a split: an updating
- * expression, whose changes would be committed separately, and a global variable, which is evaluated
- * only if it is used. It sees the query and its functions, but not the modules it imports.
+ * expression, whose changes would be committed separately, and a global variable, which is
+ * evaluated only if it is used. It sees the query and its functions, but not the modules it
+ * imports.
  */
 public final class ValidTimeSplitCallStage implements Stage {
 
@@ -43,8 +44,8 @@ public final class ValidTimeSplitCallStage implements Stage {
 
   /** Most queries have neither a split nor a function of their own, and end here. */
   private static boolean mayContainSplit(final StaticContext context, final AST node) {
-    if (node.getType() == XQ.FunctionCall
-        && (isSplit(node) || context.getFunctions().resolve((QNm) node.getValue(), node.getChildCount()) instanceof UDF)) {
+    if (node.getType() == XQ.FunctionCall && (isSplit(node)
+        || context.getFunctions().resolve((QNm) node.getValue(), node.getChildCount()) instanceof UDF)) {
       return true;
     }
     for (int index = 0; index < node.getChildCount(); index++) {
@@ -112,11 +113,13 @@ public final class ValidTimeSplitCallStage implements Stage {
 
   private static void refuseMixture(final StaticContext context, final AST node, final Set<QNm> splitting) {
     if (node.getType() == XQ.TypedVariableDeclaration && containsSplit(node, splitting)) {
-      throw ValidTimeSplitRunner.refused("a valid-time split cannot initialize a global variable, which is evaluated only if it is used;"
-          + " use a let in the body of the query");
+      throw ValidTimeSplitRunner.refused(
+          "a valid-time split cannot initialize a global variable, which is evaluated only if it is used;"
+              + " use a let in the body of the query");
     }
     if (isUpdating(context, node)) {
-      throw ValidTimeSplitRunner.refused("a query cannot contain both a valid-time split and an updating expression; run two queries");
+      throw ValidTimeSplitRunner.refused(
+          "a query cannot contain both a valid-time split and an updating expression; run two queries");
     }
     for (int index = 0; index < node.getChildCount(); index++) {
       refuseMixture(context, node.getChild(index), splitting);
