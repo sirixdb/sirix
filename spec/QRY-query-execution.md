@@ -6,7 +6,8 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
-QRY-802, which is `partial` since the failed-query release, QRY-901 and QRY-902, which are
+QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804, which are
+`partial` since the reader-ownership fix, QRY-901 and QRY-902, which are
 `partial` since the update script of `xn:diff`, and QRY-903 to QRY-907, which are `partial` since
 the number-column aggregates.
 The named sirix tests now have sources in
@@ -47,7 +48,8 @@ engine side of the REST snapshot (REST-403), and what the diff functions promise
 `xn:diff` and the session both diff functions borrow (QRY-901, QRY-902).
 
 It covers what a failed query releases in a session that outlives it, and what survives the
-failure for the next query (QRY-802).
+failure for the next query (QRY-802), and who owns every reader a query opens: `jn:diff`
+(QRY-803) and the general rule behind it (QRY-804).
 
 Last, it covers the aggregates over one number field filtered by that same field, which a page's
 number column answers without a projection index (QRY-903 to QRY-907), and how any filter that a
@@ -534,9 +536,9 @@ on whether its resource has counts.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java); `implicitRevisions` of [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) and [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java); [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java); [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java) and [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java), the one owner of every document a store's collection answers, REST-403's pinned documents included; the read sites listed below
-- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); [JsonCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonCollectionQueryRegressionTest.java); [XmlCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlCollectionQueryRegressionTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
+- **Verified by:** [ImplicitRevisionResolverTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ImplicitRevisionResolverTest.java); [JsonCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonCollectionQueryRegressionTest.java); [XmlCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlCollectionQueryRegressionTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java); through REST-403, [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [FailedLookupTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedLookupTest.java); [ReaderOwnershipPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipPropertyTest.java); [JsonCollectionRootTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonCollectionRootTest.java):`failedImportsKeepTheSessionOnceTheirWriteIsCommitted`
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
+- **Gap/note:** Decided by the maintainer on 2026-12-09, after a snapshot pin (REST-403) was measured leaking through the vectorized pipeline, and extended to the JSON temporal functions on 2026-12-10. Changed by the maintainer on 2026-12-24: until then a lookup that failed to open its reader released the shared session and evicted its cached documents, which ended the readers of other threads and rolled back an open writer ([write-up](../docs/postmortems/2026-12-24-failed-lookup-closes-session.md)). What remains open: the XQuery temporal axes on XML nodes - `future::`, `next::`, `previous::`, `first::`, `last::` and `all-time::` - are stepped by brackit's accessor through the node itself, with no query context, so no resolver bounds them: they read the most recent revision, the head, and not the pinned revision. Under a snapshot pin `future::`, `next::`, `last::` and `all-time::` therefore answer revisions committed after the pin, and the last-of test behind `last::` compares against the head; `previous::` and `first::` start from the pinned node and stay at or before it. Closing this gap is a recorded follow-up. The JSON `isLastOf` of `AbstractJsonDBArray` and `JsonDBObject` stays unchanged because no query path reaches it: brackit's `Axis.LAST` check takes a `Node`, which only the XML item tree implements. Updates keep resolving "most recent" as the write path always did, whatever the resolver; the REST snapshot refuses updating queries (REST-404). The planner's statistics are read at the most recent revision: they choose a plan, never an answer.
 
 A query's store, `JsonDBStore` for JSON and `XmlDBStore` for XML, carries an *implicit-revision
 resolver*. Given the resource's session, it answers the revision that a selection naming no
@@ -598,9 +600,18 @@ without opening a reader for revision 0; a point-in-time lookup, which learns th
 from the reader it opens, MUST close that reader instead. A resolver that refuses, raising instead
 of answering, MUST reach the caller unchanged and MUST leave that session alone by the same rule;
 this holds for the JSON and the XML collection alike, and for the vectorized pipeline, on every
-route that resolves a revision the selection does not name. A reader a lookup fails to open is a
-different matter: the operation that fails there still releases the resource session and evicts its
-cached documents. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
+route that resolves a revision the selection does not name. A lookup that fails to open its reader
+follows the same rule. It MUST close only what it opened itself: the session, its other readers, an
+open writer and every document the collection has cached - including one cached for exactly the
+revision whose open failed, which is of a committed revision and therefore still correct - stay
+open, cached and usable, and the caller gets the error the open raised. This holds for JSON and XML
+alike, for a lookup by revision or by point in time, for the single document, the document sequence
+and the range of revisions of a collection, whose failure at one resource or revision also closes
+the documents it opened before it, for the vectorized pipeline, and for the document an import
+reads back after its commit. What such an open had acquired when it failed is released by the
+storage engine
+([TXN-205](TXN-transactions-durability.md#txn-205--a-failed-reader-open-leaves-the-session-usable)),
+so the session needs no repair by closing it. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
 have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent
 queries still execute; a query requiring an absent context item raises the ordinary undefined-context
 query error rather than reading that root. Explicit node-key validation still applies. A selection
@@ -674,6 +685,66 @@ A query that succeeds is outside this requirement: the release MUST NOT run for 
 
 The prompt MUST return after a failure without waiting for a store, database or session to close.
 
+### QRY-803 — `jn:diff` releases the read transactions it opens
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `execute` of [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
+- **Verified by:** [DiffReaderReleaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/diff/DiffReaderReleaseTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Issue 1650 ([write-up](../docs/postmortems/2026-12-24-jn-diff-open-reader.md)). Partial until the test has passed in a default CI lane. Only `jn:diff` is claimed here. The functions found leaking or over-releasing while this was written, and the general rule, are QRY-804.
+
+`jn:diff` answers a value that holds no node read transaction. It borrows the resource session from
+the database and asks the collection for the resource's document, the one owner of the rule QRY-801
+refuses on: no document at the implicit revision. That document is no part of the answer, so the
+call releases its reader - that reader alone, never the session's shared readers of its revision -
+before the diff opens its own. When a call returns, every read transaction it opened or took over
+MUST be closed, on both of its routes - the stored per-revision diff and the computed diff - and the
+same MUST hold when it fails: on refused arguments, on a revision the resource does not have, and on
+the refusals of QRY-801. After a call, the resource session's number of open node transactions and
+of open storage readers MUST equal the numbers before it, however often it is called. The call MUST
+NOT close a transaction it did not open - a document an earlier expression read stays readable - and
+MUST NOT close the resource session, which it borrows from the database. Releasing MUST NOT add a
+read transaction or a page read to the call.
+
+### QRY-804 — Every reader a query opens has one owner
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `releaseOwner` of [ThreadSafeJsonReadOnlyTrx.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/ThreadSafeJsonReadOnlyTrx.java); [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/OpenBitemporal.java); [ValidTimeIntervalIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidTimeIntervalIndex.java):`routedKeys`, `takeRoutedKeys`; [RoutedGroupRequest.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/RoutedGroupRequest.java); [TemporalAggregateRoute.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/TemporalAggregateRoute.java):`point`; [SirixGroupAggregateExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixGroupAggregateExpr.java):`serveRouted`; [SirixValidTimeScanExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixValidTimeScanExpr.java) and [SirixValidTimeRangeExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixValidTimeRangeExpr.java):`routedKeys`; [ItemHistory.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/ItemHistory.java); `movedToOrClosed` of [AbstractTemporalAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/AbstractTemporalAxis.java) and `itemIn` of [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java), for `jn:next`, `jn:previous`, `jn:first`, `jn:last`, `jn:first-existing` and `jn:last-existing`; [VectorizedPipelineExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/VectorizedPipelineExpr.java):`evaluate`; [HistogramCollector.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/HistogramCollector.java):`collect`; [SirixStatisticsProvider.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/SirixStatisticsProvider.java):`clearCaches`; [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java):`openRevisions`, `getDocuments`, `importResource`, `addAll`; [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java):`getDocuments`; [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java)
+- **Verified by:** [ReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipTest.java); [RoutedReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RoutedReaderOwnershipTest.java); [ReaderOwnershipFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipFailureTest.java); [ReaderOwnershipPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipPropertyTest.java); [FailedLookupTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedLookupTest.java); [TemporalAxisReaderOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/axis/temporal/TemporalAxisReaderOwnershipTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2026-12-24-query-reader-ownership.md). Partial until the tests have passed in a default CI lane. Not covered: a call whose write into the resource failed closes the session of that resource, and with it the readers of other threads; the readers of a query that succeeded stay open until their session closes (QRY-802), also those of a descendant step, which opens several and keeps the ones it has when it fails to open the next, or of a lazy sequence nobody reads; when a routed grouping or a routed range drops the sequence of a valid-time slice that found no usable index and fell back, nobody holds that slice's reader, which stays open until its session closes. Writers that an updating expression or an index function opens are not readers and are not claimed.
+
+A *reader* is a node read transaction or a storage reader (a path summary holds one). In sirix-query
+every reader and every session has exactly one owner, and only the owner closes it:
+
+| What | Opened by | Closed by | When |
+|---|---|---|---|
+| Resource session | `Database.beginResourceSession`, for whoever asks first | the database handle | when that handle closes |
+| A session's per-thread shared readers | the session, for a thread that reads an item another thread opened | the session | when the session closes |
+| A reader that a function, expression or optimizer stage opens, itself or through a document lookup | that code | **handed out:** the session it was opened on | when the session closes |
+| | | **not handed out:** the code that opened it | before it returns or throws |
+| A reader opened by a holder named in QRY-802 | the holder | the holder | when the holder closes |
+
+A reader is *handed out* when the value the code returns reads through it: an item, or a sequence
+that reads lazily, even one that turns out to be empty. It is not handed out when the code refuses,
+fails, or returns only what it read - a configuration, record keys, a count, atomic values.
+
+- Code that borrows a resource session MUST NOT close it, also when it fails to open its reader
+  (QRY-801). Two cases are not borrowing: a call that removes or replaces the resource, and a call
+  whose write into the resource failed.
+- Code MUST close every reader it opened and does not hand out, on success, refusal and exception.
+  After such a call the session's number of open node transactions and of open storage readers MUST
+  equal the numbers before it, however often it is called. A failure to close one of them MUST NOT
+  keep another one open.
+- Closing such a reader MUST close only that reader. A document item's `close` also closes the
+  session's shared readers of its revision, which other threads read through, so code that is not
+  their owner MUST NOT use it to release a document.
+- The temporal axes of sirix-core, whose answers are readers, follow the same rule: a reader of a
+  revision that does not hold the node, or that cannot be moved to it, is closed by the axis.
+- A reader that another thread holds, an earlier document and the session MUST stay usable across
+  every call, whether it succeeds, refuses or fails.
+- Releasing MUST NOT open another reader or read another page.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -718,7 +789,7 @@ A revision the resource does not have MUST fail the call.
 - **Code:** [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java of `jn:diff`](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
 - **Verified by:** [XmlDiffSessionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffSessionTest.java); the property of QRY-901 checks the open transactions around every diff
 - **Evidence class:** code+test
-- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `jn:diff` never closed the session. It keeps the transaction of its document lookup open until the session closes, as every `jn:doc` does; that is not covered here.
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `jn:diff` never closed the session; the readers it opens are QRY-803.
 
 A database hands out one session per resource and owns its lifetime (QRY-801). `xn:diff` and
 `jn:diff` MUST NOT close it, whether they answer or fail. A document that the query context read
@@ -915,6 +986,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
+| QRY-803 | `DiffReaderReleaseTest` | partial |
+| QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-903 | jqwik `FilteredNumberAggregateProperty` and `NumberRegionFilteredAggregateProperty`; `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest`; `MixedNumberExtremesTest` | partial |
