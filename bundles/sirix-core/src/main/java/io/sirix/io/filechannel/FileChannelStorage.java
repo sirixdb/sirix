@@ -298,12 +298,16 @@ public final class FileChannelStorage implements IOStorage {
           sharedRevisionsOffsetFileChannels = new FileChannel[READER_CHANNEL_STRIPES];
         }
         borrowedStripe = pickStripe();
-        if (sharedDataFileChannels[borrowedStripe] == null) {
-          final Path dataFilePath = createDirectoriesAndFile();
+        // TXN-205: Java closes a channel when a thread is interrupted while it reads through it, so a
+        // pooled channel may be closed although the pool is live. A closed one is replaced, not its
+        // pair: readers that borrowed the stripe earlier may still use the other channel.
+        if (isUnusable(sharedDataFileChannels[borrowedStripe])) {
+          sharedDataFileChannels[borrowedStripe] = createDataFileChannel(createDirectoriesAndFile());
+        }
+        if (isUnusable(sharedRevisionsOffsetFileChannels[borrowedStripe])) {
           final Path revisionsOffsetFilePath = getRevisionFilePath();
           createRevisionsOffsetFileIfNotExists(revisionsOffsetFilePath);
           sharedRevisionsOffsetFileChannels[borrowedStripe] = createRevisionsOffsetFileChannel(revisionsOffsetFilePath);
-          sharedDataFileChannels[borrowedStripe] = createDataFileChannel(dataFilePath);
         }
         dataFileChannel = sharedDataFileChannels[borrowedStripe];
         revisionsOffsetFileChannel = sharedRevisionsOffsetFileChannels[borrowedStripe];
@@ -324,6 +328,10 @@ public final class FileChannelStorage implements IOStorage {
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  private static boolean isUnusable(final @Nullable FileChannel channel) {
+    return channel == null || !channel.isOpen();
   }
 
   /**

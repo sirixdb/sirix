@@ -1418,22 +1418,21 @@ class = "io.sirix.query.function.jn.temporal.LastExisting"
 method = "execute"
 descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [126]
+indexes = [108]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "a9512dcb88484b3f44c35e5a191cd55840d3c8ef"
+checked_at = "2b988a51527929444948b66693e93d93b1a839e8"
 justification = """Boundary exception of CONV-201. The revision list is read through a
 storage reader opened at the resolved revision, so its last entry is never above it: the
 mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
-single boundary input revision == mostRecent with the record present. There the original
-branch moves its open read transaction (at revision == mostRecent) to the item's node key
-and returns JsonItemFactory.getSequence(that transaction, item.getCollection()); the mutant
-closes it and getJsonItem opens a read transaction at mostRecent, moves to the same node key
-and returns getSequence of it with the same collection. Both answer the same node of the
-same revision with the same collection; no error or persisted state differs. The only
-difference is one extra read-only transaction close and open at that one boundary input,
-which reads the revision root and costs the same at any data size: one extra constant-time
-step."""
+single boundary input revision == mostRecent. There the original answers
+itemIn(item, revision), or itemIn(item, revision - 1) when that revision does not hold the
+node. The mutant asks `exists` whether the revision holds the node and then answers
+itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
+answer the same node of the same revision with the same collection and hand out one reader;
+no error or persisted state differs. The only difference is one extra read-only transaction
+opened and closed at that one boundary input when the node is there, which reads the
+revision root and costs the same at any data size: one extra constant-time step."""
 
 # TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
 # formatter joined when computeHash of the record changed; the layout constant they add is zero and
