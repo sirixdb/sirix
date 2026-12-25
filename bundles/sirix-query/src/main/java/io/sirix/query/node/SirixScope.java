@@ -130,6 +130,39 @@ public final class SirixScope implements Scope {
         : null;
   }
 
+  /**
+   * Makes the name of an attribute that is about to be stored on the element stand for its namespace
+   * there: a prefix nobody declares is declared on the element, and a name that has a namespace but
+   * no prefix gets one (QRY-908).
+   *
+   * @param name the name of the attribute, which is in a namespace
+   * @return the name to store
+   * @throws DocumentException if the prefix stands for another namespace at the element
+   */
+  QNm bindAttribute(final QNm name) {
+    final String uri = name.getNamespaceURI();
+    if (!name.getPrefix().isEmpty()) {
+      final String bound = resolvePrefix(name.getPrefix());
+      if (bound == null) {
+        addPrefix(name.getPrefix(), uri);
+      } else if (!bound.equals(uri)) {
+        throw new DocumentException(
+            "err:XUDY0023: The prefix of attribute '%s' stands for '%s' at the element, not '%s'", name, bound, uri);
+      }
+      return name;
+    }
+    for (int i = 1;; i++) {
+      final String prefix = "ns_" + i;
+      final String bound = resolvePrefix(prefix);
+      if (bound == null) {
+        addPrefix(prefix, uri);
+      }
+      if (bound == null || bound.equals(uri)) {
+        return new QNm(uri, prefix, name.getLocalName());
+      }
+    }
+  }
+
   @Override
   public void setDefaultNS(final String uri) {
     addPrefix("", uri);

@@ -1205,13 +1205,20 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       final String value = attribute.getValue().asStr().stringValue();
       final QNm name = attribute.getName();
       try {
-        wtx.insertAttribute(name, value);
+        wtx.insertAttribute(bindAttribute(wtx, name), value);
       } catch (final SirixException e) {
         throw new DocumentException(e);
       }
       return new XmlDBNode(rtx, collection);
     }
     throw new DocumentException("No element node selected!");
+  }
+
+  /** The name under which the element the writer stands on stores an attribute (QRY-908). */
+  private QNm bindAttribute(final XmlNodeTrx wtx, final QNm name) {
+    return name.getNamespaceURI().isEmpty()
+        ? name
+        : new SirixScope(new XmlDBNode(wtx, collection)).bindAttribute(name);
   }
 
   @Override
@@ -1240,7 +1247,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   private XmlDBNode setAttribute(final XmlNodeTrx wtx, final QNm name, final Atomic value) {
     if (wtx.isElement()) {
       try {
-        wtx.insertAttribute(name, value.asStr().stringValue());
+        wtx.insertAttribute(bindAttribute(wtx, name), value.asStr().stringValue());
       } catch (final SirixException e) {
         throw new DocumentException(e);
       }

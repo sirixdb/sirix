@@ -295,8 +295,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * Insert new Processing Instruction node as left sibling of currently selected node. The cursor is
    * moved to the inserted node.
    *
-   * @param target target of processing instruction
-   * @param content content of processing instruction
+   * @param target target of processing instruction, not {@code xml} in any case
+   * @param content content of processing instruction, without {@code ?>}
    * @throws SirixException if the processing instruction couldn't be inserted as left sibling
    * @throws NullPointerException if {@code content} or {@code target} is {@code null}
    * @return the transaction instance
@@ -307,8 +307,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * Insert new Processing Instruction node as right sibling of currently selected node. The cursor is
    * moved to the inserted node.
    *
-   * @param target target of processing instruction
-   * @param content content of processing instruction
+   * @param target target of processing instruction, not {@code xml} in any case
+   * @param content content of processing instruction, without {@code ?>}
    * @throws SirixException if the processing instruction couldn't be inserted as right sibling
    * @throws NullPointerException if {@code content} or {@code target} is {@code null}
    * @return the transaction instance
@@ -319,8 +319,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * Insert new Processing Instruction node as first child of currently selected node. The cursor is
    * moved to the inserted node.
    *
-   * @param target target of processing instruction
-   * @param content content of processing instruction
+   * @param target target of processing instruction, not {@code xml} in any case
+   * @param content content of processing instruction, without {@code ?>}
    * @throws SirixException if the processing instruction couldn't be inserted as first child
    * @throws NullPointerException if {@code content} or {@code target} is {@code null}
    * @return the transaction instance

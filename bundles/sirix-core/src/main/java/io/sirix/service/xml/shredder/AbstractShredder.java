@@ -49,18 +49,16 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   @Override
   public void processComment(final String commentValue) throws SirixException {
     final String value = requireNonNull(commentValue);
-    if (!value.isEmpty()) {
-      final long key;
+    final long key;
 
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertCommentAsFirstChild(value).getNodeKey();
-      } else {
-        key = wtx.insertCommentAsRightSibling(value).getNodeKey();
-      }
-
-      parents.popLong();
-      parents.push(key);
+    if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      key = wtx.insertCommentAsFirstChild(value).getNodeKey();
+    } else {
+      key = wtx.insertCommentAsRightSibling(value).getNodeKey();
     }
+
+    parents.popLong();
+    parents.push(key);
   }
 
   @Override

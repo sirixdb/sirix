@@ -316,6 +316,34 @@ A source that resolves to the document node of an empty document copies nothing:
 
 A copy is no import. `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling`, `replaceNode(XMLEventReader)` and `XmlShredder` read a document: they trim each run of character data, and drop a run that is then empty and an empty comment. This requirement does not change them, and a copy MUST NOT apply those rules.
 
+### JAPI-308 — Stored XML can be written and read again
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`writablePI`, `setValue`, `setName`; [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java)
+- **Verified by:** [XmlRoundTripPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlRoundTripPropertyTest.java), random trees by every route against the parser of the JDK; [XmlWritableContentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlWritableContentTest.java), the refusals
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. The condition on names is not checked: the node insert calls, `setName`, copies and moves store a name whose prefix is not declared where it stands, and such a document is written with that name. An attribute named `xmlns` is not refused either. `SAXSerializer` reports a comment as character data and is not covered. The parser of the JDK, which the imports use, refuses names of more than 1,000 characters.
+
+A document that the node insert calls, `setValue`, copies, moves, `replaceNode` or an import stored, and in which every prefix, and the absence of one, stands for the namespace of the names that carry it, MUST be written by `XmlSerializer` as well-formed XML 1.0 with namespaces. A conforming parser MUST read it back as the same nodes in the same order: the kind, prefix, local name and namespace URI of every node, the bindings in scope at every element, the attributes of every element, and every value character for character. That includes a text that holds only white space, an empty comment, attribute or processing instruction, a comment with leading or trailing blanks, a declaration nobody uses, a default namespace and its removal, and characters outside the Basic Multilingual Plane. XML has no notation for three values, so these change when they are read back and MUST NOT change in the store: a carriage return in a comment or a processing instruction reads as a line feed, with a line feed behind it as one, and white space at the start of the data of a processing instruction is lost.
+
+What no XML document can hold MUST be refused where it would be stored, and a refused call MUST change nothing: the data of a processing instruction MUST NOT contain `?>`, for the `insertPIAs` calls and for `setValue`, and its target MUST NOT be `xml` in upper or lower case, for the `insertPIAs` calls and for `setName`. The rules for comments and for characters outside XML 1.0 stay as they are. A copy is not refused for them: it takes what its source holds (JAPI-303).
+
+What an import stores of the text it reads is defined where it is described: it trims each run of character data and drops a run that is then empty and an empty comment (JAPI-303).
+
+### JAPI-309 — An XML string is read with the characters it has
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java):`createStringReader`
+- **Verified by:** [XmlWritableContentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlWritableContentTest.java); [XmlRoundTripPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlRoundTripPropertyTest.java); [XmlInsertedFragmentProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlInsertedFragmentProperty.kt), through the REST route that inserts a fragment
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. The REST route decodes the body of an insert as UTF-8 before it calls this method; a body in another encoding is not covered.
+
+`XmlShredder.createStringReader` MUST read the characters of the string it is given. An encoding that the XML declaration names MUST NOT change them or fail the call, because the string no longer has the bytes it described. A byte order mark before the document MUST be skipped. A string with half of a surrogate pair MUST be refused and not stored with a replacement character. `createFileReader` reads bytes, so the declared encoding stays in force there.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -353,3 +381,5 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
+| JAPI-308 | [XmlRoundTripPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlRoundTripPropertyTest.java); [XmlWritableContentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlWritableContentTest.java) | partial |
+| JAPI-309 | [XmlWritableContentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlWritableContentTest.java); [XmlRoundTripPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlRoundTripPropertyTest.java); [XmlInsertedFragmentProperty.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlInsertedFragmentProperty.kt) | partial |

@@ -32,7 +32,6 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.node.xml.ElementNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
-import io.sirix.settings.Constants;
 import io.sirix.utils.LogWrapper;
 import org.slf4j.LoggerFactory;
 
@@ -48,10 +47,9 @@ import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.ProcessingInstruction;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
-import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
@@ -74,6 +72,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
   /** {@link LogWrapper} reference. */
   private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlShredder.class));
+
+  private static final String BYTE_ORDER_MARK = "\ufeff";
 
   /** {@link XmlNodeTrx}. */
   private final XmlNodeTrx wtx;
@@ -257,7 +257,11 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
             break;
           case XMLStreamConstants.COMMENT:
             if (includeComments) {
-              processComment(((Comment) event).getText());
+              final String comment = ((Comment) event).getText();
+              // An import drops an empty comment (JAPI-308); a query keeps the ones it inserts (QRY-908).
+              if (!comment.isEmpty()) {
+                processComment(comment);
+              }
             }
             break;
           case XMLStreamConstants.PROCESSING_INSTRUCTION:
@@ -369,7 +373,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   }
 
   /**
-   * Create a new {@link XMLEventReader} instance on a string.
+   * Create a new {@link XMLEventReader} instance on a string. Its characters are taken as they are:
+   * an encoding that the XML declaration names described bytes the string no longer has, and a byte
+   * order mark before the document is skipped (JAPI-309).
    *
    * @param xmlString the XML file as a string to parse
    * @return an {@link XMLEventReader}
@@ -380,8 +386,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     final XMLInputFactory factory = XMLInputFactory.newInstance();
     setProperties(factory);
     try {
-      final InputStream in = new ByteArrayInputStream(xmlString.getBytes(Constants.DEFAULT_ENCODING));
-      return factory.createXMLEventReader(in);
+      return factory.createXMLEventReader(new StringReader(xmlString.startsWith(BYTE_ORDER_MARK)
+          ? xmlString.substring(BYTE_ORDER_MARK.length())
+          : xmlString));
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }

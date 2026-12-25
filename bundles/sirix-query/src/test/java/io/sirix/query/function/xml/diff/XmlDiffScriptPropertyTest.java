@@ -238,8 +238,10 @@ class XmlDiffScriptPropertyTest {
         if (!select(writer, edit.target(), () -> !writer.isElement())) {
           yield false;
         }
-        // Never empty: an element that a query inserts loses its empty comments.
-        writer.setValue("v" + value(edit).strip());
+        // An empty text would be removed, which is another edit.
+        writer.setValue(edit.value() % 4 == 0 && !writer.isText()
+            ? ""
+            : "v" + value(edit).strip());
         yield true;
       }
       case RENAME_ATTRIBUTE -> {
@@ -311,12 +313,15 @@ class XmlDiffScriptPropertyTest {
     }
     final String value = VALUES.get(content % VALUES.size());
     final QNm name = NAMES.get(content % NAMES.size());
+    final String comment = content % 4 == 0
+        ? ""
+        : "c" + value;
     switch (position) {
       case FIRST_CHILD -> {
         switch (kind) {
           case 0 -> writer.insertElementAsFirstChild(name);
           case 1 -> writer.insertTextAsFirstChild(value);
-          case 2 -> writer.insertCommentAsFirstChild("c" + value);
+          case 2 -> writer.insertCommentAsFirstChild(comment);
           default -> writer.insertPIAsFirstChild("pi" + content % 3, "d" + value.strip());
         }
       }
@@ -324,7 +329,7 @@ class XmlDiffScriptPropertyTest {
         switch (kind) {
           case 0 -> writer.insertElementAsLeftSibling(name);
           case 1 -> writer.insertTextAsLeftSibling(value);
-          case 2 -> writer.insertCommentAsLeftSibling("c" + value);
+          case 2 -> writer.insertCommentAsLeftSibling(comment);
           default -> writer.insertPIAsLeftSibling("pi" + content % 3, "d" + value.strip());
         }
       }
@@ -332,7 +337,7 @@ class XmlDiffScriptPropertyTest {
         switch (kind) {
           case 0 -> writer.insertElementAsRightSibling(name);
           case 1 -> writer.insertTextAsRightSibling(value);
-          case 2 -> writer.insertCommentAsRightSibling("c" + value);
+          case 2 -> writer.insertCommentAsRightSibling(comment);
           default -> writer.insertPIAsRightSibling("pi" + content % 3, "d" + value.strip());
         }
       }

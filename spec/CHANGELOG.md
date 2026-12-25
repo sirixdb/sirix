@@ -2,6 +2,16 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-908](QRY-query-execution.md#qry-908--an-updating-expression-stores-xml-content-node-by-node):
+  XQuery Update stores XML content node by node, empty comments included, and declares the namespaces
+  its names need. An attribute whose prefix stands for another namespace at the element is refused.
+  Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
+  the exception for an empty comment inside an inserted element (#1686) is gone.
+- Add [JAPI-308](JAPI-java-api.md#japi-308--stored-xml-can-be-written-and-read-again): stored XML is
+  written as a document that a parser reads back as the same nodes. Data with `?>` and the target
+  `xml` are refused for a processing instruction. The three values XML cannot represent are named.
+- Add [JAPI-309](JAPI-java-api.md#japi-309--an-xml-string-is-read-with-the-characters-it-has):
+  `createStringReader` reads the characters of the string, whatever encoding the XML declaration names.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

@@ -745,7 +745,7 @@ fails, or returns only what it read - a configuration, record keys, a count, ato
 - **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java)
 - **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Partial, because two cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted element is dropped (#1686).
+- **Gap/note:** Partial, because one case lies in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652).
 
 `xn:diff($db, $resource, $rev1, $rev2)` MUST answer an XQuery update script that names the document
 of `$rev1`. Run on the unchanged resource, the script MUST produce a revision whose document equals
@@ -788,6 +788,34 @@ A database hands out one session per resource and owns its lifetime (QRY-801). `
 before the call, from the collection's cache as well, MUST stay readable after it, a second diff
 MUST answer the same, and a writer that was open during the call MUST be able to commit. `xn:diff`
 MUST close every transaction it opened before it returns or fails, and MUST NOT close another one.
+
+### QRY-908 — An updating expression stores XML content node by node
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [SubtreeBuilder.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/SubtreeBuilder.java); `setAttribute` of [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java); `bindAttribute` of [SirixScope.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/SirixScope.java)
+- **Verified by:** [XmlQueryInsertPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlQueryInsertPropertyTest.java), random trees at every place an update names, and random attributes against a plain scope; [XmlQueryInsertTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlQueryInsertTest.java); the property of QRY-901 writes empty comments
+- **Evidence class:** code+test
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Three cases are not covered. `rename node` stores the new name without a look at the bindings in scope. `insert nodes text {''}` and a replacement by an empty text fail instead of inserting nothing. The query parser refuses a full stop in a name of a direct constructor and references to characters of plane 16, and reads a carriage return in a literal as a line feed; what it hands on is stored.
+
+The content of `insert node` and `replace node` on an XML resource MUST be stored as the nodes the
+query holds, whether it constructs them or selects them from a resource. That is, in document order:
+the kind, prefix, local name and namespace URI of every node; the bindings in scope at every inserted
+element; the attributes of every element; and every value character for character, an empty comment,
+attribute or processing instruction and a text that holds only white space included. Two texts are
+joined only where no node stands between them.
+
+A name MUST keep its namespace when the document is written and read again (JAPI-308). An update adds
+the declarations this takes, and no others:
+
+- an element with neither prefix nor namespace that would inherit a default namespace declares
+  `xmlns=""`;
+- an attribute whose prefix is not bound at the element it is inserted into declares it there;
+- an attribute that has a namespace but no prefix gets the prefix `ns_1`, or the next of `ns_2`,
+  `ns_3` and so on that is unbound or already bound to that namespace;
+- an attribute whose prefix is bound to another namespace at that element MUST be refused, as
+  `err:XUDY0023` of the XQuery Update Facility has it, and the update then stores nothing.
+
+An attribute the element already has keeps its name and takes the new value.
 
 ## Decisions (maintainer, 2026-11-28)
 
@@ -840,6 +868,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
+| QRY-908 | `XmlQueryInsertPropertyTest`; `XmlQueryInsertTest`; `XmlDiffScriptPropertyTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

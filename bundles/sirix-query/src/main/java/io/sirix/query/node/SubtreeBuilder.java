@@ -49,6 +49,11 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   private final Deque<QNm> namespaces;
 
   /**
+   * The default namespace in scope at each open element, the innermost first; empty if there is none.
+   */
+  private final Deque<String> defaultNamespaces;
+
+  /**
    * Constructor.
    *
    * @param collection the database collection
@@ -65,6 +70,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
     parents = new ArrayDeque<>();
     first = true;
     namespaces = new ArrayDeque<>();
+    defaultNamespaces = new ArrayDeque<>();
   }
 
   /**
@@ -179,15 +185,24 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void startElement(final QNm name) throws DocumentException {
     try {
       processStartTag(name);
+      String defaultNamespace = null;
       // Ancestor bindings must not suppress local prefix rebindings or default namespace resets.
       while (!namespaces.isEmpty()) {
-        wtx.insertNamespace(namespaces.pop()).moveToParent();
+        final QNm namespace = namespaces.pop();
+        if (namespace.getPrefix().isEmpty()) {
+          defaultNamespace = namespace.getNamespaceURI();
+        }
+        wtx.insertNamespace(namespace).moveToParent();
       }
       if (first) {
         first = false;
         startNodeKey = wtx.getNodeKey();
       }
       final XmlDBNode node = new XmlDBNode(wtx, collection);
+      if (defaultNamespace == null) {
+        defaultNamespace = inheritedDefaultNamespace(node, name);
+      }
+      defaultNamespaces.push(defaultNamespace);
       parents.push(node);
       subtreeProcessor.notifyStartElement(node);
     } catch (final SirixException e) {
@@ -195,9 +210,25 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
     }
   }
 
+  /**
+   * The default namespace of an element that declares none. An element with neither prefix nor
+   * namespace must not take on the one it would inherit, so it removes it (QRY-908).
+   */
+  private String inheritedDefaultNamespace(final XmlDBNode element, final QNm name) {
+    final String inherited = defaultNamespaces.isEmpty()
+        ? new SirixScope(element).defaultNS()
+        : defaultNamespaces.peek();
+    if (inherited.isEmpty() || !name.getPrefix().isEmpty() || !name.getNamespaceURI().isEmpty()) {
+      return inherited;
+    }
+    wtx.insertNamespace(new QNm("", "", null)).moveToParent();
+    return "";
+  }
+
   @Override
   public void endElement(final QNm name) throws DocumentException {
     processEndTag(name);
+    defaultNamespaces.pop();
     final XmlDBNode node = parents.pop();
     subtreeProcessor.notifyEndElement(node);
   }
@@ -215,7 +246,11 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   @Override
   public void attribute(final QNm name, final Atomic value) throws DocumentException {
     try {
-      wtx.insertAttribute(name, value.stringValue());
+      // Only a name without the prefix its namespace needs is worth a look at the scope.
+      final QNm stored = name.getPrefix().isEmpty() && !name.getNamespaceURI().isEmpty()
+          ? new SirixScope(new XmlDBNode(wtx, collection)).bindAttribute(name)
+          : name;
+      wtx.insertAttribute(stored, value.stringValue());
       wtx.moveToParent();
       subtreeProcessor.notifyAttribute(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {

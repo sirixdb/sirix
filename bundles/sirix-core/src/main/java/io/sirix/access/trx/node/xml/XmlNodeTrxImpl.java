@@ -1062,17 +1062,17 @@ final class XmlNodeTrxImpl extends
 
   @Override
   public XmlNodeTrx insertPIAsLeftSibling(final String target, final String content) {
-    return pi(target, content, InsertPosition.AS_LEFT_SIBLING);
+    return writablePI(target, content, InsertPosition.AS_LEFT_SIBLING);
   }
 
   @Override
   public XmlNodeTrx insertPIAsRightSibling(final String target, final String content) {
-    return pi(target, content, InsertPosition.AS_RIGHT_SIBLING);
+    return writablePI(target, content, InsertPosition.AS_RIGHT_SIBLING);
   }
 
   @Override
   public XmlNodeTrx insertPIAsFirstChild(final String target, final String content) {
-    return pi(target, content, InsertPosition.AS_FIRST_CHILD);
+    return writablePI(target, content, InsertPosition.AS_FIRST_CHILD);
   }
 
   private record PositionKeys(long parentKey, long leftSibKey, long rightSibKey, SirixDeweyID id) {
@@ -1090,6 +1090,13 @@ final class XmlNodeTrxImpl extends
     };
   }
 
+  /** A new instruction has to be writable as XML; a copy takes what its source holds (JAPI-303). */
+  private XmlNodeTrx writablePI(final String target, final String content, final InsertPosition insert) {
+    checkInstructionTarget(target);
+    checkInstructionData(content);
+    return pi(target, content, insert);
+  }
+
   /**
    * Processing instruction.
    *
@@ -1102,9 +1109,6 @@ final class XmlNodeTrxImpl extends
     final byte[] targetBytes = getBytes(target);
     if (!XMLToken.isNCName(requireNonNull(targetBytes))) {
       throw new IllegalArgumentException("The target is not valid!");
-    }
-    if (content.contains("?>-")) {
-      throw new SirixUsageException("The content must not contain '?>-'");
     }
     checkXmlCharacters(content);
     if (lock != null) {
@@ -1433,6 +1437,20 @@ final class XmlNodeTrxImpl extends
    */
   private static byte[] getBytes(final String value) {
     return value.getBytes(Constants.DEFAULT_ENCODING);
+  }
+
+  /** The target {@code xml}, in any case, is reserved for the XML declaration (JAPI-308). */
+  private static void checkInstructionTarget(final String target) {
+    if ("xml".equalsIgnoreCase(target)) {
+      throw new SirixUsageException("The target of a processing instruction must not be \"" + target + "\"!");
+    }
+  }
+
+  /** The first {@code ?>} ends a processing instruction, so its data cannot hold one (JAPI-308). */
+  private static void checkInstructionData(final String data) {
+    if (data.contains("?>")) {
+      throw new SirixUsageException("Character sequence \"?>\" is not allowed in processing instruction data!");
+    }
   }
 
   /**
@@ -1930,6 +1948,9 @@ final class XmlNodeTrxImpl extends
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.ELEMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
+        if (currentKind == NodeKind.PROCESSING_INSTRUCTION) {
+          checkInstructionTarget(name.getLocalName());
+        }
         if (!getName().equals(name)) {
           checkAccessAndCommit();
 
@@ -2053,6 +2074,8 @@ final class XmlNodeTrxImpl extends
           if (value.endsWith("-")) {
             throw new SirixUsageException("Comment content must not end with \"-\"!");
           }
+        } else if (currentKind == NodeKind.PROCESSING_INSTRUCTION) {
+          checkInstructionData(value);
         }
         checkAccessAndCommit();
 
