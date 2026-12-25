@@ -168,7 +168,8 @@ final class ReissuedRevisionCacheTest {
 
   private static void renameMember(final JsonResourceSession session, final String name) {
     try (final var writer = session.beginNodeTrx()) {
-      assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
       writer.setObjectKeyName(name);
       writer.commit();
     }
@@ -176,7 +177,8 @@ final class ReissuedRevisionCacheTest {
 
   private static String member(final JsonResourceSession session) {
     try (final var reader = session.beginNodeReadOnlyTrx(2)) {
-      assertTrue(reader.moveToFirstChild() && reader.moveToFirstChild());
+      assertTrue(reader.moveToFirstChild());
+      assertTrue(reader.moveToFirstChild());
       return String.valueOf(reader.getName());
     }
   }
