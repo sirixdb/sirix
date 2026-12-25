@@ -81,8 +81,12 @@ final class TemporalAggregateCommitRegressionTest {
         number(writer, first, 99);
         writer.commit("replacement", Instant.parse("2024-02-15T00:00:00Z"));
       }
-      assertEquals("{\"g\":1,\"count\":1,\"sum\":99}", run(chain, context, grouped(2)));
+      // The context's snapshot postpones the rewind of the derived resource (TXN-404). Until the next
+      // query evicts it, the aggregate cannot catch up, and that query answers without it.
+      assertFalse(original.isClosed());
+      assertEquals("{\"g\":1,\"count\":1,\"sum\":99}", evaluate(chain, context, grouped(2)));
       assertTrue(original.isClosed(), "The old publication was evicted");
+      assertEquals("{\"g\":1,\"count\":1,\"sum\":99}", run(chain, context, grouped(2)));
       try (StorageEngineReader source = session.beginStorageEngineReader(2)) {
         assertNotSame(original, context.borrowDerivedAggregateReader(source));
       }
@@ -580,6 +584,11 @@ final class TemporalAggregateCommitRegressionTest {
   private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String query)
       throws Exception {
     TemporalAggregateTestSupport.await(context);
+    return evaluate(chain, context, query);
+  }
+
+  private static String evaluate(final SirixCompileChain chain, final SirixQueryContext context, final String query)
+      throws Exception {
     try (ByteArrayOutputStream output = new ByteArrayOutputStream();
         PrintWriter writer = new PrintWriter(output, false, StandardCharsets.UTF_8)) {
       new Query(chain, query).serialize(context, writer);

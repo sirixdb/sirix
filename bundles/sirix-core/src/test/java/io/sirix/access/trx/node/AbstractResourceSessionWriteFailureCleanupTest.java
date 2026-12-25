@@ -35,9 +35,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.Node;
 import io.sirix.index.interval.ValidTimeReadCache;
 import java.util.Map;
-import io.sirix.utils.ObjectPool;
 import java.lang.reflect.Field;
-import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.page.UberPage;
 import io.sirix.settings.Fixed;
 import org.junit.jupiter.api.Test;
@@ -215,12 +213,10 @@ final class AbstractResourceSessionWriteFailureCleanupTest {
   }
 
   @Test
-  @SuppressWarnings("unchecked")
-  void closeAttemptsEveryOwnerAndPreservesRollbackFailure() throws ReflectiveOperationException {
+  void closeAttemptsEveryOwnerAndPreservesRollbackFailure() {
     final RuntimeException first = new IllegalStateException("rollback");
     final RuntimeException nodeFailure = new IllegalStateException("node close");
     final RuntimeException readerFailure = new IllegalStateException("reader close");
-    final RuntimeException poolFailure = new IllegalStateException("pool close");
     final RuntimeException storageFailure = new IllegalStateException("storage close");
     final RuntimeException storeFailure = new IllegalStateException("store close");
     final JsonNodeTrx transaction = mock(JsonNodeTrx.class);
@@ -238,26 +234,19 @@ final class AbstractResourceSessionWriteFailureCleanupTest {
     }).when(transaction).close();
     when(transaction.isClosed()).thenReturn(true);
     doThrow(readerFailure).when(reader).close();
-    final ObjectPool<StorageEngineReader> pool = mock(ObjectPool.class);
-    final Field poolField = AbstractResourceSession.class.getDeclaredField("pool");
-    poolField.setAccessible(true);
-    ((AtomicReference<ObjectPool<StorageEngineReader>>) poolField.get(session)).set(pool);
-    doThrow(poolFailure).when(pool).close();
     doThrow(storageFailure).when(session.storage).close();
     doThrow(storeFailure).when(session.resourceStore).closeResourceSession(session.resourceConfig.getResource());
 
     final RuntimeException observed = assertThrows(RuntimeException.class, session::close);
     assertSame(first, observed);
-    assertEquals(5, observed.getSuppressed().length);
+    assertEquals(4, observed.getSuppressed().length);
     assertSame(nodeFailure, observed.getSuppressed()[0]);
     assertSame(readerFailure, observed.getSuppressed()[1]);
-    assertSame(poolFailure, observed.getSuppressed()[2]);
-    assertSame(storageFailure, observed.getSuppressed()[3]);
-    assertSame(storeFailure, observed.getSuppressed()[4]);
+    assertSame(storageFailure, observed.getSuppressed()[2]);
+    assertSame(storeFailure, observed.getSuppressed()[3]);
     verify(transaction).close();
     verify(writer).close();
     verify(reader).close();
-    verify(pool).close();
     verify(session.storage).close();
     verify(session.resourceStore).closeResourceSession(session.resourceConfig.getResource());
     assertTrue(session.isClosed());

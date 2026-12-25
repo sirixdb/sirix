@@ -487,6 +487,15 @@ public interface IOStorage {
    */
   RevisionIndexHolder getRevisionIndexHolder();
 
+  /**
+   * Whether the platform may refuse to shorten the files of this storage while it is open. Explicit
+   * truncation of such a storage is refused before it changes anything (TXN-404), because the files
+   * are shortened only after the retained frontier has been published.
+   */
+  default boolean mayRefuseToShortenFiles() {
+    return false;
+  }
+
   /** Whether opening this storage keeps the validated root hashes in the revision index. */
   default boolean retainRootHashes() {
     return false;

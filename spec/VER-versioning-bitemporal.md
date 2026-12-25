@@ -308,7 +308,7 @@ verification flags.
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
-- VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate now has the decided fail-fast reader protection in TXN-404.
+- VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate has the fail-fast reader protection of TXN-404.
 - VER-206: see TXN-311 for the outstanding conditional checks.
 - Storage amplification is strategy-dependent. No unmeasured constant-factor or globally minimal storage promise is introduced; CONV-301 preserves existing work budgets.
 

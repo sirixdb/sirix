@@ -10,12 +10,17 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.TransactionCommitException;
 import io.sirix.exception.TransactionCommitException.Outcome;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.ArrayList;
 import java.util.List;
 
 import static java.util.Objects.requireNonNull;
 
 public final class TransactionImpl implements Transaction {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(TransactionImpl.class);
 
   private final List<NodeTrx> resourceTrxs;
   private final TransactionManager trxMgr;
@@ -72,6 +77,7 @@ public final class TransactionImpl implements Transaction {
     boolean split = false;
     for (int i = failed - 1; i >= 0; i--) {
       final NodeTrx trx = resourceTrxs.get(i);
+      awaitOwnNotifications(trx);
       try {
         trx.truncateTo(heads[i]);
       } catch (final RuntimeException | Error failure) {
@@ -95,6 +101,21 @@ public final class TransactionImpl implements Transaction {
       outcome = Outcome.INCOMPLETE;
     }
     return report(new TransactionCommitException(failed, outcome, cause), cleanupFailures);
+  }
+
+  /**
+   * Let the callbacks of the commit that is about to be withdrawn finish: a hook's view of it is a
+   * reader, and truncation refuses at once because of a reader (TXN-404). Best effort within the
+   * notification close timeout; what is still open afterwards, the truncation reports.
+   */
+  private static void awaitOwnNotifications(final NodeTrx trx) {
+    if (trx.getResourceSession() instanceof InternalResourceSession<?, ?> session) {
+      try {
+        session.getNotifications().awaitIdle(session.getNotifications().getCloseTimeout());
+      } catch (final RuntimeException unfinished) {
+        LOGGER.debug("Callbacks of the withdrawn commit did not finish", unfinished);
+      }
+    }
   }
 
   /** Rolls back every participant in {@code [start, end)} and records the ones that fail. */

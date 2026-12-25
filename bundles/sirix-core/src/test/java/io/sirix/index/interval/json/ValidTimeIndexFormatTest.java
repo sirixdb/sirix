@@ -33,6 +33,7 @@ import java.util.Set;
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -89,6 +90,7 @@ final class ValidTimeIndexFormatTest {
       final byte[] catalogueBytes = Files.readAllBytes(catalogue);
       final long[] history = session.getHistoryTimestampsMicros();
       assertTrue(session.getRtxIndexController(1).getIndexes().getIndexDefs().isEmpty());
+      assertFalse(session.getRtxIndexController(1).hasValidTimeIndex(), "a reader is not told of an unusable index");
       assertThrows(UnsupportedOperationException.class, session::beginNodeTrx);
       assertEquals(1, session.getMostRecentRevisionNumber());
       assertArrayEquals(history, session.getHistoryTimestampsMicros());
