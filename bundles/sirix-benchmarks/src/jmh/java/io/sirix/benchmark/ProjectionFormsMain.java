@@ -202,20 +202,24 @@ public final class ProjectionFormsMain {
         final Path parent = Files.createTempDirectory(stores, "load");
         return new Case() {
           private int load;
+          private Path loadedLast;
           private long bytes;
 
           @Override
           public Object run() throws IOException {
-            final Path database = parent.resolve("records" + load++);
-            ProjectionFormsStore.load(database, loaded);
-            bytes += ProjectionFormsStore.dataBytes(database);
+            if (loadedLast != null) {
+              ProjectionFormsStore.delete(loadedLast);
+            }
+            loadedLast = parent.resolve("records" + load++);
+            ProjectionFormsStore.load(loadedLast, loaded);
             ProjectionFormsStore.dropCaches();
-            ProjectionFormsStore.delete(database);
-            return bytes;
+            return loadedLast;
           }
 
+          /** Only one load is counted. Its file is read here, where reading is not counted. */
           @Override
-          public long written() {
+          public long written() throws IOException {
+            bytes += ProjectionFormsStore.dataBytes(loadedLast);
             return bytes;
           }
 
