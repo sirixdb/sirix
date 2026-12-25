@@ -1099,6 +1099,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       if (fn.isBound()) {
         fn.unbind();
       }
+      decompressStringOfAnotherTable(record);
     }
 
     ensureRecords();
@@ -5376,6 +5377,20 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
   }
 
+  /**
+   * Compressed strings are readable only with the symbol table their page is bound to. A record that
+   * a cursor read elsewhere, such as the member a rename starts from, can be compressed while this
+   * page has no table or another one: a page merged from several fragments has none. It is kept raw
+   * then, and compressed again when the page is written with a table (VER-301).
+   */
+  private void decompressStringOfAnotherTable(final DataRecord record) {
+    if (isCompressedStringRecord(record) && !Arrays.equals(record instanceof StringNode string
+        ? string.getFsstSymbolTable()
+        : ((ObjectNamedStringNode) record).getFsstSymbolTable(), fsstSymbolTable)) {
+      canonicalizeOverflowString(record);
+    }
+  }
+
   private void requireFsstTableForOverflow(final byte @Nullable [] symbolTable, final long nodeKey) {
     if (symbolTable == null || symbolTable.length == 0) {
       throw new IllegalStateException(
@@ -8326,19 +8341,22 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
           final long recordBase = PageLayout.heapAbsoluteOffset(heapOff);
           final long nodeKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + i;
 
-          fsstStringFlyweight().bind(slottedPage, recordBase, nodeKey, i);
-          fsstStringFlyweight().setOwnerPage(this); // Enable write-through
+          final StringNode string = fsstStringFlyweight();
+          string.bind(slottedPage, recordBase, nodeKey, i);
+          string.setDeweyIDBytes(getDeweyIdAsByteArray(i)); // the rewrite replaces the slot, trailer included
+          string.setOwnerPage(this); // Enable write-through
           try {
-            byte[] originalValue = fsstStringFlyweight().getRawValueWithoutDecompression();
-            if (originalValue != null && originalValue.length > 0 && !fsstStringFlyweight().isCompressed()) {
-              byte[] compressed = FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null) {
-                fsstStringFlyweight().setRawValue(compressed, true, fsstSymbolTable);
+            final byte[] originalValue = string.getRawValueWithoutDecompression();
+            if (originalValue != null && originalValue.length > 0 && !string.isCompressed()) {
+              final byte[] compressed =
+                  FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
+              if (compressed != null && hasRoomForCompressedCopy(string, originalValue.length, compressed.length)) {
+                string.setRawValue(compressed, true, fsstSymbolTable);
               }
             }
           } finally {
-            fsstStringFlyweight().setOwnerPage(null);
-            fsstStringFlyweight().clearBinding();
+            string.setOwnerPage(null);
+            string.clearBinding();
           }
         } else if (nodeKindId == fusedStringId) {
           if (isFusedObjectNamedStringOverflowDescriptor(i)) {
@@ -8354,13 +8372,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
           final ObjectNamedStringNode fused = fsstFusedStringFlyweight();
           fused.bind(slottedPage, recordBase, nodeKey, i);
+          fused.setDeweyIDBytes(getDeweyIdAsByteArray(i)); // the rewrite replaces the slot, trailer included
           fused.setOwnerPage(this); // Enable write-through
           try {
             final byte[] originalValue = fused.getRawValueWithoutDecompression();
             if (originalValue != null && originalValue.length > 0 && !fused.isCompressed()) {
               final byte[] compressed =
                   FSSTCompressor.encodeOrNull(originalValue, 0, originalValue.length, parsedSymbols);
-              if (compressed != null) {
+              if (compressed != null && hasRoomForCompressedCopy(fused, originalValue.length, compressed.length)) {
                 fused.setRawValue(compressed, true, fsstSymbolTable);
               }
             }
@@ -8436,6 +8455,23 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean compressedRecordFitsInline(final FlyweightNode node, final int rawLength,
       final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= PageConstants.MAX_RECORD_SIZE;
+  }
+
+  /**
+   * Whether the heap can still take the compressed copy of a string it holds raw. The copy is
+   * appended and the raw bytes stay behind as garbage, so a page can run out of room before it is
+   * shorter. Without this room the string stays raw where it is (VER-301): the append would hand the
+   * record to {@code records[]}, and what it would hand over is the one flyweight the compression
+   * pass binds to every slot in turn.
+   */
+  private boolean hasRoomForCompressedCopy(final FlyweightNode node, final int rawLength, final int compressedLength) {
+    return compressedRecordSize(node, rawLength, compressedLength) <= MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START
+        - cachedHeapEnd;
+  }
+
+  /** The most bytes a slot needs for {@code node} once its string is compressed, DeweyID included. */
+  private long compressedRecordSize(final FlyweightNode node, final int rawLength, final int compressedLength) {
     final byte[] deweyId = areDeweyIDsStored
         ? node.getDeweyIDAsBytes()
         : null;
@@ -8444,8 +8480,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
             ? 0
             : deweyId.length) + PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0;
-    final long compressedEstimate = (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
-    return compressedEstimate <= PageConstants.MAX_RECORD_SIZE;
+    return (long) node.estimateSerializedSize() - rawLength + compressedLength + deweyOverhead;
   }
 
   /**

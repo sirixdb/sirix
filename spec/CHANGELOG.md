@@ -10,6 +10,12 @@
 - Amend [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence). A record that
   no longer fits its page once the fragments are combined is stored outside it, and every page written
   from the combined one names it there. Writing a page fails if a record it has to keep is missing.
+  Compressing the strings of a page while it is written changes neither a value nor a DeweyID, and a
+  record that moves to another page takes along no bytes that only its former page can read. A resource
+  that already lacks records stays readable and writable, and its update log leaves open the array
+  positions it cannot count.
+- Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
+  transaction reads every node of its revision as it is, in whichever form the page stores the record.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
