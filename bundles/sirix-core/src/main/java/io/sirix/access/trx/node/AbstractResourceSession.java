@@ -2169,7 +2169,18 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   @Override
   public synchronized PathSummaryReader openPathSummary(final int revision) {
-    return PathSummaryReader.getInstance(beginStorageEngineReader(revision), this);
+    final StorageEngineReader storageEngineReader = beginStorageEngineReader(revision);
+    try {
+      return PathSummaryReader.getInstance(storageEngineReader, this);
+    } catch (final RuntimeException | Error failure) {
+      // TXN-205: the summary, which would close its reader, was never built.
+      try {
+        storageEngineReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
   }
 
   /**
@@ -2201,22 +2212,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
-  /** Takes over {@code pageReader}: the returned reader closes it, and so does an open that fails. */
+  /** Opens and registers a reader, which takes over {@code pageReader}. */
   private NodeStorageEngineReader openStorageEngineReader(final int revision, final Reader pageReader) {
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
-    final NodeStorageEngineReader storageEngineReader;
-    try {
-      storageEngineReader = new NodeStorageEngineReader(currentStorageEngineID, this, lastCommittedUberPage.get(),
-          revision, pageReader, bufferManager, new RevisionRootPageReader(), null);
-    } catch (final RuntimeException | Error failure) {
-      // An open that a truncation overtakes fails here and is repeated, so nothing may stay behind.
-      try {
-        pageReader.close();
-      } catch (final RuntimeException closeFailure) {
-        failure.addSuppressed(closeFailure);
-      }
-      throw failure;
-    }
+    final NodeStorageEngineReader storageEngineReader =
+        constructStorageEngineReader(currentStorageEngineID, revision, pageReader);
     TruncationFence.notifyTestHook("reader.constructed");
     // Safe close and the fence both find the open readers of this session here.
     if (storageEngineReaderMap.put(currentStorageEngineID, storageEngineReader) != null) {
@@ -2224,6 +2224,27 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
     TruncationFence.notifyTestHook("reader.registered");
     return storageEngineReader;
+  }
+
+  /**
+   * Takes over {@code pageReader}: the returned reader closes it, or this method when it fails. The
+   * constructor reads the revision root, and the page reader holds a share of the storage's channels
+   * or mappings that nobody else could give back (TXN-205). A truncation that overtakes an open fails
+   * it here as well (TXN-404).
+   */
+  private NodeStorageEngineReader constructStorageEngineReader(final int id, final int revision,
+      final Reader pageReader) {
+    try {
+      return new NodeStorageEngineReader(id, this, lastCommittedUberPage.get(), revision, pageReader, bufferManager,
+          new RevisionRootPageReader(), null);
+    } catch (final RuntimeException | Error failure) {
+      try {
+        pageReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
   }
 
   @Override

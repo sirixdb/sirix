@@ -22,6 +22,7 @@ import io.sirix.query.function.jn.index.scan.ScanValidTimeIndex;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex.RoutedKeys;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
@@ -96,6 +97,27 @@ final class SirixValidTimeScanExpr implements Expr, Reference {
     return value instanceof DateTime dateTime && dateTime.getTimezone() != null
         ? new TemporalAggregateRoute.Point(source, new DateTimeToInstant().convert(dateTime))
         : null;
+  }
+
+  /** The keys at this evaluation's point; the document opened for them is closed again (QRY-804). */
+  @Nullable
+  RoutedKeys routedKeys(final QueryContext ctx, final Tuple tuple) {
+    final Item item = document(ctx, tuple);
+    try {
+      return routedKeys(ctx, tuple, item);
+    } finally {
+      releaseDocument(item);
+    }
+  }
+
+  /**
+   * Close the reader of a document that a routed source opened by evaluating its document call. The
+   * routing stage admits no other document source, so the item is not one the query still reads.
+   */
+  static void releaseDocument(final @Nullable Item item) {
+    if (item instanceof JsonDBItem document) {
+      ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+    }
   }
 
   @Nullable
