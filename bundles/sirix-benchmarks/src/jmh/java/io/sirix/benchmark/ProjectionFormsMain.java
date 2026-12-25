@@ -92,7 +92,9 @@ public final class ProjectionFormsMain {
     final String kind = name.substring(0, name.indexOf('/'));
     // Both arms do the same number of commits before the counted ones: their cost depends on it.
     final int fixed = switch (kind) {
-      case "commit" -> 100;
+      case "commit" -> name.endsWith(":1")
+          ? 100
+          : 20;
       case "load" -> 2;
       default -> 0;
     };
@@ -107,7 +109,9 @@ public final class ProjectionFormsMain {
     }
     final double each = (System.nanoTime() - start) / 1e9 / runs;
     final int counted = switch (kind) {
-      case "commit" -> 24;
+      case "commit" -> name.endsWith(":1")
+          ? 24
+          : 8;
       case "load" -> 1;
       default -> (int) Math.clamp(0.5 / each, 5, 20_000);
     };

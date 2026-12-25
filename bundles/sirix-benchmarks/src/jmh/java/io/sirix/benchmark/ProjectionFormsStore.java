@@ -431,12 +431,13 @@ final class ProjectionFormsStore {
   /** One revision of the store, open for queries that the projection has to answer. */
   static final class Reading implements AutoCloseable {
 
+    private static final QNm DOCUMENT = new QNm("records");
+
     private final BasicJsonDBStore store;
     private final SirixQueryContext context;
     private final SirixCompileChain chain;
     private final JsonResourceSession session;
     private final SirixVectorizedExecutor executor;
-    private final String document;
     private final Map<String, Query> compiled = new LinkedHashMap<>();
 
     Reading(final Path path, final boolean lastRevision) {
@@ -444,13 +445,17 @@ final class ProjectionFormsStore {
       context = SirixQueryContext.createWithJsonStore(store);
       chain = SirixCompileChain.createWithJsonStore(store);
       final String name = path.getFileName().toString();
-      session = ((JsonDBCollection) store.lookup(name)).getDatabase().beginResourceSession(RESOURCE);
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup(name);
+      session = collection.getDatabase().beginResourceSession(RESOURCE);
       final int revision = lastRevision
           ? session.getMostRecentRevisionNumber()
           : 1;
       executor = new SirixVectorizedExecutor(session, revision, Integer.getInteger("sirix.formsBench.threads", 1));
       SequentialPipelineStrategy.setVectorizedExecutor(executor);
-      document = "let $records := jn:doc('" + name + "','" + RESOURCE + "'," + revision + ") return ";
+      // Bound once: each jn:doc keeps a read transaction open until the store closes, and a measurement
+      // of
+      // some seconds would run out of them.
+      context.bind(DOCUMENT, collection.getDocument(RESOURCE, revision));
     }
 
     /** The serialized answer, computed anew: the executor's memo of whole answers is emptied first. */
@@ -459,7 +464,8 @@ final class ProjectionFormsStore {
       final var text = IOUtils.createBuffer();
       try (StringSerializer serializer = new StringSerializer(text)) {
         serializer.serialize(
-            compiled.computeIfAbsent(query, body -> new Query(chain, document + body)).execute(context));
+            compiled.computeIfAbsent(query, body -> new Query(chain, "declare variable $records external; " + body))
+                    .execute(context));
       }
       return text.toString();
     }
