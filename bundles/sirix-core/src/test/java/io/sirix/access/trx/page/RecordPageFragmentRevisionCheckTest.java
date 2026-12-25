@@ -233,6 +233,30 @@ final class RecordPageFragmentRevisionCheckTest {
     }
   }
 
+  /** An open write transaction reads the chain of a page it flushed itself fragment by fragment. */
+  @ParameterizedTest(name = "{0}, {1}")
+  @MethodSource("versioningAndDamage")
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void anOlderFragmentOfAnotherPageIsRefusedInAnOpenWriteTransaction(final VersioningType versioning,
+      final Damage damage) throws IOException {
+    final Path databasePath = temporaryDirectory.resolve("database");
+    createRevisions(databasePath, versioning, StorageType.FILE_CHANNEL, true);
+    Databases.clearGlobalCaches();
+
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
+      final var reader = (NodeStorageEngineReader) ((NodeStorageEngineWriter) wtx.getStorageEngineWriter()).delegate();
+      final PageReference reference = documentPage(reader);
+      final var intact = reader.getOwnedPageFragments(reference);
+      assertTrue(intact.pages().size() > 1);
+      intact.pages().forEach(page -> ((KeyValueLeafPage) page).close());
+
+      final long damagedKey = damage(databasePath, damage);
+      assertRefuses(damage, damagedKey, () -> reader.getOwnedPageFragments(reference));
+    }
+  }
+
   @ParameterizedTest(name = "{0}, {1}")
   @MethodSource("versioningAndDamage")
   @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)

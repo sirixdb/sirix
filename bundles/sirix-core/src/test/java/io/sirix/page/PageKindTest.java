@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.Allocators;
 import io.sirix.index.IndexType;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import io.sirix.index.hot.page.HOTLeafBody;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.node.Bytes;
@@ -11,8 +12,10 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.LE;
+import io.sirix.page.pax.RegionTable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.Arena;
@@ -25,6 +28,8 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -223,6 +228,34 @@ final class PageKindTest {
           () -> PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(requiredInput, new long[5], null));
     } finally {
       ChunkedBodyConfig.setEnabledForTesting(previous);
+    }
+  }
+
+  /** Columns are read of document pages; a page of any other index answers "no columns". */
+  @Verifies("FMT-227")
+  @ParameterizedTest
+  @EnumSource(value = IndexType.class, names = {"DOCUMENT", "RECORD_TO_REVISIONS", "PATH_SUMMARY", "DEWEYID_TO_RECORDID"})
+  void onlyADocumentPageAnswersAColumnRead(final IndexType indexType) {
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("columns").build();
+    final byte[] wire;
+    try (final KeyValueLeafPage page = new KeyValueLeafPage(1, indexType, config, 3, null, null)) {
+      page.setSlot(RECORD, 7);
+      wire = serialize(config, page);
+    }
+    final BytesIn<?> probed = Bytes.wrapForRead(wire);
+    probed.readByte();
+    final long regionTableOffset = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(probed, new long[5], null);
+    final BytesIn<?> source = Bytes.wrapForRead(wire);
+    source.readByte();
+    try (final RegionsOnlyPage columns =
+        PageKind.KEYVALUELEAFPAGE.deserializeRegionsOnlyPage(config, source, RegionTable.ALL_KINDS, 0)) {
+      if (indexType == IndexType.DOCUMENT) {
+        assertTrue(regionTableOffset > 0, "offset " + regionTableOffset);
+        assertNotNull(columns);
+      } else {
+        assertEquals(-1L, regionTableOffset);
+        assertNull(columns);
+      }
     }
   }
 
