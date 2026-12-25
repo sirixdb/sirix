@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-query-test-io.sirix.query.function.xml.diff.xmldiff-test",
+      "kind": "fail-before",
+      "commit": "9e4de2df4a50c52f6da1ceb26e03852d002eb2ff",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-query:test",
+      "filter": "io.sirix.query.function.xml.diff.XmlDiff*Test",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 54,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 54,
+      "base_failed": 52
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.diff.xmlprocessinginstructiondifftest",
+      "kind": "fail-before",
+      "commit": "9e4de2df4a50c52f6da1ceb26e03852d002eb2ff",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.diff.XmlProcessingInstructionDiffTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 10,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 10,
+      "base_failed": 4
+    }
+  ]
+}
