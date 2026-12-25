@@ -245,6 +245,24 @@ final class FullPageWriteTest {
     readXml(rtx -> assertHashes(rtx, "after a reopen"));
   }
 
+  @Test
+  void anImportThatFillsItsPageKeepsTheHashOfItsRoot() {
+    createXml(FullPageWriteTest::hashed);
+    writeXml(wtx -> {
+      final long root = insertRoot(wtx);
+      wtx.moveTo(root);
+      // The count and the hash of the root of the import are stored last. The page is full by then:
+      // the long comments leave less room than one more needs, the ever shorter ones take the rest.
+      final StringBuilder xml = new StringBuilder("<imported>");
+      for (int i = 0; i < 1_000; i++) {
+        xml.append("<!--").append(text(i, Math.clamp(990 - i, 1, 300))).append("-->");
+      }
+      wtx.insertSubtreeAsFirstChild(XmlShredder.createStringReader(xml.append("</imported>").toString()));
+      assertHashes(wtx, "after the import");
+    });
+    readXml(rtx -> assertHashes(rtx, "after a reopen"));
+  }
+
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aHashStaysValidWhenARecordLeavesItsPageWithoutStoredChildCounts(final VersioningType versioning) {
