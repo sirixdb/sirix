@@ -184,19 +184,18 @@ public final class JsonDiffSerializer {
     if (recorded.isEmpty()) {
       return recorded;
     }
-    try (final var oldRtx = beginRead(oldRevisionNumber); final var newRtx = beginRead(newRevisionNumber)) {
-      return netOperations(recorded, oldRtx, newRtx);
+    try (final var oldRtx = beginRead(oldRevisionNumber);
+        final var newRtx = beginRead(newRevisionNumber);
+        final var oldArrayPositions = new ArrayPositionCache(null);
+        final var newArrayPositions = new ArrayPositionCache(null)) {
+      return netOperations(oldRtx, newRtx, oldArrayPositions, newArrayPositions).of(recorded);
     }
   }
 
-  private JsonArray netOperations(final JsonArray recorded, final JsonNodeReadOnlyTrx oldRtx,
-      final JsonNodeReadOnlyTrx newRtx) {
-    try (final var oldArrayPositions = new ArrayPositionCache(null);
-        final var newArrayPositions = new ArrayPositionCache(null)) {
-      return new JsonNetOperations(oldRtx, newRtx,
-          tuple -> serializeDiffs(List.of(tuple), false, oldRtx, newRtx, oldArrayPositions, newArrayPositions)).of(
-              recorded);
-    }
+  private JsonNetOperations netOperations(final JsonNodeReadOnlyTrx oldRtx, final JsonNodeReadOnlyTrx newRtx,
+      final ArrayPositionCache oldArrayPositions, final ArrayPositionCache newArrayPositions) {
+    return new JsonNetOperations(oldRtx, newRtx,
+        tuple -> serializeDiffs(List.of(tuple), false, oldRtx, newRtx, oldArrayPositions, newArrayPositions));
   }
 
   /**
@@ -214,15 +213,20 @@ public final class JsonDiffSerializer {
   public JsonArray netOperations(final JsonArray recorded, final long startNodeKey, final long maxDepth,
       final boolean includeData) {
     Objects.requireNonNull(recorded);
-    try (final var oldRtx = beginRead(oldRevisionNumber); final var newRtx = beginRead(newRevisionNumber)) {
-      final JsonArray net = netOperations(recorded, oldRtx, newRtx);
+    try (final var oldRtx = beginRead(oldRevisionNumber);
+        final var newRtx = beginRead(newRevisionNumber);
+        final var oldArrayPositions = new ArrayPositionCache(null);
+        final var newArrayPositions = new ArrayPositionCache(null)) {
+      final var operations = netOperations(oldRtx, newRtx, oldArrayPositions, newArrayPositions);
+      final JsonArray net = operations.of(recorded);
       final boolean inOld = oldRtx.moveTo(startNodeKey);
       final boolean inNew = newRtx.moveTo(startNodeKey);
       final var selected = new ArrayList<SelectedOperation>(net.size());
       if (inOld && inNew) {
         final SirixDeweyID root = newRtx.getDeweyID();
-        if (!root.equals(oldRtx.getDeweyID())) {
+        if (!root.equals(oldRtx.getDeweyID()) || operations.moves(startNodeKey)) {
           // A delete carries the DeweyID of the old revision, so no single ID selects a subtree that moved.
+          // One that got its ID back is told by the operations, which leave out the changes inside it.
           throw unanswered(startNodeKey);
         }
         select(net, root, maxDepth, selected);

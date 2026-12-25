@@ -617,7 +617,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
         FoundMatchingNode found = FoundMatchingNode.FALSE;
 
         while (oldRtx.hasRightSibling() && moveToRightSibling(oldRtx) && found == FoundMatchingNode.FALSE) {
-          if (checkNodeNamesOrValuesAndNodeKeys(newRtx, oldRtx)) {
+          // By its key alone: a node that also got a new name or value is still that node.
+          if (newRtx.getNodeKey() == oldRtx.getNodeKey()) {
             found = FoundMatchingNode.TRUE;
           }
         }
@@ -675,18 +676,6 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
    * @return true if nodes are "equal", otherwise false
    */
   abstract boolean checkNodes(final R newRtx, final R oldRtx);
-
-  /**
-   * Check if nodes are equal excluding subtrees, excluding namespaces and attributes if full diffing
-   * is done.
-   *
-   * @param newRtx transactional cursor on new revision
-   * @param oldRtx transactional cursor on old revision
-   * @return true if nodes are "equal", otherwise false
-   */
-  private boolean checkNodeNamesOrValuesAndNodeKeys(R newRtx, R oldRtx) {
-    return newRtx.getNodeKey() == oldRtx.getNodeKey() && checkNodeNamesOrValues(newRtx, oldRtx);
-  }
 
   /**
    * Emit non structural diffs, that is for XML attribute- and namespace- nodes.

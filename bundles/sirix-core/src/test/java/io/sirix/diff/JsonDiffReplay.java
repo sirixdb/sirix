@@ -255,10 +255,19 @@ public final class JsonDiffReplay {
     for (final long key : removed) {
       if (inserted.contains(key) && !paired.contains(key)) {
         final Tree without = apply(before, after, operations, updates, Set.of(key), false);
-        require(without == null || !after.toString().equals(without.toString()),
+        require(without == null || !sameSiblings(without.nodes.get(key), after.nodes.get(key)),
             "node " + key + " is reported as moved but holds its place without the operation");
       }
     }
+  }
+
+  /** Whether a node has the same parent and siblings, whatever names and values they hold. */
+  private static boolean sameSiblings(final Node result, final Node expected) {
+    return result != null && result.parent.key == expected.parent.key
+        && result.parent.children.stream()
+                                 .map(Node::key)
+                                 .toList()
+                                 .equals(expected.parent.children.stream().map(Node::key).toList());
   }
 
   private static void once(final Set<Long> keys, final Tree tree, final long key, final String what) {

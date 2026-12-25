@@ -171,10 +171,13 @@ final class JsonNetOperations {
         continue;
       }
       if (oldKey != NO_KEY && before.kept.contains(oldKey)) {
-        // The delete of a node that kept its place. It may still have a new name or value.
-        moveBothTo(oldKey);
-        if (!hasSameValue() || !Objects.equals(before.revision.getName(), after.revision.getName())) {
-          net.addAll(writer.apply(new DiffTuple(DiffType.UPDATED, oldKey, oldKey, null)));
+        // The delete of a node that kept its place. It may still have a new name or value, unless a
+        // node around it was taken away and brings it along.
+        if (!before.isInsideChanged(oldKey)) {
+          moveBothTo(oldKey);
+          if (!hasSameValue() || !Objects.equals(before.revision.getName(), after.revision.getName())) {
+            net.addAll(writer.apply(new DiffTuple(DiffType.UPDATED, oldKey, oldKey, null)));
+          }
         }
         asRecorded = false;
         continue;
@@ -202,6 +205,14 @@ final class JsonNetOperations {
     return asRecorded
         ? recorded
         : net;
+  }
+
+  /**
+   * Whether the net effect takes a node of both revisions away from its old place, itself or with a
+   * node around it. Only valid after {@link #of}.
+   */
+  boolean moves(final long key) {
+    return before.isChanged(key) || before.isInsideChanged(key);
   }
 
   /** Notes which node each operation names on either side; a replacement wins over a plain delete. */

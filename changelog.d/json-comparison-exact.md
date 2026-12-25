@@ -7,7 +7,9 @@ section: Fixed
   neighbouring revisions is the net effect of the commit: it no longer lists changes inside
   inserted, deleted or moved nodes, undone moves or values that were set back, and a
   replaced member that was moved on is reported at its real place. An untouched node is no
-  longer reported as deleted and inserted when a node moved into a container before it.
+  longer reported as deleted and inserted when a node moved into a container before it, and a
+  node that keeps its place and gets a new value or name is one update, also when the node
+  before it moved away.
   Files of earlier commits are answered the same way; their content does not change.
 - **Equal JSON numbers are no change.** `1`, `1.0`, `1.00` and `1e0` are one number for every
   comparison, whatever Java class holds them. The flat diffs and the diff-annotated read now

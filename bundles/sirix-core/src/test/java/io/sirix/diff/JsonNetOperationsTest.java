@@ -161,6 +161,20 @@ class JsonNetOperationsTest {
   }
 
   @Test
+  void anUndoneMoveInsideAMovedNodeIsPartOfThatMove() throws IOException {
+    afterCommit(ARRAYS, writer -> {
+      writer.moveTo(4);
+      writer.setNumberValue(9);
+      writer.moveTo(6);
+      writer.moveSubtreeToFirstChild(4);
+      writer.moveTo(3);
+      writer.moveSubtreeToRightSibling(4);
+      writer.moveTo(6);
+      writer.moveSubtreeToRightSibling(2);
+    }, (session, recorded) -> assertEquals(List.of("delete 2", "insert 2"), net(session, recorded)));
+  }
+
+  @Test
   void aValueSetBackIsNoChange() throws IOException {
     afterCommit("{\"a\":1,\"b\":2}", writer -> {
       writer.moveTo(2);
@@ -313,6 +327,39 @@ class JsonNetOperationsTest {
             () -> serializer.netOperations(recorded.deepCopy(), start, Long.MAX_VALUE, false), "start node " + start);
       }
     });
+  }
+
+  /** The start node moves and gets the DeweyID back that it had, so its ID alone does not tell. */
+  @Test
+  void aSelectionInsideAMovedNodeThatKeptItsDeweyIdIsRefused() throws IOException {
+    // The keys of [5,[[1]]]: 5 is 2, then array 3 with array 4 with 5.
+    afterCommit("[5,[[1]]]", writer -> {
+      writer.moveTo(5);
+      writer.setNumberValue(9);
+      writer.moveTo(1);
+      writer.moveSubtreeToFirstChild(3);
+      writer.moveTo(2);
+      writer.moveSubtreeToRightSibling(3);
+      writer.moveTo(3);
+      writer.moveSubtreeToRightSibling(2);
+    }, (session, recorded) -> {
+      final var serializer = serializer(session);
+      assertEquals(deweyId(session, 1, 4), deweyId(session, 2, 4), "the move keeps the ID, or this test shows nothing");
+      assertEquals(List.of("delete 3", "insert 3"), net(session, recorded));
+      for (final long start : new long[] {3, 4, 5}) {
+        assertThrows(IllegalStateException.class,
+            () -> serializer.netOperations(recorded.deepCopy(), start, Long.MAX_VALUE, false), "start node " + start);
+      }
+      assertEquals(List.of("delete 3", "insert 3"),
+          names(serializer.netOperations(recorded.deepCopy(), 1, Long.MAX_VALUE, false)).stream().sorted().toList());
+    });
+  }
+
+  private static String deweyId(final JsonResourceSession session, final int revision, final long key) {
+    try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+      assertTrue(reader.moveTo(key));
+      return reader.getDeweyID().toString();
+    }
   }
 
   @Test
