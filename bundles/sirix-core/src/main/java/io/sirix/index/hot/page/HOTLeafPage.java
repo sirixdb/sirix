@@ -3696,8 +3696,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   private int writeOrdinarySlots(final MemorySegment destination, final char[] offsets) {
     final byte[] slots = HOTLeafBodyWriter.slotScratch();
-    final int used =
-        packedBody.writeOrdinarySlots(HOTLeafBodyWriter.sectionScratch(), slots, offsets);
+    final int used = packedBody.writeOrdinarySlots(HOTLeafBodyWriter.sectionScratch(), slots, offsets);
     if (used < 0) {
       throw new IllegalStateException(
           "HOT leaf " + recordPageKey + " does not fit " + DEFAULT_SIZE + " bytes of ordinary slots");

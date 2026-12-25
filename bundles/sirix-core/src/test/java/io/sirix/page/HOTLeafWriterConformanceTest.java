@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.cache.Allocators;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.settings.VersioningType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.HOTLeafFrames.Reader;
 import io.sirix.page.HOTLeafReferenceCodec.Entry;
@@ -27,6 +29,8 @@ import org.junit.jupiter.api.Test;
 /** FMT-217: which image the writer chooses, and what it refuses to write. */
 final class HOTLeafWriterConformanceTest {
   /** Kind, envelope, page key, revision, index kind, prefix length, count. */
+  private static final ResourceConfiguration SPARSE =
+      ResourceConfiguration.newBuilder("sparse").versioningApproach(VersioningType.INCREMENTAL).build();
   private static final int FORMS = 15;
   private static final int SUFFIX_BYTES = 0;
   private static final int BIT_COLUMNS = 1;
@@ -173,6 +177,29 @@ final class HOTLeafWriterConformanceTest {
     refuse(behindAGap, behindAGap.length - 1, 4);
     // The region claims more than the memory holds.
     refuse(slot, slot.length + 1, 0);
+    // A key length that points far behind the region, from a slot far into it.
+    final byte[] far = Arrays.copyOf(slot(bytes(1), 60_000), 60_005);
+    far[50_000] = (byte) 0xff;
+    far[50_001] = (byte) 0xff;
+    refuse(far, far.length, 50_000);
+  }
+
+  /** An empty key with an empty value takes the last four bytes of a region. */
+  @Test
+  @Verifies("FMT-217")
+  void theSmallestSlotMayEndTheRegion() {
+    final byte[] region = concat(slot(bytes(1), 2), slot(bytes(), 0));
+    assertTrue(HOTLeafFrames.write(HOTLeafFrames.FULL, source(region, region.length, 7, 0)).length > FORMS);
+  }
+
+  /** The sections of slots that share bytes could be longer than any slot region. */
+  @Test
+  @Verifies("FMT-217")
+  void slotsThatShareBytesAreRefused() {
+    final byte[] inner = slot(bytes(2), 2);
+    final byte[] region = slot(bytes(1), inner.length);
+    System.arraycopy(inner, 0, region, region.length - inner.length, inner.length);
+    refuse(region, region.length, 0, region.length - inner.length);
   }
 
   // ------------------------------------------------------------------ helpers
@@ -225,5 +252,11 @@ final class HOTLeafWriterConformanceTest {
   private static void refuse(final byte[] region, final int used, final int... starts) {
     final HOTLeafPage leaf = source(region, used, starts);
     assertThrows(IllegalStateException.class, () -> HOTLeafFrames.write(HOTLeafFrames.FULL, leaf));
+    // The changed entries of a fragment are taken from the region one by one.
+    leaf.setCompleteDump(false);
+    for (int i = 0; i < starts.length; i++) {
+      leaf.markEntryDirty(i);
+    }
+    assertThrows(IllegalStateException.class, () -> HOTLeafFrames.write(SPARSE, leaf));
   }
 }

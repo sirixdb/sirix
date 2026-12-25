@@ -531,7 +531,9 @@ public final class HOTLeafBody {
         : -1;
   }
 
-  /** Position in the key tails from which on all of them have the same bytes, as far as they reach. */
+  /**
+   * Position in the key tails from which on all of them have the same bytes, as far as they reach.
+   */
   int constantFrom() {
     return constantFrom;
   }
