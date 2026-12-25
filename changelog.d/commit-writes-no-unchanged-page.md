@@ -15,6 +15,6 @@ section: Changed
   transaction per commit (sliding snapshot, window 3): a commit went from 5 page frames and 1,104
   bytes to 3 frames and 904 bytes; with DeweyIDs from 6 frames and 1,152 bytes to 3 frames and 912
   bytes; a commit without a change from 3 frames and 504 bytes to 1 frame and 304 bytes. A resource
-  without a path summary is unchanged at 3 frames and 904 bytes. The decision costs one read of the
-  stored container per touched container and commit, and nothing when a page below the container
-  was written. The format and the content of every revision are unchanged.
+  without a path summary is unchanged at 3 frames and 904 bytes. The decision reads no
+  page: the transaction keeps the stored container it copied. A transaction on a resource with a
+  path summary or DeweyIDs serializes these one or two small containers once more when it starts. The format and the content of every revision are unchanged.

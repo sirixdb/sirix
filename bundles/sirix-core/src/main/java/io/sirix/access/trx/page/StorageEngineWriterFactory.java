@@ -141,6 +141,9 @@ public final class StorageEngineWriterFactory {
             lastCommitedRoot.getMaxNodeKeyInRecordToRevisionsIndex());
       }
 
+      final UnchangedContainerPages unchangedContainerPages =
+          new UnchangedContainerPages(resourceConfig, representedRoot, newRevisionRootPage);
+
       // First create revision tree if needed.
       newRevisionRootPage.createDocumentIndexTree(this.databaseType, storageEngineReader, log);
       newRevisionRootPage.createChangedNodesIndexTree(this.databaseType, storageEngineReader, log);
@@ -153,6 +156,8 @@ public final class StorageEngineWriterFactory {
         // Create path summary tree if needed.
         final PathSummaryPage page = storageEngineReader.getPathSummaryPage(newRevisionRootPage);
 
+        // This writer changes the page in place, so its stored image is taken before anything can.
+        unchangedContainerPages.keepStoredImage(newRevisionRootPage.getPathSummaryPageReference(), page);
         page.createPathSummaryTree(this.databaseType, storageEngineReader, 0, log);
 
         if (log.get(newRevisionRootPage.getPathSummaryPageReference()) == null) {
@@ -190,6 +195,7 @@ public final class StorageEngineWriterFactory {
         // of loading and rewriting the same page at every commit.
         if (resourceConfig.areDeweyIDsStored && log.get(newRevisionRootPage.getDeweyIdPageReference()) == null) {
           final Page deweyIDPage = storageEngineReader.getDeweyIDPage(newRevisionRootPage);
+          unchangedContainerPages.keepStoredImage(newRevisionRootPage.getDeweyIdPageReference(), deweyIDPage);
           log.put(newRevisionRootPage.getDeweyIdPageReference(), PageContainer.getInstance(deweyIDPage, deweyIDPage));
         }
 
@@ -201,7 +207,7 @@ public final class StorageEngineWriterFactory {
       }
 
       return new NodeStorageEngineWriter(writer, log, newRevisionRootPage, storageEngineReader, indexController,
-          representRevision, isBoundToNodeTrx);
+          representRevision, isBoundToNodeTrx, unchangedContainerPages);
     } catch (final RuntimeException | Error failure) {
       // A failed constructor publishes no writer. The factory still owns its reader, TIL and
       // backend; drain each independently so cleanup cannot mask an allocation/I/O failure.

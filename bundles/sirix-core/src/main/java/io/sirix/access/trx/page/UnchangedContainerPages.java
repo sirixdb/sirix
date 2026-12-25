@@ -5,7 +5,6 @@ package io.sirix.access.trx.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.io.IOStorage;
-import io.sirix.io.Reader;
 import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
@@ -29,19 +28,116 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * The decision is made on the two serialized images, never on which code path touched the
  * container: a getter of the writing transaction cannot tell a read from a write, so the
- * transaction holds a private copy of every container it touched. One instance belongs to one
- * writer and is used by its committing thread only; the scratch is reused between containers and
- * commits.
+ * transaction holds a private copy of every container it touched. The predecessor is never read
+ * again for it: whoever logs a container hands the stored one over at that moment, as the page the
+ * private copy was made from ({@link #keepStoredPage}) or, for a container that is changed in
+ * place, as its image before the first change ({@link #keepStoredImage}). A container nobody handed
+ * over is written.
+ * </p>
+ *
+ * <p>
+ * One instance belongs to one writer.
  * </p>
  */
 final class UnchangedContainerPages {
 
-  /** Container images are a few hundred bytes; the scratch holds both images of one comparison. */
-  private static final int INITIAL_SCRATCH_BYTES = 1024;
+  /** Container images are tens to a few hundred bytes; the scratch grows when one is larger. */
+  private static final int INITIAL_SCRATCH_BYTES = 256;
 
-  private final PagePersister pagePersister = new PagePersister();
+  private static final PagePersister PAGE_PERSISTER = new PagePersister();
 
-  private @Nullable MemorySegmentBytesOut scratch;
+  /**
+   * Holds one image at a time, or the two of one comparison. Per thread and not per writer: every
+   * commit opens a new writer, and nothing outlives the call that fills it.
+   */
+  private static final ThreadLocal<MemorySegmentBytesOut> SCRATCH =
+      ThreadLocal.withInitial(() -> MemorySegmentBytesOut.synchronousScratch(INITIAL_SCRATCH_BYTES));
+
+  private final ResourceConfiguration resourceConfiguration;
+
+  private final RevisionRootPage representedRoot;
+
+  private final RevisionRootPage newRoot;
+
+  /**
+   * What the store holds for a slot of the new revision root: the page ({@link Page}), its image
+   * ({@code byte[]}), or nothing.
+   */
+  private final Object[] stored = new Object[RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT];
+
+  /**
+   * @param resourceConfiguration the resource configuration
+   * @param representedRoot the revision root the transaction is derived from
+   * @param newRoot the revision root of the transaction; the same object for the bootstrap revision
+   */
+  UnchangedContainerPages(final ResourceConfiguration resourceConfiguration, final RevisionRootPage representedRoot,
+      final RevisionRootPage newRoot) {
+    this.resourceConfiguration = requireNonNull(resourceConfiguration);
+    this.representedRoot = requireNonNull(representedRoot);
+    this.newRoot = requireNonNull(newRoot);
+  }
+
+  /**
+   * Hand over the stored page a private copy was made from, before the copy is logged. The page must
+   * not be changed as long as this writer lives. Costs one reference.
+   *
+   * @param reference the reference of the new revision root the container is logged under
+   * @param storedPage the page as it was read from the store
+   */
+  void keepStoredPage(final PageReference reference, final Page storedPage) {
+    requireNonNull(storedPage);
+    if (namesPredecessor(reference)) {
+      stored[newRoot.offsetOfReference(reference)] = storedPage;
+    }
+  }
+
+  /**
+   * Hand over a container that the transaction changes in place, before it is logged and before its
+   * first change: its image is taken now.
+   *
+   * @param reference the reference of the new revision root the container is logged under
+   * @param container the container as it was read from the store
+   */
+  void keepStoredImage(final PageReference reference, final Page container) {
+    requireNonNull(container);
+    if (namesPredecessor(reference)) {
+      final MemorySegmentBytesOut image = clearedScratch();
+      serialize(image, container);
+      stored[newRoot.offsetOfReference(reference)] = image.toByteArray();
+    }
+  }
+
+  /**
+   * Whether {@code reference} still names the page the represented revision stores in its slot. A
+   * container this transaction itself flushed has another key and is no predecessor.
+   */
+  private boolean namesPredecessor(final PageReference reference) {
+    final PageReference predecessor = predecessorOf(representedRoot, newRoot, reference);
+    return predecessor != null && predecessor.getKey() == reference.getKey();
+  }
+
+  /**
+   * Let {@code reference} name the stored predecessor of {@code container} if the commit would write
+   * the same image again. Reads no page.
+   *
+   * @param reference the reference of the new revision root that holds the container
+   * @param container the container page the commit is about to write
+   * @return {@code true} if the reference now names the stored page and nothing is to be written;
+   *         {@code false} if the images differ or the stored container was not handed over
+   */
+  boolean keepsPredecessor(final PageReference reference, final Page container) {
+    requireNonNull(container);
+    final PageReference predecessor = predecessorOf(representedRoot, newRoot, reference);
+    if (predecessor == null) {
+      return false;
+    }
+    final Object storedContainer = stored[newRoot.offsetOfReference(reference)];
+    if (storedContainer == null || !hasImageOf(container, storedContainer)) {
+      return false;
+    }
+    referToStoredPage(reference, predecessor);
+    return true;
+  }
 
   /**
    * Whether the commit writes a page below {@code container}. Such a page gets a new key, so the
@@ -97,45 +193,36 @@ final class UnchangedContainerPages {
    * @param reference the reference of the new revision root
    * @param predecessor the stored predecessor, from {@link #predecessorOf}
    */
-  static void referToStoredPage(final PageReference reference, final PageReference predecessor) {
+  private static void referToStoredPage(final PageReference reference, final PageReference predecessor) {
     reference.setKey(predecessor.getKey());
     reference.copyHashFrom(predecessor);
   }
 
-  /**
-   * Whether {@code container} serializes to the image stored under {@code predecessor}. Reads exactly
-   * one page.
-   *
-   * @param reader the storage the predecessor is read from
-   * @param resourceConfiguration the resource configuration
-   * @param container the container page the commit is about to write
-   * @param predecessor the stored predecessor, from {@link #predecessorOf}
-   * @return {@code true} if both images are byte-identical
-   */
-  boolean hasImageOf(final Reader reader, final ResourceConfiguration resourceConfiguration, final Page container,
-      final PageReference predecessor) {
-    requireNonNull(container);
-    // A detached reference: the read must not swizzle a page into the committed root.
-    final PageReference stored = new PageReference().setKey(predecessor.getKey());
-    stored.copyHashFrom(predecessor);
-    final Page predecessorPage = reader.read(stored, resourceConfiguration);
-
-    MemorySegmentBytesOut images = scratch;
-    if (images == null) {
-      images = MemorySegmentBytesOut.synchronousScratch(INITIAL_SCRATCH_BYTES);
-      scratch = images;
+  private boolean hasImageOf(final Page container, final Object storedContainer) {
+    final MemorySegmentBytesOut images = clearedScratch();
+    serialize(images, container);
+    final long containerBytes = images.writePosition();
+    if (storedContainer instanceof Page storedPage) {
+      serialize(images, storedPage);
     } else {
-      images.clear();
+      images.write((byte[]) storedContainer);
     }
+    final MemorySegment written = images.getDestination();
+    // -1 only for two ranges of the same length and content; a proper prefix answers its length.
+    return MemorySegment.mismatch(written, 0L, containerBytes, written, containerBytes, written.byteSize()) == -1L;
+  }
+
+  private void serialize(final MemorySegmentBytesOut sink, final Page page) {
     try {
-      pagePersister.serializePage(resourceConfiguration, images, container, SerializationType.DATA);
-      final long containerBytes = images.writePosition();
-      pagePersister.serializePage(resourceConfiguration, images, predecessorPage, SerializationType.DATA);
-      final MemorySegment written = images.getDestination();
-      // -1 only for two ranges of the same length and content; a proper prefix answers its length.
-      return MemorySegment.mismatch(written, 0L, containerBytes, written, containerBytes, written.byteSize()) == -1L;
+      PAGE_PERSISTER.serializePage(resourceConfiguration, sink, page, SerializationType.DATA);
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  private static MemorySegmentBytesOut clearedScratch() {
+    final MemorySegmentBytesOut bytes = SCRATCH.get();
+    bytes.clear();
+    return bytes;
   }
 }

@@ -246,7 +246,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private final Writer storagePageReaderWriter;
 
   /** TXN-312: the image comparison for container pages a commit would write unchanged. */
-  private final UnchangedContainerPages unchangedContainerPages = new UnchangedContainerPages();
+  private final UnchangedContainerPages unchangedContainerPages;
 
   /**
    * First cleanup failure that happened after the last commit crossed its commit point, or
@@ -1123,10 +1123,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * @param representRevision the revision to represent
    * @param isBoundToNodeTrx {@code true} if this storage engine writer will be bound to a node trx,
    *        {@code false} otherwise
+   * @param unchangedContainerPages the stored containers this transaction has already logged
+   *        (TXN-312)
    */
   NodeStorageEngineWriter(final Writer writer, final TransactionIntentLog log, final RevisionRootPage revisionRootPage,
       final NodeStorageEngineReader storageEngineReader, final IndexController<?, ?> indexController,
-      final int representRevision, final boolean isBoundToNodeTrx) {
+      final int representRevision, final boolean isBoundToNodeTrx,
+      final UnchangedContainerPages unchangedContainerPages) {
+    this.unchangedContainerPages = requireNonNull(unchangedContainerPages);
     this.keyedTrieWriter = new KeyedTrieWriter();
     storagePageReaderWriter = requireNonNull(writer);
     this.log = requireNonNull(log);
@@ -1231,6 +1235,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       throw failure;
     }
 
+    // Before the TIL takes the reference, which clears its key.
+    unchangedContainerPages.keepStoredPage(reference, historicalPage);
     final PageContainer privateContainer = PageContainer.getInstance(privateCopy, privateCopy);
     try {
       // TransactionIntentLog.put mutates the reference before installing the slot. Any failure from
@@ -4311,7 +4317,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       page.commit(this);
       requireNoSpillKeys(reference, page);
       final PageReference.TransactionLogReference logReference = reference.transactionLogReference();
-      if (!mayBeUnchangedContainer || !keepsPredecessorOfUnchangedContainer(reference, page)) {
+      if (!mayBeUnchangedContainer || !unchangedContainerPages.keepsPredecessor(reference, page)) {
         writeUncommittedPage(getResourceSession().getResourceConfig(), reference, page, bufferBytes);
       }
       PageReference.completeTransactionLogReference(logReference, reference.getKey(), reference.getHashAsLong(),
@@ -4338,25 +4344,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     } finally {
       committingHotSubtree = alreadyCommittingHot;
     }
-  }
-
-  /**
-   * TXN-312: give {@code reference} the key and checksum of the page's stored predecessor when the
-   * commit would write the same image again. The image decides, because a container is logged on its
-   * first access through this writer, whether or not that access changed it.
-   *
-   * @return {@code true} if the reference now names the stored predecessor and nothing is to be
-   *         written
-   */
-  private boolean keepsPredecessorOfUnchangedContainer(final PageReference reference, final Page container) {
-    final PageReference predecessor = UnchangedContainerPages.predecessorOf(
-        storageEngineReader.getActualRevisionRootPage(), newRevisionRootPage, reference);
-    if (predecessor == null || !unchangedContainerPages.hasImageOf(storagePageReaderWriter,
-        getResourceSession().getResourceConfig(), container, predecessor)) {
-      return false;
-    }
-    UnchangedContainerPages.referToStoredPage(reference, predecessor);
-    return true;
   }
 
   private void commitUnloggedReference(final PageReference reference) {
