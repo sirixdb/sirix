@@ -73,6 +73,28 @@ final class HOTLargeValueInsertTest {
         008000/20000 008100/20000 002900/20000 008001/20000 002801/20000 00a000/20000 002902/20000
         002800/20000 000800/0 000000/0 003800/0 001000/0
         """),
+    /**
+     * The last of 12 inserts goes into the leaf of a sub-insert, whose keys span the bit of its node.
+     */
+    SUB_INSERT_1("""
+        02d7/20000 5ad7/20000 5e6f/20000 5af7/20000 5e2f/20000 0a0f/20000 5e17/20000 11e9/20000
+        50e5/20000 5e26/20000 464f/20000 5a86/20000
+        """),
+    /**
+     * The last of 15 inserts goes into the leaf of a sub-insert, whose keys span the bit of its node.
+     */
+    SUB_INSERT_2("""
+        1cc3/20000 1acb/20000 1ed5/20000 3b8b/20000 5ad7/20000 1ec1/20000 52c6/20000 3d75/20000
+        1efd/20000 33db/20000 465f/20000 3e0b/20000 2e29/0 3b49/20000 3957/20000
+        """),
+    /**
+     * The last of 18 inserts goes into the leaf of a sub-insert, whose keys span the bit of its node.
+     */
+    SUB_INSERT_3("""
+        07b5/16000 03bd/16000 07f1/16000 03a9/16000 0795/16000 039d/16000 0771/16000 03ad/16000
+        0ff1/16000 079d/16000 0ef1/16000 03a5/16000 0391/16000 03a1/16000 0399/16000 0311/16000
+        02b5/16000 038d/16000
+        """),
     /** The last insert splits a leaf of which one half needs two pages. */
     HALF_OF_TWO_PAGES("""
         2943d1/2513 29c5e9/51649 29c5f8/41 29c7e8/27738 29c5e3/20000
