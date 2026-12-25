@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.access.DatabaseConfiguration;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 final class KeyValueLeafPageFsstMaterializationOrderTest {
   private static final long PAGE_KEY = 7L;
@@ -106,6 +108,27 @@ final class KeyValueLeafPageFsstMaterializationOrderTest {
           Databases.clearGlobalCaches();
         }
       }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anEncodedImageIsNotServedAfterAStoredStringIsRewritten(final boolean fused) {
+    final ResourceConfiguration config = ResourceConfiguration.newBuilder("resource").build();
+    try (final KeyValueLeafPage page =
+        new KeyValueLeafPage(PAGE_KEY, IndexType.DOCUMENT, config, 1, null, null, false)) {
+      final byte[] value = "abcdefgh".repeat(48).getBytes(StandardCharsets.US_ASCII);
+      page.serializeNewRecord(string(config, fused, INLINE_SLOT, value), nodeKey(INLINE_SLOT), INLINE_SLOT);
+      page.setFsstSymbolTable(TABLE);
+      page.setFsstSymbolTableId(3L);
+      final int rawLength = page.getSlotAsByteArray(INLINE_SLOT).length;
+      // An image encoded before the compression pass holds the raw string.
+      page.setCompressedSegment(MemorySegment.ofArray(new byte[] {1}));
+
+      page.compressStringValues();
+
+      assertTrue(page.getSlotAsByteArray(INLINE_SLOT).length < rawLength, "the string is stored compressed");
+      assertNull(page.getCompressedSegment(), "the image no longer describes the slots");
     }
   }
 
