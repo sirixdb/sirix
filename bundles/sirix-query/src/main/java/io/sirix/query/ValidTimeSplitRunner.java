@@ -28,8 +28,8 @@ import java.util.Optional;
 
 /**
  * Runs the one valid-time split that a query may make in a resource (VTP-601): finds the writer,
- * checks that the records are still as the query read them, splits, and commits if the query context
- * commits by itself. What a split does is decided by {@link ValidTimeSplit} alone.
+ * checks that the records are still as the query read them, splits, and commits if the query
+ * context commits by itself. What a split does is decided by {@link ValidTimeSplit} alone.
  */
 public final class ValidTimeSplitRunner {
 
@@ -49,7 +49,8 @@ public final class ValidTimeSplitRunner {
    * @param revisions the revision each of them was read in
    * @param patch the change, or {@code null} for a delete
    * @return the mapping; it says whether the split is committed
-   * @throws QueryException if the split is refused; its code is the one of {@link ValidTimeSplitError}
+   * @throws QueryException if the split is refused; its code is the one of
+   *         {@link ValidTimeSplitError}
    */
   public static ValidTimeSplitResult run(final QueryContext context, final JsonDBItem first, final long[] nodeKeys,
       final int[] revisions, final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
@@ -95,8 +96,7 @@ public final class ValidTimeSplitRunner {
       refusePendingChanges(writer);
       final long incarnation = session.getResourceConfig().getIncarnationId();
       for (int index = 0; index < nodeKeys.length; index++) {
-        writer.checkPrecondition(
-            WritePrecondition.subtreeUnchanged(incarnation, revisions[index], nodeKeys[index]));
+        writer.checkPrecondition(WritePrecondition.subtreeUnchanged(incarnation, revisions[index], nodeKeys[index]));
       }
       result = patch == null
           ? ValidTimeSplit.delete(writer, nodeKeys, 0, nodeKeys.length, portion)
@@ -141,8 +141,8 @@ public final class ValidTimeSplitRunner {
       } else {
         outcome = "affected no record of revision " + earlier.getRevision();
       }
-      throw refused("a split of this resource in the same query "
-          + outcome + "; name all records in one call instead of a loop");
+      throw refused(
+          "a split of this resource in the same query " + outcome + "; name all records in one call instead of a loop");
     }
   }
 

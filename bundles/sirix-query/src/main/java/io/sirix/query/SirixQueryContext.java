@@ -643,7 +643,8 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     return commitStrategy;
   }
 
-  @Nullable Instant commitTimestamp() {
+  @Nullable
+  Instant commitTimestamp() {
     return commitTimestamp;
   }
 

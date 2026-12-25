@@ -38,8 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code jn:update-valid-time-portion} and {@code jn:delete-valid-time-portion}. {@code 'Jan'} stands
- * for the first instant of that month in 2026, UTC, in every query and result here, and
+ * {@code jn:update-valid-time-portion} and {@code jn:delete-valid-time-portion}. {@code 'Jan'}
+ * stands for the first instant of that month in 2026, UTC, in every query and result here, and
  * {@code SPLIT} for the update of example 2 of spec/VTP-valid-time-split.md.
  */
 final class ValidTimeSplitFunctionsTest {
@@ -49,7 +49,8 @@ final class ValidTimeSplitFunctionsTest {
   private static final String R3 = "{'id':'r3','validFrom':'Aug','validTo':'Sep','city':'Berlin'}";
   private static final String MUNICH = "[{'op':'replace','path':'/city','value':'Munich'}]";
   private static final String SPLIT =
-      "jn:update-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r1' return $c),'Mar','Jun'," + MUNICH + ")";
+      "jn:update-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r1' return $c),'Mar','Jun',"
+          + MUNICH + ")";
   private static final String R1_IN_THREE = row("r1", "Jan", "Mar", "Berlin") + "," + row("r1", "Mar", "Jun", "Munich")
       + "," + row("r1", "Jun", "Jul", "Berlin");
 
@@ -124,13 +125,13 @@ final class ValidTimeSplitFunctionsTest {
 
   /** The patch goes through its text form, which must not change a value. */
   @ParameterizedTest
-  @ValueSource(strings = {"\"a\\\"b\\\\c\\n/\"", "\"\u00e4\u20ac\"", "\"\"", "1.50", "-3", "1e3", "12345678901234567890", "true",
-      "null", "[]", "{}", "[1,[{'a':null}]]", "jn:doc('crm','customers')[1]"})
+  @ValueSource(strings = {"\"a\\\"b\\\\c\\n/\"", "\"\u00e4\u20ac\"", "\"\"", "1.50", "-3", "1e3",
+      "12345678901234567890", "true", "null", "[]", "{}", "[1,[{'a':null}]]", "jn:doc('crm','customers')[1]"})
   @Verifies("VTP-601")
   void aValueIsStoredAsItIsInTheQuery(final String value) {
     final String expected = run("[" + value + "]");
-    run("jn:update-valid-time-portion(jn:doc('crm','customers')[0],(),(),[{'op':'replace','path':'/city','value':" + value
-        + "}])");
+    run("jn:update-valid-time-portion(jn:doc('crm','customers')[0],(),(),[{'op':'replace','path':'/city','value':"
+        + value + "}])");
     assertEquals(expected, run("[jn:doc('crm','customers')[0].city]"));
   }
 
@@ -138,8 +139,8 @@ final class ValidTimeSplitFunctionsTest {
   @ParameterizedTest
   @ValueSource(strings = {"let $m := SPLIT return 7", "for $i in (1) let $m := SPLIT return 7",
       "let $m := (for $i in (1) return SPLIT) return 7", "let $m := (for $i in (1) return SPLIT) return ($m, $m)",
-      "let $m := (SPLIT, 7) return 7", "let $m := (7, SPLIT)[1] return 7", "for $i in (1) return SPLIT",
-      "(7, SPLIT)", "count((for $i in (1) return SPLIT))", "{'a': SPLIT}.b", "[SPLIT]",
+      "let $m := (SPLIT, 7) return 7", "let $m := (7, SPLIT)[1] return 7", "for $i in (1) return SPLIT", "(7, SPLIT)",
+      "count((for $i in (1) return SPLIT))", "{'a': SPLIT}.b", "[SPLIT]",
       "for $i in (1) let $m := SPLIT where $m.revision = 2 return ($m, $m)",
       "declare function local:f() { SPLIT }; let $m := local:f() return 7",
       "declare function local:f() { SPLIT }; let $m := (local:f(), 7) return ($m, $m)",
@@ -170,7 +171,8 @@ final class ValidTimeSplitFunctionsTest {
   @Test
   @Verifies("VTP-601")
   void readingTheResultAgainDoesNotSplitAgain() {
-    final Sequence result = new Query(chain, text("for $i in (1) return " + SPLIT)).evaluate(context(CommitStrategy.AUTO));
+    final Sequence result =
+        new Query(chain, text("for $i in (1) return " + SPLIT)).evaluate(context(CommitStrategy.AUTO));
     final String first = serialize(result);
     assertEquals(first, serialize(result));
     assertStored(2, R1_IN_THREE + "," + R2 + "," + R3);
@@ -209,12 +211,15 @@ final class ValidTimeSplitFunctionsTest {
     assertNoWriter();
   }
 
-  /** Also if the first one changed nothing: whether a query is refused does not depend on the data. */
+  /**
+   * Also if the first one changed nothing: whether a query is refused does not depend on the data.
+   */
   @Test
   @Verifies("VTP-601")
   void aSecondSplitIsRefusedAfterOneThatAffectedNothing() {
     assertRefused("VTP0008",
-        "(jn:delete-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r3' return $c),'Jan','Mar')," + SPLIT + ")");
+        "(jn:delete-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r3' return $c),'Jan','Mar'),"
+            + SPLIT + ")");
   }
 
   @Test
@@ -224,7 +229,8 @@ final class ValidTimeSplitFunctionsTest {
     final SirixQueryContext context = context(CommitStrategy.AUTO);
     evaluate(context, "(" + SPLIT + "," + SPLIT.replace("customers", "other") + ")");
     assertStored("other", 2, R1_IN_THREE);
-    evaluate(context, "jn:delete-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r1' return $c),(),())");
+    evaluate(context,
+        "jn:delete-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r1' return $c),(),())");
     assertStored(3, R2 + "," + R3);
   }
 
@@ -271,8 +277,9 @@ final class ValidTimeSplitFunctionsTest {
   @Test
   @Verifies("VTP-601")
   void itemsTheQueryHoldsKeepTheirRevision() {
-    assertEquals("\"" + instant("Jan") + "\" 5", run("let $doc := jn:doc('crm','customers') let $r := $doc[0] let $m := " + SPLIT
-        + " return ($r.validFrom, count(jn:doc('crm','customers')[]))"));
+    assertEquals("\"" + instant("Jan") + "\" 5",
+        run("let $doc := jn:doc('crm','customers') let $r := $doc[0] let $m := " + SPLIT
+            + " return ($r.validFrom, count(jn:doc('crm','customers')[]))"));
   }
 
   @Test
@@ -301,7 +308,9 @@ final class ValidTimeSplitFunctionsTest {
     assertNoWriter();
   }
 
-  /** The items are of revision 1; revision 2 changed a record that is neither selected nor next to it. */
+  /**
+   * The items are of revision 1; revision 2 changed a record that is neither selected nor next to it.
+   */
   @Test
   @Verifies("VTP-601")
   @Verifies("VTP-402")
@@ -324,7 +333,8 @@ final class ValidTimeSplitFunctionsTest {
   }
 
   @ParameterizedTest
-  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {"VTP0001 | jn:delete-valid-time-portion(RECORDS,'Mar','Mar') | start",
+  @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+      "VTP0001 | jn:delete-valid-time-portion(RECORDS,'Mar','Mar') | start",
       "VTP0002 | jn:delete-valid-time-portion(RECORDS,'soon','Mar') | start",
       "VTP0002 | jn:delete-valid-time-portion((),'Mar','soon') | end",
       "VTP0006 | jn:update-valid-time-portion(RECORDS,'Mar','Jun',{'op':'remove'}) | patch",
@@ -441,7 +451,10 @@ final class ValidTimeSplitFunctionsTest {
 
   private void create(final String resource, final String json) {
     try (var database = Databases.openJsonDatabase(directory.resolve("crm"))) {
-      database.createResource(ResourceConfiguration.newBuilder(resource).validTimePaths("validFrom", "validTo").customCommitTimestamps(true).build());
+      database.createResource(ResourceConfiguration.newBuilder(resource)
+                                                   .validTimePaths("validFrom", "validTo")
+                                                   .customCommitTimestamps(true)
+                                                   .build());
       try (var session = database.beginResourceSession(resource); var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text(json)));
       }
