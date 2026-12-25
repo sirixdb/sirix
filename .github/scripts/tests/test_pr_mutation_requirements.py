@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -9,6 +10,10 @@ SPEC = importlib.util.spec_from_file_location(
     'pr_mutation', Path(__file__).resolve().parents[1] / 'pr_mutation.py')
 pr_mutation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pr_mutation)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_pr_mutation import class_bytes  # noqa: E402
+# The fixture's `select` and `run` drive their own copy of the script, not `pr_mutation` above.
+from test_pr_mutation_comment_only import history  # noqa: E402
 
 
 # @Verifies("CONV-406")
@@ -102,6 +107,59 @@ class RequirementTestsTest(unittest.TestCase):
         root.mkdir()
         pr_mutation.run(root, self.output, 1, False)
         self.assertEqual([{'demo.Engine': ('demo.ContractTest',)}], seen)
+
+
+QUERY = 'bundles/sirix-query/'
+MAIN = 'src/main/java/a/'
+FOO, NOTE = MAIN + 'Foo.java', MAIN + 'Note.java'
+VIEW = 'bundles/sirix-gui/src/main/java/org/sirix/gui/View.java'
+# One requirement test per changed class, each a class of the built module's own test tree, so
+# that every one of them could be selected and only the rule decides which is.
+DERIVED = {'a.Foo': ['a.CodeRuleTest'], 'a.Note': ['a.CommentRuleTest'],
+           'org.sirix.gui.View': ['a.UnbuiltRuleTest']}
+
+
+# @Verifies("CONV-406")
+class ExcludedSourceTest(unittest.TestCase):
+    """A changed main source CONV-205 keeps out of the mutation derives no test either."""
+
+    SETTINGS = ("rootProject.name = 'fixture'\n"
+                "include(':sirix-query')\n"
+                "project(':sirix-query').projectDir = file('bundles/sirix-query')\n")
+    BASE = {QUERY + FOO: 'package a;\nclass Foo { int x = 1; }\n',
+            QUERY + NOTE: 'package a;\nclass Note { int y = 1; } // old\n',
+            VIEW: 'package org.sirix.gui;\nclass View { int z = 1; }\n'}
+    # Code in the built source, a comment in the second, code in the one outside the build.
+    EDIT = {QUERY + FOO: 'package a;\nclass Foo { int x = 2; }\n',
+            QUERY + NOTE: 'package a;\nclass Note { int y = 1; } // new\n',
+            VIEW: 'package org.sirix.gui;\nclass View { int z = 2; }\n'}
+
+    def lane(self):
+        """The real `select` and `run` over a history holding all three kinds of changed source."""
+        with history() as repository:
+            for name in ('Foo', 'Note'):  # the built bundle compiles both of its sources
+                compiled = repository.root / QUERY / f'build/classes/java/main/a/{name}.class'
+                compiled.parent.mkdir(parents=True, exist_ok=True)
+                compiled.write_bytes(class_bytes(f'a/{name}', f'{name}.java'))
+            repository.write({'.gitignore': 'build/\n'})
+            base = repository.commit({
+                'settings.gradle': self.SETTINGS, **self.BASE,
+                **{f'{QUERY}src/test/java/a/{name}.java': f'package a;\nclass {name} {{}}\n'
+                   for name in ('FooTest', 'CodeRuleTest', 'CommentRuleTest', 'UnbuiltRuleTest')}})
+            repository.commit(self.EDIT)
+            output = repository.root.parent / 'selected'
+            output.mkdir()
+            (output / 'requirement-tests.json').write_text(json.dumps(DERIVED))
+            manifest = repository.select(base)
+            return (manifest, *repository.run(base))
+
+    def test_only_the_mutated_source_derives_its_requirement_test(self):
+        manifest, code, commands, _, _ = self.lane()
+        self.assertEqual((code, manifest['modules'], manifest['not_built']),
+                         (0, {'sirix-query': [FOO]}, [VIEW]))
+        # `a.FooTest` is the name-based match; `a.CodeRuleTest` is what the mutated source derives.
+        # The comment-only and the not-built source derive nothing, so neither rule test is here.
+        self.assertEqual(commands['sirix-query']['tests'], ['a.CodeRuleTest*', 'a.FooTest*'])
 
 
 if __name__ == '__main__':
