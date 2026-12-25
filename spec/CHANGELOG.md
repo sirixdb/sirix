@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONF-113](CONF-configuration.md#conf-113--settings-name-formats-not-code-or-places) and amend CONF-101
+  to CONF-104. Settings name the byte handlers (`byteHandlers`: `deflate`, `lz4`, `encryptor`) and the record form
+  (`default`) by format names instead of Java classes, an encrypted resource finds its key in its own
+  directory, and dbsetting.obj holds no path. An external key directory stays an explicit option.
 - Add [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The number of nodes of a path
   and the number of occurrences of a name are unsigned variable-length numbers up to 2^63 - 1 in their
   smallest form, with an exact increment. They were i32 and wrapped.

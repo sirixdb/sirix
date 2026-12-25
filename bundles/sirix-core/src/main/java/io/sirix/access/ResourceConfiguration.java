@@ -49,7 +49,6 @@ import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerKind;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.FFILz4Compressor;
-import io.sirix.io.bytepipe.Encryptor;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.node.NodeSerializerImpl;
 import io.sirix.node.interfaces.RecordSerializer;
@@ -63,8 +62,6 @@ import org.jspecify.annotations.Nullable;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
@@ -987,13 +984,13 @@ public final class ResourceConfiguration {
   /**
    * JSON names.
    */
-  private static final String[] JSONNAMES = {"binaryEncoding", "revisioning", "revisioningClass",
-      "numbersOfRevisiontoRestore", "byteHandlerClasses", "storageKind", "hashKind", "hashFunction", "compression",
-      "pathSummary", "resourceID", "deweyIDsStored", "persistenter", "storeDiffs", "customCommitTimestamps",
-      "storeNodeHistory", "storeChildCount", "stringCompressionType", "deweyIdSiblingDistance", "verifyChecksumsOnRead",
-      "hashAlgorithm", "validTimeConfig", "validFromPath", "validToPath", "pathStatistics", "repairBulkInsertHashes",
-      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages", "incarnationId", "descendantCounts",
-      "requirePreconditions"};
+  private static final String[] JSONNAMES =
+      {"binaryEncoding", "revisioning", "revisioningClass", "numbersOfRevisiontoRestore", "byteHandlers", "storageKind",
+          "hashKind", "hashFunction", "compression", "pathSummary", "resourceID", "deweyIDsStored", "persistenter",
+          "storeDiffs", "customCommitTimestamps", "storeNodeHistory", "storeChildCount", "stringCompressionType",
+          "deweyIdSiblingDistance", "verifyChecksumsOnRead", "hashAlgorithm", "validTimeConfig", "validFromPath",
+          "validToPath", "pathStatistics", "repairBulkInsertHashes", "resourceUuid", "regionCompression",
+          "aggregateKernel", "saltRecordPages", "incarnationId", "descendantCounts", "requirePreconditions"};
 
   /** CONF-102 / FMT-209 member name. */
   private static final String INCARNATION_ID_NAME = JSONNAMES[30];
@@ -1005,13 +1002,42 @@ public final class ResourceConfiguration {
   private static final String REQUIRE_PRECONDITIONS_NAME = JSONNAMES[32];
 
   /**
+   * The one name of the {@code persistenter} member: the record form of the FMT chapter (CONF-113).
+   */
+  private static final String RECORD_FORM = "default";
+
+  /**
+   * The resource that holds the key of an encrypted {@code resource}: its source if it is derived.
+   */
+  private static Path keyResource(final Path resource) {
+    final String name = resource.getFileName().toString();
+    return DerivedIndexMaintainer.isDerivedResourceName(name)
+        ? resource.resolveSibling(name.substring(0, name.length() - DerivedIndexMaintainer.SUFFIX.length()))
+        : resource;
+  }
+
+  /** Refuse a serializer or a byte handler the settings have no name for (CONF-113). */
+  private static void requireFormatNames(final ResourceConfiguration config) {
+    if (config.recordPersister.getClass() != NodeSerializerImpl.class) {
+      throw new SirixIOException("The format has no name for the record serializer "
+          + config.recordPersister.getClass().getName() + ", so it cannot be stored");
+    }
+    for (final ByteHandler handler : config.byteHandlePipeline.getComponents()) {
+      ByteHandlerKind.of(handler);
+    }
+  }
+
+  /**
    * Serialize the configuration, preserving the installed resource incarnation.
    *
    * @param config configuration to serialize
    * @throws SirixIOException if an I/O error occurs or existing nonempty settings are invalid
    */
   public static void serialize(final ResourceConfiguration config) throws SirixIOException {
+    // Before the file is opened: a refusal must not leave it empty (CONF-113).
+    requireFormatNames(config);
     final Path configFile = config.getConfigFile();
+    final Path keyResource = keyResource(config.getResource());
     final long incarnationId;
     // A retained configuration may predate a truncate or restore performed through another instance.
     try {
@@ -1039,7 +1065,7 @@ public final class ResourceConfiguration {
       jsonWriter.name(JSONNAMES[4]);
       jsonWriter.beginArray();
       for (final ByteHandler handler : config.byteHandlePipeline.getComponents()) {
-        ByteHandlerKind.getKind(handler.getClass()).serialize(handler, jsonWriter);
+        ByteHandlerKind.write(handler, keyResource, jsonWriter);
       }
       jsonWriter.endArray();
       // Storage type.
@@ -1057,7 +1083,7 @@ public final class ResourceConfiguration {
       // Dewey IDs stored or not.
       jsonWriter.name(JSONNAMES[11]).value(config.areDeweyIDsStored);
       // Persistenter.
-      jsonWriter.name(JSONNAMES[12]).value(config.recordPersister.getClass().getName());
+      jsonWriter.name(JSONNAMES[12]).value(RECORD_FORM);
       // Diffs.
       jsonWriter.name(JSONNAMES[13]).value(config.storeDiffs);
       // Custom commit timestamps.
@@ -1166,35 +1192,14 @@ public final class ResourceConfiguration {
       // ByteHandlers.
       final List<ByteHandler> handlerList = new ArrayList<>();
       expectField(jsonReader, JSONNAMES[4], configFile);
+      final String handlerMember = configFile + ": settings field '" + JSONNAMES[4] + "'";
+      if (jsonReader.peek() != JsonToken.BEGIN_ARRAY) {
+        throw new SirixIOException(handlerMember + ": expected an array but found " + jsonReader.peek());
+      }
+      final Path keyResource = keyResource(file);
       jsonReader.beginArray();
       while (jsonReader.hasNext()) {
-        jsonReader.beginObject();
-        @SuppressWarnings("unchecked")
-        final Class<ByteHandler> clazzName = (Class<ByteHandler>) Class.forName(jsonReader.nextName());
-        final ByteHandler handler = ByteHandlerKind.getKind(clazzName).deserialize(jsonReader);
-        if (handler instanceof Encryptor encryptor) {
-          final String resourceName = file.getFileName().toString();
-          final Path keyResource = DerivedIndexMaintainer.isDerivedResourceName(resourceName)
-              ? file.resolveSibling(
-                  resourceName.substring(0, resourceName.length() - DerivedIndexMaintainer.SUFFIX.length()))
-              : file;
-          final Path originalPath = encryptor.getResourcePath().toAbsolutePath().normalize();
-          final String originalName = originalPath.getFileName().toString();
-          final String currentName = keyResource.getFileName().toString();
-          if (!ReplacementNames.isReplacementName(originalName) && !ReplacementNames.isReplacementName(currentName)) {
-            handlerList.add(handler);
-          } else {
-            final boolean sameDatabase =
-                originalPath.getParent().toRealPath().equals(keyResource.toAbsolutePath().getParent().toRealPath());
-            handlerList.add(sameDatabase
-                && ReplacementNames.familyIdentity(originalName).equals(ReplacementNames.familyIdentity(currentName))
-                    ? new Encryptor(keyResource)
-                    : handler);
-          }
-        } else {
-          handlerList.add(handler);
-        }
-        jsonReader.endObject();
+        handlerList.add(ByteHandlerKind.read(jsonReader, keyResource, handlerMember));
       }
       jsonReader.endArray();
       final ByteHandlerPipeline pipeline = new ByteHandlerPipeline(handlerList.toArray(new ByteHandler[0]));
@@ -1225,9 +1230,11 @@ public final class ResourceConfiguration {
       expectField(jsonReader, JSONNAMES[11], configFile);
       final boolean deweyIDsStored = jsonReader.nextBoolean();
       expectField(jsonReader, JSONNAMES[12], configFile);
-      final Class<?> persistenterClazz = Class.forName(jsonReader.nextString());
-      final Constructor<?> persistenterConstr = persistenterClazz.getConstructors()[0];
-      final RecordSerializer serializer = (RecordSerializer) persistenterConstr.newInstance();
+      final String recordForm = jsonReader.nextString();
+      if (!RECORD_FORM.equals(recordForm)) {
+        throw new SirixIOException(configFile + ": unknown record form '" + recordForm + "' in settings field '"
+            + JSONNAMES[12] + "'; the only one is '" + RECORD_FORM + "'");
+      }
       expectField(jsonReader, JSONNAMES[13], configFile);
       final boolean storeDiffs = jsonReader.nextBoolean();
       expectField(jsonReader, JSONNAMES[14], configFile);
@@ -1369,7 +1376,7 @@ public final class ResourceConfiguration {
              .versioningApproach(revisioning)
              .maxNumberOfRevisionsToRestore(revisionToRestore)
              .storageType(storage)
-             .persistenter(serializer)
+             .persistenter(new NodeSerializerImpl())
              .useTextCompression(compression)
              .buildPathSummary(pathSummary)
              .useDeweyIDs(deweyIDsStored)
@@ -1396,8 +1403,7 @@ public final class ResourceConfiguration {
       config.incarnationId = incarnationId;
       config.setDatabaseConfiguration(dbConfig);
       return config.setID(ID);
-    } catch (IOException | ClassNotFoundException | IllegalArgumentException | InstantiationException
-        | IllegalAccessException | InvocationTargetException e) {
+    } catch (IOException | IllegalArgumentException e) {
       throw new SirixIOException(e);
     }
   }

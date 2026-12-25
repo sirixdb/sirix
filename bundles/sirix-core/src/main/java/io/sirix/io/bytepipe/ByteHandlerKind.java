@@ -28,151 +28,128 @@
 package io.sirix.io.bytepipe;
 
 import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
+import io.sirix.exception.SirixIOException;
 
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.HashMap;
-import java.util.Map;
+
+import static java.util.Objects.requireNonNull;
 
 /**
- * @author Johannes Lichtenberger <a href="mailto:lichtenberger.johannes@gmail.com">mail</a>
+ * The byte handlers a resource can persist, and the names the format gives them (CONF-113). The
+ * names are fixed for ever; the classes behind them are not part of the format and are never looked
+ * up by a name that stands in a file.
  */
 public enum ByteHandlerKind {
-  DEFLATE_COMPRESSOR(DeflateCompressor.class) {
-    @Override
-    public ByteHandler deserialize(JsonReader reader) {
-      return callDefaultConstructor(reader, DeflateCompressor.class.getName());
-    }
+  /** A zlib stream. */
+  DEFLATE("deflate"),
 
-    @Override
-    public void serialize(ByteHandler byteHandler, JsonWriter writer) throws IOException {
-      serializeDefaultConstructor(byteHandler, writer);
-    }
-  },
+  /** An LZ4 block. */
+  LZ4("lz4"),
 
-  SNAPPY_COMPRESSOR(FFILz4Compressor.class) {
-    @Override
-    public ByteHandler deserialize(JsonReader reader) {
-      return callDefaultConstructor(reader, FFILz4Compressor.class.getName());
-    }
+  /** An encrypted stream, whose key lies in the resource itself or in one the caller named. */
+  ENCRYPTOR("encryptor");
 
-    @Override
-    public void serialize(ByteHandler byteHandler, JsonWriter writer) throws IOException {
-      serializeDefaultConstructor(byteHandler, writer);
-    }
-  },
+  private final String formatName;
 
-  LZ4_COMPRESSOR(FFILz4Compressor.class) {
-    @Override
-    public ByteHandler deserialize(JsonReader reader) {
-      return callDefaultConstructor(reader, FFILz4Compressor.class.getName());
-    }
-
-    @Override
-    public void serialize(ByteHandler byteHandler, JsonWriter writer) throws IOException {
-      serializeDefaultConstructor(byteHandler, writer);
-    }
-  },
-
-  FFI_LZ4_COMPRESSOR(FFILz4Compressor.class) {
-    @Override
-    public ByteHandler deserialize(JsonReader reader) {
-      return callDefaultConstructor(reader, FFILz4Compressor.class.getName());
-    }
-
-    @Override
-    public void serialize(ByteHandler byteHandler, JsonWriter writer) throws IOException {
-      serializeDefaultConstructor(byteHandler, writer);
-    }
-  },
-
-  ENCRYPTOR(Encryptor.class) {
-    @Override
-    public ByteHandler deserialize(JsonReader reader) {
-      try {
-        final Class<?> handlerClazz = Encryptor.class;
-        final Constructor<?> handlerCons = handlerClazz.getConstructor(Path.class);
-        final Path path = Paths.get(reader.nextString());
-        return (ByteHandler) handlerCons.newInstance(path);
-      } catch (InstantiationException | IllegalAccessException | IllegalArgumentException | InvocationTargetException
-          | IOException | NoSuchMethodException | SecurityException e) {
-        throw new IllegalStateException(e);
-      }
-    }
-
-    @Override
-    public void serialize(ByteHandler byteHandler, JsonWriter writer) {
-      try {
-        writer.beginObject();
-        writer.name(byteHandler.getClass().getName());
-        writer.value(((Encryptor) byteHandler).getResourcePath().toString());
-        writer.endObject();
-      } catch (IllegalArgumentException | IOException e) {
-        throw new IllegalStateException(e);
-      }
-    }
-  };
-
-  public abstract ByteHandler deserialize(JsonReader reader) throws IOException;
-
-  public abstract void serialize(ByteHandler byteHandler, JsonWriter writer) throws IOException;
-
-  /** Mapping of class -> byte handler kind. */
-  private static final Map<Class<? extends ByteHandler>, ByteHandlerKind> INSTANCEFORCLASS = new HashMap<>();
-
-  static {
-    for (final ByteHandlerKind byteHandler : values()) {
-      INSTANCEFORCLASS.put(byteHandler.mClass, byteHandler);
-    }
+  ByteHandlerKind(final String formatName) {
+    this.formatName = formatName;
   }
 
-  /** Class. */
-  private final Class<? extends ByteHandler> mClass;
+  /** The name that stands in the settings of a resource. */
+  public String formatName() {
+    return formatName;
+  }
 
   /**
-   * Constructor.
+   * The kind of a handler.
    *
-   * @param clazz class
+   * @throws SirixIOException if the format has no name for the handler
    */
-  ByteHandlerKind(final Class<? extends ByteHandler> clazz) {
-    mClass = clazz;
+  public static ByteHandlerKind of(final ByteHandler handler) {
+    return switch (requireNonNull(handler)) {
+      case DeflateCompressor _ -> DEFLATE;
+      case FFILz4Compressor _ -> LZ4;
+      case Encryptor _ -> ENCRYPTOR;
+      default -> throw new SirixIOException(
+          "The format has no name for the byte handler " + handler.getClass().getName() + ", so it cannot be stored");
+    };
   }
 
-  private static void serializeDefaultConstructor(ByteHandler byteHandler, JsonWriter writer) throws IOException {
-    writer.beginObject();
-    writer.name(byteHandler.getClass().getName());
-    writer.nullValue();
-    writer.endObject();
+  /**
+   * Write one handler as an element of the settings member.
+   *
+   * @param handler the handler
+   * @param keyResource the resource that holds the key of an encryptor unless the caller named
+   *        another
+   * @param writer positioned inside the array
+   */
+  public static void write(final ByteHandler handler, final Path keyResource, final JsonWriter writer)
+      throws IOException {
+    final ByteHandlerKind kind = of(handler);
+    if (handler instanceof Encryptor encryptor && !isSamePath(encryptor.getResourcePath(), keyResource)) {
+      writer.beginObject();
+      writer.name(kind.formatName).value(encryptor.getResourcePath().toString());
+      writer.endObject();
+    } else {
+      writer.value(kind.formatName);
+    }
   }
 
-  private static ByteHandler callDefaultConstructor(JsonReader reader, String className) {
+  /**
+   * Read one handler.
+   *
+   * @param reader positioned at an element of the array
+   * @param keyResource the resource that holds the key of an encryptor that names none
+   * @param member the settings file and member, for the message of a refusal
+   * @return a new handler
+   * @throws SirixIOException if the element is not one this format defines
+   */
+  public static ByteHandler read(final JsonReader reader, final Path keyResource, final String member)
+      throws IOException {
+    final JsonToken token = reader.peek();
+    if (token == JsonToken.STRING) {
+      final String name = reader.nextString();
+      if (DEFLATE.formatName.equals(name)) {
+        return new DeflateCompressor();
+      }
+      if (LZ4.formatName.equals(name)) {
+        return new FFILz4Compressor();
+      }
+      if (ENCRYPTOR.formatName.equals(name)) {
+        return new Encryptor(keyResource);
+      }
+      throw new SirixIOException(member + ": unknown byte handler '" + name + "'");
+    }
+    if (token != JsonToken.BEGIN_OBJECT) {
+      throw new SirixIOException(member + ": expected the name of a byte handler but found " + token);
+    }
+    reader.beginObject();
+    final String name = reader.peek() == JsonToken.NAME
+        ? reader.nextName()
+        : "";
+    if (!ENCRYPTOR.formatName.equals(name) || reader.peek() != JsonToken.STRING) {
+      throw new SirixIOException(member + ": only '" + ENCRYPTOR.formatName
+          + "' takes a value, the directory that holds its key, not '" + name + "' with " + reader.peek());
+    }
+    final ByteHandler handler;
+    final String directory = reader.nextString();
     try {
-      reader.nextNull();
-      final Class<?> handlerClazz = Class.forName(className);
-      // Use getDeclaredConstructor() to get the no-arg constructor specifically
-      final Constructor<?> handlerCons = handlerClazz.getDeclaredConstructor();
-      return (ByteHandler) handlerCons.newInstance();
-    } catch (ClassNotFoundException | InstantiationException | IllegalAccessException | IllegalArgumentException
-        | InvocationTargetException | IOException | NoSuchMethodException e) {
-      throw new IllegalStateException(e);
+      handler = new Encryptor(Path.of(directory));
+    } catch (final InvalidPathException invalid) {
+      throw new SirixIOException(member + ": '" + directory + "' is not a directory name", invalid);
     }
+    if (reader.hasNext()) {
+      throw new SirixIOException(member + ": unknown member '" + reader.nextName() + "' of a byte handler");
+    }
+    reader.endObject();
+    return handler;
   }
 
-  /**
-   * Public method to get the related byte handler based on the class.
-   *
-   * @param clazz the class for the page
-   * @return the related page
-   */
-  public static ByteHandlerKind getKind(final Class<? extends ByteHandler> clazz) {
-    final ByteHandlerKind byteHandler = INSTANCEFORCLASS.get(clazz);
-    if (byteHandler == null) {
-      throw new IllegalStateException();
-    }
-    return byteHandler;
+  private static boolean isSamePath(final Path first, final Path second) {
+    return first.toAbsolutePath().normalize().equals(second.toAbsolutePath().normalize());
   }
 }

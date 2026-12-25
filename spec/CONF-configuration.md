@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110) and the two supported hash kinds (CONF-111). General tuning knobs are outside this persisted-settings freeze slice.
+P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110), the two supported hash kinds (CONF-111) and the names of formats that settings hold (CONF-113). General tuning knobs are outside this persisted-settings freeze slice.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ P0 database/resource settings, format identity, defaults, validation and accepte
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test inspection only; round-trip conformance must run for release.
 
-Resource creation MUST persist the selected configuration in ressetting.obj, contents and directory entry durable before creation returns (TXN-616). Reopen MUST use those persisted format-affecting choices rather than current process defaults. Rewriting a configuration MUST preserve its known values, resource ID and UUID; copying a database MUST bind I/O to the actual directory opened, not the stored informational file path.
+Resource creation MUST persist the selected configuration in ressetting.obj, contents and directory entry durable before creation returns (TXN-616). Reopen MUST use those persisted format-affecting choices rather than current process defaults. Rewriting a configuration MUST preserve its known values, resource ID and UUID; copying or moving a database MUST bind I/O to the actual directory opened. No settings file holds the place of its own database or resource (CONF-113).
 
 ### CONF-102 — Resource settings schema
 
@@ -45,7 +45,7 @@ The resource-settings writer MUST emit the names, nesting and types in the table
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Database parser uses positional/assert checks in some places; resource-settings strict unknown-field guarantees are not claimed for this separate parser.
 
-dbsetting.obj MUST carry file (informational path), ID (maximum resource ID), databaseId (database identity when assigned), databaseType and maxSegmentAllocationSize. Serialization MUST write a temporary file, force its contents and atomically replace the settings file, and the replacement MUST be durable when serialization returns (TXN-616); reads MUST NOT be redirected to a stale serialized location after move/restore. Cache reuse MUST NOT share mutable configuration instances among callers.
+dbsetting.obj MUST carry ID (maximum resource ID), databaseId (database identity when assigned), databaseType and maxSegmentAllocationSize. Serialization MUST write a temporary file, force its contents and atomically replace the settings file, and the replacement MUST be durable when serialization returns (TXN-616); it holds no path of the database (CONF-113), so a moved or restored directory is read where it lies. Cache reuse MUST NOT share mutable configuration instances among callers.
 
 ### CONF-104 — Current creation defaults
 
@@ -192,6 +192,50 @@ line), so that one name turns hashes on everywhere. The persisted settings membe
 property. The CLI help text and the Java builder documentation MUST state the default, NONE unless
 `sirix.hashType` names another kind.
 
+### CONF-113 — Settings name formats, not code or places
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ByteHandlerKind.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/ByteHandlerKind.java):`write`, `read`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`, `deserialize`, `keyResource`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`, `parseConfigFile`
+- **Verified by:** [SettingsFormatNamesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/SettingsFormatNamesConformanceTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** `persistenter` and `byteHandlerClasses` held Java class names that the reader loaded with `Class.forName`, an encrypted resource held the absolute path of its own directory, and dbsetting.obj held that of the database, which nothing read ([audit, M3 and S10](../docs/FORMAT_FREEZE_AUDIT.md#m3-settings-that-name-code-and-places)). Whether an external key directory stays an option is for the maintainer to decide.
+
+A settings file MUST name what is stored by a fixed format name and MUST NOT hold the name of a class.
+The names are part of the format and are matched exactly:
+
+| Member | Name | Meaning |
+|---|---|---|
+| `persistenter` | `default` | the record form of the FMT chapter |
+| `byteHandlers` | `deflate` | zlib stream |
+| `byteHandlers` | `lz4` | LZ4 block |
+| `byteHandlers` | `encryptor` | encrypted stream; the key lies in `encryption/encryptionKey.json` of the resource itself |
+
+A reader MUST refuse any other name, naming the member and the value, and MUST NOT load or construct
+anything because of a name in the file. A resource whose record serializer or byte handler has no name
+in this table MUST be refused before its settings are written; no settings file changes and no
+resource is left behind.
+
+The key resource of an `encryptor` is the resource whose settings are read, and for a derived resource
+(`$derived`) its source resource. So a database that was moved, copied or restored to another directory
+opens with the key that lies in it, and a published or recovered replacement (TXN-405) uses the key in
+its own directory.
+
+A caller MAY give an encryptor the directory of another resource as the place of the key. Only then the
+element is an object with the one member `encryptor`, whose value is that directory as the caller gave
+it. It stays as it is when the database moves, and reading the settings does not need it to exist. An
+encryptor that was given the resource's own directory MUST be written by its name.
+
+dbsetting.obj MUST NOT hold a path. A file with a `file` member is refused.
+
+**Acceptance criteria.** The settings of a resource with every handler, and dbsetting.obj, contain no
+`io.sirix` and no part of the path of the database. An encrypted database is moved to another directory
+while the old one is gone: every revision reads and the next commit succeeds; the same for a restored
+backup and for a derived resource. An external key directory is kept. Unknown names, class names, a
+wrong type and an object with another member are refused, naming what was read. A resource with an
+unnamed handler or serializer is not created.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -212,7 +256,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 |---|---|
 | binaryEncoding | enum name, currently V0 |
 | revisioning | object: revisioningClass (VersioningType name), numbersOfRevisiontoRestore (positive integer) |
-| byteHandlerClasses | ordered array of handler-class keyed objects; ByteHandlerKind codec |
+| byteHandlers | ordered array of format names: deflate, lz4 or encryptor; an encryptor whose key lies in another resource is an object with that directory (CONF-113) |
 | storageKind | StorageType enum name |
 | hashKind | NONE or ROLLING only; every other value is refused without rewriting (CONF-111) |
 | hashFunction | writer emits XX3; reader also accepts legacy case-insensitive strings containing xx3 |
@@ -220,7 +264,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | pathSummary | boolean |
 | resourceID | integer |
 | deweyIDsStored | boolean |
-| persistenter | RecordSerializer implementation class name |
+| persistenter | name of the record form; the only value is default (CONF-113) |
 | storeDiffs | boolean |
 | customCommitTimestamps | boolean |
 | storeNodeHistory | boolean |
@@ -249,7 +293,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | Setting | Current default |
 |---|---|
 | storage / versioning / restore window | FILE_CHANNEL / SLIDING_SNAPSHOT / 3 |
-| binary version / record serializer | V0 / NodeSerializerImpl |
+| binary version / record form | V0 / default |
 | node hashing | sirix.hashType fallback NONE; only NONE and ROLLING are accepted (CONF-111); hash function XX3 |
 | descendant counts | true; must be true when node hashing is not NONE; no process property (CONF-110) |
 | byte pipeline | sirix.compression, fallback none (empty pipeline); lz4 is selectable |
@@ -286,4 +330,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-109 | [RequirePreconditionsSettingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RequirePreconditionsSettingConformanceTest.java); [RequiredPreconditionHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/RequiredPreconditionHttpTest.kt) **Planned:** RequirePreconditionsSettingConformance remainder, see the requirement. | partial |
 | CONF-110 | See [CONF-110 verification](#conf-110--descendant-count-setting). | partial |
 | CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
+| CONF-113 | See [CONF-113 verification](#conf-113--settings-name-formats-not-code-or-places). | partial |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |

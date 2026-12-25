@@ -5,8 +5,6 @@ package io.sirix.access;
 
 import io.sirix.access.InMemoryLifetimeFixture.Model;
 import io.sirix.access.trx.node.AbstractResourceSession;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.ResourceReplacement;
@@ -1866,20 +1864,6 @@ final class ResourceReplacementTest {
     // The staging resource is the content a replacement wrote; renaming it into the internal name
     // is what the publish does, so what remains is the state a crash leaves.
     renameResource("pending", staged);
-    if (encrypted) {
-      final Path settings =
-          resourceDirectory(staged).resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.getPath());
-      try {
-        final JsonObject config = JsonParser.parseString(Files.readString(settings)).getAsJsonObject();
-        config.getAsJsonArray("byteHandlerClasses")
-              .get(0)
-              .getAsJsonObject()
-              .addProperty(Encryptor.class.getName(), resourceDirectory(staged).toString());
-        Files.writeString(settings, config.toString());
-      } catch (final IOException failure) {
-        throw new AssertionError(failure);
-      }
-    }
     switch (state) {
       case STAGED_WITHOUT_RECORD -> {
         // nothing further: the record was never written

@@ -422,8 +422,6 @@ public final class DatabaseConfiguration {
       try (final FileWriter fileWriter = new FileWriter(tmpFile.toFile());
           final JsonWriter jsonWriter = new JsonWriter(fileWriter)) {
         jsonWriter.beginObject();
-        final String filePath = config.file.toAbsolutePath().toString();
-        jsonWriter.name("file").value(filePath);
         jsonWriter.name("ID").value(config.maxResourceID);
         jsonWriter.name("databaseId").value(config.databaseId);
         jsonWriter.name("databaseType").value(config.databaseType.toString());
@@ -512,10 +510,8 @@ public final class DatabaseConfiguration {
   }
 
   private static DatabaseConfiguration fromParsedConfig(final Path dbFile, final ParsedConfig parsed) {
-    // The recorded path is informational only: a database directory that was moved or copied
-    // still records its ORIGINAL location, and deriving I/O paths from it silently redirected
-    // every read AND write to the old directory. Bind the configuration to the directory the
-    // settings were actually read from.
+    // Bind the configuration to the directory the settings were read from; they hold no path
+    // (CONF-113).
     final DatabaseConfiguration config =
         new DatabaseConfiguration(dbFile).setMaximumResourceID(parsed.maxResourceID())
                                          .setDatabaseType(parsed.databaseType())
@@ -533,12 +529,10 @@ public final class DatabaseConfiguration {
     try (final FileReader fileReader = new FileReader(configFile.toFile());
         final JsonReader jsonReader = new JsonReader(fileReader)) {
       jsonReader.beginObject();
-      final String fileName = jsonReader.nextName();
-      assert fileName.equals("file");
-      // The serialized location is informational; the actual path owns I/O.
-      final String _ = jsonReader.nextString();
-      final String IDName = jsonReader.nextName();
-      assert IDName.equals("ID");
+      final String firstName = jsonReader.nextName();
+      if (!firstName.equals("ID")) {
+        throw new SirixIOException(configFile + ": expected the member 'ID' first but found '" + firstName + "'");
+      }
       final int ID = jsonReader.nextInt();
 
       // Read databaseId if present (for backward compatibility)
