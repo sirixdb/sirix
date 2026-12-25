@@ -593,9 +593,11 @@ return jn:update-valid-time-portion($alice, '2026-03-01T00:00:00Z', '2026-06-01T
 
 `jn:delete-valid-time-portion($records, $from, $to)` removes the records for that time; `()` leaves an
 end open. Name all records in one call: a second split of the same resource in one query is refused.
+For the elements of an XML resource the functions are `xn:update-valid-time-portion` and
+`xn:delete-valid-time-portion`.
 
-At the instant where two pieces of a record meet, `jn:valid-at` returns both and `jn:open-bitemporal`
-only the later one. The [specification](spec/VTP-valid-time-split.md) has the table of all cases.
+At the instant where two pieces of a record meet, `valid-at` returns both and `open-bitemporal` only the
+later one. The [specification](spec/VTP-valid-time-split.md) has the table of all cases.
 
 For lazy key slices, strict endpoint predicates, and obsolete-index handling, see
 [Valid-time key slices](docs/VALID_TIME_KEY_SLICES.md).

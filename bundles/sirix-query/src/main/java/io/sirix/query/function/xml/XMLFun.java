@@ -22,6 +22,7 @@ import io.sirix.query.function.xml.io.ReplaceResource;
 import io.sirix.query.function.xml.io.ReplaceResourceFrom;
 import io.sirix.query.function.xml.io.OpenRevisions;
 import io.sirix.query.function.xml.io.Store;
+import io.sirix.query.function.jn.temporal.SplitValidTimePortion;
 import io.sirix.query.function.xml.temporal.OpenBitemporal;
 import io.sirix.query.function.xml.temporal.ValidAt;
 import io.sirix.query.function.xml.trx.GetAttributeCount;
@@ -31,6 +32,7 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.type.AnyJsonItemType;
 import io.brackit.query.jdm.type.AnyNodeType;
 import io.brackit.query.jdm.type.ElementType;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.SequenceType;
@@ -63,6 +65,12 @@ public final class XMLFun {
   public static final QNm ERR_INDEX_NOT_FOUND = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF0001");
 
   public static final QNm ERR_INVALID_INDEX_TYPE = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF002");
+
+  /**
+   * An argument is not a node that was read from an XML resource, or not one of the resource that the
+   * other nodes of the argument are from.
+   */
+  public static final QNm ERR_NOT_A_STORED_ITEM = new QNm(XML_NSURI, XML_PREFIX, "SIRIXDBF0005");
 
   /**
    * {@code xn:store} or {@code xn:load} named a resource that already exists in the target database;
@@ -171,6 +179,19 @@ public final class XMLFun {
         new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrMany),
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.DATI, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One))));
+
+    // The patch is the JSON array of the jn: function, and so is the result.
+    Functions.predefine(new SplitValidTimePortion(SplitValidTimePortion.UPDATE_XML,
+        new Signature(new SequenceType(AnyItemType.ANY, Cardinality.One),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany))));
+    Functions.predefine(new SplitValidTimePortion(SplitValidTimePortion.DELETE_XML,
+        new Signature(new SequenceType(AnyItemType.ANY, Cardinality.One),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne),
+            new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne))));
 
     // level-order
     Functions.predefine(new LevelOrder(LevelOrder.LEVEL_ORDER, new Signature(SequenceType.ITEM_SEQUENCE,

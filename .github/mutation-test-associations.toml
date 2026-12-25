@@ -238,7 +238,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.XMLFun"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeSplitFunctionsTest"]
 
 # FMT-305: the level split, the NAME key bound and the exact re-check are behaviour-tested from the
 # names and the geometry that reach them, so none of these tests carries the name of the class it
@@ -1266,15 +1266,15 @@ tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service
 
 [[association]]
 class = "io.sirix.query.ValidTimeSplitRunner"
-tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeSplitFunctionsTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.SplitValidTimePortion"
-tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeSplitFunctionsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.ValidTimeSplitCallStage"
-tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeSplitFunctionsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixTranslator"

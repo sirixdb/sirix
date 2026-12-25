@@ -263,6 +263,40 @@ class QueryMutationAuthorizationTest {
         }
     }
 
+    /** The role comes first: an unreadable bound is not reported to a user who may not write. */
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "xn:update-valid-time-portion(xn:doc('auth','resource1')/root/r,'soon',(),[])",
+        "xn:delete-valid-time-portion(xn:doc('auth','resource1')/root/r,'soon',())"
+    ])
+    fun viewOnlyUserCannotSplitTheValidTimeOfAnXmlRecord(query: String) {
+        BasicXmlDBStore.newBuilder().location(directory).build().use { it.create("auth", DocumentParser("<root><r/></root>")) }
+        withXmlStore("view") { run, store ->
+            store.lookup("auth")!!.database.beginResourceSession("resource1").use { session ->
+                assertRefused(query) { run(query) }
+                assertTrue(session.nodeTrx.isEmpty, "A refused split must leave no write transaction open")
+                assertEquals(1, session.mostRecentRevisionNumber)
+            }
+        }
+        withXmlStore("view", "modify") { run, _ ->
+            val refusal = assertThrows(QueryException::class.java) { run(query) }
+            assertEquals("VTP0002", refusal.code.localName)
+        }
+    }
+
+    private fun withXmlStore(vararg roles: String, block: ((String) -> Unit, XmlSessionDBStore) -> Unit) {
+        BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
+            val guarded = XmlSessionDBStore(
+                Mockito.mock(RoutingContext::class.java), store, userWith(*roles), authorizations(), resultWindow = false
+            )
+            SirixQueryContext.createWithNodeStore(guarded).use { context ->
+                SirixCompileChain.createWithNodeStore(guarded).use { chain ->
+                    block({ query -> Query(chain, query).execute(context) }, guarded)
+                }
+            }
+        }
+    }
+
     @Test
     fun restModifyRoleCannotImportServerFile() {
         val source = Files.writeString(directory.resolve("server.xml"), "<root>private</root>")

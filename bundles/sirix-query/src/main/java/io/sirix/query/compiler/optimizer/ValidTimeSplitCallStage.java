@@ -93,7 +93,7 @@ public final class ValidTimeSplitCallStage implements Stage {
   }
 
   private static boolean isSplit(final AST call) {
-    return SplitValidTimePortion.UPDATE.equals(call.getValue()) || SplitValidTimePortion.DELETE.equals(call.getValue());
+    return SplitValidTimePortion.isSplit(call.getValue());
   }
 
   private static void refuseMixture(final StaticContext context, final AST node, final Set<QNm> splitting) {

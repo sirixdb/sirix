@@ -54,8 +54,8 @@
   its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
   and every remaining piece is a new one. The response maps originals to pieces; nothing about the
   origin is stored, and no stored byte changes. The interface is stable from 1.0. The Java service
-  for JSON and XML records, and the query functions and the REST route for JSON records, are
-  implemented; the functions and the route for XML records are missing.
+  and the query functions for JSON and XML records, and the REST route for JSON records, are
+  implemented; the route for XML records is missing.
 - Make [VTP-203](VTP-valid-time-split.md#vtp-203--the-patch) precise for JSON: a repeated member name in
   the patch text and a path that leads through a bound are malformed, a stored member name that occurs
   more than once on a path does not apply, and a replacement by the same JSON text writes nothing.

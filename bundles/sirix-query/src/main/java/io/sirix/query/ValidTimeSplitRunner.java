@@ -5,13 +5,16 @@ import io.brackit.query.QueryException;
 import io.brackit.query.QueryExecution;
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.trx.node.InternalNodeTrx;
+import io.sirix.api.NodeCursor;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.WritePrecondition;
-import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
 import io.sirix.query.function.sdb.SDBFun;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.node.XmlDBNode;
 import io.sirix.service.validtime.ValidTimeRange;
 import io.sirix.service.validtime.ValidTimeSplit;
 import io.sirix.service.validtime.ValidTimeSplitError;
@@ -25,6 +28,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 
 /**
  * Runs the one valid-time split that a query may make in a resource (VTP-601): finds the writer,
@@ -41,7 +45,7 @@ public final class ValidTimeSplitRunner {
   ValidTimeSplitRunner() {}
 
   /**
-   * Splits records that a query has read.
+   * Splits JSON records that a query has read.
    *
    * @param context the context of the query
    * @param first one of the records; all are of its resource
@@ -55,6 +59,32 @@ public final class ValidTimeSplitRunner {
   public static ValidTimeSplitResult run(final QueryContext context, final JsonDBItem first, final long[] nodeKeys,
       final int[] revisions, final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
     Objects.requireNonNull(first, "first");
+    final JsonResourceSession session = first.getResourceSession();
+    return run(context, session, nodeKeys, revisions, portion, writer -> patch == null
+        ? ValidTimeSplit.delete(writer, nodeKeys, 0, nodeKeys.length, portion)
+        : ValidTimeSplit.update(writer, nodeKeys, 0, nodeKeys.length, portion, patch),
+        () -> closeWithStore(first, session));
+  }
+
+  /**
+   * Splits XML records that a query has read, as
+   * {@link #run(QueryContext, JsonDBItem, long[], int[], ValidTimeRange, ValidTimeSplitPatch)} does
+   * JSON records.
+   */
+  public static ValidTimeSplitResult run(final QueryContext context, final XmlDBNode first, final long[] nodeKeys,
+      final int[] revisions, final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
+    Objects.requireNonNull(first, "first");
+    return run(context, first.getTrx().getResourceSession(), nodeKeys, revisions, portion, writer -> patch == null
+        ? ValidTimeSplit.delete(writer, nodeKeys, 0, nodeKeys.length, portion)
+        : ValidTimeSplit.update(writer, nodeKeys, 0, nodeKeys.length, portion, patch),
+        // The XML store closes the writers of its databases without being told of them.
+        () -> {
+        });
+  }
+
+  private static <W extends NodeTrx & NodeCursor> ValidTimeSplitResult run(final QueryContext context,
+      final ResourceSession<?, W> session, final long[] nodeKeys, final int[] revisions, final ValidTimeRange portion,
+      final Function<W, ValidTimeSplitResult> split, final Runnable keepWriter) {
     Objects.requireNonNull(portion, "portion");
     Objects.checkFromIndexSize(0, nodeKeys.length, revisions.length);
     if (!(context instanceof final SirixQueryContext sirixContext)) {
@@ -63,7 +93,7 @@ public final class ValidTimeSplitRunner {
     final ValidTimeSplitRunner runner = sirixContext.validTimeSplits();
     // The threads of a parallel query share the writer of a resource, so that only one may look for it.
     synchronized (runner) {
-      return runner.run(sirixContext, first, nodeKeys, revisions, portion, patch);
+      return runner.run(sirixContext, session, nodeKeys, revisions, split, keepWriter);
     }
   }
 
@@ -82,14 +112,14 @@ public final class ValidTimeSplitRunner {
     return new QNm(SDBFun.SDB_NSURI, SDBFun.SDB_PREFIX, error.name());
   }
 
-  private ValidTimeSplitResult run(final SirixQueryContext context, final JsonDBItem first, final long[] nodeKeys,
-      final int[] revisions, final ValidTimeRange portion, final @Nullable ValidTimeSplitPatch patch) {
-    final JsonResourceSession session = first.getResourceSession();
+  private <W extends NodeTrx & NodeCursor> ValidTimeSplitResult run(final SirixQueryContext context,
+      final ResourceSession<?, W> session, final long[] nodeKeys, final int[] revisions,
+      final Function<W, ValidTimeSplitResult> split, final Runnable keepWriter) {
     final Path resource = session.getResourceConfig().getResource();
     refuseSecondSplit(resource);
 
-    final Optional<JsonNodeTrx> open = session.getNodeTrx();
-    final JsonNodeTrx writer = open.orElseGet(session::beginNodeTrx);
+    final Optional<W> open = session.getNodeTrx();
+    final W writer = open.orElseGet(session::beginNodeTrx);
     ValidTimeSplitResult result;
     try {
       refusePendingChanges(writer);
@@ -97,9 +127,7 @@ public final class ValidTimeSplitRunner {
       for (int index = 0; index < nodeKeys.length; index++) {
         writer.checkPrecondition(WritePrecondition.subtreeUnchanged(incarnation, revisions[index], nodeKeys[index]));
       }
-      result = patch == null
-          ? ValidTimeSplit.delete(writer, nodeKeys, 0, nodeKeys.length, portion)
-          : ValidTimeSplit.update(writer, nodeKeys, 0, nodeKeys.length, portion, patch);
+      result = split.apply(writer);
       if (!result.getRecords().isEmpty() && context.commitStrategy() == CommitStrategy.AUTO) {
         writer.commit(context.getCommitMessage(), context.commitTimestamp());
         result = result.asCommitted();
@@ -116,7 +144,7 @@ public final class ValidTimeSplitRunner {
     splits.put(resource, result);
     if (open.isEmpty()) {
       if (!result.getRecords().isEmpty() && !result.isCommitted()) {
-        closeWithStore(first, session);
+        keepWriter.run();
       } else {
         writer.close();
       }
@@ -146,7 +174,7 @@ public final class ValidTimeSplitRunner {
   }
 
   /** The service refuses them too, but this comes before the precondition in the order of VTP-603. */
-  private static void refusePendingChanges(final JsonNodeTrx writer) {
+  private static void refusePendingChanges(final NodeTrx writer) {
     if (writer instanceof final InternalNodeTrx<?> internal && internal.hasPendingChanges()) {
       throw refused("the writer has changes that are not committed; a split needs a revision of its own");
     }
