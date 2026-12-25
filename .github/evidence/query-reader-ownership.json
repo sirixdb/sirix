@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.readerownershiptest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.ReaderOwnershipTest",
@@ -20,7 +20,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.readerownershipfailuretest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.ReaderOwnershipFailureTest",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.routedreaderownershiptest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.RoutedReaderOwnershipTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.readerownershippropertytest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.ReaderOwnershipPropertyTest",
@@ -68,7 +68,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.function.jn.diff.diffreaderreleasetest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.function.jn.diff.DiffReaderReleaseTest",
@@ -84,7 +84,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.node.xml.xmlsubtreecopytest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.node.xml.XmlSubtreeCopyTest",
@@ -100,7 +100,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.failedlookuptest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.FailedLookupTest",
@@ -116,7 +116,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.json.jsoncollectionroottest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.json.JsonCollectionRootTest",
@@ -132,7 +132,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.failedreaderopentest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.FailedReaderOpenTest",
@@ -148,7 +148,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.axis.temporal.temporalaxisreaderownershiptest",
       "kind": "fail-before",
-      "commit": "82bb4d008e844158cef297b1dea09a41e994e1a9",
+      "commit": "1919af21f2850b44e2c50b2ac1f37d5534dc2fbd",
       "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-core:test",
       "filter": "io.sirix.axis.temporal.TemporalAxisReaderOwnershipTest",
