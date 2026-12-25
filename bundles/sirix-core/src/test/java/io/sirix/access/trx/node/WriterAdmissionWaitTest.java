@@ -388,7 +388,10 @@ class WriterAdmissionWaitTest {
     assertPermitIsFree();
   }
 
-  /** The close waits for a listener that still runs, so the session is closing for longer than the bound. */
+  /**
+   * The close waits for a listener that still runs, so the session is closing for longer than the
+   * bound.
+   */
   @Test
   @Verifies("TXN-105")
   void aTimeoutTellsThatTheSessionIsClosing() throws Exception {
