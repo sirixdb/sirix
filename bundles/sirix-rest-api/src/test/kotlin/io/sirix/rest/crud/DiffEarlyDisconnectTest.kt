@@ -47,7 +47,7 @@ internal class DiffEarlyDisconnectTest : DiffReadFixture() {
                     assertEquals(0L, counters.recordReads, path)
                     assertEquals(emptyMap<String, Int>(), counters.fileReads, path)
                     assertFalse(counters.comparisonStarted, path)
-                    assertEquals(0, counters.openReaders, path)
+                    assertEquals(0, counters.readersOpened, path)
                     assertEquals(0L, counters.filesWritten, path)
                 }
             }

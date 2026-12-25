@@ -58,7 +58,9 @@ internal interface DiffReadObservation {
         val openReaders: Int,
         val filesWritten: Long,
         val comparisonStarted: Boolean,
-        val httpClose: AtClose?
+        val httpClose: AtClose?,
+        /** Every reader opened for the request, whether or not it is closed again. */
+        val readersOpened: Int
     ) {
         /** The same positionings summed over both revisions, for claims that need no side. */
         val positionsByPurpose: Map<ReadPurpose, Map<Long, Long>>
