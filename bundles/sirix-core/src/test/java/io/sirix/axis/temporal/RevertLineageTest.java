@@ -106,10 +106,9 @@ final class RevertLineageTest {
   }
 
   private static StorageEngineReader withSession(final StorageEngineReader pin, final ResourceSession<?, ?> session) {
-    return proxy(StorageEngineReader.class,
-        (proxy, method, arguments) -> "getResourceSession".equals(method.getName())
-            ? session
-            : invoke(() -> method.invoke(pin, arguments)));
+    return proxy(StorageEngineReader.class, (proxy, method, arguments) -> "getResourceSession".equals(method.getName())
+        ? session
+        : invoke(() -> method.invoke(pin, arguments)));
   }
 
   @FunctionalInterface

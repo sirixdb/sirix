@@ -23,8 +23,8 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * It exists only for a pin whose revision root carries a last-revert revision; {@link #of} returns
  * {@code null} otherwise and the stored entry is the history. An instance opens one reader per
- * revert it walks; one for many keys keeps them until {@link #close()}, so that the keys share them.
- * Not thread-safe.
+ * revert it walks; one for many keys keeps them until {@link #close()}, so that the keys share
+ * them. Not thread-safe.
  */
 public final class RevertLineage implements AutoCloseable {
 
@@ -51,16 +51,17 @@ public final class RevertLineage implements AutoCloseable {
   }
 
   /**
-   * The lineage of the revision {@code pin} reads, for many keys, or {@code null} when no revert was published at or
-   * before it. The check reads one field of the revision root the reader already holds.
+   * The lineage of the revision {@code pin} reads, for many keys, or {@code null} when no revert was
+   * published at or before it. The check reads one field of the revision root the reader already
+   * holds.
    */
   public static @Nullable RevertLineage of(final StorageEngineReader pin) {
     return of(pin, true);
   }
 
   /**
-   * As {@link #of}, for a single {@link #complete}: it holds at most two readers at a time, because an
-   * open reader takes one of a limited number of slots and there can be many reverts.
+   * As {@link #of}, for a single {@link #complete}: it holds at most two readers at a time, because
+   * an open reader takes one of a limited number of slots and there can be many reverts.
    */
   static @Nullable RevertLineage forOneKey(final StorageEngineReader pin) {
     return of(pin, false);
