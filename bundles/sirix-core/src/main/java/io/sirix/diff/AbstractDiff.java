@@ -582,6 +582,12 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     if (depth.getOldDepth() > depth.getNewDepth()) { // Check if node has been deleted.
       diff = DiffType.DELETED;
       emitDiffs(diff);
+    } else if (depth.getNewDepth() > depth.getOldDepth()) {
+      // The old children of the new node's parent are exhausted, so the old cursor stands beside or
+      // behind that parent. Its siblings say nothing about a node of another child list: matching a
+      // node moved here against them would delete and re-insert the ones in between.
+      diff = DiffType.INSERTED;
+      emitDiffs(diff);
     } else if (checkUpdate(newRtx, oldRtx)) { // Check if node has been updated.
       diff = DiffType.UPDATED;
       final DiffDepth diffDepth = new DiffDepth(depth.getNewDepth(), depth.getOldDepth());

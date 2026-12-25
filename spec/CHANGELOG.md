@@ -2,6 +2,21 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
+  the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
+  included, and holds no operation without effect. A diff served from the file a commit wrote serves
+  the net effect of that log.
+  [REST-208](REST-api.md#rest-208--json-only-diff) and
+  [FMT-218](FMT-disk-format.md#fmt-218--update-diff-sidecar-identity) refer to it. The file is unchanged.
+- Add [JAPI-307](JAPI-java-api.md#japi-307--equal-json-numbers): two JSON numbers are equal when
+  their texts denote the same decimal number, whatever Java class, scale or notation they are stored
+  in. [JAPI-301](JAPI-java-api.md#japi-301--json-type-changing-value-replacement) and
+  [REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions) use the rule.
+- Amend [REST-308](REST-api.md#rest-308--change-sources-and-identical-results) and
+  [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read): a pair
+  of revisions across which the document's page trie changed its height keeps the bounds that depend
+  on the change and not on the document.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| The comparisons of JSON numbers followed two rules, the diff of neighbouring revisions was the log of the commit, and the computed diff reported an untouched node as moved. Each answer looked plausible on its own. | Test a diff by applying it to the first revision on random edits, from every source that can answer, against a model that shares no code with the comparison. State equality once in the specification and give it one owner. | [Equal numbers](postmortems/equal-json-numbers-as-change.md), [the served commit log](postmortems/flat-diff-served-the-commit-log.md), [the missing mirror case](postmortems/untouched-sibling-behind-a-filled-container.md), [the API description](postmortems/rename-update-violates-openapi.md), `JsonDiffReplayPropertyTest`, `FlatDiffReplayTest` |
