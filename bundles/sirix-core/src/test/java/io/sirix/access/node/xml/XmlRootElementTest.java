@@ -9,6 +9,7 @@ import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -19,8 +20,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -304,6 +307,92 @@ final class XmlRootElementTest {
           writer.rollback();
         }
       }
+    }
+  }
+
+  /** Clause 4 for the nodes a content starts with, and for the single calls that insert them. */
+  @ParameterizedTest
+  @ValueSource(strings = {"<!--c--><s/>", "<?p x?><s/>"})
+  void noNodeIsInsertedBesideTheDocumentNode(final String content) {
+    try (final XmlResourceSession session = database.beginResourceSession(TARGET)) {
+      write(session, List.of("<!--c-->", OLD));
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        final List<String> document = describe(writer, 0L);
+        for (final InsertPosition position : new InsertPosition[] {InsertPosition.AS_LEFT_SIBLING,
+            InsertPosition.AS_RIGHT_SIBLING}) {
+          assertTrue(writer.moveToDocumentRoot());
+          final var shredder =
+              new XmlShredder.Builder(writer, XmlShredder.createStringReader(content), position).build();
+          assertThrows(IllegalStateException.class, shredder::call);
+          assertEquals(document, describe(writer, 0L));
+        }
+        assertThrows(SirixUsageException.class, () -> writer.insertPIAsLeftSibling("p", "x"));
+        assertThrows(SirixUsageException.class, () -> writer.insertPIAsRightSibling("p", "x"));
+        assertThrows(SirixUsageException.class, () -> writer.insertCommentAsLeftSibling("c"));
+        assertThrows(SirixUsageException.class, () -> writer.insertCommentAsRightSibling("c"));
+        assertEquals(document, describe(writer, 0L));
+        writer.commit();
+      }
+      assertDocument(session, List.of("<!--c-->", OLD));
+    }
+  }
+
+  /** Clause 3: a text beside the root element is no exception, and the refusal keeps it. */
+  @ParameterizedTest(name = "{0} before={1}")
+  @CsvSource({"IMPORT,true", "IMPORT,false", "COPY,true", "COPY,false"})
+  void aTextBesideTheRootElementIsNotReplacedByAnElement(final Content content, final boolean before) {
+    try (final XmlResourceSession session = database.beginResourceSession(TARGET);
+        final XmlResourceSession sourceSession = database.beginResourceSession(SOURCE)) {
+      write(sourceSession, List.of(NEW));
+      write(session, List.of(OLD));
+      try (final XmlNodeReadOnlyTrx source = sourceSession.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertTrue(source.moveToFirstChild());
+        final long root = moveToRootElement(writer);
+        final long text = (before
+            ? writer.insertTextAsLeftSibling("beside")
+            : writer.insertTextAsRightSibling("beside")).getNodeKey();
+        final List<String> document = describe(writer, 0L);
+        assertTrue(writer.moveTo(text));
+
+        assertThrows(IllegalStateException.class, () -> content.replace(writer, source));
+
+        assertEquals(text, writer.getNodeKey(), "the cursor stays on the node");
+        assertEquals(document, describe(writer, 0L));
+        writer.commit();
+        assertEquals(document, describe(writer, 0L), "the text is committed with the rest");
+
+        assertTrue(writer.moveTo(root));
+        writer.remove();
+        assertTrue(writer.moveTo(text));
+        content.replace(writer, source);
+        writer.commit();
+      }
+      assertDocument(session, List.of(NEW));
+    }
+  }
+
+  /**
+   * Clause 7: what a failed replacement inserted before it failed is never committed, and the
+   * rollback gives the caller the last revision and a writer that works.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"<s><t/>", "<!--c--><s><t/>", "<!--only-->"})
+  void aReplacementThatFailsPartWayCommitsNothing(final String content) {
+    final List<String> document = List.of("<!--c-->", OLD, "<?p x?>");
+    try (final XmlResourceSession session = database.beginResourceSession(TARGET)) {
+      write(session, document);
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        moveToRootElement(writer);
+        assertThrows(SirixIOException.class, () -> writer.replaceNode(XmlShredder.createStringReader(content)));
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+        moveToRootElement(writer);
+        writer.replaceNode(XmlShredder.createStringReader(NEW));
+        writer.commit();
+      }
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      assertDocument(session, List.of("<!--c-->", NEW, "<?p x?>"));
     }
   }
 

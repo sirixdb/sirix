@@ -346,7 +346,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), candidate)) {
         MutationAuthorization.requireStore(getName(), candidate, false);
         if (database.createResource(created.create(candidate, null))) {
-          return writeResource(parser, candidate, null, null, bulkImport);
+          return writeResource(parser, candidate, null, null, bulkImport, true);
         }
         if (!database.existsResource(candidate)) {
           throw new DocumentException("Could not create resource '%s'", candidate);
@@ -355,25 +355,34 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
-  private void prepareResource(final String resourceName, final XmlResourceOptions created,
+  /** Creates the resource if there is none; answers whether it did. */
+  private boolean prepareResource(final String resourceName, final XmlResourceOptions created,
       final Instant commitTimestamp) {
     MutationAuthorization.requireStore(getName(), resourceName, database.existsResource(resourceName));
-    if (!database.createResource(created.create(resourceName, commitTimestamp))) {
-      MutationAuthorization.requireStore(getName(), resourceName, true);
+    if (database.createResource(created.create(resourceName, commitTimestamp))) {
+      return true;
     }
+    MutationAuthorization.requireStore(getName(), resourceName, true);
+    return false;
   }
 
   private XmlDBNode createResource(final NodeSubtreeParser parser, final String resourceName,
       final XmlResourceOptions created, final String commitMessage, final Instant commitTimestamp,
       final boolean bulkImport) {
     try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
-      prepareResource(resourceName, created, commitTimestamp);
-      return writeResource(parser, resourceName, commitMessage, commitTimestamp, bulkImport);
+      final boolean isNew = prepareResource(resourceName, created, commitTimestamp);
+      return writeResource(parser, resourceName, commitMessage, commitTimestamp, bulkImport, isNew);
     }
   }
 
+  /**
+   * Writes a parser's document into a resource.
+   *
+   * @param isNew whether this call created the resource. The session of an existing one is shared
+   *        with everybody who holds a document of it, so a failure closes the writer alone (JAPI-304)
+   */
   private XmlDBNode writeResource(NodeSubtreeParser parser, final String resourceName, final String commitMessage,
-      final Instant commitTimestamp, final boolean bulkImport) {
+      final Instant commitTimestamp, final boolean bulkImport, final boolean isNew) {
     final XmlResourceSession resource = database.beginResourceSession(resourceName);
     final XmlNodeTrx wtx;
     try {
@@ -381,7 +390,9 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
           ? resourceOptions.beginImportTrx(resource)
           : resource.beginNodeTrx();
     } catch (final Exception e) {
-      closeResourceSession(resource);
+      if (isNew) {
+        closeResourceSession(resource);
+      }
       throw e;
     }
 
@@ -401,8 +412,16 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       // Historical caches must use revision-specific readers, never the mutable writer.
       return new XmlDBNode(wtx, this);
     } catch (final Exception e) {
+      // A writer with pending changes refuses to close, which would hide the failure and keep it open.
+      try {
+        wtx.rollback();
+      } catch (final RuntimeException rollbackFailure) {
+        e.addSuppressed(rollbackFailure);
+      }
       wtx.close();
-      closeResourceSession(resource);
+      if (isNew) {
+        closeResourceSession(resource);
+      }
       throw e;
     }
   }

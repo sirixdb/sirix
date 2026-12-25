@@ -5,7 +5,13 @@
 - Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
   document has at most one root element. Whether an element may become a child of the document node
   depends on the document, not on the insert position, so the root element can be replaced beside
-  comments and processing instructions, and a second root element is refused at every position.
+  comments and processing instructions, and a second root element is refused at every position. The
+  requirement also says where content of several nodes stands, that a part of it is never committed,
+  and that a failed call of the node API releases its writer and leaves a shared session open.
+- Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
+  a script replaces a root element that gives way to another one, and the nodes beside the root
+  element are compared also when the first top-level node is unchanged. The exception for #1652 is
+  gone.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

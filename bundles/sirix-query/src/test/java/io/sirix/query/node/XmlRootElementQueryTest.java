@@ -3,10 +3,16 @@ package io.sirix.query.node;
 import io.brackit.query.Query;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
+import io.brackit.query.atomic.Una;
+import io.brackit.query.jdm.DocumentException;
+import io.brackit.query.jdm.Kind;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DocumentParser;
+import io.brackit.query.node.parser.NodeSubtreeHandler;
+import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.spec.Verifies;
@@ -22,6 +28,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -250,6 +257,232 @@ final class XmlRootElementQueryTest {
     }
     assertEquals(revision, mostRecentRevision());
     assertEquals(document, document());
+  }
+
+  /**
+   * Clause 8: a node of a read transaction opens the writer itself, so a refused call must not leave
+   * it behind: the resource can be written again, and the node can still be read.
+   */
+  @Test
+  void aRefusedCallOnAReadNodeReleasesItsWriter() {
+    storeWith("<!--c-->", "<?q y?>");
+    final String document = document();
+    final int revision = mostRecentRevision();
+    final Node<?> element = constructed("<s/>");
+    for (int form = 0; form < 10; form++) {
+      final XmlDBNode node = store.lookup("db").getDocument("r");
+      final XmlDBNode comment = node.getFirstChild();
+      final int chosen = form;
+      assertThrows(IllegalStateException.class, () -> {
+        switch (chosen) {
+          case 0 -> node.prepend(new DocumentParser("<s/>"));
+          case 1 -> node.append(new DocumentParser("<s/>"));
+          case 2 -> comment.insertBefore(new DocumentParser("<s/>"));
+          case 3 -> comment.insertAfter(new DocumentParser("<s/>"));
+          case 4 -> comment.replaceWith(new DocumentParser("<s/>"));
+          case 5 -> node.prepend(element);
+          case 6 -> node.append(element);
+          case 7 -> comment.insertBefore(element);
+          case 8 -> comment.insertAfter(element);
+          default -> comment.replaceWith(element);
+        }
+      }, "form " + form);
+      assertFalse(session().hasRunningNodeWriteTrx(), "form " + form);
+      assertEquals("c", comment.getValue().stringValue(), "the node of the read transaction is still there");
+      try (final XmlNodeTrx writer = session().beginNodeTrx()) {
+        assertEquals(revision + 1, writer.getRevisionNumber(), "form " + form);
+      }
+    }
+    assertEquals(revision, mostRecentRevision());
+    assertEquals(document, document());
+  }
+
+  /** A writer that was open before the call belongs to its owner, who keeps what is pending in it. */
+  @Test
+  void aRefusedCallLeavesTheWriterOfItsOwnerOpen() {
+    storeWith("<!--c-->", "");
+    final XmlDBNode node = store.lookup("db").getDocument("r");
+    try (final XmlNodeTrx writer = session().beginNodeTrx()) {
+      assertTrue(writer.moveToFirstChild());
+      writer.insertPIAsLeftSibling("p", "pending");
+      assertThrows(IllegalStateException.class, () -> node.prepend(new DocumentParser("<s/>")));
+      assertThrows(IllegalStateException.class, () -> node.getFirstChild().insertAfter(new DocumentParser("<s/>")));
+      writer.commit();
+    }
+    assertEquals("<?p pending?><!--c--><r><a/></r>", document());
+  }
+
+  /** The content of a parser may have several top-level nodes, of which the first is no element. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"|", "<!--c-->|", "|<!--d-->", "<!--c-->|<!--d-->", "<?p x?>|", "|<?q y?>", "<?p x?>|<?q y?>"})
+  void theNodeApiReplacesTheRootElementBySeveralNodes(final String before, final String after) {
+    storeWith(before, after);
+    final String document = document();
+    final int old = mostRecentRevision();
+    for (final boolean instructionFirst : new boolean[] {false, true}) {
+      final XmlNodeTrx writer = session().beginNodeTrx();
+      final XmlDBNode replaced =
+          rootElement(writer).replaceWith((NodeSubtreeParser) handler -> parseSeveral(handler, instructionFirst));
+      assertEquals(instructionFirst
+          ? Kind.PROCESSING_INSTRUCTION
+          : Kind.COMMENT, replaced.getKind(), "the call returns the first new node");
+      writer.commit();
+      writer.close();
+      assertEquals(document.replace("<r><a/></r>", instructionFirst
+          ? "<?z z?><!--x--><s/>"
+          : "<!--x--><?z z?><s/>"), document());
+      restore(old);
+    }
+  }
+
+  private static void parseSeveral(final NodeSubtreeHandler handler, final boolean instructionFirst) {
+    if (instructionFirst) {
+      handler.processingInstruction(new QNm("z"), new Str("z"));
+    }
+    handler.comment(new Str("x"));
+    if (!instructionFirst) {
+      handler.processingInstruction(new QNm("z"), new Str("z"));
+    }
+    handler.startElement(new QNm("s"));
+    handler.endElement(new QNm("s"));
+  }
+
+  /** Clause 6: at each place the node API offers, the nodes of a parser stand together, in order. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"prepend|<!--x--><?z z?><s/><!--c--><?q y?>", "append|<!--c--><?q y?><!--x--><?z z?><s/>",
+          "insertBefore|<!--c--><!--x--><?z z?><s/><?q y?>", "insertAfter|<!--c--><?q y?><!--x--><?z z?><s/>"})
+  void theNodesOfAParserStandWhereTheCallPutsThem(final String call, final String expected) {
+    storeWith("<!--c-->", "<?q y?>");
+    update("delete node " + DOC + "/r");
+    final NodeSubtreeParser content = handler -> parseSeveral(handler, false);
+    final XmlDBNode document = store.lookup("db").getDocument("r");
+    final XmlDBNode instruction = document.getLastChild();
+    final XmlDBNode inserted = switch (call) {
+      case "prepend" -> document.prepend(content);
+      case "append" -> document.append(content);
+      case "insertBefore" -> instruction.insertBefore(content);
+      default -> instruction.insertAfter(content);
+    };
+    assertEquals("x", inserted.getValue().stringValue(), "the call returns the first new node");
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    assertEquals(expected, document());
+  }
+
+  /** An empty document takes its root element from every call that puts a node below another one. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theNodeApiPutsARootElementIntoAnEmptyDocument(final boolean append) {
+    update("xn:store('db','r',<r/>)");
+    update("delete node " + DOC + "/r");
+    final XmlDBNode document = store.lookup("db").getDocument("r");
+    final XmlDBNode root = append
+        ? document.append(new DocumentParser("<s/>"))
+        : document.prepend(new DocumentParser("<s/>"));
+    try (final XmlNodeTrx writer = (XmlNodeTrx) root.getTrx()) {
+      writer.commit();
+    }
+    assertEquals("<s/>", document());
+  }
+
+  /**
+   * Clause 6: a replacement by a single node removes the node it was called for, wherever that is.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"0|COMMENT|<!--v--><r><a/></r><?q y?>", "0|PROCESSING_INSTRUCTION|<?n v?><r><a/></r><?q y?>",
+          "1|COMMENT|<!--c--><!--v--><?q y?>", "1|ELEMENT|<!--c--><n/><?q y?>", "2|COMMENT|<!--c--><r><a/></r><!--v-->",
+          "2|PROCESSING_INSTRUCTION|<!--c--><r><a/></r><?n v?>"})
+  void aNodeIsReplacedByASingleNode(final int child, final Kind kind, final String expected) {
+    storeWith("<!--c-->", "<?q y?>");
+    for (final boolean ownWriter : new boolean[] {false, true}) {
+      final int old = mostRecentRevision();
+      final XmlDBCollection collection = store.lookup("db");
+      final XmlNodeTrx open = ownWriter
+          ? session().beginNodeTrx()
+          : null;
+      XmlDBNode node = (ownWriter
+          ? new XmlDBNode(open, collection)
+          : collection.getDocument("r")).getFirstChild();
+      for (int i = 0; i < child; i++) {
+        node = node.getNextSibling();
+      }
+      final XmlDBNode replaced = node.replaceWith(kind, new QNm("n"), new Str("v"));
+      assertEquals(kind, replaced.getKind());
+      try (final XmlNodeTrx writer = (XmlNodeTrx) replaced.getTrx()) {
+        writer.commit();
+      }
+      assertEquals(expected, document());
+      restore(old);
+    }
+  }
+
+  /** The value of a text and of an attribute is replaced as well, where the kind stays the same. */
+  @Test
+  void aTextAndAnAttributeAreReplacedByTheirOwnKind() {
+    update("xn:store('db','r',<r k=\"old\">old<a/></r>)");
+    final XmlDBNode root = store.lookup("db").getDocument("r").getFirstChild();
+    final XmlDBNode text = root.getFirstChild().replaceWith(Kind.TEXT, null, new Str("new"));
+    assertEquals("new", text.getValue().stringValue());
+    final XmlDBNode attribute =
+        root.getAttribute(new QNm("k")).replaceWith(Kind.ATTRIBUTE, new QNm("k"), new Una("new"));
+    assertEquals("new", attribute.getValue().stringValue());
+    try (final XmlNodeTrx writer = (XmlNodeTrx) attribute.getTrx()) {
+      writer.commit();
+    }
+    assertEquals("<r k=\"new\">new<a/></r>", document());
+  }
+
+  /**
+   * Clause 8: the session of an existing resource belongs to everybody who has a document of it. A
+   * refused document does not take it from them, whether another writer is open or not.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aRefusedDocumentLeavesTheSessionOfAnExistingResourceOpen(final boolean bulkImport) {
+    storeWith("<!--c-->", "");
+    final XmlDBNode held = store.lookup("db").getDocument("r");
+    assertThrows(IllegalStateException.class, () -> addToExistingResource(bulkImport));
+    assertEquals("c", held.getFirstChild().getValue().stringValue());
+    assertFalse(session().hasRunningNodeWriteTrx());
+
+    try (final XmlNodeTrx writer = session().beginNodeTrx()) {
+      assertTrue(writer.moveToFirstChild());
+      writer.setValue("pending");
+      assertThrows(SirixUsageException.class, () -> addToExistingResource(bulkImport));
+      writer.commit();
+    }
+    assertEquals("<!--pending--><r><a/></r>", document());
+    assertEquals("c", held.getFirstChild().getValue().stringValue());
+  }
+
+  /** A document that breaks off after its first node leaves no writer and no part of itself. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aDocumentThatBreaksOffLeavesAnExistingResourceAsItWas(final boolean bulkImport) {
+    storeWith("<!--c-->", "");
+    update("delete node " + DOC + "/r");
+    final XmlDBNode held = store.lookup("db").getDocument("r");
+    final XmlDBCollection collection = store.lookup("db");
+    final NodeSubtreeParser broken = handler -> {
+      handler.startElement(new QNm("s"));
+      throw new DocumentException("broken off");
+    };
+    final DocumentException failure = assertThrows(DocumentException.class, () -> {
+      if (bulkImport) {
+        collection.importResource("r", broken, null, null);
+      } else {
+        collection.add("r", broken);
+      }
+    });
+    assertEquals("broken off", failure.getMessage().replaceFirst("^.*: ", ""), "the cause reaches the caller");
+    assertEquals("c", held.getFirstChild().getValue().stringValue());
+    assertEquals("<!--c-->", document());
+    addToExistingResource(bulkImport);
+    assertEquals("<s/><!--c-->", document());
   }
 
   /** Storing a document keeps the nodes around its root element. */

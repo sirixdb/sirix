@@ -126,6 +126,54 @@ final class XmlDiffScriptTest {
     assertScript(document, edit, operation);
   }
 
+  /**
+   * The root element gives way to another one. It is replaced and never inserted beside the old one,
+   * whatever happens to the nodes around it at the same time.
+   */
+  @Test
+  void aNewRootElementReplacesTheOldOneWhateverChangesBesideIt() {
+    final Consumer<XmlNodeTrx> newRoot = at(1, writer -> writer.replaceNode(XmlShredder.createStringReader("<s/>")));
+    assertScript("before", "<r><a/></r>", writer -> {
+      at(1, w -> w.insertCommentAsLeftSibling("c")).accept(writer);
+      newRoot.accept(writer);
+    }, "insert nodes <!--c--> as first into sdb:select-item($doc, 0)",
+        "replace node sdb:select-item($doc, 1) with <s/>");
+    assertScript("behind", "<r><a/></r>", writer -> {
+      at(1, w -> w.insertCommentAsRightSibling("c")).accept(writer);
+      newRoot.accept(writer);
+    }, "insert nodes <!--c--> after sdb:select-item($doc, 1)", "replace node sdb:select-item($doc, 1) with <s/>");
+  }
+
+  /** A comment that is before the old root element and behind the new one changes its place. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aNodeThatChangesTheSideOfTheRootElementIsWrittenAnew(final boolean sameRoot) {
+    final XmlResourceSession session = replay.create(RESOURCE, "<r><a/></r>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveTo(1);
+      final long moved = writer.insertCommentAsLeftSibling("moved").getNodeKey();
+      writer.insertCommentAsLeftSibling("stays");
+      writer.commit();
+      if (sameRoot) {
+        writer.moveTo(1);
+        writer.moveSubtreeToRightSibling(moved);
+        writer.moveTo(1);
+        writer.setName(new QNm("s"));
+      } else {
+        writer.moveTo(1);
+        writer.remove();
+        writer.moveTo(moved);
+        writer.insertSubtreeAsLeftSibling(XmlShredder.createStringReader("<s/>"), XmlNodeTrx.Commit.No);
+      }
+      writer.commit();
+    }
+    for (final int[] direction : new int[][] {{2, 3}, {3, 2}}) {
+      final String script = replay.diff(RESOURCE, direction[0], direction[1]);
+      final int result = replay.run(RESOURCE, script);
+      assertEquals(XmlDiffReplay.nodes(session, direction[1]), XmlDiffReplay.nodes(session, result), script);
+    }
+  }
+
   @Test
   void anInsertionBeforeAReplacedNodeIsPlacedByTheNodeThatIsReplaced() {
     // b=3 gives way to z, which c=4 follows as before, and x comes in front of z.

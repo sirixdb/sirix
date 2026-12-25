@@ -65,20 +65,48 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
 
+  /**
+   * Whether this shredder has inserted a node yet, so that a failure leaves a part of the content in
+   * the document.
+   */
+  protected final boolean hasInserted() {
+    return parents.size() > 1 || parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty();
+  }
+
+  /**
+   * Where the next node goes, relative to the cursor. The first node of the import takes the asked
+   * position, of whatever kind it is. Every later one stands beside the node inserted before it, or
+   * is the first child of the element just opened.
+   */
+  private InsertPosition nextPosition() {
+    if (parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      return InsertPosition.AS_RIGHT_SIBLING;
+    }
+    final InsertPosition position = insertLocation;
+    if (position != InsertPosition.AS_FIRST_CHILD) {
+      RootElementRule.checkPlace(wtx, position);
+      insertLocation = InsertPosition.AS_FIRST_CHILD;
+    }
+    return position;
+  }
+
+  /** Records the node the cursor stands on as the one inserted last. */
+  private void inserted() {
+    parents.popLong();
+    parents.push(wtx.getNodeKey());
+  }
+
   @Override
   public void processComment(final String commentValue) throws SirixException {
     final String value = requireNonNull(commentValue);
     if (!value.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertCommentAsFirstChild(value).getNodeKey();
-      } else {
-        key = wtx.insertCommentAsRightSibling(value).getNodeKey();
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertCommentAsFirstChild(value);
+        case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value);
+        case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value);
+        default -> throw new AssertionError();// Must not happen.
       }
-
-      parents.popLong();
-      parents.push(key);
+      inserted();
     }
   }
 
@@ -88,16 +116,13 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     final String target = requireNonNull(processingTarget);
 
     if (!target.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertPIAsFirstChild(target, content).getNodeKey();
-      } else {
-        key = wtx.insertPIAsRightSibling(target, content).getNodeKey();
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertPIAsFirstChild(target, content);
+        case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content);
+        case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content);
+        default -> throw new AssertionError();// Must not happen.
       }
-
-      parents.popLong();
-      parents.push(key);
+      inserted();
     }
   }
 
@@ -105,53 +130,48 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   public void processText(final String textValue) throws SirixException {
     final String text = requireNonNull(textValue);
     if (!text.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertTextAsFirstChild(text).getNodeKey();
-      } else {
-        key = wtx.insertTextAsRightSibling(text).getNodeKey();
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertTextAsFirstChild(text);
+        case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text);
+        case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text);
+        default -> throw new AssertionError();// Must not happen.
       }
-
-      parents.popLong();
-      parents.push(key);
+      inserted();
     }
   }
 
   @Override
   public void processStartTag(final QNm elementName) throws SirixException {
     final QNm name = requireNonNull(elementName);
+    final InsertPosition position = nextPosition();
     // Only the import's own top level can lie below the document node; deeper elements ask nothing.
     if (parents.size() == 1) {
-      final boolean besideCursor = insertLocation == InsertPosition.AS_FIRST_CHILD
-          && parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty();
-      RootElementRule.checkInsert(wtx, besideCursor
-          ? InsertPosition.AS_RIGHT_SIBLING
-          : insertLocation, replacedNodeKey);
+      checkRootElement(position);
     }
-    long key;
-    switch (insertLocation) {
-      case AS_FIRST_CHILD -> {
-        if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-          key = wtx.insertElementAsFirstChild(name).getNodeKey();
-        } else {
-          key = wtx.insertElementAsRightSibling(name).getNodeKey();
-        }
-      }
-      case AS_RIGHT_SIBLING -> {
-        key = wtx.insertElementAsRightSibling(name).getNodeKey();
-        insertLocation = InsertPosition.AS_FIRST_CHILD;
-      }
-      case AS_LEFT_SIBLING -> {
-        key = wtx.insertElementAsLeftSibling(name).getNodeKey();
-        insertLocation = InsertPosition.AS_FIRST_CHILD;
-      }
+    switch (position) {
+      case AS_FIRST_CHILD -> wtx.insertElementAsFirstChild(name);
+      case AS_LEFT_SIBLING -> wtx.insertElementAsLeftSibling(name);
+      case AS_RIGHT_SIBLING -> wtx.insertElementAsRightSibling(name);
       default -> throw new AssertionError();// Must not happen.
     }
-
-    parents.popLong();
-    parents.push(key);
+    inserted();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
+  }
+
+  /**
+   * Asks for a top-level element whether the document has room for it. If nodes of the content are
+   * inserted already, the refusal comes too late to leave the document as it was, so the transaction
+   * has to be rolled back (JAPI-304).
+   */
+  private void checkRootElement(final InsertPosition position) {
+    try {
+      RootElementRule.checkInsert(wtx, position, replacedNodeKey);
+    } catch (final IllegalStateException refusal) {
+      if (hasInserted()) {
+        wtx.markRollbackOnly(refusal);
+      }
+      throw refusal;
+    }
   }
 
   @Override

@@ -4,6 +4,7 @@
 
 package io.sirix.access.trx.node;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -14,6 +15,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
 import io.sirix.node.NodeKind;
+import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,11 +23,16 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.xml.stream.XMLEventFactory;
+import javax.xml.stream.XMLEventReader;
+import javax.xml.stream.events.XMLEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Queue;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
@@ -211,29 +218,29 @@ final class SubtreeImportPositionCountTest {
 
   /**
    * TXN-901 for the sibling positions of an XML import whose text starts with a comment or a
-   * processing instruction: the shredder places such a leading record, and with it the whole import,
-   * below the anchor rather than beside it, so the counts have to follow the records wherever they
-   * are. The document root's count is written out by hand from the fixture, and every container is
-   * checked against {@link io.sirix.counts.CountOracle}, which walks child and sibling links and
-   * reads no stored count; both hold whatever the placement is, which is why nothing here asserts
-   * where the import landed. Removing the imported root element afterwards must not be refused: an
-   * ancestor whose count the import never reached would be driven below zero (TXN-902).
+   * processing instruction, with and without node hashes. The records stand beside the anchor, the
+   * leading one before the root element (JAPI-304). The document root's count is written out by hand
+   * from the fixture, and every container is checked against {@link io.sirix.counts.CountOracle},
+   * which walks child and sibling links and reads no stored count. Removing the imported root element
+   * afterwards must not be refused: an ancestor whose count the import never reached would be driven
+   * below zero (TXN-902).
    *
    * <p>
-   * A leading text is left out because it cannot be imported at all: character data before the root
-   * element is not well-formed XML, so the reader fails in the prolog. The {@code COUNTS_ROLLING}
-   * variants are left out because with node hashes the ancestors of such an import are wrong on main
-   * as well; that belongs to the placement defect, not to counts.
+   * A leading text is left out because it cannot be imported from a text: character data before the
+   * root element is not well-formed XML, so the reader fails in the prolog. See
+   * {@link #aLeadingTextOfAnEventQueueIsCounted}.
    */
-  @ParameterizedTest(name = "{0} lead={1}")
-  @CsvSource({"RIGHT_SIBLING,<!--lead-->", "LEFT_SIBLING,<!--lead-->", "RIGHT_SIBLING,<?lead x?>",
-      "LEFT_SIBLING,<?lead x?>"})
-  @DisplayName("TXN-901: an XML import asked for a sibling position counts every record it added, wherever it was placed")
-  void aSiblingImportWithALeadingRecordIsCounted(final Position position, final String lead) throws Exception {
+  @ParameterizedTest(name = "{0} {1} lead={2}")
+  @CsvSource({"COUNTS_NONE,RIGHT_SIBLING,<!--lead-->", "COUNTS_NONE,LEFT_SIBLING,<!--lead-->",
+      "COUNTS_NONE,RIGHT_SIBLING,<?lead x?>", "COUNTS_NONE,LEFT_SIBLING,<?lead x?>",
+      "COUNTS_ROLLING,RIGHT_SIBLING,<!--lead-->", "COUNTS_ROLLING,LEFT_SIBLING,<!--lead-->",
+      "COUNTS_ROLLING,RIGHT_SIBLING,<?lead x?>", "COUNTS_ROLLING,LEFT_SIBLING,<?lead x?>"})
+  @DisplayName("TXN-901: an XML import asked for a sibling position places and counts every record beside its anchor")
+  void aSiblingImportWithALeadingRecordIsCounted(final CountModel.Settings settings, final Position position,
+      final String lead) throws Exception {
     final CountModel model = CountModel.XML;
-    final String context = position + " " + lead;
-    final Path database =
-        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    final String context = settings + " " + position + " " + lead;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
 
     // Six counted records: r, a, t, b, c and d. The anchor b holds one.
     final String base = "<r><a>t</a><b><c/></b><d/></r>";
@@ -279,9 +286,18 @@ final class SubtreeImportPositionCountTest {
         // leading record, then the root element.
         importedRoot = frontier + 2;
         assertTrue(cursor.moveTo(importedRoot));
-        assertEquals(NodeKind.ELEMENT, cursor.getKind(), context + ": the imported root element");
         assertEquals("i", ((XmlNodeReadOnlyTrx) writer).getName().getLocalName(),
             context + ": the imported root element");
+        final List<Long> siblings = new ArrayList<>();
+        assertTrue(cursor.moveToParent());
+        for (boolean child = cursor.moveToFirstChild(); child; child = cursor.moveToRightSibling()) {
+          siblings.add(cursor.getNodeKey());
+        }
+        final int place = siblings.indexOf(anchor);
+        assertEquals(5, siblings.size(), context);
+        assertEquals(List.of(frontier + 1, importedRoot), position == Position.RIGHT_SIBLING
+            ? siblings.subList(place + 1, place + 3)
+            : siblings.subList(place - 2, place), context + ": beside the anchor, in the order of the text");
       }
 
       try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
@@ -310,6 +326,56 @@ final class SubtreeImportPositionCountTest {
       }
     }
     model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+
+  /**
+   * TXN-901 for an import from an event queue, the one reader that can start with a text. A text next
+   * to another one joins it and is no new record; the element behind it is counted all the same.
+   */
+  @ParameterizedTest(name = "{0} {1} {2}")
+  @CsvSource(delimiter = '|',
+      value = {"COUNTS_NONE|RIGHT_SIBLING|<r><b/><d/></r>|2", "COUNTS_NONE|LEFT_SIBLING|<r><b/><d/></r>|2",
+          "COUNTS_NONE|RIGHT_SIBLING|<r><b/>x<d/></r>|1", "COUNTS_NONE|LEFT_SIBLING|<r>x<b/><d/></r>|1",
+          "COUNTS_NONE|FIRST_CHILD|<r><b>x</b><d/></r>|1", "COUNTS_ROLLING|RIGHT_SIBLING|<r><b/>x<d/></r>|1",
+          "COUNTS_ROLLING|LEFT_SIBLING|<r>x<b/><d/></r>|1", "COUNTS_ROLLING|FIRST_CHILD|<r><b>x</b><d/></r>|1"})
+  void aLeadingTextOfAnEventQueueIsCounted(final CountModel.Settings settings, final Position position,
+      final String base, final long added) throws Exception {
+    final CountModel model = CountModel.XML;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
+    try (final Database<?> db = model.open(database);
+        final ResourceSession<?, ?> session = model.session(db);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      model.importAsFirstChild(writer, base);
+      final NodeCursor cursor = (NodeCursor) writer;
+      cursor.moveToDocumentRoot();
+      final long before = writer.getDescendantCount();
+      assertTrue(cursor.moveToFirstChild());
+      assertTrue(cursor.moveToFirstChild());
+      while (cursor.getKind() != NodeKind.ELEMENT) {
+        assertTrue(cursor.moveToRightSibling());
+      }
+
+      final XMLEventFactory events = XMLEventFactory.newInstance();
+      final Queue<XMLEvent> queue = new ArrayDeque<>(
+          List.of(events.createStartDocument(), events.createCharacters("lead"), events.createStartElement("", "", "i"),
+              events.createEndElement("", "", "i"), events.createEndDocument()));
+      final XMLEventReader reader = XmlShredder.createQueueReader(queue);
+      final XmlNodeTrx xml = (XmlNodeTrx) writer;
+      switch (position) {
+        case FIRST_CHILD -> xml.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
+        case LEFT_SIBLING -> xml.insertSubtreeAsLeftSibling(reader, XmlNodeTrx.Commit.No);
+        case RIGHT_SIBLING -> xml.insertSubtreeAsRightSibling(reader, XmlNodeTrx.Commit.No);
+      }
+
+      assertEquals(new QNm("i"), xml.getName(), "the cursor is on the element");
+      assertTrue(cursor.moveToLeftSibling());
+      assertEquals(NodeKind.TEXT, cursor.getKind(), "the text is before the element");
+      cursor.moveToDocumentRoot();
+      assertEquals(before + added, writer.getDescendantCount());
+      model.assertExact(writer, settings + " " + position);
+      writer.commit();
+    }
+    model.assertEveryRevisionExactAfterColdReopen(database, position.toString());
   }
 
   @ParameterizedTest(name = "{0} maxNodes={1} lead={2}")

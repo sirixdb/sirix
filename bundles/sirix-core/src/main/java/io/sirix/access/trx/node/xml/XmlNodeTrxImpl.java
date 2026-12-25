@@ -73,7 +73,6 @@ import io.sirix.node.Bytes;
 import org.jspecify.annotations.Nullable;
 
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLStreamException;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import io.sirix.access.trx.node.TransactionExecutionLock;
@@ -934,14 +933,6 @@ final class XmlNodeTrxImpl extends
     requireNonNull(reader);
     assert insertionPosition != null;
 
-    try {
-      if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
-        reader.next();
-      }
-    } catch (XMLStreamException e) {
-      throw new IllegalArgumentException(e);
-    }
-
     if (lock != null) {
       lock.lock();
     }
@@ -966,33 +957,21 @@ final class XmlNodeTrxImpl extends
         final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
         final long nodeKey = currentNode.getNodeKey();
         final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
+        final long importedRootKey;
         // The path nodes the import creates report their count deltas together (TXN-901).
         beginCountedOperation();
         try {
           shredder.call();
+          importedRootKey = getNodeKey();
         } finally {
           endCountedOperation();
         }
         xmlHashing().finishImport();
-        moveTo(nodeKey);
         if (countImported) {
-          storeImportedCounts(insertionPosition, frontier);
           moveTo(nodeKey);
+          storeImportedCounts(insertionPosition, frontier);
         }
-
-        switch (insertionPosition) {
-          case AS_FIRST_CHILD -> {
-            moveToFirstChild();
-            while (getKind() != NodeKind.ELEMENT && moveToRightSibling()) {
-              // Skip the leading non-element records.
-            }
-          }
-          case AS_RIGHT_SIBLING -> moveToRightSibling();
-          case AS_LEFT_SIBLING -> moveToLeftSibling();
-          default -> {
-          }
-          // May not happen.
-        }
+        moveTo(importedRootKey);
 
         nodeHashing.setBulkInsert(false);
 
@@ -1019,25 +998,19 @@ final class XmlNodeTrxImpl extends
   /**
    * Counts without hashes: counts every top-level record the import added next to the cursor's anchor
    * (keys above {@code frontier}) and reports the sum to their parent's chain once.
-   *
-   * <p>
-   * An import asked for a sibling position lands below the anchor instead of beside it when its text
-   * starts with a comment, a processing instruction or a text: the shredder inserts such a leading
-   * record as the anchor's first child and the root element as that record's right sibling. Counts
-   * follow the records, so a second walk takes the anchor's leading children above {@code frontier}
-   * and reports their sum to the chain that starts at the anchor. Each walk reports only what it
-   * found.
    */
   private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
-    final long anchorKey = getNodeKey();
     final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
-    final boolean beside = leftwards || insertionPosition == InsertPosition.AS_RIGHT_SIBLING;
     boolean found = switch (insertionPosition) {
       case AS_FIRST_CHILD -> moveToFirstChild();
       case AS_RIGHT_SIBLING -> moveToRightSibling();
       case AS_LEFT_SIBLING -> moveToLeftSibling();
       default -> false;
     };
+    // A text at the start of the content joins a text that was there: the rest stands behind it.
+    if (found && !leftwards && getKind() == NodeKind.TEXT && getNodeKey() <= frontier) {
+      found = moveToRightSibling();
+    }
     long parentKey = Fixed.NULL_NODE_KEY.getStandardProperty();
     long counted = 0;
     while (found && getNodeKey() > frontier) {
@@ -1048,17 +1021,6 @@ final class XmlNodeTrxImpl extends
           : moveToRightSibling();
     }
     countMaintenance.add(storageEngineWriter, parentKey, counted);
-    if (!beside) {
-      return;
-    }
-    moveTo(anchorKey);
-    boolean below = moveToFirstChild();
-    long countedBelow = 0;
-    while (below && getNodeKey() > frontier) {
-      countedBelow += storeImportedSubtreeCounts();
-      below = moveToRightSibling();
-    }
-    countMaintenance.add(storageEngineWriter, anchorKey, countedBelow);
   }
 
   @Override
@@ -1114,7 +1076,8 @@ final class XmlNodeTrxImpl extends
 
     try {
       final NodeKind currentKind = getKind();
-      if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE) {
+      if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
+          || (currentKind == NodeKind.XML_DOCUMENT && insert != InsertPosition.AS_FIRST_CHILD)) {
         throw new SirixUsageException("Current node must be a structural node!");
       }
 
@@ -2320,6 +2283,7 @@ final class XmlNodeTrxImpl extends
     // a count-based auto-commit between two of them would publish half of the copied subtree and
     // split its count deltas, which are applied once per ancestor (TXN-902). Storage epochs publish
     // nothing and stay due, so a large copy keeps its memory bound.
+    final long unchanged = getMutationSequence();
     try {
       beginAtomicOperation();
       try {
@@ -2332,6 +2296,12 @@ final class XmlNodeTrxImpl extends
       } finally {
         endAtomicOperation();
       }
+    } catch (final RuntimeException | Error failure) {
+      // A refused copy inserted nothing; a part of a copy must never be committed (JAPI-304).
+      if (getMutationSequence() != unchanged) {
+        markRollbackOnly(failure);
+      }
+      throw failure;
     } finally {
       rtx.close();
     }
@@ -2466,16 +2436,15 @@ final class XmlNodeTrxImpl extends
   }
 
   private void insertAndThenRemove(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey) {
-    long formerNodeKey = getNodeKey();
-    insert(reader, pos, anchorNodeKey, formerNodeKey);
-    moveTo(formerNodeKey);
-    remove();
-  }
-
-  private void insert(final XMLEventReader reader, InsertPosition pos, long anchorNodeKey, long replacedNodeKey) {
+    final long formerNodeKey = getNodeKey();
     moveTo(anchorNodeKey);
-    final XmlShredder shredder = new XmlShredder.Builder(this, reader, pos).replacing(replacedNodeKey).build();
-    shredder.call();
+    try {
+      new XmlShredder.Builder(this, reader, pos).replacing(formerNodeKey).build().call();
+    } finally {
+      // Also after a refusal, which leaves the transaction as the caller had it (JAPI-304).
+      moveTo(formerNodeKey);
+    }
+    remove();
   }
 
   @Override
@@ -2551,41 +2520,46 @@ final class XmlNodeTrxImpl extends
 
   private void removeAndThenInsert(final XmlNodeReadOnlyTrx rtx) {
     assert rtx != null;
-    final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-    long key;
-    if (currentNode.hasLeftSibling()) {
-      final long nodeKey = currentNode.getLeftSiblingKey();
-      remove();
-      moveTo(nodeKey);
-      key = copySubtreeAsRightSibling(rtx).getNodeKey();
-    } else {
-      final long nodeKey = currentNode.getParentKey();
-      remove();
-      moveTo(nodeKey);
-      key = copySubtreeAsFirstChild(rtx).getNodeKey();
+    if (rtx.getKind() == NodeKind.ELEMENT) {
+      // Asked before the text is gone: a refused replacement keeps it (JAPI-304).
+      RootElementRule.checkInsert(this, InsertPosition.AS_RIGHT_SIBLING, RootElementRule.NO_REPLACED_NODE);
     }
-    moveTo(key);
+    final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
+    final boolean hasLeftSibling = currentNode.hasLeftSibling();
+    final long anchorKey = hasLeftSibling
+        ? currentNode.getLeftSiblingKey()
+        : currentNode.getParentKey();
+    remove();
+    try {
+      moveTo(anchorKey);
+      if (hasLeftSibling) {
+        copySubtreeAsRightSibling(rtx);
+      } else {
+        copySubtreeAsFirstChild(rtx);
+      }
+    } catch (final RuntimeException | Error failure) {
+      markRollbackOnly(failure);
+      throw failure;
+    }
   }
 
   private void insertAndThenRemove(final XmlNodeReadOnlyTrx rtx) {
     assert rtx != null;
     final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
     final long replacedNodeKey = currentNode.getNodeKey();
-    long key;
-    if (currentNode.hasLeftSibling()) {
-      moveToLeftSibling();
-      key = copySubtree(rtx, InsertPosition.AS_RIGHT_SIBLING, replacedNodeKey).getNodeKey();
-    } else {
-      moveToParent();
-      key = copySubtree(rtx, InsertPosition.AS_FIRST_CHILD, replacedNodeKey).getNodeKey();
-      moveTo(key);
+    final long key;
+    try {
+      if (currentNode.hasLeftSibling()) {
+        moveToLeftSibling();
+        key = copySubtree(rtx, InsertPosition.AS_RIGHT_SIBLING, replacedNodeKey).getNodeKey();
+      } else {
+        moveToParent();
+        key = copySubtree(rtx, InsertPosition.AS_FIRST_CHILD, replacedNodeKey).getNodeKey();
+      }
+    } finally {
+      // Also after a refusal, which leaves the transaction as the caller had it (JAPI-304).
+      moveTo(replacedNodeKey);
     }
-
-    removeOldNode(currentNode, key);
-  }
-
-  private void removeOldNode(final StructNode node, final long key) {
-    moveTo(node.getNodeKey());
     remove();
     moveTo(key);
   }

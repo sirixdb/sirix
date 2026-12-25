@@ -16,6 +16,7 @@ import io.sirix.query.function.xml.XMLFun;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.jspecify.annotations.Nullable;
 
@@ -122,6 +123,7 @@ final class XmlDiffScript implements DiffObserver {
   }
 
   private void writeOperations() {
+    replaceRootElement();
     for (final DiffTuple diff : diffs) {
       final long element = changedNamespaceOwner(diff);
       if (element != NONE) {
@@ -137,6 +139,82 @@ final class XmlDiffScript implements DiffObserver {
         default -> throw new AssertionError(diff.getDiff());
       }
     }
+  }
+
+  /**
+   * Turns the differences beside the document node into the replacement of the root element, if both
+   * revisions have one and it does not stay. Insertions are applied before deletions, so a script
+   * that inserts the new root element and deletes the old one would ask for two at a time. The new
+   * one takes the place of the old one; a neighbour stays only where it is on the same side of both.
+   */
+  private void replaceRootElement() {
+    final long newRoot = rootElement(newRtx);
+    final long oldRoot = rootElement(oldRtx);
+    if (newRoot == NONE || oldRoot == NONE
+        || newRoot == oldRoot && !inserted.contains(newRoot) && !removed.contains(oldRoot)) {
+      return;
+    }
+    final LongArrayList newNodes = documentChildren(newRtx);
+    final LongArrayList oldNodes = documentChildren(oldRtx);
+    final LongOpenHashSet moving = new LongOpenHashSet(replaced.values());
+    final int newPlace = newNodes.indexOf(newRoot);
+    final int oldPlace = oldNodes.indexOf(oldRoot);
+    diffs.removeIf(diff -> switch (diff.getDiff()) {
+      case INSERTED, REPLACEDNEW -> newNodes.contains(diff.getNewNodeKey());
+      case DELETED -> oldNodes.contains(diff.getOldNodeKey());
+      default -> false;
+    });
+
+    final LongOpenHashSet staying = new LongOpenHashSet();
+    for (int i = 0; i < newNodes.size(); i++) {
+      final long node = newNodes.getLong(i);
+      final int place = oldNodes.indexOf(node);
+      final boolean stays = i != newPlace && place >= 0 && place != oldPlace && (i < newPlace) == (place < oldPlace)
+          && !inserted.contains(node) && !removed.contains(node) && !replaced.containsKey(node)
+          && !moving.contains(node);
+      if (stays) {
+        staying.add(node);
+      } else if (i != newPlace) {
+        inserted.add(node);
+        diffs.add(new DiffTuple(DiffType.INSERTED, node, oldRoot, null));
+      }
+    }
+    for (int i = 0; i < oldNodes.size(); i++) {
+      final long node = oldNodes.getLong(i);
+      if (i != oldPlace && !staying.contains(node)) {
+        removed.add(node);
+        diffs.add(new DiffTuple(DiffType.DELETED, newRoot, node, null));
+      }
+    }
+    newNodes.forEach(replaced::remove);
+    inserted.remove(newRoot);
+    removed.remove(oldRoot);
+    replaced.put(newRoot, oldRoot);
+    diffs.add(new DiffTuple(DiffType.REPLACEDNEW, newRoot, oldRoot, null));
+    // The replacement brings the whole element, so nothing inside it is written by itself.
+    rewritten.add(newRoot);
+    rewritten.add(oldRoot);
+    written.add(newRoot);
+    written.add(oldRoot);
+  }
+
+  private static LongArrayList documentChildren(final XmlNodeReadOnlyTrx rtx) {
+    final LongArrayList nodes = new LongArrayList();
+    rtx.moveToDocumentRoot();
+    for (boolean more = rtx.moveToFirstChild(); more; more = rtx.moveToRightSibling()) {
+      nodes.add(rtx.getNodeKey());
+    }
+    return nodes;
+  }
+
+  private static long rootElement(final XmlNodeReadOnlyTrx rtx) {
+    rtx.moveToDocumentRoot();
+    for (boolean more = rtx.moveToFirstChild(); more; more = rtx.moveToRightSibling()) {
+      if (rtx.isElement()) {
+        return rtx.getNodeKey();
+      }
+    }
+    return NONE;
   }
 
   /**
@@ -203,7 +281,7 @@ final class XmlDiffScript implements DiffObserver {
     if (left == NONE) {
       position = " as first into " + select(parent);
     } else if (right == NONE) {
-      position = " after " + select(left);
+      position = " after " + select(replaced.getOrDefault(left, left));
     } else {
       position = " before " + select(replaced.getOrDefault(right, right));
     }

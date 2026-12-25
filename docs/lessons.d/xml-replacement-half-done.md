@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A replacement inserted new XML content and then removed the old node. When the content broke off, the inserted part could be committed; when the content had several nodes, the node beside the first new one was removed, which was a new one; when the call was refused, the writer it had opened stayed open. | Give an operation of two halves an answer for each: the first half fails (roll back, or make the transaction rollback-only), the node to remove (by its key, never by its place beside new content), what the call opened (released after every exception type). Test it with content of several nodes and content that breaks off, and look at the writer and the session afterwards. | [XML replacement half done](postmortems/2026-12-xml-replacement-half-done.md), `XmlRootElementPropertyTest`, `XmlRootElementQueryTest` |

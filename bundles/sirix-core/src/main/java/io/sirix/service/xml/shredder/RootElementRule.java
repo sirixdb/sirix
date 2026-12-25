@@ -25,6 +25,20 @@ public final class RootElementRule {
   }
 
   /**
+   * Checks that a node may be inserted at a position relative to the cursor: nothing stands beside
+   * the document node.
+   *
+   * @param trx the transaction that inserts the node, on the node the position is relative to
+   * @param insert where the node is inserted
+   * @throws IllegalStateException if the node would stand beside the document node
+   */
+  static void checkPlace(final XmlNodeReadOnlyTrx trx, final InsertPosition insert) {
+    if (insert != InsertPosition.AS_FIRST_CHILD && trx.getKind() == NodeKind.XML_DOCUMENT) {
+      throw new IllegalStateException("A node cannot be inserted beside the document node.");
+    }
+  }
+
+  /**
    * Checks that an element may be inserted at a position relative to the cursor. Only an element
    * whose parent would be the document node costs a read: the document node and its children up to
    * the root element. The cursor is left where it was.
@@ -38,14 +52,10 @@ public final class RootElementRule {
    */
   public static void checkInsert(final XmlNodeReadOnlyTrx trx, final InsertPosition insert,
       final long replacedNodeKey) {
-    final boolean onDocumentNode = trx.getKind() == NodeKind.XML_DOCUMENT;
-    if (insert == InsertPosition.AS_FIRST_CHILD) {
-      if (!onDocumentNode) {
-        return;
-      }
-    } else if (onDocumentNode) {
-      throw new IllegalStateException("An element cannot be inserted beside the document node.");
-    } else if (trx.getParentKey() != DOCUMENT_NODE_KEY) {
+    checkPlace(trx, insert);
+    if ((insert == InsertPosition.AS_FIRST_CHILD
+        ? trx.getNodeKey()
+        : trx.getParentKey()) != DOCUMENT_NODE_KEY) {
       return;
     }
 

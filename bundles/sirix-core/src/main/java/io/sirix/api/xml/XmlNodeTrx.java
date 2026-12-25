@@ -202,6 +202,11 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * <p>
    * The root element may be replaced by another element, whatever comments and processing
    * instructions stand beside it; they stay where they are.
+   * <p>
+   * The new content stands where the replaced node stood, in its own order, also when it has several
+   * top-level nodes. If the call fails before it changed anything, the cursor stays on the node and
+   * the transaction stays usable. If it fails later, for example because the content is not
+   * well-formed, the transaction refuses every further change and the commit until it is rolled back.
    *
    * @param reader an XML reader
    * @return the transaction instance
@@ -218,6 +223,11 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * <p>
    * The root element may be replaced by another element, whatever comments and processing
    * instructions stand beside it; they stay where they are.
+   * <p>
+   * The new content stands where the replaced node stood, in its own order, also when it has several
+   * top-level nodes. If the call fails before it changed anything, the cursor stays on the node and
+   * the transaction stays usable. If it fails later, for example because the content is not
+   * well-formed, the transaction refuses every further change and the commit until it is rolled back.
    *
    * @param rtx a read-only transaction, used to read from
    * @return the transaction instance
@@ -313,7 +323,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *
    * @param target target of processing instruction
    * @param content content of processing instruction
-   * @throws SirixException if the processing instruction couldn't be inserted as left sibling
+   * @throws SirixException if the processing instruction couldn't be inserted as left sibling, for
+   *         example because the cursor is on the document node
    * @throws NullPointerException if {@code content} or {@code target} is {@code null}
    * @return the transaction instance
    */
@@ -325,7 +336,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *
    * @param target target of processing instruction
    * @param content content of processing instruction
-   * @throws SirixException if the processing instruction couldn't be inserted as right sibling
+   * @throws SirixException if the processing instruction couldn't be inserted as right sibling, for
+   *         example because the cursor is on the document node
    * @throws NullPointerException if {@code content} or {@code target} is {@code null}
    * @return the transaction instance
    */
@@ -457,7 +469,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx insertNamespace(QNm name, Movement move);
 
   /**
-   * Insert a subtree as a first child.
+   * Insert a subtree as a first child. Comments and processing instructions before and behind its
+   * element are inserted in their order at the same place. After a failure the transaction refuses
+   * every further change and the commit until it is rolled back.
    *
    * @param reader {@link XMLEventReader} instance maybe derived from
    *        {@link XmlShredder#createStringReader(String)},
@@ -472,7 +486,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader);
 
   /**
-   * Insert a subtree as a first child.
+   * Insert a subtree as a first child. Comments and processing instructions before and behind its
+   * element are inserted in their order at the same place. After a failure the transaction refuses
+   * every further change and the commit until it is rolled back.
    *
    * @param reader {@link XMLEventReader} instance maybe derived from
    *        {@link XmlShredder#createStringReader(String)},
@@ -488,7 +504,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader, Commit commit);
 
   /**
-   * Insert a subtree as a right sibling.
+   * Insert a subtree as a right sibling. Comments and processing instructions before and behind its
+   * element are inserted in their order at the same place. After a failure the transaction refuses
+   * every further change and the commit until it is rolled back.
    *
    * @param reader {@link XMLEventReader} instance maybe derived from
    *        {@link XmlShredder#createStringReader(String)},
@@ -503,7 +521,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader);
 
   /**
-   * Insert a subtree as a right sibling.
+   * Insert a subtree as a right sibling. Comments and processing instructions before and behind its
+   * element are inserted in their order at the same place. After a failure the transaction refuses
+   * every further change and the commit until it is rolled back.
    *
    * @param reader {@link XMLEventReader} instance maybe derived from
    *        {@link XmlShredder#createStringReader(String)},
@@ -519,7 +539,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader, Commit commit);
 
   /**
-   * Insert a subtree as a left sibling.
+   * Insert a subtree as a left sibling. Comments and processing instructions before and behind its
+   * element are inserted in their order at the same place. After a failure the transaction refuses
+   * every further change and the commit until it is rolled back.
    *
    * @param reader {@link XMLEventReader} instance maybe derived from
    *        {@link XmlShredder#createStringReader(String)},
@@ -534,7 +556,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader);
 
   /**
-   * Insert a subtree as a left sibling.
+   * Insert a subtree as a left sibling. Comments and processing instructions before and behind its
+   * element are inserted in their order at the same place. After a failure the transaction refuses
+   * every further change and the commit until it is rolled back.
    *
    * @param reader {@link XMLEventReader} instance maybe derived from
    *        {@link XmlShredder#createStringReader(String)},
