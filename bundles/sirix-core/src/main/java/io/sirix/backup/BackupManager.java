@@ -195,8 +195,14 @@ public final class BackupManager {
    * @throws SirixIOException if copying fails
    */
   public static BackupSummary backupDatabase(final Path databaseDir, final Path targetDir) {
+    return backupDatabase(databaseDir, targetDir, BackupProgress.NONE);
+  }
+
+  /** {@link #backupDatabase(Path, Path)}, reporting its steps to {@code progress}. */
+  static BackupSummary backupDatabase(final Path databaseDir, final Path targetDir, final BackupProgress progress) {
     requireNonNull(databaseDir);
     requireNonNull(targetDir);
+    requireNonNull(progress);
 
     final Path source = databaseDir.toAbsolutePath().normalize();
     final Path target = targetDir.toAbsolutePath().normalize();
@@ -244,6 +250,8 @@ public final class BackupManager {
             throw new SirixIOException("Could not create " + targetResources + ".", e);
           }
 
+          progress.selected();
+          progress.started();
           // Phase B — each resource, copied while holding ITS writer semaphore.
           for (final Path resourcePath : database.listResources()) {
             if (!Files.isDirectory(resourcePath)) {
@@ -255,6 +263,7 @@ public final class BackupManager {
               notBackedUp.add(resourceName);
               continue;
             }
+            progress.copying(resourceName);
             final CopiedResource copied = copyResource(database, resourcePath, targetResources, interrupted);
             resourceSummaries.add(copied.resource());
             final ResourceSummary derivedSummary = copied.derived();
@@ -265,6 +274,7 @@ public final class BackupManager {
           }
           // Each resource copy synced its own entries; their names in resources/ need this barrier.
           DurableFiles.syncDirectory(targetResources);
+          progress.completing();
           totalBytes += reconcileResourceIds(target);
         } finally {
           interrupted[0] |= Thread.interrupted();
@@ -461,8 +471,14 @@ public final class BackupManager {
    * @throws SirixIOException if copying, incarnation-id publication or verification fails
    */
   public static BackupSummary restoreDatabase(final Path backupDir, final Path targetDir) {
+    return restoreDatabase(backupDir, targetDir, BackupProgress.NONE);
+  }
+
+  /** {@link #restoreDatabase(Path, Path)}, reporting its steps to {@code progress}. */
+  static BackupSummary restoreDatabase(final Path backupDir, final Path targetDir, final BackupProgress progress) {
     requireNonNull(backupDir);
     requireNonNull(targetDir);
+    requireNonNull(progress);
 
     final Path source = backupDir.toAbsolutePath().normalize();
     final Path target = targetDir.toAbsolutePath().normalize();
@@ -501,6 +517,7 @@ public final class BackupManager {
       // FMT-209 / TXN-613/614: every restored resource is a new incarnation. Draw its id before the
       // verification pass below first exposes it; copied history and derived state stay as copied.
       drawRestoredIncarnationIds(target);
+      progress.completing();
 
       // Verify derived stores without installing their owners first: opening a source session
       // could rebuild a damaged sibling and hide the corruption this pass must report.

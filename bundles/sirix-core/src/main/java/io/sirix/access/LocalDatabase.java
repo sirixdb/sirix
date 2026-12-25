@@ -144,6 +144,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   private final Map<Path, ResourceConfiguration> knownInMemoryResources = new HashMap<>();
 
+  /** What backups will pin (TXN-614). Declared only: nothing asks it yet. */
+  private final BackupPinRegistry backupPins = new BackupPinRegistry();
+
   private final Map<Path, CleanupProof> pendingCleanup = new HashMap<>();
 
   private record CleanupProof(@Nullable Path source, @Nullable UUID incarnation) {
@@ -1709,6 +1712,31 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  BackupPinRegistry backupPins() {
+    return backupPins;
+  }
+
+  /**
+   * Lists the visible resources and pins the persistent ones for {@code pins}. Creating, dropping and
+   * publishing a resource hold the same monitor, so the listing and its pins are one step to them.
+   */
+  synchronized BackupPins.Listing pinPersistentResources(final BackupPins pins) {
+    final List<Path> added = new ArrayList<>();
+    final List<String> inMemory = new ArrayList<>();
+    for (final Path resource : listResources()) {
+      if (!Files.isDirectory(resource)) {
+        continue; // stray non-directory entry below resources/ — not a resource
+      }
+      final String name = resource.getFileName().toString();
+      if (InMemoryResources.isInMemoryOwned(resource)) {
+        inMemory.add(name);
+      } else if (pins.pin(name)) {
+        added.add(resource);
+      }
+    }
+    return new BackupPins.Listing(added, inMemory);
   }
 
   @Override
