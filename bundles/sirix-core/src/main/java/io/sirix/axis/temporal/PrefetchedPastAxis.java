@@ -11,18 +11,21 @@ import io.sirix.axis.temporal.RevisionPrefetcher.RtxResult;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Look-ahead-prefetch variant of {@link PastAxis}. Walks revisions descending from
- * (currentRevision − 1) (or currentRevision when {@code includeSelf == YES}) down
- * to revision 1, yielding the rtx in each revision in which {@code moveTo(nodeKey)}
- * succeeds. Terminates on the first failure.
+ * Look-ahead-prefetch variant of {@link PastAxis}. Walks revisions descending from (currentRevision
+ * − 1) (or currentRevision when {@code includeSelf == YES}) down to revision 1, yielding the rtx in
+ * each revision in which {@code moveTo(nodeKey)} succeeds. A revision without the node does not end
+ * the axis when the revision above it published a revert: older revisions may hold the node
+ * (VER-208). Otherwise it ends there.
  *
- * <p>The look-ahead overlaps the per-revision trx-open cost with consumer-side work
- * via {@link RevisionPrefetcher}.
+ * <p>
+ * The look-ahead overlaps the per-revision trx-open cost with consumer-side work via
+ * {@link RevisionPrefetcher}.
  */
-public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor,
-    W extends NodeTrx & NodeCursor> extends AbstractTemporalAxis<R, W> {
+public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & NodeCursor>
+    extends AbstractTemporalAxis<R, W> {
 
   private final ResourceSession<R, W> resourceSession;
+  private final long nodeKey;
   private final RevisionPrefetcher<R, W> prefetcher;
   private boolean drained;
 
@@ -30,10 +33,9 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor,
     this(resourceSession, rtx, IncludeSelf.NO);
   }
 
-  public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx,
-      final IncludeSelf includeSelf) {
+  public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx, final IncludeSelf includeSelf) {
     this.resourceSession = requireNonNull(resourceSession);
-    final long nodeKey = rtx.getNodeKey();
+    this.nodeKey = rtx.getNodeKey();
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() - 1;
@@ -50,23 +52,36 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor,
 
   @Override
   protected R computeNext() {
-    if (drained) {
-      return endOfData();
+    while (!drained) {
+      final RtxResult<R> result = prefetcher.poll();
+      if (result == null) {
+        break;
+      }
+      if (result.nodeFound) {
+        return result.rtx;
+      }
+      if (!allocatedIn(result.rtx)) {
+        // The key lies above the frontier of this revision (VER-104): a revision above created
+        // the node and no older one can hold it.
+        break;
+      }
+      // VER-208: the key was allocated already, so a revert brought the node back above this gap and
+      // older revisions may hold it.
     }
-    final RtxResult<R> result = prefetcher.poll();
-    if (result == null) {
-      drained = true;
-      prefetcher.close();
-      return endOfData();
-    }
-    if (result.nodeFound) {
-      return result.rtx;
-    }
-    result.rtx.close();
-    // First failure terminates a temporal-direction axis — release the rest.
-    prefetcher.close();
+    // The end: release what was fetched ahead and not consumed.
     drained = true;
+    prefetcher.close();
     return endOfData();
+  }
+
+  /** Whether the key lies at or below the frontier of the revision {@code rtx} reads; closes it. */
+  private boolean allocatedIn(final R rtx) {
+    try (rtx) {
+      return nodeKey <= rtx.getMaxNodeKey();
+    } catch (final RuntimeException | Error failure) {
+      prefetcher.close();
+      throw failure;
+    }
   }
 
   @Override

@@ -30,6 +30,9 @@ public final class FirstExisting extends AbstractFunction {
    */
   public final static QNm FIRST_EXISTING = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "first-existing");
 
+  /** Stands for the first revision of a node whose resource stores no history. */
+  private static final int UNKNOWN = -1;
+
   /**
    * Constructor.
    *
@@ -49,10 +52,10 @@ public final class FirstExisting extends AbstractFunction {
       return null;
     }
 
-    final int[] revisions = RecordRevisionsLookup.revisionsFor(item.getTrx(), item.getNodeKey());
+    // The item's own revision holds the node, so its stored entry names the first one (VER-207).
+    final int revision = RecordRevisionsLookup.firstRevisionOf(item.getTrx(), item.getNodeKey(), UNKNOWN);
 
-    if (revisions != null) {
-      final var revision = revisions[0];
+    if (revision != UNKNOWN) {
       if (revision > mostRecent) {
         return null;
       }

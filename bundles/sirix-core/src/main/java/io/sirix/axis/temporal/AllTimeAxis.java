@@ -4,15 +4,14 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.AbstractTemporalAxis;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * Retrieve a node by node key in all revisions. In each revision a {@link XmlNodeReadOnlyTrx} is
- * opened which is moved to the node with the given node key if it exists. Otherwise the iterator
- * has no more elements (the {@link XmlNodeReadOnlyTrx} moved to the node by it's node key).
+ * Retrieve a node by node key in all revisions that hold it, oldest first (VER-208). In each such
+ * revision a read-only transaction is opened and moved to the node. A run of revisions without the
+ * node between two revisions with it, which only a revert can cause, does not end the axis.
  *
  * @author Johannes Lichtenberger
  *
@@ -29,14 +28,12 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
-  /** Determines if node has been found before and now has been deleted. */
+  private final RevertRevisions reverts = new RevertRevisions();
+
+  /** Whether the node was found in a revision already; a later miss is then a gap or the end. */
   private boolean hasMoved;
 
-  /**
-   * Upper bound for the walk. Equals the most-recent revision when the node is still alive at the
-   * latest, or the last entry from the {@link io.sirix.index.IndexType#RECORD_TO_REVISIONS} index
-   * when the index is present and tells us the last revision the node was touched.
-   */
+  /** Upper bound for the walk: the most recent revision when the axis was created. */
   private final int maxRevision;
 
   /**
@@ -53,27 +50,32 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
     // the first revision in which this node existed. Skipping the prefix below it
     // avoids opening one NodeReadOnlyTrx (UberPage navigation, RevisionRootPage load,
     // indirect-page traversal) per useless revision.
-    final int[] revs = RecordRevisionsLookup.revisionsFor(rtx, nodeKey);
-    revision = revs == null
-        ? 1
-        : revs[0];
+    revision = RecordRevisionsLookup.firstRevisionOf(rtx, nodeKey, 1);
   }
 
   @Override
   protected R computeNext() {
     while (revision <= maxRevision) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      revision++;
-      if (movedToOrClosed(rtx, nodeKey)) {
+      if (movedTo(rtx, nodeKey)) {
+        revision++;
         hasMoved = true;
         return rtx;
       }
-      // The revision does not hold the node: either we're still in the prefix before the node was
-      // created, or the node was deleted after a prior yield.
-      if (hasMoved) {
-        return endOfData();
+      // The revision does not hold the node, so the reader is closed here on every way out.
+      final int next;
+      try (rtx) {
+        // Before the first hit the index might be missing (storeNodeHistory off): keep scanning.
+        // After it, only a revert can bring the node back (VER-208), so the walk continues at the
+        // next revision that published one. A resource without a revert ends here, as it always did.
+        next = hasMoved
+            ? reverts.nextAfter(rtx, revision, maxRevision)
+            : revision + 1;
       }
-      // Index might be missing (storeNodeHistory off) — keep scanning.
+      if (next == RevertRevisions.NONE) {
+        break;
+      }
+      revision = next;
     }
 
     return endOfData();

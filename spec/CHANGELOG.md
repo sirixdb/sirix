@@ -2,6 +2,32 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
+  [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).
+  The history of a node lists every revision in which the node changed, also the revisions between
+  a revert's target and the revert, and the revert itself; a reader completes the stored
+  record-to-revisions entry from the last-revert revisions and does the work of one lookup when
+  there was no revert. A temporal axis yields every revision of its range that holds the node; a
+  gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
+  2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
+  `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
+  copied revert, and a copy that starts after source revision 1 names the revision in which a
+  copied revert brings back a state from before its start. `sdb:item-history` on a resource without
+  a stored history reports the revisions a revert changed; the first revision of a node costs one
+  lookup, also after a revert. No stored byte changes.
+- Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
+- Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Within one resource incarnation a node key is allocated at most once among committed revisions.
+  The node-key frontier never decreases from one revision to the next, and a revert allocates from
+  the frontier of the last committed revision, not from the one of its target. Path node keys, name
+  keys and index-internal identifiers stay scoped to one revision.
+- Amend [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions) and
+  [TXN-403](TXN-transactions-durability.md#txn-403--revert-appends-without-rewriting-history).
+  Both said that a revert restores the node-key frontier of its target, so that later keys may
+  denote other nodes. The engine never did that, and VER-104 now forbids it. The last-revert gate
+  stays, for the remaining reason: a revert republishes records with their older stamps.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

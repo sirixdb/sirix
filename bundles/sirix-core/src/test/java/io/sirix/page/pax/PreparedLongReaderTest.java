@@ -53,6 +53,8 @@ final class PreparedLongReaderTest {
       final var root = mock(RevisionRootPage.class);
       final var indirect = new PageReference();
       when(root.getIndirectDocumentIndexPageReference()).thenReturn(indirect);
+      // The history lookup asks the pinned root for its last-revert revision; 0 means no revert.
+      when(pin.getActualRevisionRootPage()).thenReturn(root);
       for (int r = 0; r <= 10; r++) {
         when(pin.loadRevRoot(r)).thenReturn(root);
       }
@@ -110,6 +112,19 @@ final class PreparedLongReaderTest {
     final var limited = PreparedLongReader.forPersistentMembers(f.pin, 0, 2, 75, 1026, 1027);
     assertTrue(limited.tryRead(1026, 5));
     assertEquals(44, limited.historyBytes());
+  }
+
+  @Test
+  void aNodeWithoutAHistoryLeavesThePreparedHistoriesOfItsPageInUse() {
+    final var f = new Fixture();
+    f.supply(RegionTable.maskOf(RegionTable.KIND_NUMBER) | RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY));
+    // 1025 has no entry; 1026 follows it on the same page.
+    final var reader = PreparedLongReader.forPersistentMembers(f.pin, 0, 2, 64, 1025, 1026);
+    assertTrue(reader.tryRead(1026, 5));
+    assertEquals(12, reader.value());
+    assertEquals(44, reader.historyBytes());
+    verify(f.pin).loadRevRoot(3);
+    verify(f.pin, never()).loadRevRoot(5);
   }
 
   @Test

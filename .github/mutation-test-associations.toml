@@ -32,7 +32,7 @@ tests = ["io.sirix.io.CommitTimestampPrecisionConformanceTest", "io.sirix.io.Com
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
-tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.node.json.JsonNodeTrxMoveTest", "io.sirix.access.node.json.JsonNodeTrxRemoveTest", "io.sirix.access.node.json.JsonNodeTrxInsertTest", "io.sirix.access.node.json.JsonNodeTrxCopyTest", "io.sirix.access.node.json.JsonNodeTrxUpdateTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.JsonHashedDiffReorderTest", "io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.access.trx.node.json.RevisionFixupPagePressureTest"]
+tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.node.json.JsonNodeTrxMoveTest", "io.sirix.access.node.json.JsonNodeTrxRemoveTest", "io.sirix.access.node.json.JsonNodeTrxInsertTest", "io.sirix.access.node.json.JsonNodeTrxCopyTest", "io.sirix.access.node.json.JsonNodeTrxUpdateTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.JsonHashedDiffReorderTest", "io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.access.trx.node.json.RevisionFixupPagePressureTest", "io.sirix.revert.HistoryCopyLastRevertConformanceTest"]
 
 # TXN-307 spans the durable commit result, terminal admission and recovery through a new writer.
 [[association]]
@@ -98,7 +98,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesI
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
-tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
@@ -919,7 +919,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.FirstExisting"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.LastExisting"
@@ -935,11 +935,11 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.IsDeleted"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.ItemHistory"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]
 
 [[association]]
 class = "io.sirix.query.json.JsonDBStore"
@@ -1214,3 +1214,65 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
+
+# VER-207, VER-208 and TXN-406 are public behaviour over whole histories with reverts; their tests
+# are named after the behaviour, not after the classes that share it.
+[[association]]
+class = "io.sirix.axis.temporal.RevertLineage"
+tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.RecordRevisionsLookup"
+tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.RevertRevisions"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest", "io.sirix.axis.temporal.RevertRevisionsTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.AllTimeAxis"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.FutureAxis"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.PastAxis"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.PrefetchedAllTimeAxis"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.PrefetchedFutureAxis"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest"]
+
+[[association]]
+class = "io.sirix.axis.temporal.PrefetchedPastAxis"
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest"]
+
+[[association]]
+class = "io.sirix.node.RevisionReferencesNode"
+tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.pax.PreparedLongReader"
+tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
+tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayHistory"
+tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.service.json.shredder.JsonIdentityCopyIntegrationTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayEarlierStates"
+tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.revert.RevertReplayModelPropertyTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.RecordStampHistory"
+tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]

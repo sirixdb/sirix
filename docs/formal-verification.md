@@ -201,31 +201,42 @@ the following holds:
 - `R` is yielded to the consumer (the consumer is responsible for closing).
 - `R.close()` is called inside `computeNext` before the method returns.
 
-**Pf:** post-fix `computeNext` is structured as:
+**Pf:** `computeNext` is structured as:
 
 ```java
 while (revision <= maxRevision) {
   R rtx = openTrx(revision);
-  revision++;
   if (rtx.moveTo(nodeKey)) {                         // (A) yield
-    hasMoved = true; return rtx;
+    revision++; hasMoved = true; return rtx;
   }
-  rtx.close();                                       // (B) closed locally
-  if (hasMoved) return endOfData();
+  if (hasMoved) {                                    // a gap, or the end (VER-208)
+    int next = reverts.nextAfter(rtx, revision, maxRevision);
+    rtx.close();                                     // (B) closed locally
+    if (next == RevertRevisions.NONE) break;
+    revision = next;
+  } else {
+    rtx.close();                                     // (C) closed locally
+    revision++;
+  }
 }
+return endOfData();
 ```
 
-Every opened `rtx` exits through either (A) — yielded to consumer — or (B) —
-closed locally. The pre-fix branch missing the `rtx.close()` on the
-prefix-skip path yielded nothing AND did not close, leaking. Post-fix has
-exactly one close site (B) covering both the prefix-skip and the
-post-yield-deletion case, distinguished only by the subsequent `hasMoved` test
-which controls whether the loop continues or terminates. ∎
+Every opened `rtx` exits through (A) — yielded to consumer — or through (B) or
+(C) — closed locally. The pre-fix branch missing the `rtx.close()` on the
+prefix-skip path (C) yielded nothing AND did not close, leaking. A revision
+without the node after one with it (B) no longer ends the walk by itself: since
+[VER-208](../spec/VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts)
+the walk continues at the next revision that published a revert, and ends only
+when there is none. `RevertRevisions.nextAfter` reads through `rtx` and opens no
+transaction, so (B) closes after it and the invariant is unchanged. ∎
 
 - **Test (2a):** `AllTimeAxisTest.prefixRtxIsClosed_noLeak` — inserts a node only
   in revision 4, walks `AllTimeAxis` from a pivot pointing at it, asserts
   `activeTrxCount()` returns to baseline. Pre-fix, the assertion fails by 3
-  (revisions 1, 2, 3 leaked).
+  (revisions 1, 2, 3 leaked). Across a revert:
+  `TemporalAxesAcrossRevertsConformanceTest` asserts for the six ranged axes that
+  `activeTrxCount()` is back at its baseline when an axis reports its end.
 
 ---
 

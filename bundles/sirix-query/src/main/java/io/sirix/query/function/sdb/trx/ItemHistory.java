@@ -84,6 +84,7 @@ public final class ItemHistory extends AbstractFunction {
 
     if (indexedRevisions == null) {
       final Deque<Item> sequences = new ArrayDeque<>();
+      final RecordStampHistory history = new RecordStampHistory(resourceSession, item.getNodeKey());
       final Queue<NodeReadOnlyTrx> opened = new ArrayDeque<>();
       try {
         int revision = mostRecent;
@@ -101,10 +102,13 @@ public final class ItemHistory extends AbstractFunction {
               final var jsonItem = new JsonItemFactory().getSequence(trx, ((JsonDBItem) item).getCollection());
               sequences.addFirst(jsonItem);
             }
-            revision = rtxInRevision.getPreviousRevisionNumber();
+            revision = history.olderThan(rtxInRevision);
           } else {
+            final boolean mayBeOlder = !RecordStampHistory.notYetAllocated(rtxInRevision, item.getNodeKey());
             rtxInRevision.close();
-            revision--;
+            revision = mayBeOlder
+                ? revision - 1
+                : RecordStampHistory.NONE;
           }
         }
       } catch (final RuntimeException | Error failure) {

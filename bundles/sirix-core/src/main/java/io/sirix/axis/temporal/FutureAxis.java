@@ -4,17 +4,15 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.IncludeSelf;
 
 import static java.util.Objects.requireNonNull;
 
 /**
- * Retrieve a node by node key in all future revisions. In each revision a
- * {@link XmlNodeReadOnlyTrx} is opened which is moved to the node with the given node key if it
- * exists. Otherwise the iterator has no more elements (the {@link XmlNodeReadOnlyTrx} moved to the
- * node by it's node key).
+ * Retrieve a node by node key in all future revisions that hold it, oldest first (VER-208). In each
+ * such revision a read-only transaction is opened and moved to the node. A run of revisions without
+ * the node between two revisions with it, which only a revert can cause, does not end the axis.
  *
  * @author Johannes Lichtenberger
  *
@@ -31,10 +29,13 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
+  private final RevertRevisions reverts = new RevertRevisions();
+
   /**
    * Constructor.
    *
-   * @param rtx Sirix {@link XmlNodeReadOnlyTrx}
+   * @param resourceSession the resource session
+   * @param rtx the transactional read only cursor
    */
   public FutureAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
     // Using telescope pattern instead of builder (only one optional parameter).
@@ -58,16 +59,28 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
 
   @Override
   protected R computeNext() {
-    // != a little bit faster?
-    if (revision <= resourceSession.getMostRecentRevisionNumber()) {
+    // One revision per pass; without a revert there is one pass. The bound is fixed before the
+    // revision is opened, so that the transaction knows every revert up to it.
+    int maxRevision = resourceSession.getMostRecentRevisionNumber();
+    while (revision <= maxRevision) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      revision++;
-      return movedToOrClosed(rtx, nodeKey)
-          ? rtx
-          : endOfData();
-    } else {
-      return endOfData();
+      if (movedTo(rtx, nodeKey)) {
+        revision++;
+        return rtx;
+      }
+      // VER-208: only a revert can bring the node back, so the walk continues at the next revision
+      // that published one. A resource without a revert ends here, as it always did.
+      final int next;
+      try (rtx) {
+        next = reverts.nextAfter(rtx, revision, maxRevision);
+      }
+      if (next == RevertRevisions.NONE) {
+        break;
+      }
+      revision = next;
+      maxRevision = resourceSession.getMostRecentRevisionNumber();
     }
+    return endOfData();
   }
 
   @Override

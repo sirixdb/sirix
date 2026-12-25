@@ -1614,3 +1614,34 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
+[[mutant]]
+class = "io.sirix.axis.temporal.FutureAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [114]
+description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
+kind = "equivalent"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
+
+[[mutant]]
+class = "io.sirix.axis.temporal.PastAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [101]
+description = "replaced return value with null for io/sirix/axis/temporal/PastAxis::computeNext"
+kind = "equivalent"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""

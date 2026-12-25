@@ -19,8 +19,9 @@ import static java.util.Objects.requireNonNull;
  * <ul>
  * <li>Walks revisions 1 through the most-recent revision in ascending order.</li>
  * <li>Yields the rtx for each revision in which {@code moveTo(nodeKey)} succeeds.</li>
- * <li>Terminates once a {@code moveTo} fails after at least one prior success (the node was
- * deleted) — the consumer keeps the previously-yielded rtxs.</li>
+ * <li>A revision without the node after one with it does not end the axis when a later revision
+ * published a revert: the axis continues at that revision (VER-208). Without one it ends there; the
+ * consumer keeps the previously-yielded rtxs.</li>
  * <li>Closes any rtx it opened that is not yielded to the consumer (no leak).</li>
  * </ul>
  *
@@ -33,8 +34,11 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     extends AbstractTemporalAxis<R, W> {
 
   private final ResourceSession<R, W> resourceSession;
-  private final RevisionPrefetcher<R, W> prefetcher;
+  private final long nodeKey;
+  private final int maxRevision;
+  private RevisionPrefetcher<R, W> prefetcher;
   private boolean hasMoved;
+  private final RevertRevisions reverts = new RevertRevisions();
   private boolean drained;
 
   public PrefetchedAllTimeAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -46,9 +50,15 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       throw new IllegalArgumentException("maxRevision must be nonnegative");
     }
     this.resourceSession = requireNonNull(resourceSession);
-    final long nodeKey = rtx.getNodeKey();
-    final int[] cursor = new int[] {1};
-    this.prefetcher = new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
+    this.nodeKey = rtx.getNodeKey();
+    this.maxRevision = maxRevision;
+    this.prefetcher = ascendingFrom(1);
+  }
+
+  /** A prefetcher over {@code startRevision}, {@code startRevision + 1}, ... up to the bound. */
+  private RevisionPrefetcher<R, W> ascendingFrom(final int startRevision) {
+    final int[] cursor = new int[] {startRevision};
+    return new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
       final int next = cursor[0];
       if (next > maxRevision) {
         return -1;
@@ -63,22 +73,33 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     while (!drained) {
       final RtxResult<R> result = prefetcher.poll();
       if (result == null) {
-        drained = true;
-        prefetcher.close();
-        return endOfData();
+        break;
       }
       if (result.nodeFound) {
         hasMoved = true;
         return result.rtx;
       }
-      result.rtx.close();
-      if (hasMoved) {
-        // Node existed and is now gone — terminate, releasing any further prefetched rtx.
-        prefetcher.close();
-        drained = true;
-        return endOfData();
+      if (!hasMoved) {
+        // Still in the prefix before the node was created.
+        result.rtx.close();
+        continue;
       }
+      // VER-208: the node was there and is gone. Only a revert can bring it back, so the walk
+      // continues at the next revision that published one; without a revert it ends here.
+      final int next;
+      try (result.rtx) {
+        // What was fetched ahead lies inside the gap or past the end: release it first, so that a
+        // failure below leaves nothing open.
+        prefetcher.close();
+        next = reverts.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
+      }
+      if (next == RevertRevisions.NONE) {
+        break;
+      }
+      prefetcher = ascendingFrom(next);
     }
+    // The end: nothing is fetched ahead any more, or it was released at the gap.
+    drained = true;
     return endOfData();
   }
 
