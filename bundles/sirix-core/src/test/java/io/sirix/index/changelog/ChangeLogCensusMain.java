@@ -283,6 +283,7 @@ public final class ChangeLogCensusMain {
     return ((long) values.length * (Long.SIZE - Long.numberOfLeadingZeros(distances)) + 7) / 8;
   }
 
+  /** The suffixes in the bit positions of each eight bytes between the first and last that differ. */
   private static long suffixLanes(final byte[][] suffixes) {
     int longest = 0;
     for (final byte[] suffix : suffixes) {
@@ -298,7 +299,14 @@ public final class ChangeLogCensusMain {
               : 0);
         }
       }
-      bytes += lane(words);
+      long differing = 0;
+      for (final long word : words) {
+        differing |= word ^ words[0];
+      }
+      final int bits = differing == 0
+          ? 0
+          : Long.SIZE - Long.numberOfLeadingZeros(differing) - Long.numberOfTrailingZeros(differing);
+      bytes += ((long) words.length * bits + 7) / 8;
     }
     return bytes;
   }

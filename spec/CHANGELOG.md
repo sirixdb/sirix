@@ -15,7 +15,7 @@
   1,024 record keys with a dictionary of flag rows; rows that do not fit its first slot share slots of up to
   256 bytes. An insert splits a change-log leaf before its slots exceed 16,512 bytes, or 33,024 if all belong to
   one slab, and a read of one slot takes it from the newest fragment that holds it. Both replace the forms of change-log format 4,
-  which is no longer read (FMT-404). The third is proposed: it needs HOT leaves stored as lanes.
+  which is no longer read (FMT-404). The third is met by the leaf sections of FMT-233 to FMT-235.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

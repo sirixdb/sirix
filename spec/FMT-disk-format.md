@@ -1372,10 +1372,11 @@ content: equal content gives equal bytes.
 of its slots is written. Every other limit of the table is one the capture cannot exceed; the
 constructor of a slab refuses a violation.
 
-*Size of a leaf.* If a slot would give its change-log leaf an ordinary size (FMT-211) of more than 16,512
-bytes, the insert MUST split the leaf first, unless the leaf has one slot only. If
-all slots of the leaf and the new one belong to one slab, the limit is 33,024 bytes instead. A half that the
-new slot joins may be larger by that slot. A value that replaces one at least as long splits no leaf. The limits are eight and sixteen times a full chunk with 16 bytes
+*Size of a leaf.* If a slot would give its change-log leaf an ordinary size (FMT-211) of more than
+16,512 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. If all slots
+of the leaf and the new one belong to one slab, the limit is 33,024 bytes instead. A half that the
+new slot joins may be larger by that slot. A value that replaces one at least as long splits no
+leaf. The limits are eight and sixteen times a full chunk with 16 bytes
 for its key and lengths. A commit stores the slots of its leaves again that are about to leave the versioning
 window, so what a small commit stores grows with the leaf it ends in. Slab columns take about a quarter of
 the bytes that stored rows took, so a leaf of the smaller size holds about as many slabs as one of 64 KiB did
@@ -1487,18 +1488,21 @@ an unfinished commit under every versioning strategy.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** After FMT-237 and FMT-238 this concerns few bytes: 0.18 MB of the 55.6 MB counted in [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md) are keys, directory entries and length fields of other slots than flags, plus those of the flag blocks themselves.
 
-A leaf of index type 13 MUST store its key suffixes, their lengths and the lengths of its values in the
-sections of FMT-234 and FMT-235, value form 0. Let `n` be the number of slots. The bytes of the two sections that are
-not slot values MUST NOT exceed 64 plus, for each of four lanes, `ceil(n * w / 8)`, where `w` is the
-width of the largest difference to the smallest value in that lane. The lanes are the offsets of the slots
-in the ordinary form of the leaf, the suffix lengths, the value lengths and the suffixes. A lane whose values are all equal takes no byte per slot.
-Suffixes of more than 8 bytes, and leaves with suffixes of different lengths, count as one lane per 8
-bytes of the longest suffix.
+A leaf of index type 13 MUST store its key suffixes, their lengths and the lengths of its values in
+the sections of FMT-234 and FMT-235, value form 0. Let `n` be the number of slots. The bytes of the
+two sections that are not slot values MUST NOT exceed 64 plus the sum of four lanes. The offsets of
+the slots in the ordinary form of the leaf, the suffix lengths and the value lengths are one lane
+each and count `ceil(n * w / 8)` bytes, where `w` is the width of the largest difference to the
+smallest value in the lane; a lane whose values are all equal takes no byte per slot. The suffixes
+count `ceil(n * b / 8)` bytes for each eight bytes of the longest suffix, where `b` is the number of
+bit positions from the first in which two suffixes differ to the last, because the leaf keeps bit
+positions and not differences (FMT-234). The bound is for suffixes of up to 24 bytes, which no key
+of the change log exceeds.
 
 Slot values MUST stay contiguous and unencoded, because flag blocks and operand blocks are read in
-place. A lookup in a leaf that one stored image describes MUST search the encoded keys, and a cache MUST keep
-such a leaf as it is stored. A leaf merged from several fragments is in ordinary slots (FMT-236). Every rule of
-FMT-211 about order, limits and exact consumption applies.
+place. A lookup in a leaf that one stored image describes MUST search the encoded keys, and a cache
+MUST keep such a leaf as it is stored. A leaf merged from several fragments is in ordinary slots
+(FMT-236). Every rule of FMT-211 about order, limits and exact consumption applies.
 
 **Acceptance criteria.** A leaf count over a store with slabs, flag blocks and operand blocks meets
 the bound; every slot reads back after commit and reopen under every versioning strategy; a cached leaf

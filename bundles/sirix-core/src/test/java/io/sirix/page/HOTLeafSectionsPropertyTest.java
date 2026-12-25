@@ -280,6 +280,7 @@ final class HOTLeafSectionsPropertyTest {
   @Property(tries = 40)
   @Verifies("FMT-217")
   @Verifies("FMT-233")
+  @Verifies("TXN-313")
   void aSparseFragmentHoldsExactlyTheChangedEntries(@ForAll final long seed, @ForAll @IntRange(max = 6) final int kind,
       @ForAll @IntRange(max = SHAPES - 1) final int shape) throws Exception {
     final SplittableRandom random = new SplittableRandom(seed);
@@ -295,14 +296,15 @@ final class HOTLeafSectionsPropertyTest {
           changed.add(entries.get(i));
         }
       }
+      if (changed.isEmpty()) {
+        assertThrows(IllegalStateException.class, () -> HOTLeafFrames.write(sparse, leaf));
+        return;
+      }
       final byte[] image = HOTLeafFrames.write(sparse, leaf);
-      assertArrayEquals(HOTLeafReferenceCodec.encode(type, 7, 3, leaf.getCommonPrefixLen(), changed.isEmpty()
-          ? entries
-          : changed, false, new long[0], KeyForm.CHOSEN), image);
+      assertArrayEquals(HOTLeafReferenceCodec.encode(type, 7, 3, leaf.getCommonPrefixLen(), changed, false, new long[0],
+          KeyForm.CHOSEN), image);
       try (HOTLeafPage fragment = Reader.FRAGMENT.read(image)) {
-        HOTLeafFrames.assertReads(fragment, changed.isEmpty()
-            ? entries
-            : changed, "fragment");
+        HOTLeafFrames.assertReads(fragment, changed, "fragment");
       }
     }
   }
