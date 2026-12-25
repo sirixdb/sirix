@@ -48,17 +48,21 @@ final class UnreadablePathSummaryTest {
       StoredPageDamage.flipBit(data, page, bit);
     }
 
+    // The time limit covers the store as well: closing it would wait for a read that does not end.
+    for (int i = 0; i < 2; i++) {
+      final Throwable failure = assertThrows(RuntimeException.class, () -> assertTimeoutPreemptively(NO_END, () -> {
+        try (Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+            JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+          session.openPathSummary().close();
+        }
+      }));
+      UnreadablePageConformanceTest.assertNames(failure, overflowPages);
+    }
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
-        JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
-      for (int i = 0; i < 2; i++) {
-        final Throwable failure = assertThrows(RuntimeException.class,
-            () -> assertTimeoutPreemptively(NO_END, () -> session.openPathSummary().close()));
-        UnreadablePageConformanceTest.assertNames(failure, overflowPages);
-      }
-      try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-        rtx.moveToDocumentRoot();
-        assertTrue(rtx.moveToFirstChild(), "the document does not need the damaged pages");
-      }
+        JsonResourceSession session = db.beginResourceSession(RESOURCE);
+        JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+      rtx.moveToDocumentRoot();
+      assertTrue(rtx.moveToFirstChild(), "the document does not need the damaged pages");
     }
   }
 
