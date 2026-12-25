@@ -28,8 +28,8 @@ final class NarrowVectorMatchWordAllocationTest {
   private static final int OPERATIONS = 2048;
 
   @ParameterizedTest
-  @EnumSource(names = {"GT", "LT", "GE", "LE", "EQ", "NE", "BETWEEN_GT_LT", "BETWEEN_GT_LE", "BETWEEN_GE_LT",
-      "BETWEEN_GE_LE"})
+  @EnumSource(
+      names = {"GT", "LT", "GE", "LE", "EQ", "NE", "BETWEEN_GT_LT", "BETWEEN_GT_LE", "BETWEEN_GE_LT", "BETWEEN_GE_LE"})
   void aMatchWordAllocatesNothing(final Op op) throws Exception {
     assertEquals(128, LongVector.SPECIES_PREFERRED.vectorBitSize(), "this test needs a JVM with 16-byte vectors");
     final long[] values = new Random(1482L).longs(WORD, -20L, 20L).toArray();
@@ -64,6 +64,7 @@ final class NarrowVectorMatchWordAllocationTest {
 
   private static long word(final long[] values, final MemorySegment lane, final int[] ids, final Op op) {
     return ProjectionVectorKernels.compareWord(values, 0, op, -5L, 7L)
-        ^ ProjectionVectorKernels.compareWordLane(lane, 0L, op, -3L, 9L) ^ ProjectionVectorKernels.equalsIdWord(ids, 0, 5);
+        ^ ProjectionVectorKernels.compareWordLane(lane, 0L, op, -3L, 9L)
+        ^ ProjectionVectorKernels.equalsIdWord(ids, 0, 5);
   }
 }

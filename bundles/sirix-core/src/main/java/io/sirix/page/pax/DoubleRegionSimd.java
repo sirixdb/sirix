@@ -18,21 +18,24 @@ import java.nio.ByteOrder;
  *
  * <h2>ALP tags never materialize a double</h2>
  *
- * <p>ALP's decode is {@code I * 10^f / 10^e} — multiplication by a positive constant — so it is
- * strictly MONOTONIC in the packed integer. A range predicate over the doubles is therefore a
- * range predicate over the integers: {@code [dlo, dhi]} translates once per tag into
- * {@code [ilo, ihi]}, and the scan is the same FOR+bit-packed unsigned-compare kernel the long
- * column runs, straight over the encoded bytes. This is the BtrBlocks/DuckDB scan story landing
- * on the double column: the compressed form IS the scan format.
+ * <p>
+ * ALP's decode is {@code I * 10^f / 10^e} — multiplication by a positive constant — so it is
+ * strictly MONOTONIC in the packed integer. A range predicate over the doubles is therefore a range
+ * predicate over the integers: {@code [dlo, dhi]} translates once per tag into {@code [ilo, ihi]},
+ * and the scan is the same FOR+bit-packed unsigned-compare kernel the long column runs, straight
+ * over the encoded bytes. This is the BtrBlocks/DuckDB scan story landing on the double column: the
+ * compressed form IS the scan format.
  *
- * <p>The translation computes candidate bounds in floating point and then FIXES them by decoding
- * the neighbouring integers — division rounds, and an off-by-one at the boundary is a wrong count,
- * not a slow one. Exception slots hold a placeholder (the FOR base); the vector pass counts them
- * as whatever the placeholder decides, and a scalar correction loop — proportional to the
- * exception count, not the column — subtracts the placeholder's verdict and adds the raw value's.
+ * <p>
+ * The translation computes candidate bounds in floating point and then FIXES them by decoding the
+ * neighbouring integers — division rounds, and an off-by-one at the boundary is a wrong count, not
+ * a slow one. Exception slots hold a placeholder (the FOR base); the vector pass counts them as
+ * whatever the placeholder decides, and a scalar correction loop — proportional to the exception
+ * count, not the column — subtracts the placeholder's verdict and adds the raw value's.
  *
- * <p>PLAIN tags take one load and one two-sided compare per eight lanes; NaN matches nothing,
- * which is both IEEE semantics and the conservative reading of a value JSON cannot produce.
+ * <p>
+ * PLAIN tags take one load and one two-sided compare per eight lanes; NaN matches nothing, which is
+ * both IEEE semantics and the conservative reading of a value JSON cannot produce.
  */
 public final class DoubleRegionSimd {
 
@@ -46,25 +49,26 @@ public final class DoubleRegionSimd {
   /**
    * Count values of tag {@code t} within the inclusive bound {@code [dlo, dhi]}.
    *
-   * <p>A bound, not operators, for the reason spelled out in {@link NumberRegionSimd}: parameters
-   * do not constant-fold, and open bounds are pre-converted by the planner ({@code v > x} is
+   * <p>
+   * A bound, not operators, for the reason spelled out in {@link NumberRegionSimd}: parameters do not
+   * constant-fold, and open bounds are pre-converted by the planner ({@code v > x} is
    * {@code v >= nextUp(x)} for finite doubles).
    */
-  public static long countTagRange(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final double dlo, final double dhi) {
+  public static long countTagRange(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final double dlo, final double dhi) {
     return countTagRangeMasked(payload, h, t, dlo, dhi, null);
   }
 
   /**
    * The liveness-masked form, for a versioned merge in which a newer fragment shadows some of the
-   * tag's values. {@code liveBits} is indexed TAG-LOCAL — bit {@code k} governs the tag's k-th
-   * value — matching the projection {@code DoubleRegion.fieldOrdinalAt} makes possible; a
-   * {@code null} mask means everything is live and this IS {@link #countTagRange}.
+   * tag's values. {@code liveBits} is indexed TAG-LOCAL — bit {@code k} governs the tag's k-th value
+   * — matching the projection {@code DoubleRegion.fieldOrdinalAt} makes possible; a {@code null} mask
+   * means everything is live and this IS {@link #countTagRange}.
    */
-  public static long countTagRangeMasked(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final double dlo, final double dhi, final long @Nullable [] liveBits) {
+  public static long countTagRangeMasked(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final double dlo, final double dhi, final long @Nullable [] liveBits) {
     if (!(dlo <= dhi)) {
-      return 0L;  // an empty or NaN bound matches nothing
+      return 0L; // an empty or NaN bound matches nothing
     }
     final int n = h.tagCount[t];
     if (n <= 0) {
@@ -87,16 +91,18 @@ public final class DoubleRegionSimd {
    * Returned when a tag cannot be decided from the bounds supplied. Not a count: callers MUST test
    * for it and fall back to the record path, which compares the stored values exactly.
    *
-   * <p>{@link Long#MIN_VALUE} so that a caller which ignores it produces an obviously impossible
-   * count rather than a plausible one.
+   * <p>
+   * {@link Long#MIN_VALUE} so that a caller which ignores it produces an obviously impossible count
+   * rather than a plausible one.
    */
   public static final long REFUSED = Long.MIN_VALUE;
 
   /**
-   * Count an {@link DoubleRegion#ENC_DEC} tag against bounds already expressed in ITS integer
-   * domain — the tag's own decimal scale — so the comparison is exact decimal arithmetic.
+   * Count an {@link DoubleRegion#ENC_DEC} tag against bounds already expressed in ITS integer domain
+   * — the tag's own decimal scale — so the comparison is exact decimal arithmetic.
    *
-   * <p>This is the entry point that makes a column of real decimals (prices, rates) scannable.
+   * <p>
+   * This is the entry point that makes a column of real decimals (prices, rates) scannable.
    * {@link #countTagRangeMasked} refuses such a tag because a double bound cannot separate two
    * decimals that round to the same double; supplying the bound in decimal space removes the
    * ambiguity at its source rather than compensating for it.
@@ -105,9 +111,8 @@ public final class DoubleRegionSimd {
    * @param hiInt inclusive upper bound, same domain
    * @return the match count, or {@link #REFUSED} when the tag is not exact-decimal
    */
-  public static long countDecTagRangeMasked(final MemorySegment payload,
-      final DoubleRegion.Header h, final int t, final long loInt, final long hiInt,
-      final long @Nullable [] liveBits) {
+  public static long countDecTagRangeMasked(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final long loInt, final long hiInt, final long @Nullable [] liveBits) {
     if (h.tagEnc[t] != DoubleRegion.ENC_DEC) {
       return REFUSED;
     }
@@ -117,20 +122,28 @@ public final class DoubleRegionSimd {
     }
     final long base = h.alpForBase[t];
     final int width = h.alpBitWidth[t] & 0xFF;
-    final long maxPacked = width == 0 ? 0L : BitUnpackSimd.maskFor(width);
+    final long maxPacked = width == 0
+        ? 0L
+        : BitUnpackSimd.maskFor(width);
     // Saturating, and ordered so no subtraction runs before its operands are known to be in range:
     // the packed values occupy exactly [base, base + maxPacked], and a bound outside it decides the
     // tag without arithmetic. base + maxPacked is computed only when it cannot overflow.
     if (hiInt < base) {
       return 0L;
     }
-    final long domainHi = base > Long.MAX_VALUE - maxPacked ? Long.MAX_VALUE : base + maxPacked;
+    final long domainHi = base > Long.MAX_VALUE - maxPacked
+        ? Long.MAX_VALUE
+        : base + maxPacked;
     if (loInt > domainHi) {
       return 0L;
     }
     // Both differences are now provably within [0, maxPacked], so neither can overflow.
-    final long plo = loInt <= base ? 0L : loInt - base;
-    final long phi = hiInt >= domainHi ? maxPacked : hiInt - base;
+    final long plo = loInt <= base
+        ? 0L
+        : loInt - base;
+    final long phi = hiInt >= domainHi
+        ? maxPacked
+        : hiInt - base;
     return countPackedRange(payload, h.tagDataOffset[t], width, n, plo, phi, liveBits);
   }
 
@@ -139,29 +152,31 @@ public final class DoubleRegionSimd {
   }
 
   /**
-   * Count an ALP-RD tag by DECODING in registers — the split is a bit permutation, not a
-   * monotonic map, so unlike ALP the predicate cannot move into integer space. Per eight lanes:
-   * unpack the codes, gather their left parts from the dictionary with a single
-   * {@code selectFrom} (the dictionary is at most {@value DoubleRegion#RD_MAX_DICT} longs — one
-   * register), unpack the right bits, shift-OR the halves together, reinterpret the lanes as
-   * doubles, and compare. No scalar decode, no materialization.
+   * Count an ALP-RD tag by DECODING in registers — the split is a bit permutation, not a monotonic
+   * map, so unlike ALP the predicate cannot move into integer space. Per eight lanes: unpack the
+   * codes, gather their left parts from the dictionary with a single {@code selectFrom} (the
+   * dictionary is at most {@value DoubleRegion#RD_MAX_DICT} longs — one register), unpack the right
+   * bits, shift-OR the halves together, reinterpret the lanes as doubles, and compare. No scalar
+   * decode, no materialization.
    *
-   * <p>Exception slots pack code zero, so their vector verdict used dictionary entry zero's left
-   * part with the REAL right bits; the correction loop recomputes both variants per exception.
+   * <p>
+   * Exception slots pack code zero, so their vector verdict used dictionary entry zero's left part
+   * with the REAL right bits; the correction loop recomputes both variants per exception.
    */
-  private static long countAlpRd(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final int n, final double dlo, final double dhi,
-      final long @Nullable [] liveBits) {
+  private static long countAlpRd(final MemorySegment payload, final DoubleRegion.Header h, final int t, final int n,
+      final double dlo, final double dhi, final long @Nullable [] liveBits) {
     final int rw = h.rdRightWidth[t] & 0xFF;
     final int cw = h.rdCodeWidth[t] & 0xFF;
     final int dictSize = h.rdDictSize[t] & 0xFF;
     long count = 0;
     int i = 0;
     final BitUnpackSimd.Plan rightPlan = BitUnpackSimd.planFor(rw);
-    final BitUnpackSimd.Plan codePlan = cw == 0 ? null : BitUnpackSimd.planFor(cw);
+    final BitUnpackSimd.Plan codePlan = cw == 0
+        ? null
+        : BitUnpackSimd.planFor(cw);
     if (rightPlan != null && (cw == 0 || codePlan != null) && BitUnpackSimd.vectorProfitable(n)) {
-      final long progress = countAlpRdVector(payload, h, t, n, dlo, dhi, liveBits, rw, cw, dictSize,
-                                             rightPlan, codePlan);
+      final long progress =
+          countAlpRdVector(payload, h, t, n, dlo, dhi, liveBits, rw, cw, dictSize, rightPlan, codePlan);
       i = (int) (progress >>> 32);
       count = (int) progress;
     }
@@ -170,19 +185,18 @@ public final class DoubleRegionSimd {
   }
 
   /**
-   * Vector body of {@link #countAlpRd}: the resume index in the high word, the count in the low
-   * one.
+   * Vector body of {@link #countAlpRd}: the resume index in the high word, the count in the low one.
    *
-   * <p>The dictionary is spread over as many registers as it needs, each padded with entry 0. A
-   * dictionary within one register gathers with a single {@code selectFrom}; a wider one runs a
-   * blend cascade — mask in the lanes whose code falls in each register's index window. The AND
-   * with {@code LANES-1} keeps every lane a VALID index for {@code selectFrom} (which validates all
-   * lanes, used or not); the window mask then decides which register's answer survives.
+   * <p>
+   * The dictionary is spread over as many registers as it needs, each padded with entry 0. A
+   * dictionary within one register gathers with a single {@code selectFrom}; a wider one runs a blend
+   * cascade — mask in the lanes whose code falls in each register's index window. The AND with
+   * {@code LANES-1} keeps every lane a VALID index for {@code selectFrom} (which validates all lanes,
+   * used or not); the window mask then decides which register's answer survives.
    */
-  private static long countAlpRdVector(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final int n, final double dlo, final double dhi,
-      final long @Nullable [] liveBits, final int rw, final int cw, final int dictSize,
-      final BitUnpackSimd.Plan rightPlan, final BitUnpackSimd.Plan codePlan) {
+  private static long countAlpRdVector(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final int n, final double dlo, final double dhi, final long @Nullable [] liveBits, final int rw, final int cw,
+      final int dictSize, final BitUnpackSimd.Plan rightPlan, final BitUnpackSimd.Plan codePlan) {
     long count = 0;
     int i = 0;
     {
@@ -200,8 +214,7 @@ public final class DoubleRegionSimd {
       }
       final DoubleVector loV = DoubleVector.broadcast(SPECIES, dlo);
       final DoubleVector hiV = DoubleVector.broadcast(SPECIES, dhi);
-      final int lastRight =
-          BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), h.tagDataOffset[t], rw);
+      final int lastRight = BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), h.tagDataOffset[t], rw);
       final int lastCode = cw == 0
           ? Integer.MAX_VALUE
           : BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), h.rdCodesOffset[t], cw);
@@ -209,22 +222,19 @@ public final class DoubleRegionSimd {
         final LongVector right = rightPlan.unpack(payload, h.tagDataOffset[t], i);
         final LongVector left;
         if (cw == 0) {
-          left = dictV[0];  // one dictionary entry, already broadcast across the register
+          left = dictV[0]; // one dictionary entry, already broadcast across the register
         } else {
           final LongVector codes = codePlan.unpack(payload, h.rdCodesOffset[t], i);
-          final LongVector laneIdx =
-              codes.lanewise(VectorOperators.AND, (long) (ColumnLoad.LANES - 1));
+          final LongVector laneIdx = codes.lanewise(VectorOperators.AND, (long) (ColumnLoad.LANES - 1));
           LongVector gathered = laneIdx.selectFrom(dictV[0]);
           for (int r = 1; r < registers; r++) {
-            final var window = codes
-                .compare(VectorOperators.GE, (long) r * ColumnLoad.LANES)
-                .and(codes.compare(VectorOperators.LT, (long) (r + 1) * ColumnLoad.LANES));
+            final var window = codes.compare(VectorOperators.GE, (long) r * ColumnLoad.LANES)
+                                    .and(codes.compare(VectorOperators.LT, (long) (r + 1) * ColumnLoad.LANES));
             gathered = gathered.blend(laneIdx.selectFrom(dictV[r]), window);
           }
           left = gathered;
         }
-        final DoubleVector v = left.lanewise(VectorOperators.LSHL, rw).or(right)
-                                   .viewAsFloatingLanes();
+        final DoubleVector v = left.lanewise(VectorOperators.LSHL, rw).or(right).viewAsFloatingLanes();
         // The gather above dominates this loop, so unlike the leaner kernels the mask branch is
         // not worth two copies of the body; it stays inline, biased and predictable.
         var m = v.compare(VectorOperators.GE, loV).and(v.compare(VectorOperators.LE, hiV));
@@ -238,20 +248,19 @@ public final class DoubleRegionSimd {
   }
 
   /**
-   * Scalar tail of {@link #countAlpRd}, decoding THROUGH the dictionary and deliberately ignoring
-   * the exception list: the correction assumes every LIVE slot was judged by its packed code, tail
+   * Scalar tail of {@link #countAlpRd}, decoding THROUGH the dictionary and deliberately ignoring the
+   * exception list: the correction assumes every LIVE slot was judged by its packed code, tail
    * included.
    */
-  private static long countAlpRdScalarTail(final MemorySegment payload,
-      final DoubleRegion.Header h, final int t, final int from, final int n, final double dlo,
-      final double dhi, final long @Nullable [] liveBits, final int rw, final int cw) {
+  private static long countAlpRdScalarTail(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final int from, final int n, final double dlo, final double dhi, final long @Nullable [] liveBits, final int rw,
+      final int cw) {
     long count = 0;
     for (int i = from; i < n; i++) {
       if (!live(liveBits, i)) {
         continue;
       }
-      final long right = BitUnpackSimd.decodeAt(payload, h.tagDataOffset[t], rw,
-                                                BitUnpackSimd.maskFor(rw), i);
+      final long right = BitUnpackSimd.decodeAt(payload, h.tagDataOffset[t], rw, BitUnpackSimd.maskFor(rw), i);
       final long code = cw == 0
           ? 0L
           : BitUnpackSimd.decodeAt(payload, h.rdCodesOffset[t], cw, BitUnpackSimd.maskFor(cw), i);
@@ -268,9 +277,8 @@ public final class DoubleRegionSimd {
    * Undo each exception's dictionary-decoded verdict and apply its real one; answers the net
    * adjustment.
    */
-  private static long correctAlpRdExceptions(final MemorySegment payload,
-      final DoubleRegion.Header h, final int t, final double dlo, final double dhi,
-      final long @Nullable [] liveBits, final int rw) {
+  private static long correctAlpRdExceptions(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final double dlo, final double dhi, final long @Nullable [] liveBits, final int rw) {
     final int exceptions = h.alpExceptionCount[t];
     if (exceptions == 0) {
       return 0L;
@@ -282,10 +290,9 @@ public final class DoubleRegionSimd {
     for (int x = 0; x < exceptions; x++) {
       final int pos = payload.get(LE.SHORT, posBase + (long) x * Short.BYTES) & 0xFFFF;
       if (!live(liveBits, pos)) {
-        continue;  // a shadowed exception was never counted, so it corrects nothing
+        continue; // a shadowed exception was never counted, so it corrects nothing
       }
-      final long right = BitUnpackSimd.decodeAt(payload, h.tagDataOffset[t], rw,
-                                                BitUnpackSimd.maskFor(rw), pos);
+      final long right = BitUnpackSimd.decodeAt(payload, h.tagDataOffset[t], rw, BitUnpackSimd.maskFor(rw), pos);
       final double judged = Double.longBitsToDouble((dict0 << rw) | right);
       if (judged >= dlo && judged <= dhi) {
         delta--;
@@ -301,8 +308,8 @@ public final class DoubleRegionSimd {
 
   // ─────────────────────────────────────────────────────────────── PLAIN
 
-  private static long countPlain(final MemorySegment payload, final int valuesOffset, final int n,
-      final double dlo, final double dhi, final long @Nullable [] liveBits) {
+  private static long countPlain(final MemorySegment payload, final int valuesOffset, final int n, final double dlo,
+      final double dhi, final long @Nullable [] liveBits) {
     long count = 0;
     int i = 0;
     if (BitUnpackSimd.plainVectorProfitable(n)) {
@@ -314,9 +321,7 @@ public final class DoubleRegionSimd {
         for (; i <= n - LANES; i += LANES) {
           final DoubleVector v = DoubleVector.fromMemorySegment(SPECIES, payload,
               valuesOffset + (long) i * Double.BYTES, ByteOrder.LITTLE_ENDIAN);
-          count += v.compare(VectorOperators.GE, loV)
-                    .and(v.compare(VectorOperators.LE, hiV))
-                    .trueCount();
+          count += v.compare(VectorOperators.GE, loV).and(v.compare(VectorOperators.LE, hiV)).trueCount();
         }
       } else {
         for (; i <= n - LANES; i += LANES) {
@@ -333,8 +338,7 @@ public final class DoubleRegionSimd {
       if (!live(liveBits, i)) {
         continue;
       }
-      final double v =
-          Double.longBitsToDouble(payload.get(LE.LONG, valuesOffset + (long) i * Double.BYTES));
+      final double v = Double.longBitsToDouble(payload.get(LE.LONG, valuesOffset + (long) i * Double.BYTES));
       if (v >= dlo && v <= dhi) {
         count++;
       }
@@ -344,14 +348,15 @@ public final class DoubleRegionSimd {
 
   // ───────────────────────────────────────────────────────────────── ALP
 
-  private static long countAlp(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final int n, final double dlo, final double dhi,
-      final long @Nullable [] liveBits) {
+  private static long countAlp(final MemorySegment payload, final DoubleRegion.Header h, final int t, final int n,
+      final double dlo, final double dhi, final long @Nullable [] liveBits) {
     final int e = h.alpE[t] & 0xFF;
     final int f = h.alpF[t] & 0xFF;
     final long base = h.alpForBase[t];
     final int width = h.alpBitWidth[t] & 0xFF;
-    final long maxPacked = width == 0 ? 0L : BitUnpackSimd.maskFor(width);
+    final long maxPacked = width == 0
+        ? 0L
+        : BitUnpackSimd.maskFor(width);
 
     // ---- translate the double bound into integer space, exactly ----
     // Candidates from floating-point division, then fixed by decoding neighbours inside the
@@ -376,14 +381,12 @@ public final class DoubleRegionSimd {
         : 0L;
     // The placeholder packs as zero, i.e. decodes as the FOR base — its verdict under the integer
     // bound is one fixed boolean for the whole tag.
-    return count + correctAlpExceptions(payload, h, t, dlo, dhi, liveBits,
-                                        encodedCanMatch && plo <= 0L && 0L <= phi);
+    return count + correctAlpExceptions(payload, h, t, dlo, dhi, liveBits, encodedCanMatch && plo <= 0L && 0L <= phi);
   }
 
   /** Fully scalar {@link #countAlp}, for a tag whose bound could not be translated exactly. */
-  private static long countAlpByDecoding(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final int n, final double dlo, final double dhi,
-      final long @Nullable [] liveBits) {
+  private static long countAlpByDecoding(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final int n, final double dlo, final double dhi, final long @Nullable [] liveBits) {
     long count = 0;
     for (int i = 0; i < n; i++) {
       if (!live(liveBits, i)) {
@@ -398,15 +401,14 @@ public final class DoubleRegionSimd {
   }
 
   /**
-   * Exception correction, scalar and proportional to the exception count; answers the net
-   * adjustment.
+   * Exception correction, scalar and proportional to the exception count; answers the net adjustment.
    *
-   * <p>Only LIVE exceptions correct anything: a shadowed slot was never counted by the masked
-   * vector pass, so neither its placeholder verdict nor its raw value may touch the total.
+   * <p>
+   * Only LIVE exceptions correct anything: a shadowed slot was never counted by the masked vector
+   * pass, so neither its placeholder verdict nor its raw value may touch the total.
    */
-  private static long correctAlpExceptions(final MemorySegment payload,
-      final DoubleRegion.Header h, final int t, final double dlo, final double dhi,
-      final long @Nullable [] liveBits, final boolean placeholderCounted) {
+  private static long correctAlpExceptions(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final double dlo, final double dhi, final long @Nullable [] liveBits, final boolean placeholderCounted) {
     final int exceptions = h.alpExceptionCount[t];
     if (exceptions == 0) {
       return 0L;
@@ -422,8 +424,7 @@ public final class DoubleRegionSimd {
       if (placeholderCounted) {
         delta--;
       }
-      final double raw =
-          Double.longBitsToDouble(payload.get(LE.LONG, rawBase + (long) x * Long.BYTES));
+      final double raw = Double.longBitsToDouble(payload.get(LE.LONG, rawBase + (long) x * Long.BYTES));
       if (raw >= dlo && raw <= dhi) {
         delta++;
       }
@@ -438,27 +439,29 @@ public final class DoubleRegionSimd {
   /**
    * Write a tag's matches into a SELECTION BITMAP instead of counting them.
    *
-   * <p>The composable half of this kernel family. A count cannot be combined — two counts cannot be
+   * <p>
+   * The composable half of this kernel family. A count cannot be combined — two counts cannot be
    * ANDed — so every conjunction had to be fused by hand into its own kernel, per encoding and per
-   * masked/unmasked variant. A bitmap composes with {@code &}, {@code |} and {@code ~}, which is
-   * how BtrBlocks/Umbra-style engines evaluate an arbitrary predicate WITHOUT ever decoding: each
-   * leaf answers in its own encoded domain and the tree is bitmap algebra over the results.
+   * masked/unmasked variant. A bitmap composes with {@code &}, {@code |} and {@code ~}, which is how
+   * BtrBlocks/Umbra-style engines evaluate an arbitrary predicate WITHOUT ever decoding: each leaf
+   * answers in its own encoded domain and the tree is bitmap algebra over the results.
    *
-   * <p>Deliberately takes no liveness mask. Liveness is one more AND applied once by the evaluator,
+   * <p>
+   * Deliberately takes no liveness mask. Liveness is one more AND applied once by the evaluator,
    * which is what removes the {@code *Masked} twin of every kernel.
    *
    * @param out tag-local bitmap, at least {@link ColumnLoad#bitmapWords(int)} words, pre-zeroed
-   * @return {@code false} when this tag cannot be answered in its encoded domain and the caller
-   *         must fall back; {@code true} when {@code out} holds the answer
+   * @return {@code false} when this tag cannot be answered in its encoded domain and the caller must
+   *         fall back; {@code true} when {@code out} holds the answer
    */
-  public static boolean selectTagRange(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final double dlo, final double dhi, final long[] out) {
+  public static boolean selectTagRange(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final double dlo, final double dhi, final long[] out) {
     final int n = h.tagCount[t];
     if (n <= 0) {
-      return true;  // nothing to select; an empty selection is a valid answer
+      return true; // nothing to select; an empty selection is a valid answer
     }
     if (!(dlo <= dhi)) {
-      return true;  // empty or NaN bound matches nothing
+      return true; // empty or NaN bound matches nothing
     }
     return switch (h.tagEnc[t]) {
       case DoubleRegion.ENC_ALP -> selectAlp(payload, h, t, n, dlo, dhi, out);
@@ -484,8 +487,8 @@ public final class DoubleRegionSimd {
    *
    * @return {@code false} when the tag is not exact-decimal
    */
-  public static boolean selectDecTagRange(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final long loInt, final long hiInt, final long[] out) {
+  public static boolean selectDecTagRange(final MemorySegment payload, final DoubleRegion.Header h, final int t,
+      final long loInt, final long hiInt, final long[] out) {
     if (h.tagEnc[t] != DoubleRegion.ENC_DEC) {
       return false;
     }
@@ -495,34 +498,44 @@ public final class DoubleRegionSimd {
     }
     final long base = h.alpForBase[t];
     final int width = h.alpBitWidth[t] & 0xFF;
-    final long maxPacked = width == 0 ? 0L : BitUnpackSimd.maskFor(width);
+    final long maxPacked = width == 0
+        ? 0L
+        : BitUnpackSimd.maskFor(width);
     if (hiInt < base) {
       return true;
     }
-    final long domainHi = base > Long.MAX_VALUE - maxPacked ? Long.MAX_VALUE : base + maxPacked;
+    final long domainHi = base > Long.MAX_VALUE - maxPacked
+        ? Long.MAX_VALUE
+        : base + maxPacked;
     if (loInt > domainHi) {
       return true;
     }
-    final long plo = loInt <= base ? 0L : loInt - base;
-    final long phi = hiInt >= domainHi ? maxPacked : hiInt - base;
+    final long plo = loInt <= base
+        ? 0L
+        : loInt - base;
+    final long phi = hiInt >= domainHi
+        ? maxPacked
+        : hiInt - base;
     selectPackedRange(payload, h.tagDataOffset[t], width, n, plo, phi, out);
     return true;
   }
 
   /** ALP: the decimal transform is monotonic, so the bound maps into packed space exactly. */
-  private static boolean selectAlp(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final int n, final double dlo, final double dhi, final long[] out) {
+  private static boolean selectAlp(final MemorySegment payload, final DoubleRegion.Header h, final int t, final int n,
+      final double dlo, final double dhi, final long[] out) {
     final int e = h.alpE[t] & 0xFF;
     final int f = h.alpF[t] & 0xFF;
     final long base = h.alpForBase[t];
     final int width = h.alpBitWidth[t] & 0xFF;
-    final long maxPacked = width == 0 ? 0L : BitUnpackSimd.maskFor(width);
+    final long maxPacked = width == 0
+        ? 0L
+        : BitUnpackSimd.maskFor(width);
     final long domainLo = base - 1;
     final long domainHi = base + maxPacked + 1;
     final long ilo = fixLowerBound(dlo, e, f, domainLo, domainHi);
     final long ihi = fixUpperBound(dhi, e, f, domainLo, domainHi);
     if (ilo == BOUND_UNRESOLVED || ihi == BOUND_UNRESOLVED) {
-      selectByDecode(payload, h, t, n, dlo, dhi, out);  // pathological exponents; still correct
+      selectByDecode(payload, h, t, n, dlo, dhi, out); // pathological exponents; still correct
       return true;
     }
     if (ilo <= ihi && ihi >= base && ilo <= base + maxPacked) {
@@ -551,8 +564,8 @@ public final class DoubleRegionSimd {
   }
 
   /** Verbatim doubles: compare directly, no encoded domain to exploit. */
-  private static void selectPlain(final MemorySegment payload, final int offset, final int n,
-      final double dlo, final double dhi, final long[] out) {
+  private static void selectPlain(final MemorySegment payload, final int offset, final int n, final double dlo,
+      final double dhi, final long[] out) {
     for (int i = 0; i < n; i++) {
       final double v = Double.longBitsToDouble(payload.get(LE.LONG, offset + (long) i * Double.BYTES));
       if (v >= dlo && v <= dhi) {
@@ -562,8 +575,8 @@ public final class DoubleRegionSimd {
   }
 
   /** Last resort for a tag whose transform is not order-preserving: decode this tag alone. */
-  private static void selectByDecode(final MemorySegment payload, final DoubleRegion.Header h,
-      final int t, final int n, final double dlo, final double dhi, final long[] out) {
+  private static void selectByDecode(final MemorySegment payload, final DoubleRegion.Header h, final int t, final int n,
+      final double dlo, final double dhi, final long[] out) {
     for (int i = 0; i < n; i++) {
       final double v = DoubleRegion.decodeValueAt(payload, h, t, i);
       if (v >= dlo && v <= dhi) {
@@ -573,8 +586,8 @@ public final class DoubleRegionSimd {
   }
 
   /** The selection twin of {@link #countPackedRange}, sharing its vector shape. */
-  private static void selectPackedRange(final MemorySegment payload, final int packedOffset,
-      final int width, final int n, final long plo, final long phi, final long[] out) {
+  private static void selectPackedRange(final MemorySegment payload, final int packedOffset, final int width,
+      final int n, final long plo, final long phi, final long[] out) {
     if (plo > phi) {
       return;
     }
@@ -596,13 +609,10 @@ public final class DoubleRegionSimd {
     if (plan != null && BitUnpackSimd.vectorProfitable(n)) {
       final LongVector loV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, plo);
       final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, phi - plo);
-      final int lastGroup =
-          BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), packedOffset, width);
+      final int lastGroup = BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), packedOffset, width);
       for (; i <= n - ColumnLoad.LANES && i <= lastGroup; i += ColumnLoad.LANES) {
-        ColumnLoad.setWindow(out, i, plan.unpack(payload, packedOffset, i)
-                                         .sub(loV)
-                                         .compare(VectorOperators.ULE, spanV)
-                                         .toLong());
+        ColumnLoad.setWindow(out, i,
+            plan.unpack(payload, packedOffset, i).sub(loV).compare(VectorOperators.ULE, spanV).toLong());
       }
     }
     final long mask = BitUnpackSimd.maskFor(width);
@@ -614,9 +624,8 @@ public final class DoubleRegionSimd {
     }
   }
 
-  private static long countPackedRange(final MemorySegment payload, final int packedOffset,
-      final int width, final int n, final long plo, final long phi,
-      final long @Nullable [] liveBits) {
+  private static long countPackedRange(final MemorySegment payload, final int packedOffset, final int width,
+      final int n, final long plo, final long phi, final long @Nullable [] liveBits) {
     if (plo > phi) {
       return 0L;
     }
@@ -625,14 +634,15 @@ public final class DoubleRegionSimd {
       if (!(plo <= 0L && 0L <= phi)) {
         return 0L;
       }
-      return liveBits == null ? n : ColumnLoad.countSetPrefix(liveBits, n);
+      return liveBits == null
+          ? n
+          : ColumnLoad.countSetPrefix(liveBits, n);
     }
     final BitUnpackSimd.Plan plan = BitUnpackSimd.planFor(width);
     long count = 0;
     int i = 0;
     if (plan != null && BitUnpackSimd.vectorProfitable(n)) {
-      final long progress =
-          countPackedRangeVector(payload, packedOffset, width, n, plo, phi, liveBits, plan);
+      final long progress = countPackedRangeVector(payload, packedOffset, width, n, plo, phi, liveBits, plan);
       i = (int) (progress >>> 32);
       count = (int) progress;
     }
@@ -650,24 +660,19 @@ public final class DoubleRegionSimd {
   }
 
   /**
-   * Vector body of {@link #countPackedRange}: the resume index in the high word, the count in the
-   * low one. Two loop copies so the liveness mask is not re-tested per vector group.
+   * Vector body of {@link #countPackedRange}: the resume index in the high word, the count in the low
+   * one. Two loop copies so the liveness mask is not re-tested per vector group.
    */
-  private static long countPackedRangeVector(final MemorySegment payload, final int packedOffset,
-      final int width, final int n, final long plo, final long phi,
-      final long @Nullable [] liveBits, final BitUnpackSimd.Plan plan) {
+  private static long countPackedRangeVector(final MemorySegment payload, final int packedOffset, final int width,
+      final int n, final long plo, final long phi, final long @Nullable [] liveBits, final BitUnpackSimd.Plan plan) {
     long count = 0;
     int i = 0;
     final LongVector loV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, plo);
     final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, phi - plo);
-    final int lastGroup =
-        BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), packedOffset, width);
+    final int lastGroup = BitUnpackSimd.lastVectorGroupStart(payload.byteSize(), packedOffset, width);
     if (liveBits == null) {
       for (; i <= n - ColumnLoad.LANES && i <= lastGroup; i += ColumnLoad.LANES) {
-        count += plan.unpack(payload, packedOffset, i)
-                     .sub(loV)
-                     .compare(VectorOperators.ULE, spanV)
-                     .trueCount();
+        count += plan.unpack(payload, packedOffset, i).sub(loV).compare(VectorOperators.ULE, spanV).trueCount();
       }
     } else {
       for (; i <= n - ColumnLoad.LANES && i <= lastGroup; i += ColumnLoad.LANES) {
@@ -688,16 +693,15 @@ public final class DoubleRegionSimd {
   private static final int MAX_FIX_STEPS = 64;
 
   /**
-   * Smallest integer in {@code [min, max+1]} whose decode is {@code >= dlo}, established by
-   * decoding rather than assumed from the division. {@code max + 1} means "past the domain":
-   * nothing encodable reaches the bound.
+   * Smallest integer in {@code [min, max+1]} whose decode is {@code >= dlo}, established by decoding
+   * rather than assumed from the division. {@code max + 1} means "past the domain": nothing encodable
+   * reaches the bound.
    */
-  private static long fixLowerBound(final double dlo, final int e, final int f, final long min,
-      final long max) {
+  private static long fixLowerBound(final double dlo, final int e, final int f, final long min, final long max) {
     final double scaled = dlo * DoubleRegion.EXP10[e] / DoubleRegion.EXP10[f];
     long i;
     if (!(scaled > min)) {
-      i = min;          // covers -infinity and underflow: everything in the domain qualifies
+      i = min; // covers -infinity and underflow: everything in the domain qualifies
     } else if (!(scaled < max)) {
       i = max;
     } else {
@@ -719,14 +723,15 @@ public final class DoubleRegionSimd {
     return i;
   }
 
-  /** Largest integer in {@code [min-1, max]} whose decode is {@code <= dhi}; {@code min - 1} means
-   *  nothing encodable stays within the bound. */
-  private static long fixUpperBound(final double dhi, final int e, final int f, final long min,
-      final long max) {
+  /**
+   * Largest integer in {@code [min-1, max]} whose decode is {@code <= dhi}; {@code min - 1} means
+   * nothing encodable stays within the bound.
+   */
+  private static long fixUpperBound(final double dhi, final int e, final int f, final long min, final long max) {
     final double scaled = dhi * DoubleRegion.EXP10[e] / DoubleRegion.EXP10[f];
     long i;
     if (!(scaled < max)) {
-      i = max;          // covers +infinity and overflow
+      i = max; // covers +infinity and overflow
     } else if (!(scaled > min)) {
       i = min;
     } else {

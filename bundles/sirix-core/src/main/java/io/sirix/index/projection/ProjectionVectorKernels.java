@@ -87,8 +87,8 @@ final class ProjectionVectorKernels {
    * Sparse-word compare dispatch: at most this many candidate bits go to the ntz walk; denser words
    * take {@code candidates & compareWord(...)}. Measured crossover ≈ 2 set bits at 8 lanes (walk
    * 0.125&nbsp;ns/row at 1/64 vs vector 0.21; vector already ahead at 4/64) and ≈ 4 at 4 lanes, where
-   * the vector's fixed per-word cost is the same but the same box ran it at half throughput.
-   * With 128-bit vectors the dense arm is {@link #compareWordInLoop} (CONV-311), whose cost per word is
+   * the vector's fixed per-word cost is the same but the same box ran it at half throughput. With
+   * 128-bit vectors the dense arm is {@link #compareWordInLoop} (CONV-311), whose cost per word is
    * fixed as well. Its crossover to the walk was not measured, so it keeps the 4-lane value.
    */
   static final int COMPARE_WALK_MAX_BITS = LANES >= 8
@@ -198,7 +198,9 @@ final class ProjectionVectorKernels {
         : out;
   }
 
-  /** Whether an open bound lies at the end of the range, where the inclusive one would wrap around. */
+  /**
+   * Whether an open bound lies at the end of the range, where the inclusive one would wrap around.
+   */
   private static boolean isEmpty(final Op op, final long lit, final long high) {
     return switch (op) {
       case GT -> lit == Long.MAX_VALUE;

@@ -42,17 +42,18 @@ import java.util.regex.Pattern;
  *
  * <p>
  * {@link #main} runs whole rounds. In a round every case runs in all its forms directly after one
- * another, each form in its own JVM, and the first form changes from round to round, so that drift of a
- * shared machine does not fall on one form. A form whose vectors the processor does not have is left
- * out. The output is one line per measurement, {@code TIME round case form nanoseconds}, for
- * {@code vector_width_report.py}, which prints ratios within a round only.
+ * another, each form in its own JVM, and the first form changes from round to round, so that drift
+ * of a shared machine does not fall on one form. A form whose vectors the processor does not have
+ * is left out. The output is one line per measurement, {@code TIME round case form nanoseconds},
+ * for {@code vector_width_report.py}, which prints ratios within a round only.
  *
  * <p>
  * {@code main count} warms the cases up and prints the bytes each call allocates. Under
  * {@code scripts/stepcount.c} it also yields the instructions of each call.
  *
  * <p>
- * {@code main check} builds every case, which compares each kernel with its loop, and measures nothing.
+ * {@code main check} builds every case, which compares each kernel with its loop, and measures
+ * nothing.
  *
  * <pre>
  *   java -jar sirix-benchmarks-jmh.jar VectorWidthBenchmark -p name=countPlain-1023-a   # one case with JMH
@@ -73,7 +74,9 @@ public class VectorWidthBenchmark {
   /** A form that runs in the Vector API's Java code is so slow that its warm-up ends by time. */
   private static final long WARM_UP_NANOS = TimeUnit.SECONDS.toNanos(2);
   private static final int MEASURED_CALLS = 2_000;
-  /** Calls longer than this run in Java code; single-stepping them would take minutes and say no more. */
+  /**
+   * Calls longer than this run in Java code; single-stepping them would take minutes and say no more.
+   */
   private static final long LONGEST_COUNTED_NANOS = TimeUnit.MICROSECONDS.toNanos(20);
   /** Marks a counted window for stepcount: a system call that changes nothing. */
   private static final int WINDOW_START = 1234;
@@ -186,12 +189,12 @@ public class VectorWidthBenchmark {
         final List<String> forms = forms(name, nativeBits);
         for (int i = 0; i < forms.size(); i++) {
           final String form = forms.get((i + round) % forms.size());
-          final RunResult result = new Runner(new OptionsBuilder().include(
-              "^" + Pattern.quote(VectorWidthBenchmark.class.getName() + "." + form) + "$")
-                                                                  .param("name", name)
-                                                                  .verbosity(VerboseMode.SILENT)
-                                                                  .shouldFailOnError(true)
-                                                                  .build()).runSingle();
+          final RunResult result = new Runner(
+              new OptionsBuilder().include("^" + Pattern.quote(VectorWidthBenchmark.class.getName() + "." + form) + "$")
+                                  .param("name", name)
+                                  .verbosity(VerboseMode.SILENT)
+                                  .shouldFailOnError(true)
+                                  .build()).runSingle();
           out.println("TIME " + (round + 1) + " " + name + " " + form + " " + result.getPrimaryResult().getScore());
         }
       }

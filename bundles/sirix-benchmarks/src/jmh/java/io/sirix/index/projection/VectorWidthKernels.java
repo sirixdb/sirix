@@ -52,13 +52,14 @@ import java.util.function.LongSupplier;
 /**
  * The engine's kernels that take the widest vectors of the processor, each with a plain loop that
  * gives the same answer. The kernels are the production methods, not copies: the width comes from
- * {@code -XX:MaxVectorSize} of the JVM that runs them, which is what their preferred species follows.
+ * {@code -XX:MaxVectorSize} of the JVM that runs them, which is what their preferred species
+ * follows.
  *
  * <p>
  * A case is named {@code kernel-length-alignment}. {@code a} puts the first value on a 64-byte
- * boundary, {@code u} four bytes behind one, and {@code h} is a whole heap array, whose elements start
- * 16 bytes behind the start of the object and so never on such a boundary. Lengths that are one less
- * than a multiple of 64 leave the longest loop tail every width can have.
+ * boundary, {@code u} four bytes behind one, and {@code h} is a whole heap array, whose elements
+ * start 16 bytes behind the start of the object and so never on such a boundary. Lengths that are
+ * one less than a multiple of 64 leave the longest loop tail every width can have.
  */
 final class VectorWidthKernels {
 
@@ -133,7 +134,9 @@ final class VectorWidthKernels {
     return cases;
   }
 
-  /** The cases whose species {@link #PINNED_BITS} can fix, to compare a species with the JVM option. */
+  /**
+   * The cases whose species {@link #PINNED_BITS} can fix, to compare a species with the JVM option.
+   */
   static List<String> pinnedCases() {
     final List<String> cases = new ArrayList<>();
     for (final String kernel : new String[] {"speciesL2", "speciesCompare"}) {
@@ -159,8 +162,8 @@ final class VectorWidthKernels {
   }
 
   /**
-   * Build a case and check that the kernel and the loop agree, so that every width is also held to the
-   * plain answer.
+   * Build a case and check that the kernel and the loop agree, so that every width is also held to
+   * the plain answer.
    */
   static Case create(final String name, final Arena arena) {
     final String[] parts = name.split("-");
@@ -188,8 +191,7 @@ final class VectorWidthKernels {
       case "countTrue" -> countTrue(arena, shift, n * CACHE_LINE, random);
       case "decodeOrdinals" -> decodeOrdinals(arena, shift, n);
       case "countNameKey", "findNameKey" -> nameKeys(parts[0].equals("countNameKey"), arena, shift, n, random);
-      case "l2Segment", "dotSegment", "cosineSegment" ->
-        segmentDistance(distance(parts[0]), arena, shift, n, random);
+      case "l2Segment", "dotSegment", "cosineSegment" -> segmentDistance(distance(parts[0]), arena, shift, n, random);
       case "l2Array", "dotArray", "cosineArray" -> arrayDistance(distance(parts[0]), n, random);
       case "compareWord", "betweenWord" -> compareWord(parts[0].equals("betweenWord"), shift, random);
       case "compareLane" -> compareLane(arena, shift, random);
@@ -277,8 +279,9 @@ final class VectorWidthKernels {
     final MemorySegment payload = place(arena, bytesOf(randomLongs(n, 40, random)), 0, shift);
     final long lo = 1L << 38;
     final long hi = 3L << 38;
-    return new Case(() -> NumberRegionSimd.countPlainLongRange(payload, 0, 0, n, VectorOperators.GE, lo,
-        VectorOperators.LE, hi), () -> {
+    return new Case(
+        () -> NumberRegionSimd.countPlainLongRange(payload, 0, 0, n, VectorOperators.GE, lo, VectorOperators.LE, hi),
+        () -> {
           long count = 0L;
           for (int i = 0; i < n; i++) {
             final long value = payload.get(LE.LONG, (long) i << 3);
@@ -544,8 +547,8 @@ final class VectorWidthKernels {
     final long lo = 1L << 38;
     final long hi = 3L << 38;
     if (between) {
-      return new Case(() -> ProjectionVectorKernels.compareWord(values, base, ProjectionIndexScan.Op.BETWEEN_GE_LE, lo,
-          hi), () -> {
+      return new Case(
+          () -> ProjectionVectorKernels.compareWord(values, base, ProjectionIndexScan.Op.BETWEEN_GE_LE, lo, hi), () -> {
             long mask = 0L;
             for (int i = 0; i < 64; i++) {
               final long value = values[base + i];
@@ -600,9 +603,7 @@ final class VectorWidthKernels {
   // --- distances -----------------------------------------------------------------------------------
 
   private enum Distance {
-    L2,
-    DOT,
-    COSINE
+    L2, DOT, COSINE
   }
 
   private static Distance distance(final String kernel) {
@@ -946,7 +947,7 @@ final class VectorWidthKernels {
         });
   }
 
-  // --- one width by the species instead of the JVM option --------------------------------------------
+  // --- one width by the species instead of the JVM option ---
 
   /** Two loops of the engine's shape whose species a system property can fix. */
   private static final class Pinned {

@@ -21,9 +21,10 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * The match word of 64 projection values against a plain model (CONV-311, clause 3): bit {@code k} is
- * set exactly when value {@code k} satisfies the predicate. The kernel runs in the form this JVM's
- * vector width selects, and the loop is also called directly, so a machine with wide vectors tests it.
+ * The match word of 64 projection values against a plain model (CONV-311, clause 3): bit {@code k}
+ * is set exactly when value {@code k} satisfies the predicate. The kernel runs in the form this
+ * JVM's vector width selects, and the loop is also called directly, so a machine with wide vectors
+ * tests it.
  */
 @Verifies("CONV-311")
 final class MatchWordPropertyTest {
@@ -31,8 +32,8 @@ final class MatchWordPropertyTest {
   private static final int WORD = 64;
 
   @Property(tries = 2_000)
-  void everyFormAnswersTheModel(@ForAll("values") @Size(WORD) final List<Long> values, @ForAll("numericOps") final Op op,
-      @ForAll("bounds") final long lit, @ForAll("bounds") final long high,
+  void everyFormAnswersTheModel(@ForAll("values") @Size(WORD) final List<Long> values,
+      @ForAll("numericOps") final Op op, @ForAll("bounds") final long lit, @ForAll("bounds") final long high,
       @ForAll @IntRange(max = 9) final int rowBase) {
     long expected = 0L;
     final long[] column = new long[rowBase + WORD + 1];
@@ -94,11 +95,14 @@ final class MatchWordPropertyTest {
         Op.BETWEEN_GE_LT, Op.BETWEEN_GE_LE);
   }
 
-  /** Few distinct values, so that equal ones are common, and both ends of the range, where a bound wraps. */
+  /**
+   * Few distinct values, so that equal ones are common, and both ends of the range, where a bound
+   * wraps.
+   */
   @Provide
   Arbitrary<Long> bounds() {
-    return Arbitraries.oneOf(Arbitraries.longs().between(-3L, 3L), Arbitraries.of(Long.MIN_VALUE, Long.MIN_VALUE + 1,
-        Long.MAX_VALUE - 1, Long.MAX_VALUE), Arbitraries.longs());
+    return Arbitraries.oneOf(Arbitraries.longs().between(-3L, 3L),
+        Arbitraries.of(Long.MIN_VALUE, Long.MIN_VALUE + 1, Long.MAX_VALUE - 1, Long.MAX_VALUE), Arbitraries.longs());
   }
 
   @Provide

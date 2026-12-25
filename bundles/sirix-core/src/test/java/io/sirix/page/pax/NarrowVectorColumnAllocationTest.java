@@ -23,8 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * The kernels over packed columns allocate nothing on a processor with 128-bit vectors (CONV-311,
- * clause 4). There they take their loops, so nothing may reach the Vector API's Java code. Runs in the
- * lane {@code narrowVectorColumnAllocationTest} only: with wide vectors the contract is another one.
+ * clause 4). There they take their loops, so nothing may reach the Vector API's Java code. Runs in
+ * the lane {@code narrowVectorColumnAllocationTest} only: with wide vectors the contract is another
+ * one.
  */
 @Verifies("CONV-311")
 final class NarrowVectorColumnAllocationTest {
@@ -34,8 +35,7 @@ final class NarrowVectorColumnAllocationTest {
   private static final int OPERATIONS = 512;
 
   private enum Kernel {
-    COUNT_NUMBERS, SUM_NUMBERS, SELECT_NUMBERS, COUNT_DECIMALS, COUNT_REAL_DOUBLES, COUNT_DICTIONARY_ID,
-    COUNT_DICTIONARY_SET, SELECT_DICTIONARY_ID, DECODE_ORDINALS
+    COUNT_NUMBERS, SUM_NUMBERS, SELECT_NUMBERS, COUNT_DECIMALS, COUNT_REAL_DOUBLES, COUNT_DICTIONARY_ID, COUNT_DICTIONARY_SET, SELECT_DICTIONARY_ID, DECODE_ORDINALS
   }
 
   @BeforeEach
@@ -55,8 +55,8 @@ final class NarrowVectorColumnAllocationTest {
     try (Arena arena = Arena.ofConfined()) {
       final LongSupplier call = call(kernel, arena);
       final long expected = call.getAsLong();
-      ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, kernel + " with 16-byte vectors", OPERATIONS, 3,
-          new ZeroAllocationBudget.Workload() {
+      ZeroAllocationBudget.assertAllocatesNothing(Lane.DRAINED_TOP_TIER, kernel + " with 16-byte vectors", OPERATIONS,
+          3, new ZeroAllocationBudget.Workload() {
             @Override
             public long run(final int operations, final int plantedObjects) {
               long matched = 0L;
@@ -105,10 +105,10 @@ final class NarrowVectorColumnAllocationTest {
       case COUNT_DECIMALS -> decimals(arena, DoubleRegion.ENC_ALP);
       case COUNT_REAL_DOUBLES -> decimals(arena, DoubleRegion.ENC_ALP_RD);
       case COUNT_DICTIONARY_ID -> () -> StringRegionSimd.countDictId(payload, 0, dictionaryWidth, 0, VALUES, 5);
-      case COUNT_DICTIONARY_SET -> () -> StringRegionSimd.countDictIdSet(payload, 0, dictionaryWidth, 0, VALUES, idSet,
-          1 << dictionaryWidth);
-      case SELECT_DICTIONARY_ID -> () -> StringRegionSimd.selectDictIdInto(payload, 0, dictionaryWidth, 0, VALUES, 5,
-          rows);
+      case COUNT_DICTIONARY_SET ->
+        () -> StringRegionSimd.countDictIdSet(payload, 0, dictionaryWidth, 0, VALUES, idSet, 1 << dictionaryWidth);
+      case SELECT_DICTIONARY_ID ->
+        () -> StringRegionSimd.selectDictIdInto(payload, 0, dictionaryWidth, 0, VALUES, 5, rows);
       case DECODE_ORDINALS -> {
         final RecordOrdinalRegion.Header ordinals = new RecordOrdinalRegion.Header();
         ordinals.okCount = VALUES;
