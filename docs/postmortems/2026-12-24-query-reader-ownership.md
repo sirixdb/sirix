@@ -44,8 +44,8 @@
   functions above, and the loops of `sdb:item-history` and `openRevisions` that close the readers
   opened so far. Those stopped at the first close that reported an error, left the rest open and
   hid why the call had failed. The first audit had looked for a missing close, not for a close that a
-  failing `moveTo` or an earlier failing close skips. The axes now open their readers in one place,
-  `AbstractTemporalAxis.openAt`.
+  failing `moveTo` or an earlier failing close skips. The axes now release a reader they cannot
+  position in one place, `AbstractTemporalAxis.movedToOrClosed`.
 - Siblings: a lookup that failed to open its reader closed the shared session, as QRY-801 then
   required. The maintainer changed that rule on 2026-12-24; see
   [the write-up](2026-12-24-failed-lookup-closes-session.md).

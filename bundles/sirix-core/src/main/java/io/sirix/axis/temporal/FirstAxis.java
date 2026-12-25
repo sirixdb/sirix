@@ -42,10 +42,10 @@ public final class FirstAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends N
   protected R computeNext() {
     if (first) {
       first = false;
-      final R rtx = openAt(resourceSession, 1, nodeKey);
-      return rtx == null
-          ? endOfData()
-          : rtx;
+      final R rtx = resourceSession.beginNodeReadOnlyTrx(1);
+      return movedToOrClosed(rtx, nodeKey)
+          ? rtx
+          : endOfData();
     } else {
       return endOfData();
     }

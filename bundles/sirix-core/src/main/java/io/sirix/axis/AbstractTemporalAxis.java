@@ -6,7 +6,6 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.utils.AbstractComputingIterator;
-import org.jspecify.annotations.Nullable;
 
 /**
  * TemporalAxis abstract class.
@@ -25,23 +24,22 @@ public abstract class AbstractTemporalAxis<R extends NodeReadOnlyTrx & NodeCurso
   public abstract ResourceSession<R, W> getResourceSession();
 
   /**
-   * Open a reader of {@code revision} on node {@code nodeKey}. A reader that is returned belongs to
-   * the caller, who hands it out or closes it. Nothing is left open when the node is not there or the
-   * reader cannot be moved to it (QRY-804).
+   * Move {@code reader} to {@code nodeKey}, or close it. A reader this leaves open reads that node
+   * and belongs to the caller, who hands it out or closes it; a reader of a revision that does not
+   * hold the node, or that cannot be moved to it, is closed here, so nothing the caller never
+   * receives stays open (QRY-804).
    *
-   * @param session the session to read, which stays open
-   * @param revision the revision to read
+   * @param reader the reader to move, which this closes when the move does not reach the node
    * @param nodeKey the node to move to
-   * @return the reader on the node, or {@code null} if the revision does not hold it
+   * @return whether the reader now reads that node and is still open
    */
-  public static <T extends NodeReadOnlyTrx & NodeCursor> @Nullable T openAt(final ResourceSession<T, ?> session,
-      final int revision, final long nodeKey) {
-    final T reader = session.beginNodeReadOnlyTrx(revision);
+  public static <T extends NodeReadOnlyTrx & NodeCursor> boolean movedToOrClosed(final T reader,
+      final long nodeKey) {
     if (movedTo(reader, nodeKey)) {
-      return reader;
+      return true;
     }
     reader.close();
-    return null;
+    return false;
   }
 
   /**

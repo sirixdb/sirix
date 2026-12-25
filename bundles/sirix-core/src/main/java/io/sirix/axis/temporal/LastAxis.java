@@ -42,10 +42,10 @@ public final class LastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     if (first) {
       first = false;
 
-      final R rtx = openAt(resourceSession, resourceSession.getMostRecentRevisionNumber(), nodeKey);
-      return rtx == null
-          ? endOfData()
-          : rtx;
+      final R rtx = resourceSession.beginNodeReadOnlyTrx(resourceSession.getMostRecentRevisionNumber());
+      return movedToOrClosed(rtx, nodeKey)
+          ? rtx
+          : endOfData();
     } else {
       return endOfData();
     }

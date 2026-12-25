@@ -62,9 +62,9 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   @Override
   protected R computeNext() {
     while (revision <= maxRevision) {
-      final R rtx = openAt(resourceSession, revision, nodeKey);
+      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       revision++;
-      if (rtx != null) {
+      if (movedToOrClosed(rtx, nodeKey)) {
         hasMoved = true;
         return rtx;
       }
