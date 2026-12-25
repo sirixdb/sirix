@@ -15,6 +15,7 @@ import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.budget.ZeroAllocationBudget;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
@@ -24,9 +25,11 @@ import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Named;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -247,6 +250,9 @@ final class CursorDeweyIdTest {
         writer.commit();
         assertCursorHasItsStoredDeweyId(writer);
         assertEveryCursorPositionHasItsStoredDeweyId(writer);
+        // The transaction goes on after its commit, with another storage engine.
+        moveLastGroupToFrontAndCompare(writer);
+        writer.commit();
       }
       // The same edit on pages the transaction has to copy first.
       try (final NodeTrx writer = beginWriter(session)) {
@@ -273,6 +279,114 @@ final class CursorDeweyIdTest {
     assertNotEquals(childBefore, writer.getDeweyID(), "the subtree must have been renumbered");
     assertEquals(childBefore, nodeBefore.getDeweyID());
     assertEveryCursorPositionHasItsStoredDeweyId(writer);
+  }
+
+  /**
+   * Attributes and namespaces are numbered below their element, those of the moved element itself
+   * too.
+   */
+  @Test
+  void anElementThatMovesRenumbersEveryAttributeAndNamespaceOfItsSubtree() {
+    try (final Database<?> database = DeweyIdDocuments.XML.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true);
+        final XmlNodeTrx writer = (XmlNodeTrx) beginWriter(session)) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("""
+          <r><a/><b xmlns:n1="urn:1" xmlns:n2="urn:2" xmlns:n3="urn:3" x="1" y="2" z="3">\
+          <c xmlns:m1="urn:1" xmlns:m2="urn:2" xmlns:m3="urn:3" x="1" y="2" z="3"/></b></r>"""), XmlNodeTrx.Commit.No);
+      final int nodes = assertEveryCursorPositionHasItsStoredDeweyId(writer);
+      moveToFront(writer, lastGroup(writer));
+      assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+      writer.commit();
+      assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+    }
+  }
+
+  /** A node taken right after an edit is not the object the next edit of its kind works on. */
+  @ParameterizedTest(name = "{0}: {1}")
+  @MethodSource("edits")
+  void aNodeTakenAfterAnEditStaysAsItWas(final DeweyIdDocuments document, final Consumer<NodeTrx> edit) {
+    FrameSlotAllocator.setPoisonOnReleaseForTesting(true);
+    try (final Database<?> database = document.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true)) {
+      final List<ImmutableNode> nodes = new ArrayList<>();
+      final List<SirixDeweyID> expected = new ArrayList<>();
+      final List<Long> keys = new ArrayList<>();
+      try (final NodeTrx writer = beginWriter(session)) {
+        document.insert(writer, FEW_GROUPS);
+        for (int round = 0; round < 3; round++) {
+          edit.accept(writer);
+          keys.add(cursor(writer).getNodeKey());
+          expected.add(storedDeweyId(writer, keys.getLast()));
+          nodes.add(cursor(writer).getNode());
+          assertEquals(cursor(writer).getKind(), nodes.getLast().getKind());
+          for (final Arguments other : editsOf(document).toList()) {
+            editOf(other).accept(writer);
+          }
+          moveToFront(writer, lastGroup(writer));
+          assertDeweyIds(expected, nodes);
+          writer.commit();
+          assertDeweyIds(expected, nodes);
+        }
+      }
+      assertDeweyIds(expected, nodes);
+      assertEquals(keys, nodes.stream().map(ImmutableNode::getNodeKey).toList());
+    } finally {
+      FrameSlotAllocator.setPoisonOnReleaseForTesting(false);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DeweyIdDocuments.class)
+  void aTakenNodeHasTheKindOfItsPosition(final DeweyIdDocuments document) {
+    try (final Database<?> database = document.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true);
+        final NodeTrx writer = beginWriter(session)) {
+      document.insert(writer, 1);
+      writer.commit();
+      try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+        for (final NodeReadOnlyTrx transaction : List.of(reader, writer)) {
+          for (long key = 0; key <= transaction.getMaxNodeKey(); key++) {
+            assertTrue(cursor(transaction).moveTo(key));
+            assertEquals(cursor(transaction).getKind(), cursor(transaction).getNode().getKind(), "node " + key);
+          }
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(DeweyIdDocuments.class)
+  void aRollbackLeavesTheCursorOnANodeOfTheRevisionItContinuesFrom(final DeweyIdDocuments document) {
+    FrameSlotAllocator.setPoisonOnReleaseForTesting(true);
+    try (final Database<?> database = document.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true);
+        final NodeTrx writer = beginWriter(session)) {
+      document.insert(writer, FEW_GROUPS);
+      writer.commit();
+      final NodeCursor cursor = cursor(writer);
+      final long kept = lastGroup(writer);
+      final SirixDeweyID stored = storedDeweyId(writer, kept);
+      moveToFront(writer, kept);
+      assertNotEquals(stored, writer.getDeweyID());
+      writer.rollback();
+      assertEquals(kept, cursor.getNodeKey());
+      assertEquals(stored, writer.getDeweyID());
+
+      if (writer instanceof XmlNodeTrx xml) {
+        xml.insertElementAsFirstChild(new QNm("dropped"));
+      } else {
+        assertTrue(cursor.moveToParent());
+        ((JsonNodeTrx) writer).insertStringValueAsFirstChild("dropped");
+      }
+      final long dropped = cursor.getNodeKey();
+      writer.rollback();
+      assertFalse(cursor.moveTo(dropped));
+      assertEquals(0, cursor.getNodeKey());
+      assertEquals(SirixDeweyID.newRootID(), writer.getDeweyID());
+      assertEquals(SirixDeweyID.newRootID(), cursor.getNode().getDeweyID());
+    } finally {
+      FrameSlotAllocator.setPoisonOnReleaseForTesting(false);
+    }
   }
 
   @ParameterizedTest

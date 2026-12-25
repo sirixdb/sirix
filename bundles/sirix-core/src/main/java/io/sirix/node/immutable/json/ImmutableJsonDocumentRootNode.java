@@ -51,7 +51,7 @@ public final class ImmutableJsonDocumentRootNode extends AbstractImmutableJsonSt
 
   @Override
   public NodeKind getKind() {
-    return NodeKind.XML_DOCUMENT;
+    return NodeKind.JSON_DOCUMENT;
   }
 
   @Override

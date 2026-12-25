@@ -1717,7 +1717,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       updateOperationsUnordered.clear();
 
       // Re-read the current node from the new page transaction (FlyweightNode binding is stale).
-      nodeReadOnlyTrx.moveTo(rollbackNodeKey);
+      // The rollback can have dropped the node: the cursor must not stay on a page that is gone.
+      if (!nodeReadOnlyTrx.moveTo(rollbackNodeKey)) {
+        nodeReadOnlyTrx.moveToDocumentRoot();
+      }
       mutationSequence++;
       markStructuralMutation();
       afterRollback();

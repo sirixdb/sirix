@@ -25,7 +25,7 @@
   and as many for 16,384 prepared XML records, 3,008,768 for JSON, where zero is required. In
   the ordinary test task `CursorDeweyIdTest.aScanThatAsksForNoDeweyIdCopiesNone` compares a scan with
   and without stored DeweyIDs and fails before the change as well. The other tests of
-  `CursorDeweyIdTest`, and `XmlCursorDeweyIdPropertyTest`, hold the values.
+  `CursorDeweyIdTest`, and `CursorDeweyIdPropertyTest`, hold the values.
 - Lesson: Compare what a hot path allocates with an optional feature on and off, over the same
   document; see [LESSONS.md](../LESSONS.md).
 

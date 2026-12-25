@@ -309,6 +309,25 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
+   * The current node for a caller that may keep it (JAPI-114): nothing this transaction does later
+   * changes it. In a write transaction that is a copy of its own. The node {@link #getCurrentNode()}
+   * returns there can be the object an edit left under the cursor, which the next edit of a node of
+   * that kind binds to its own record, or the one an edit is still going to change.
+   *
+   * @return the current node, never to be changed again
+   */
+  @SuppressWarnings("unchecked")
+  protected final N takeCurrentNode() {
+    if (cachedWriter == null) {
+      return getCurrentNode();
+    }
+    if (currentNode == null && singletonMode && currentSingleton != null) {
+      return createSingletonSnapshot();
+    }
+    return (N) ((FlyweightNode) getCurrentNode()).toSnapshot();
+  }
+
+  /**
    * Create a deep copy snapshot of the current singleton node. The snapshot is a new object with all
    * values copied, safe to hold across cursor moves.
    *

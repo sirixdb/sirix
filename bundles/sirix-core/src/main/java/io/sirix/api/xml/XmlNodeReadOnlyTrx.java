@@ -126,7 +126,8 @@ public interface XmlNodeReadOnlyTrx extends NodeCursor, NodeReadOnlyTrx {
   VisitResult acceptVisitor(XmlNodeVisitor visitor);
 
   /**
-   * Get the immutable node where the cursor currently is located.
+   * Get the immutable node where the cursor currently is located. It stays as it is: no later move,
+   * edit, commit or close changes it.
    *
    * @return the immutable node instance
    */

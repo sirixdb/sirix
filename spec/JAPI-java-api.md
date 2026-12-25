@@ -267,8 +267,8 @@ POSTORDER constant before the 1.0 API is frozen.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractFlyweightNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/AbstractFlyweightNode.java):`leaveDeweyIDOnPage`, `getDeweyID`, `getDeweyIDAsBytes`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveTo`, `getDeweyID`; [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):`bindWriteSingleton`; [JsonNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeFactoryImpl.java):`bindWriteSingleton`
-- **Verified by:** [CursorDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorDeweyIdTest.java) (clauses 1 to 3, and clause 4 with a tolerance that holds in any JVM); [XmlCursorDeweyIdPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlCursorDeweyIdPropertyTest.java) (clauses 1 and 2 over random edit sequences); [CursorDeweyIdAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CursorDeweyIdAllocationBudgetTest.java) (clause 4)
+- **Code:** [AbstractFlyweightNode.java](../bundles/sirix-core/src/main/java/io/sirix/node/AbstractFlyweightNode.java):`leaveDeweyIDOnPage`, `getDeweyID`, `getDeweyIDAsBytes`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveTo`, `getDeweyID`, `takeCurrentNode`; [XmlDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlDeweyIDManager.java):`computeNewDeweyIDs`; [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):`bindWriteSingleton`; [JsonNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeFactoryImpl.java):`bindWriteSingleton`
+- **Verified by:** [CursorDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorDeweyIdTest.java) (clauses 1 to 3, and clause 4 with a tolerance that holds in any JVM); [CursorDeweyIdPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CursorDeweyIdPropertyTest.java) (clauses 1 and 2 for both models, over random edits, commits, rollbacks, reverts and truncations, with every versioning type); [CursorDeweyIdAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CursorDeweyIdAllocationBudgetTest.java) (clause 4)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane. Clause 4 does not cover a record whose slot holds the record persister's own image instead of the page-bound one, or a record on an overflow page: reading either builds the record on the heap, with its DeweyID.
 
@@ -279,10 +279,14 @@ This requirement covers read and write transactions of XML and JSON resources.
    sequence of moves. After a move that returned `false` it is the one of the node the cursor
    stayed on (JAPI-105). In a write transaction it MUST be the current one after every edit,
    including an edit that rewrites or relocates the record of that node, one that assigns it a new
-   DeweyID, and a commit.
-2. A node taken from the cursor (`getNode()`) MUST keep the DeweyID its node had at that moment,
-   after the cursor has moved on, after a writer changed the node, and after the transaction is
-   closed.
+   DeweyID, one that moves its subtree, a move after a commit of the same transaction included, and
+   a commit. After a rollback the cursor MUST be on the node it was on if the revision the
+   transaction continues from has a node with that key, and on the document node otherwise.
+2. A node taken from the cursor (`getNode()`, and `getNameNode()` and `getValueNode()` of XML) MUST
+   stay as it was at that moment: its node key, kind, DeweyID, links, name key and value. That holds
+   whether the node was taken before or after an edit at that position, and after the cursor has
+   moved on, after a writer changed this or any other node, after a commit, rollback, revert or
+   truncation, and after the transaction is closed.
 3. On a resource that does not store DeweyIDs, `getDeweyID()` MUST return `null` for every node but
    the document node, whose DeweyID is always the root ID.
 4. A DeweyID nobody asks for MUST cost no allocation. A cursor move within a page the cursor
@@ -377,7 +381,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-111 | [JsonConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonConditionalWriteConformanceTest.java); [XmlConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlConditionalWriteConformanceTest.java); [ConditionalWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/ConditionalWritePropertyTest.java) **Planned:** JavaConditionalWriteConformance remainder, see the requirement. | partial |
 | JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
-| JAPI-114 | [CursorDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorDeweyIdTest.java); [XmlCursorDeweyIdPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlCursorDeweyIdPropertyTest.java); [CursorDeweyIdAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CursorDeweyIdAllocationBudgetTest.java) | partial |
+| JAPI-114 | [CursorDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CursorDeweyIdTest.java); [CursorDeweyIdPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CursorDeweyIdPropertyTest.java); [CursorDeweyIdAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CursorDeweyIdAllocationBudgetTest.java) | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
