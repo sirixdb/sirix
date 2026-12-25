@@ -84,6 +84,10 @@ final class TransferTestSupport {
     return new HistoryImport(new ByteArrayInputStream(export)).into(database);
   }
 
+  static String message(final Throwable refusal) {
+    return String.valueOf(refusal.getMessage());
+  }
+
   static List<String> lines(final byte[] export) {
     return new String(export, StandardCharsets.UTF_8).lines().toList();
   }

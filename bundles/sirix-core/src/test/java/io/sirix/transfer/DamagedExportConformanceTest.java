@@ -26,6 +26,7 @@ import static io.sirix.transfer.TransferTestSupport.export;
 import static io.sirix.transfer.TransferTestSupport.insert;
 import static io.sirix.transfer.TransferTestSupport.lines;
 import static io.sirix.transfer.TransferTestSupport.load;
+import static io.sirix.transfer.TransferTestSupport.message;
 import static io.sirix.transfer.TransferTestSupport.sealed;
 import static io.sirix.transfer.TransferTestSupport.settings;
 import static io.sirix.transfer.TransferTestSupport.write;
@@ -77,8 +78,8 @@ class DamagedExportConformanceTest {
     for (int line = 0; line < lines.size(); line++) {
       final ExportRefusedException refusal = refuse(Arrays.copyOf(export, end));
       assertPlace(refusal, line + 1);
-      assertTrue(refusal.getMessage().contains("cut off"), refusal.getMessage());
-      assertTrue(refusal.getMessage().contains("byte " + end), refusal.getMessage());
+      assertTrue(message(refusal).contains("cut off"), message(refusal));
+      assertTrue(message(refusal).contains("byte " + end), message(refusal));
       end += lines.get(line).getBytes(StandardCharsets.UTF_8).length + 1;
     }
     assertEquals(export.length, end);
@@ -219,7 +220,7 @@ class DamagedExportConformanceTest {
 
     final ExportRefusedException refusal = refuse(sealed(changed));
 
-    assertTrue(refusal.firstLine() >= 1 && refusal.lastLine() >= line + 1, what + ": " + refusal.getMessage());
+    assertTrue(refusal.firstLine() >= 1 && refusal.lastLine() >= line + 1, what + ": " + message(refusal));
   }
 
   @Test
@@ -230,8 +231,8 @@ class DamagedExportConformanceTest {
       final List<String> changed = new ArrayList<>(lines);
       changed.set(line, changed.get(line).replaceFirst("\"committed\":\"[^\"]+\"", committed(lines.get(before))));
       final ExportRefusedException refusal = refuse(sealed(changed));
-      assertTrue(refusal.getMessage().contains("Revision " + revision + " "), refusal.getMessage());
-      assertTrue(refusal.getMessage().contains("not later"), refusal.getMessage());
+      assertTrue(message(refusal).contains("Revision " + revision + " "), message(refusal));
+      assertTrue(message(refusal).contains("not later"), message(refusal));
     }
   }
 
@@ -242,7 +243,7 @@ class DamagedExportConformanceTest {
     changed.set(line,
         changed.get(line).replaceFirst("\"committed\":\"[^\"]+\"", "\"committed\":\"2999-01-01T00:00:00Z\""));
     final ExportRefusedException refusal = refuse(sealed(changed));
-    assertTrue(refusal.getMessage().contains("Revision 3 "), refusal.getMessage());
+    assertTrue(message(refusal).contains("Revision 3 "), message(refusal));
   }
 
   @Test
@@ -279,7 +280,7 @@ class DamagedExportConformanceTest {
         break;
       }
     }
-    assertTrue(refuse(sealed(large)).getMessage().contains("4096"));
+    assertTrue(message(refuse(sealed(large))).contains("4096"));
   }
 
   @Test
@@ -295,9 +296,9 @@ class DamagedExportConformanceTest {
     final ExportRefusedException refusal = refuse(damaged);
 
     assertEquals(line + 1, refusal.firstLine());
-    assertTrue(refusal.getMessage().contains("resource " + RESOURCE), refusal.getMessage());
-    assertTrue(refusal.getMessage().contains("line"), refusal.getMessage());
-    assertTrue(refusal.getMessage().contains("bytes " + start + " to "), refusal.getMessage());
+    assertTrue(message(refusal).contains("resource " + RESOURCE), message(refusal));
+    assertTrue(message(refusal).contains("line"), message(refusal));
+    assertTrue(message(refusal).contains("bytes " + start + " to "), message(refusal));
   }
 
   @Test
@@ -351,9 +352,9 @@ class DamagedExportConformanceTest {
 
   private static void assertPlace(final ExportRefusedException refusal, final int line) {
     assertTrue(refusal.firstLine() <= line && line <= refusal.lastLine(),
-        () -> "line " + line + ": " + refusal.getMessage());
-    assertTrue(refusal.getMessage().contains("line"), refusal.getMessage());
-    assertTrue(refusal.getMessage().contains("bytes "), refusal.getMessage());
+        () -> "line " + line + ": " + message(refusal));
+    assertTrue(message(refusal).contains("line"), message(refusal));
+    assertTrue(message(refusal).contains("bytes "), message(refusal));
   }
 
   /** Neither an import into a new database nor one into an existing database leaves anything. */

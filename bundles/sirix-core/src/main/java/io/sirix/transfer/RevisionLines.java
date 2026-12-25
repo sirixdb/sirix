@@ -270,7 +270,7 @@ final class RevisionLines implements JsonRevisionStream {
       return new JsonReplayPathRecord(pathNodeKey, kind, name, nameKey, parent, left, right, firstChild, lastChild,
           children, descendants, level, references, previous, modified);
     } catch (final IllegalArgumentException e) {
-      throw lines.refuse(e.getMessage(), e);
+      throw lines.refuse(String.valueOf(e.getMessage()), e);
     }
   }
 
@@ -340,7 +340,7 @@ final class RevisionLines implements JsonRevisionStream {
       return new JsonReplayRecord(recordKey, kind, parent, left, right, firstChild, lastChild, children, descendants,
           nodePath, nameKey, previous, modified, hash, deweyID, name, string, number, bool);
     } catch (final IllegalArgumentException e) {
-      throw lines.refuse(e.getMessage(), e);
+      throw lines.refuse(String.valueOf(e.getMessage()), e);
     }
   }
 

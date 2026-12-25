@@ -36,6 +36,7 @@ import static io.sirix.transfer.TransferTestSupport.add;
 import static io.sirix.transfer.TransferTestSupport.insert;
 import static io.sirix.transfer.TransferTestSupport.lines;
 import static io.sirix.transfer.TransferTestSupport.load;
+import static io.sirix.transfer.TransferTestSupport.message;
 import static io.sirix.transfer.TransferTestSupport.sealed;
 import static io.sirix.transfer.TransferTestSupport.settings;
 import static io.sirix.transfer.TransferTestSupport.write;
@@ -79,7 +80,7 @@ class HistoryImportConformanceTest {
 
     final var refusal = assertThrows(SirixUsageException.class, () -> load(export, target));
 
-    assertTrue(refusal.getMessage().contains(RESOURCE), refusal.getMessage());
+    assertTrue(message(refusal).contains(RESOURCE), message(refusal));
     assertArrayEquals(before, export(target));
   }
 

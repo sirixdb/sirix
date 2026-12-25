@@ -4,6 +4,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import org.jspecify.annotations.Nullable;
+
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class PlainReader {
 
   /** What the export says about one revision, and the document its lines add up to. */
-  record Revision(int number, Instant committed, String author, String message, boolean reverted, long maxNodeKey,
-      List<String> indexes, String document) {
+  record Revision(int number, Instant committed, @Nullable String author, @Nullable String message, boolean reverted,
+      long maxNodeKey, List<String> indexes, String document) {
   }
 
   private static final List<String> NODE_MEMBERS = List.of("node", "kind", "name", "nameKey", "parent", "left", "right",
@@ -46,8 +49,8 @@ final class PlainReader {
   private final Map<Long, JsonObject> paths = new TreeMap<>();
   private final Map<Long, List<Integer>> histories = new TreeMap<>();
   private List<String> indexes = List.of();
-  private JsonObject resource;
-  private JsonObject revision;
+  private @Nullable JsonObject resource;
+  private @Nullable JsonObject revision;
   private int group;
   private long key;
 
@@ -58,6 +61,11 @@ final class PlainReader {
     final var reader = new PlainReader();
     reader.lines(export);
     return reader.resources;
+  }
+
+  /** The revisions of one resource, from 0. */
+  static List<Revision> revisions(final byte[] export, final String resource) throws CharacterCodingException {
+    return requireNonNull(read(export).get(resource));
   }
 
   private void lines(final byte[] export) throws CharacterCodingException {
@@ -152,7 +160,7 @@ final class PlainReader {
   private void content(final String kind, final JsonObject line) {
     final Integer next = GROUPS.get(kind);
     assertNotNull(next, "unknown kind of line " + kind);
-    assertTrue(revision.get("revision").getAsInt() > 0, "revision 0 has no content");
+    assertTrue(requireNonNull(revision).get("revision").getAsInt() > 0, "revision 0 has no content");
     if (kind.equals("indexes")) {
       assertTrue(group < 1, "the definitions come first and once");
       group = 1;
@@ -216,20 +224,24 @@ final class PlainReader {
     revision = null;
   }
 
+  private JsonObject node(final long nodeKey) {
+    return requireNonNull(nodes.get(nodeKey), () -> "no node " + nodeKey);
+  }
+
   /** The document as text, from the links of the nodes; an empty one is {@code null}. */
   private String document() {
-    if (nodes.isEmpty() || !nodes.get(0L).has("first")) {
+    if (nodes.isEmpty() || !node(0).has("first")) {
       return "null";
     }
     final var out = new StringBuilder();
-    final int written = write(nodes.get(nodes.get(0L).get("first").getAsLong()), 0, out);
+    final int written = write(node(node(0).get("first").getAsLong()), 0, out);
     assertEquals(nodes.size() - 1, written, "every node is part of the tree");
     return out.toString();
   }
 
   private int write(final JsonObject node, final long parent, final StringBuilder out) {
     assertEquals(parent, node.get("parent").getAsLong());
-    if (node.has("path") && resource.get("settings").getAsJsonObject().get("pathSummary").getAsBoolean()
+    if (node.has("path") && requireNonNull(resource).get("settings").getAsJsonObject().get("pathSummary").getAsBoolean()
         && node.get("path").getAsLong() != 0) {
       assertTrue(paths.containsKey(node.get("path").getAsLong()), "the class of the node exists");
     }
@@ -249,7 +261,7 @@ final class PlainReader {
         long left = -1;
         JsonElement next = node.get("first");
         while (next != null) {
-          final JsonObject child = nodes.get(next.getAsLong());
+          final JsonObject child = node(next.getAsLong());
           assertEquals(left, child.has("left")
               ? child.get("left").getAsLong()
               : -1);

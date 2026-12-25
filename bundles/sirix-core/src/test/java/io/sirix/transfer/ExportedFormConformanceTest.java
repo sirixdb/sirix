@@ -28,6 +28,7 @@ import static io.sirix.transfer.TransferTestSupport.export;
 import static io.sirix.transfer.TransferTestSupport.insert;
 import static io.sirix.transfer.TransferTestSupport.lines;
 import static io.sirix.transfer.TransferTestSupport.load;
+import static io.sirix.transfer.TransferTestSupport.message;
 import static io.sirix.transfer.TransferTestSupport.settings;
 import static io.sirix.transfer.TransferTestSupport.sha256;
 import static io.sirix.transfer.TransferTestSupport.write;
@@ -53,7 +54,7 @@ class ExportedFormConformanceTest {
     try {
       final Path source = random.resolve("source");
       final List<String> model = history.write(source);
-      final List<PlainReader.Revision> read = PlainReader.read(export(source)).get(RandomHistory.RESOURCE);
+      final List<PlainReader.Revision> read = PlainReader.revisions(export(source), RandomHistory.RESOURCE);
       assertEquals(model, read.stream().map(PlainReader.Revision::document).toList());
       try (var database = Databases.openJsonDatabase(source);
           var session = database.beginResourceSession(RandomHistory.RESOURCE)) {
@@ -172,7 +173,7 @@ class ExportedFormConformanceTest {
 
     final byte[] export = export(source);
 
-    assertEquals(elements + 1, PlainReader.read(export).get(RESOURCE).get(1).maxNodeKey());
+    assertEquals(elements + 1, PlainReader.revisions(export, RESOURCE).get(1).maxNodeKey());
     final List<String> lines = lines(export);
     int checks = 0;
     int bytes = 0;
@@ -210,7 +211,7 @@ class ExportedFormConformanceTest {
     load(export, directory.resolve("copy"));
 
     assertArrayEquals(export, export(directory.resolve("copy")));
-    final List<PlainReader.Revision> revisions = PlainReader.read(export).get(RESOURCE);
+    final List<PlainReader.Revision> revisions = PlainReader.revisions(export, RESOURCE);
     assertEquals("{\"\":1}", revisions.get(1).document());
     assertEquals("{\"\":1,\"text\":" + PlainDocument.quoted(text.toString()) + "}", revisions.get(2).document());
   }

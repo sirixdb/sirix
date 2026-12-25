@@ -42,6 +42,7 @@ import static io.sirix.transfer.TransferTestSupport.export;
 import static io.sirix.transfer.TransferTestSupport.insert;
 import static io.sirix.transfer.TransferTestSupport.lines;
 import static io.sirix.transfer.TransferTestSupport.load;
+import static io.sirix.transfer.TransferTestSupport.message;
 import static io.sirix.transfer.TransferTestSupport.settings;
 import static io.sirix.transfer.TransferTestSupport.sha256;
 import static io.sirix.transfer.TransferTestSupport.write;
@@ -100,7 +101,7 @@ class HistoryExportConformanceTest {
     try (var database = Databases.openJsonDatabase(source)) {
       final var refusal = assertThrows(SirixUsageException.class,
           () -> new HistoryExport(database).resource("other").write(OutputStream.nullOutputStream()));
-      assertTrue(refusal.getMessage().contains("other"), refusal.getMessage());
+      assertTrue(message(refusal).contains("other"), message(refusal));
     }
   }
 
@@ -181,11 +182,10 @@ class HistoryExportConformanceTest {
     try (var database = Databases.openJsonDatabase(source)) {
       final var out = new ByteArrayOutputStream();
       final var refusal = assertThrows(SirixUsageException.class, () -> new HistoryExport(database).write(out));
-      assertTrue(refusal.getMessage().contains(RESOURCE) && refusal.getMessage().contains("encrypted"),
-          refusal.getMessage());
+      assertTrue(message(refusal).contains(RESOURCE) && message(refusal).contains("encrypted"), message(refusal));
       assertEquals(0, out.size());
     }
-    assertEquals("[\"a secret\"]", PlainReader.read(export).get(RESOURCE).getLast().document());
+    assertEquals("[\"a secret\"]", PlainReader.revisions(export, RESOURCE).getLast().document());
     // The export holds no key: the copy has one of its own.
     load(export, directory.resolve("copy"));
     final String key = "encryptionKey.json";
@@ -216,8 +216,8 @@ class HistoryExportConformanceTest {
     try (var database = Databases.openJsonDatabase(source)) {
       final var out = new ByteArrayOutputStream();
       final var refusal = assertThrows(SirixUsageException.class, () -> new HistoryExport(database).write(out));
-      assertTrue(refusal.getMessage().contains(RESOURCE) && refusal.getMessage().contains("vector index")
-          && refusal.getMessage().contains("revision 2"), refusal.getMessage());
+      assertTrue(message(refusal).contains(RESOURCE) && message(refusal).contains("vector index")
+          && message(refusal).contains("revision 2"), message(refusal));
       assertEquals(0, out.size());
     }
   }
@@ -241,8 +241,8 @@ class HistoryExportConformanceTest {
       try (var database = Databases.openJsonDatabase(source)) {
         final var out = new ByteArrayOutputStream();
         final var refusal = assertThrows(SirixUsageException.class, () -> new HistoryExport(database).write(out));
-        assertTrue(refusal.getMessage().contains(RESOURCE) && refusal.getMessage().contains("is " + (pruned + 2)),
-            refusal.getMessage());
+        assertTrue(message(refusal).contains(RESOURCE) && message(refusal).contains("is " + (pruned + 2)),
+            message(refusal));
         assertEquals(0, out.size());
       }
     }
@@ -267,7 +267,7 @@ class HistoryExportConformanceTest {
     try (var database = Databases.openXmlDatabase(source)) {
       final var out = new ByteArrayOutputStream();
       final var refusal = assertThrows(SirixUsageException.class, () -> new HistoryExport(database).write(out));
-      assertTrue(refusal.getMessage().contains("XML"), refusal.getMessage());
+      assertTrue(message(refusal).contains("XML"), message(refusal));
       assertEquals(0, out.size());
     }
   }
@@ -283,7 +283,7 @@ class HistoryExportConformanceTest {
         writer.commit();
         final var out = new ByteArrayOutputStream();
         assertEquals(List.of(new TransferredResource(RESOURCE, 1)), new HistoryExport(database).write(out));
-        assertEquals("[1,{\"a\":2}]", PlainReader.read(out.toByteArray()).get(RESOURCE).getLast().document());
+        assertEquals("[1,{\"a\":2}]", PlainReader.revisions(out.toByteArray(), RESOURCE).getLast().document());
         assertTrue(lines(out.toByteArray()).get(1).contains("\"storageKind\":\"IN_MEMORY\""));
       }
     }

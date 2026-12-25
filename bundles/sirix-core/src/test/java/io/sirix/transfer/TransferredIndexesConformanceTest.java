@@ -33,6 +33,7 @@ import static io.sirix.transfer.TransferTestSupport.export;
 import static io.sirix.transfer.TransferTestSupport.insert;
 import static io.sirix.transfer.TransferTestSupport.lines;
 import static io.sirix.transfer.TransferTestSupport.load;
+import static io.sirix.transfer.TransferTestSupport.message;
 import static io.sirix.transfer.TransferTestSupport.sealed;
 import static io.sirix.transfer.TransferTestSupport.settings;
 import static io.sirix.transfer.TransferTestSupport.write;
@@ -235,7 +236,7 @@ class TransferredIndexesConformanceTest {
       final int expected = line + 1;
       final var refusal = assertThrows(ExportRefusedException.class,
           () -> load(sealed(changed), directory.resolve("copy")), definitions);
-      assertTrue(refusal.firstLine() <= expected && expected <= refusal.lastLine(), refusal.getMessage());
+      assertTrue(refusal.firstLine() <= expected && expected <= refusal.lastLine(), message(refusal));
       assertFalse(Files.exists(directory.resolve("copy")));
     }
   }
