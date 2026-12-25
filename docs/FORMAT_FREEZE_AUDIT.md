@@ -86,8 +86,9 @@ before M1:
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
 ```
 
-*To take it out:* revert the two commits "Store a checksum in every reference to a page" and
-"Write both fixture archives again for FMT-249", newest first.
+*To take it out:* revert three commits, newest first: "Expect the checksum form in the stored bytes of the
+kill-switch page", "Write both fixture archives again for FMT-249" and "Store a checksum in every reference to a
+page". This was tried: it applies without a conflict and leaves the main sources of the commit before M1.
 
 **The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
 that each build wrote itself:
@@ -110,10 +111,13 @@ decoders of S4 and S5 find only what contradicts itself. The reads without an en
 stored path node, which is legal in the same way. With checksums switched off by the user, M1 checks
 nothing, and the same is true of the last two rows.
 
-**Found on the way and not repaired.** All three are on `main` as well. (1) `keyForName` of a read
+**Found on the way and not repaired.** None of the four comes from this branch. (1) `keyForName` of a read
 transaction (`access/trx/node/AbstractNodeReadOnlyTrx.java:460`) hashes the name and ignores collisions, so it
 gives the key of the first of two colliding names. (2) A writer reports the name counts of the last commit
 inside an open transaction. (3) `readRevisions` loads the time and offset of every revision when a resource is opened.
+(4) `XmlDiffScriptPropertyTest` found an XML difference whose script cannot be applied ("Couldn't select node"), with
+the seed 6355470259277203292: `<root><a><a/>x</a><a/></root>`, remove node 2, then move it. The integrated format without
+the repairs fails on the same sample.
 
 ## 1. Must be changed before the freeze
 

@@ -17,8 +17,6 @@ It replaces the first archive (SHA-256 7d28b3a4...1bc6), which held page forms t
 before the 1.0 freeze: node history in slotted record pages (FMT-241 replaced them), HOT leaves with
 a slot directory (FMT-233 to FMT-235) and child references of fixed width (FMT-228). 1.0 keeps one
 format and reads no older development store.
-The archive was written again for each repair of docs/FORMAT_FREEZE_AUDIT.md, section 0, that
-changes stored bytes.
 
 Do not regenerate with a later writer: FMT-403 makes this the store an earlier writer left.
 FormatCompatibilityFixtureTest compares the archive with the SHA-256 above, so a regenerated
@@ -34,3 +32,6 @@ The beacons and the settings change are written by hand from FMT-107, FMT-205 an
 
 readers-1-0-format.zip is the page-reader oracle of LegacyPageReadersFixtureTest, with Dewey IDs
 and without node hashes.
+
+The archive was written again for each repair of docs/FORMAT_FREEZE_AUDIT.md, section 0, that
+changes stored bytes.

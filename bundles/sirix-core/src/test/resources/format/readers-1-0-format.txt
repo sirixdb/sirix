@@ -5,8 +5,6 @@ leaf-codec change (SHA-256 5ff9c1c3...4f07), whose node-history pages were slott
 of kind 1, whose HOT leaves had a slot directory and whose child references had a fixed width.
 FMT-241, FMT-233 to FMT-235 and FMT-228 retired those forms; 1.0 keeps one format and reads no
 older development stores.
-The archive was written again for each repair of docs/FORMAT_FREEZE_AUDIT.md, section 0, that
-changes stored bytes.
 SHA-256: 47d21149352d56b3b4cd62f43f8f6c46552a0a42c83519bb5bea0c45085107e5
 
 It uses the default checksum-verifying configuration without node hashes, Dewey IDs, path
@@ -20,3 +18,6 @@ Do not regenerate with a later writer: this is a previous-writer oracle.
 LegacyPageReadersFixtureTest extracts its own private copy, verifies the prior
 revisions, appends revision 4, and checks the existing page bytes are untouched.
 For the per-kind page-image oracle, see readers-base-pages/README.txt.
+
+The archive was written again for each repair of docs/FORMAT_FREEZE_AUDIT.md, section 0, that
+changes stored bytes.
