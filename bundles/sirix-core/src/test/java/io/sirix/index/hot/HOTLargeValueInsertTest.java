@@ -5,6 +5,7 @@ package io.sirix.index.hot;
 
 import io.sirix.access.Databases;
 import io.sirix.index.IndexType;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -216,5 +217,29 @@ final class HOTLargeValueInsertTest {
       trie.refuse(key("ff"), value(LARGEST_VALUE + 1, 5));
       trie.refuse(key("41"), value(LARGEST_VALUE + 4, 6));
     }
+  }
+
+  /** Postings are united with the ones which are there. What a page has to hold is the union. */
+  @ParameterizedTest
+  @EnumSource(value = IndexType.class, names = {"PATH", "CAS", "NAME"})
+  void postingsWhoseUnionNeedsMoreThanAPageAreRefusedAndNothingChanges(final IndexType kind) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), kind, VersioningType.FULL)) {
+      trie.put(key("40"), scatteredPostings(0));
+      trie.check();
+      trie.refuse(key("40"), scatteredPostings(5));
+      trie.commit();
+      trie.refuse(key("40"), scatteredPostings(5));
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /** Every second node key of five ranges of 65,536, about 40,000 bytes. */
+  private static byte[] scatteredPostings(final int firstRange) {
+    final NodeReferences references = new NodeReferences();
+    for (long nodeKey = firstRange * 65_536L; nodeKey < (firstRange + 5) * 65_536L; nodeKey += 2) {
+      references.addNodeKey(nodeKey);
+    }
+    return NodeReferencesSerializer.serialize(references);
   }
 }
