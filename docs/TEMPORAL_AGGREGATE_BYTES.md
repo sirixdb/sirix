@@ -213,16 +213,18 @@ Whole reads, instructions per read, main against now:
 | Store and tree | Point read | Grouped read |
 |---|---|---|
 | SH1, sums | 13,339 to 14,225 → 7,913 to 7,964 | 65,723 → 46,931 |
-| SH1, extrema, last revision | 41,378 → 31,391 | |
+| SH1, extrema, last revision | 41,378 to 46,949 → 29,422 | |
 | SH1, extrema, first revision | 8,901 → 8,787 | |
 | Time of day, sums | 112,126 → 66,001 | |
 | Time of day, extrema | 101,790 → 69,732 | |
 | One part per group, sums | 6,420 to 6,453 → 5,518 to 5,620 | |
 | One part per group, extrema | 12,025 → 7,960 | |
 | Many deltas, sums | 45,002 to 47,878 → 44,298 to 45,787 | 278,608 to 306,156 → 264,524 to 268,572 |
-| Many deltas, extrema | 116,733 to 118,536 → 78,483 to 80,970 | 2,319,512 → 1,536,843 |
+| Many deltas, extrema | 116,733 to 118,536 → 70,776 | 2,319,512 → 1,536,843 |
 
-Point reads of many deltas for the sums are level, within the variation of the compiler.
+Point reads of many deltas for the sums are level, within the variation of the compiler. The figures
+for the other trees were counted before a delta candidate was read with two loads instead of four;
+that change lowered the two extrema rows for the last revision of SH1 and for many deltas.
 
 ### Commits of one record
 
