@@ -389,7 +389,7 @@ resurrected or counted twice.
 
 - **Level:** MUST · **Status:** proposed · **Since:** 1.0
 - **Code:** `predicateAggregateCache`, `predicateStatsCache`, region page caches, page-skip bitmaps
-- **Verified by:** **Planned:** `RegionPredicatedAggregateVersioningTest` interleaves queries on revisions 1, 2, 1, 2 with one session and asserts each answer. A cache test runs the same predicate with literal `"admin"` and then `"guest"`, and with path `user.tags` and then `tags`, and asserts that no answer is reused.
+- **Verified by:** [TruncatedHistoryQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TruncatedHistoryQueryConformanceTest.java):`aScanVisitsThePagesOfTheRevisionItReads` and [PageSkipRegistryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/pageskip/PageSkipRegistryTest.java) (a page-skip bitmap is used for its own revision only). **Planned:** `RegionPredicatedAggregateVersioningTest` interleaves queries on revisions 1, 2, 1, 2 with one session and asserts each answer. A cache test runs the same predicate with literal `"admin"` and then `"guest"`, and with path `user.tags` and then `tags`, and asserts that no answer is reused.
 - **Evidence class:** doc-only
 - **Gap/note:** —
 

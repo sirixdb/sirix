@@ -73,7 +73,7 @@ tests = ["io.sirix.access.HashKindConfigurationConformanceTest", "io.sirix.acces
 # factory, including cold reopen; its name spans these entry points.
 [[association]]
 class = "io.sirix.query.SirixCompileChain"
-tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixBlockPipelineStrategy"
@@ -312,7 +312,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest"]
+tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
@@ -895,7 +895,7 @@ tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.Query
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]
 class = "io.sirix.query.StoreBoundExecutorCache"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
@@ -951,7 +951,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1222,4 +1222,24 @@ tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
 
 [[association]]
 class = "io.sirix.exception.SirixRevisionInUseException"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+
+[[association]]
+class = "io.sirix.cache.NamesCache"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+
+[[association]]
+class = "io.sirix.cache.PathSummaryCache"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonResourceSessionImpl"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexCatalog"
 tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]

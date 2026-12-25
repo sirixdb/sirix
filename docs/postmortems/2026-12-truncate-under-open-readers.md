@@ -40,11 +40,9 @@
   one, and fail there; they pass with the fence in use. `MappedTruncateRefusalConformanceTest` takes the
   decision of the platform that locks mapped files on every platform, and is the real case on Windows.
 - Siblings:
-  - Every other place that keeps something by revision number was checked. The page caches, index
-    controllers, catalogues, path-class records, valid-time cache and diff sidecars are cleared by the
-    truncation, and the readers that fill them hold the revision, so the fence covers them. One
-    exception remains and is named in TXN-404: an index controller requested for a removed revision
-    by a caller that holds no reader, at the moment of the truncation.
+  - The fence covers readers, not what a process keeps after its readers are closed. That is a fault
+    of its own with six places:
+    [State kept by revision number](2026-12-state-kept-by-revision-number.md).
   - Notifications of the derived maintainer opened a view of each commit that nothing read. It could
     have blocked a truncation that directly follows a commit, so it opens none now.
   - Compensation of a coordinated commit truncates while the hooks of the withdrawn commit may still

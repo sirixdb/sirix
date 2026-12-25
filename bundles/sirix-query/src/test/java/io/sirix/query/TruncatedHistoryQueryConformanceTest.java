@@ -122,6 +122,7 @@ final class TruncatedHistoryQueryConformanceTest {
    */
   @Test
   @Verifies("TXN-404")
+  @Verifies("QRY-403")
   void aScanVisitsThePagesOfTheRevisionItReads() {
     final StringBuilder records = new StringBuilder("[{\"rare\":5}");
     for (int i = 1; i < 999; i++) {
