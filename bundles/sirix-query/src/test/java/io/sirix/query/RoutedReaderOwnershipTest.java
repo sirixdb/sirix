@@ -1,5 +1,6 @@
 package io.sirix.query;
 
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.translator.TemporalAggregateRoute;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import io.sirix.spec.Verifies;
@@ -44,7 +45,10 @@ final class RoutedReaderOwnershipTest {
       """;
   private static final String AT_POINT = "xs:dateTime($r.vf) le $P and $P lt xs:dateTime($r.vt)";
   private static final String GROUPED = "{\"g\":0,\"n\":2,\"s\":9}";
+  private static final String JOINED = "{\"g\":0,\"s\":9}";
   private static final String OPEN = "jn:open('t','rows'," + TemporalReaderFixture.TX + ")";
+  private static final String IN_RANGE =
+      "xs:dateTime($r.vf) lt xs:dateTime('2024-04-01T00:00:00Z')" + " and xs:dateTime($r.vt) gt $P";
 
   @TempDir
   Path directory;
@@ -71,10 +75,7 @@ final class RoutedReaderOwnershipTest {
             GROUP.replace("SRC", "jn:scan-valid-time-index(" + OPEN + "," + TemporalReaderFixture.VALID + ")"),
             GROUPED),
         Arguments.of("a scan at a valid-time point", GROUP.replace("SRC", where(AT_POINT)), GROUPED),
-        Arguments.of("a scan over a valid-time range",
-            GROUP.replace("SRC",
-                where("xs:dateTime($r.vf) lt xs:dateTime('2024-04-01T00:00:00Z') and xs:dateTime($r.vt) gt $P")),
-            GROUPED),
+        Arguments.of("a scan over a valid-time range", GROUP.replace("SRC", where(IN_RANGE)), GROUPED),
         Arguments.of("a valid-time range over the bitemporal opener",
             GROUP.replace("SRC let",
                 "SRC where xs:dateTime($c.vf) lt xs:dateTime('2024-04-01T00:00:00Z')"
@@ -127,6 +128,58 @@ final class RoutedReaderOwnershipTest {
       assertTrue(route.getAsLong() >= served + CALLS, "every call is served by its route");
       readers.assertUnchanged(name);
     }
+  }
+
+  /** A joined grouping whose two sides are a scan and whose predicate adds a one-sided range. */
+  static Stream<Arguments> joinedRanges() {
+    final String join = JOIN.replace("where $a.id eq $b.id",
+        "where $a.id eq $b.id and xs:dateTime($a.vf) lt xs:dateTime('2024-04-01T00:00:00Z')"
+            + " and xs:dateTime($b.vf) lt xs:dateTime('2024-04-01T00:00:00Z')");
+    return Stream.of(
+        Arguments.of("an interval index scan",
+            join.replace("SRC", "jn:scan-valid-time-index(" + OPEN + "," + TemporalReaderFixture.VALID + ")")),
+        Arguments.of("a scan at a valid-time point", join.replace("SRC", where(AT_POINT))),
+        Arguments.of("a scan over a valid-time range", join.replace("SRC", where(IN_RANGE))));
+  }
+
+  /**
+   * A joined range over a scanned base answers what the generic pipeline answers, and holds back no
+   * more readers than it does. Both run on the generic pipeline here, which hands its documents out,
+   * so they stay open until the session closes (QRY-802); what must hold is that routing them opens
+   * no reader the generic pipeline does not, and that a second thread keeps reading.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("joinedRanges")
+  @Verifies("QRY-804")
+  void aJoinedRangeOverAScanAnswersAndOpensAsTheGenericPipeline(final String name, final String query)
+      throws Exception {
+    TemporalReaderFixture.create(directory);
+    try (final var store = TemporalReaderFixture.store(directory);
+        final var context = SirixQueryContext.createWithJsonStore(store);
+        final var routing = SirixCompileChain.createWithJsonStore(store);
+        final var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      final JsonResourceSession session = store.lookup("t").getDatabase().beginResourceSession("rows");
+      try (final var readers = new OpenReaders(session, 1)) {
+        // The first call of each chain fills the readers that are held across queries on purpose.
+        assertEquals(JOINED, TemporalReaderFixture.run(generic, context, query), name);
+        assertEquals(JOINED, TemporalReaderFixture.run(routing, context, query), name);
+
+        final int routed = opened(session, routing, context, query);
+        assertEquals(opened(session, generic, context, query), routed,
+            "the routed chain opens what the generic pipeline opens: " + name);
+        readers.assertOtherThreadReads(name);
+      }
+    }
+  }
+
+  /** The node transactions {@code CALLS} calls of {@code chain} leave open on {@code session}. */
+  private static int opened(final JsonResourceSession session, final SirixCompileChain chain,
+      final SirixQueryContext context, final String query) throws Exception {
+    final int before = session.activeTrxCount();
+    for (int call = 0; call < CALLS; call++) {
+      assertEquals(JOINED, TemporalReaderFixture.run(chain, context, query));
+    }
+    return session.activeTrxCount() - before;
   }
 
   /** Only the bitemporal opener refuses a resource without valid time. */
