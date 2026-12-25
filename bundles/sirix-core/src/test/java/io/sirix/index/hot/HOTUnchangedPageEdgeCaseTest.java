@@ -635,25 +635,28 @@ final class HOTUnchangedPageEdgeCaseTest {
     return history;
   }
 
-  static Stream<Arguments> kindsWithPostingPagesAndVersionings() {
-    return kindsAndVersionings().filter(
-        arguments -> arguments.get()[0] == HOTIndexKind.CAS || arguments.get()[0] == HOTIndexKind.VALID_TIME);
+  static Stream<Arguments> kindsWithPostingPagesVersioningsAndIds() {
+    return Stream.of(HOTIndexKind.CAS, HOTIndexKind.VALID_TIME)
+                 .flatMap(kind -> Stream.of(VersioningType.values())
+                                        .flatMap(versioning -> Stream.of(RUN[0], RUN[600])
+                                                                     .map(id -> Arguments.of(kind, versioning, id))));
   }
 
   /**
    * The postings of a key may live on a page of their own. A put that finds its posting there changes
-   * nothing, and another one replaces that page and thereby changes the leaf that refers to it.
+   * nothing, and another one replaces that page and thereby changes the leaf that refers to it. The
+   * key is the first one of the index, and thereby of its leaf, or one inside a leaf.
    */
   @ParameterizedTest
-  @MethodSource("kindsWithPostingPagesAndVersionings")
-  void aPostingOnAPageOfItsOwnIsNewOnce(final HOTIndexKind kind, final VersioningType versioning) {
+  @MethodSource("kindsWithPostingPagesVersioningsAndIds")
+  void aPostingOnAPageOfItsOwnIsNewOnce(final HOTIndexKind kind, final VersioningType versioning, final long id) {
     try (HOTIndexHistory history = loaded(kind, versioning, 3)) {
       final long referenced = AbstractHOTIndexWriter.REFERENCED_CHUNK_WRITES.get();
       history.smallPostingPages(true);
       // An odd number of puts: this writer folds every second one into the page, and the last as well,
       // so nothing waits beside the page when the other writer finds it.
       for (int payload = 2; payload < 13; payload++) {
-        history.put(RUN[600], payload);
+        history.put(id, payload);
       }
       assertTrue(AbstractHOTIndexWriter.REFERENCED_CHUNK_WRITES.get() > referenced, "the postings got their page");
       history.commit();
@@ -661,9 +664,9 @@ final class HOTUnchangedPageEdgeCaseTest {
 
       for (int round = 0; round < 4; round++) {
         final HOTCommittedPages before = history.pages();
-        history.put(RUN[600], 2 + round);
+        history.put(id, 2 + round);
         assertEquals(List.of(), history.commit().storedSince(before), "a posting that is there");
-        history.put(RUN[600], 20 + round);
+        history.put(id, 20 + round);
         assertEquals(1, history.commit().storedSince(before).stream().filter(StoredPage::leaf).count(),
             "a new posting changes one leaf");
       }

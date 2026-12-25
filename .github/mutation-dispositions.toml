@@ -1665,3 +1665,19 @@ BUILD FAILED in 29s'''
 [[mutant.evidence.sources]]
 path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java"
 sha256 = "af8ed09825860deb23c35bbd62147e72db4dd41b919d3520607532caf69431ee"
+
+[[mutant]]
+class = "io.sirix.index.hot.AbstractHOTIndexWriter"
+method = "mergeIntoStoredLeaf"
+descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[BI[BI[B)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [202]
+description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
+kind = "equivalent"
+checked_at = "f78393adf9f5dbeb093c0cd747a630a8f97aaef9"
+justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
+same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
+The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
+has the same entries, prefix and free space, and storeEntry with the same key and value succeeds again: the
+original returns true in every case. The mutant keeps the call and replaces only its result by true. No
+result, error, stored page or cost differs."""
