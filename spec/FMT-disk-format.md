@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the entries of removed names (FMT-503), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the last revision number (FMT-247), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -2499,6 +2499,40 @@ the public interface, commit and open the store again: both counts read 2^31, th
 and removing the record brings both back. Compare random sequences of increments, batches and
 decrements with exact integers.
 
+### FMT-503 — The entry of a removed name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`
+- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-25 for finding S6 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The audit proposed to keep the entry of every removed name. That would let a dictionary grow with the names it once had, so an entry is kept only while something stands behind it.
+
+A name dictionary gives each name a key. The key of a name is its Java string hash when that key is
+free, otherwise the first free key behind it, or the key that the name already has on the way there.
+Behind 2^31 − 1 and behind −2 comes 0; −1 means "no name" and is never a key. Every record that
+carries the name stores its key, so a key never moves.
+
+A name-count record (FMT-502) with the count 0 belongs to a *kept* entry: no record of the revision
+carries the name, but the key is taken. When the last occurrence of a name is removed:
+
+1. its entry MUST be kept, with the count 0, while the next key has an entry, because a name behind it
+   may have been placed there by a walk over this key;
+2. otherwise its two records MUST be removed, and so MUST the kept entries directly in front of it, one
+   after the other.
+
+A kept entry MUST NOT be given to another name. The next occurrence of its own name counts it up from
+0 again. A name therefore has at most one key in a revision and keeps it for as long as a record
+carries it, and a reader finds it by the walk alone. A dictionary whose names are all in use has no
+kept entry.
+
+**Acceptance criteria.** Compare random insertions and removals of names whose hashes are equal or
+neighbours, also around 2^31 − 1, −2, −1 and 0, with a plain map: one key for each name in use, exact
+counts, no key with two names, and a kept entry only in front of another entry; load the dictionary
+again on the way. In a store with "Aa" and "BB", which have the same hash, remove every "Aa", insert
+"BB" again, and require one key for "BB" in each revision, with and without a new process between them.
+
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 
 A temporal aggregate index stores its groups as slots of a HOT tree (`IndexType` id 12). The slots
@@ -2855,6 +2889,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-404 | See [FMT-404 evidence and remaining gaps](#fmt-404--one-form-of-every-persisted-structure). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
+| FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
 | FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
 | FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
 | FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |

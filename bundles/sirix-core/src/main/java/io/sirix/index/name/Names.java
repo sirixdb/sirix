@@ -215,7 +215,9 @@ public final class Names {
   }
 
   /**
-   * Remove a name.
+   * Remove one occurrence of a name. The entry of the last one goes with it, unless the next key of
+   * the probe chain is in use: then it stays with a count of 0 (FMT-503), because a name that was
+   * placed behind it is only found by a walk over it.
    *
    * @param key the key to remove
    */
@@ -225,19 +227,50 @@ public final class Names {
       final long countNodeKey = countNodeMap.get(key);
 
       if (prevValue - 1 == 0) {
-        nameMap.remove(key);
-        countNameMapping.remove(key);
-
-        storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
-        storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+        countNameMapping.put(key, 0);
+        releaseUnusedEntries(key, storageEngineWriter);
+        if (!nameMap.containsKey(key)) {
+          return;
+        }
       } else {
         countNameMapping.put(key, prevValue - 1);
+      }
+      final HashCountEntryNode hashCountEntryNode =
+          storageEngineWriter.prepareRecordForModification(countNodeKey, IndexType.NAME, indexNumber);
+      hashCountEntryNode.decrementValue();
+    }
+  }
 
-        final HashCountEntryNode hashCountEntryNode =
-            storageEngineWriter.prepareRecordForModification(countNodeKey, IndexType.NAME, indexNumber);
-        hashCountEntryNode.decrementValue();
+  /**
+   * Remove the entry at {@code lastKey} and the ones in front of it, as long as each has a count of 0
+   * and no entry behind it (FMT-503).
+   */
+  private void releaseUnusedEntries(final int lastKey, final StorageEngineWriter storageEngineWriter) {
+    int key = lastKey;
+    while (nameMap.containsKey(key) && countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
+      nameMap.remove(key);
+      countNameMapping.remove(key);
+      final long countNodeKey = countNodeMap.remove(key);
+      storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
+      storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+
+      if (key == 0) {
+        // Two keys lead to 0: the largest one, and the one in front of the "no name" key.
+        releaseUnusedEntries(Integer.MAX_VALUE, storageEngineWriter);
+        key = NO_NAME_KEY - 1;
+      } else if (key == Integer.MIN_VALUE) {
+        return;
+      } else {
+        key--;
       }
     }
+  }
+
+  /** The key behind this one in every probe chain. */
+  private static int nextKey(final int key) {
+    return key == Integer.MAX_VALUE || key == NO_NAME_KEY - 1
+        ? 0
+        : key + 1;
   }
 
   /**
@@ -379,15 +412,10 @@ public final class Names {
    * the same field agreeing on a key.
    *
    * <p>
-   * KNOWN LIMITATION, pre-existing and NOT addressed here: {@link #removeName} clears a slot outright
-   * when a name's last occurrence goes away, which truncates the chain of anything that had probed
-   * past it. Delete every record named {@code "Aa"} and then add one named {@code "BB"} and the walk
-   * stops at the freed 2112, giving {@code "BB"} a second entry alongside the 2113 it already owns.
-   * The standard repair is a tombstone, and it cannot be applied here as it stands: a key is not an
-   * internal slot number but a value persisted in every record that carries the name, so entries can
-   * be neither shifted nor renumbered, and tombstones would have to be part of the on-disk
-   * dictionary. The hazard needs a name to be fully deleted first; what this method fixes fired on
-   * the very first document containing a collision.
+   * A key is persisted in every record that carries the name, so entries can be neither shifted nor
+   * renumbered when a name goes. {@link #removeName} therefore leaves no free key in front of an
+   * entry that a walk could need to reach. The entry of a removed name still belongs to that name: it
+   * comes back to life with the next occurrence and is never given to another one.
    *
    * @param name the name to locate
    * @param hash {@code String.hashCode()} of the name, the head of its probe chain
@@ -407,19 +435,14 @@ public final class Names {
       if (stored == null || stored.string().equals(name)) {
         return key;
       }
-      key = key == Integer.MAX_VALUE
-          ? 0
-          : key + 1;
-      if (key == NO_NAME_KEY) {
-        key = 0;
-      }
+      key = nextKey(key);
     }
 
     throw new IllegalStateException("Name dictionary " + indexNumber + " is full; cannot store '" + name + "'.");
   }
 
   /**
-   * Get the name for the key.
+   * Get the name for the key. A removed name whose entry is kept (FMT-503) is still returned.
    *
    * @param key the key to look up
    * @return the string the key maps to, or {@code null} if no mapping exists
