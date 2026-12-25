@@ -56,6 +56,16 @@ final class HOTStoredNodeObserver implements InvocationHandler {
     return proxy;
   }
 
+  /** Watch all stored nodes under {@code reference}, also those that are resolved already. */
+  void watch(final PageReference reference) {
+    if (engine.loadHOTPage(reference) instanceof HOTIndirectPage node) {
+      childOffsets.computeIfAbsent(node, HOTStoredNodeObserver::offsets);
+      for (int slot = 0; slot < node.getNumChildren(); slot++) {
+        watch(node.getChildReference(slot));
+      }
+    }
+  }
+
   /** The offsets of the stored nodes that were loaded, in order, and again if loaded again. */
   List<Long> loadedNodes() {
     return loadedNodes;

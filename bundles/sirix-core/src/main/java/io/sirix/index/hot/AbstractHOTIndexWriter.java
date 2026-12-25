@@ -5916,9 +5916,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         //
         // A leaf the log does not own is stored and stays so (TXN-313): it always keeps its identity.
         // Its reference has no handle to share, so nothing ties the copy to the re-pointed source.
-        privatizeRoute(navResult, pathDepth);
-        final boolean preserveSourceIdentity =
-            !navResult.leafLogged || pathDepth > 0 && pathNodes[pathDepth - 1].getHeight() == 1;
+        final boolean preserveSourceIdentity = !navResult.leafLogged || pathNodes[pathDepth - 1].getHeight() == 1;
         HOTLeafPage copiedSourceLeaf = null;
         PageReference copiedSourceRef = null;
         final PageReference leafRef;

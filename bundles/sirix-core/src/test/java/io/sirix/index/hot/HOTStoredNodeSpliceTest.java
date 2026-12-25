@@ -30,7 +30,6 @@ import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A key whose place among the stored keys is not where the search ends is spliced into the trie:
@@ -52,18 +51,26 @@ final class HOTStoredNodeSpliceTest {
   @TempDir
   Path temporaryDirectory;
 
-  /** A valid trie, and a key that has to be spliced into it. */
+  /** A valid trie, and a key whose place is between or inside its nodes. */
   private enum Shape {
     /** The key lies between two keys of a leaf, but is routed to a leaf after it and fits in there. */
-    CUTS_A_LEAF(0x33, 2) {
+    CUTS_A_LEAF(0x33, 2, true) {
       @Override
       PageReference build(final Fixture trie) {
         return trie.node(new int[] {50, 54}, new int[] {0, 2, 3}, leaf(trie, 0x10), leaf(trie, 0x25, 0x2d, 0x34),
             trie.node(new int[] {52}, new int[] {0, 1}, leaf(trie, 0x37), leaf(trie, 0x3b)));
       }
     },
-    /** The key lies between the two leaves of a node, but is routed to the node before it. */
-    CUTS_A_NODE(0x60, 3) {
+    /** The key lies between the two leaves of a node, but is routed to the leaf before it. */
+    CUTS_A_NODE(0x35, 2, true) {
+      @Override
+      PageReference build(final Fixture trie) {
+        return fullNode(trie, new int[] {48, 52}, new int[] {0, 1, 2}, 0x80, leaf(trie, 0x04),
+            trie.node(new int[] {50}, new int[] {0, 1}, leaf(trie, 0x09), leaf(trie, 0x3a)));
+      }
+    },
+    /** The same after a node: the part before the key is cut once more when it is joined again. */
+    CUTS_A_NODE_AFTER_A_NODE(0x60, 3, true) {
       @Override
       PageReference build(final Fixture trie) {
         return fullNode(trie, new int[] {48, 51}, new int[] {0, 1, 2}, 0x80,
@@ -72,7 +79,7 @@ final class HOTStoredNodeSpliceTest {
       }
     },
     /** The key lies above all keys of a node, but is routed to a leaf after it. */
-    KEEPS_THE_NODE_BELOW_THE_KEY(0xa6, 2) {
+    KEEPS_THE_NODE_BELOW_THE_KEY(0xa6, 2, true) {
       @Override
       PageReference build(final Fixture trie) {
         return trie.node(new int[] {48, 49, 50, 51}, new int[] {0, 4, 8, 9, 10}, leaf(trie, 0x2b),
@@ -81,25 +88,44 @@ final class HOTStoredNodeSpliceTest {
       }
     },
     /** The key is routed to the first node and lies below all its keys. */
-    KEEPS_THE_NODE_ABOVE_THE_KEY(0x35, 2) {
+    KEEPS_THE_NODE_ABOVE_THE_KEY(0x35, 2, true) {
       @Override
       PageReference build(final Fixture trie) {
         return trie.node(new int[] {48, 49, 50, 51}, new int[] {0, 1, 2, 8, 12},
             fullNode(trie, new int[] {52}, new int[] {0, 1}, 0x4d, leaf(trie, 0x47)), leaf(trie, 0x5d),
             leaf(trie, 0x67), leaf(trie, 0x95), leaf(trie, 0xfe));
       }
+    },
+    /** The key becomes a child of the first node, whose bits are all below the one that parts them. */
+    JOINS_A_NODE(0x60, 2, false) {
+      @Override
+      PageReference build(final Fixture trie) {
+        return fullNode(trie, new int[] {48}, new int[] {0, 1}, 0x80,
+            trie.node(new int[] {53}, new int[] {0, 1}, leaf(trie, 0x40), leaf(trie, 0x44)));
+      }
+    },
+    /** The key and a leaf get a node of their own below a root that has a node among its children. */
+    PAIRS_WITH_A_LEAF(0x10, 2, false) {
+      @Override
+      PageReference build(final Fixture trie) {
+        return fullNode(trie, new int[] {48, 49}, new int[] {0, 1, 2}, 0x80, leaf(trie, 0x00),
+            trie.node(new int[] {53}, new int[] {0, 1}, leaf(trie, 0x40), leaf(trie, 0x44)));
+      }
     };
 
     private final long key;
     private final int nodes;
+    private final boolean spliced;
 
     /**
-     * @param key the key to splice in
+     * @param key the key to put
      * @param nodes how many nodes the committed trie has
+     * @param spliced whether nodes have to be cut for the key
      */
-    Shape(final long key, final int nodes) {
+    Shape(final long key, final int nodes, final boolean spliced) {
       this.key = key;
       this.nodes = nodes;
+      this.spliced = spliced;
     }
 
     abstract PageReference build(Fixture trie);
@@ -131,28 +157,37 @@ final class HOTStoredNodeSpliceTest {
     }
   }
 
+  /** What the transaction does with the keys that are there already. */
+  private enum Others {
+    STAY, CHANGE_BEFORE, CHANGE_AFTER
+  }
+
   @AfterEach
   void clearCaches() {
     Databases.clearGlobalCaches();
   }
 
   static Stream<Arguments> shapesAndVersionings() {
-    return Stream.of(Shape.values())
-                 .flatMap(
-                     shape -> Stream.of(VersioningType.values())
-                                    .flatMap(versioning -> Stream.of(false, true)
-                                                                 .map(more -> Arguments.of(shape, versioning, more))));
+    final List<Arguments> cases = new ArrayList<>();
+    for (final Shape shape : Shape.values()) {
+      for (final VersioningType versioning : VersioningType.values()) {
+        for (final Others others : Others.values()) {
+          cases.add(Arguments.of(shape, versioning, others));
+        }
+      }
+    }
+    return cases.stream();
   }
 
   /**
-   * @param more whether the transaction goes on to change every leaf, so that a reference shared with
-   *        a stored node would show
+   * @param others changing every leaf afterwards shows a reference that is shared with a stored node;
+   *        changing them before puts the same shape into the transaction log
    */
   @ParameterizedTest
   @MethodSource("shapesAndVersionings")
   @Verifies("TXN-313")
-  void aSpliceIntoStoredNodesStoresOnlyWhatItChanged(final Shape shape, final VersioningType versioning,
-      final boolean more) {
+  void aKeyAmongStoredNodesStoresOnlyWhatItChanges(final Shape shape, final VersioningType versioning,
+      final Others others) {
     final Path path = temporaryDirectory.resolve("database");
     final List<HOTStoredNodeObserver> observers = new ArrayList<>();
     try (Fixture trie = new Fixture(path, versioning, engine -> {
@@ -161,18 +196,20 @@ final class HOTStoredNodeSpliceTest {
     })) {
       trie.install(shape.build(trie));
       trie.commitBaselineAndReopen();
+      final HOTStoredNodeObserver engine = observers.getLast();
+      engine.watch(trie.storage.getRootReference());
+      if (others == Others.CHANGE_BEFORE) {
+        changeAll(trie);
+      }
       final long splices = AbstractHOTIndexWriter.COMPLETE_STRUCTURAL_FRONTIER_SPLICE.get();
       trie.put(shape.key << 8, new byte[] {1});
-      assertTrue(AbstractHOTIndexWriter.COMPLETE_STRUCTURAL_FRONTIER_SPLICE.get() > splices, "the key was spliced in");
-      if (more) {
-        for (final long key : trie.keys()) {
-          trie.put(key, new byte[] {2});
-        }
+      assertEquals(shape.spliced, AbstractHOTIndexWriter.COMPLETE_STRUCTURAL_FRONTIER_SPLICE.get() > splices,
+          "whether the key was spliced in");
+      if (others == Others.CHANGE_AFTER) {
+        changeAll(trie);
       }
-      observers.getLast().verifyUntouched();
-      trie.commitAndVerifyHistory("splice into stored nodes: " + shape + (more
-          ? ", then every leaf changed"
-          : ""));
+      engine.verifyUntouched();
+      trie.commitAndVerifyHistory("key among stored nodes: " + shape + ", other keys " + others);
     }
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -210,6 +247,7 @@ final class HOTStoredNodeSpliceTest {
           trie.leaf(0xc000)));
       trie.commitBaselineAndReopen();
       final HOTStoredNodeObserver engine = observers.getLast();
+      engine.watch(trie.storage.getRootReference());
       final long splits = AbstractHOTIndexWriter.OFF_PATH_OVERFLOW_OK.get();
       trie.put(0x0100, new byte[] {1});
       assertEquals(splits + 1, AbstractHOTIndexWriter.OFF_PATH_OVERFLOW_OK.get());
@@ -218,6 +256,12 @@ final class HOTStoredNodeSpliceTest {
       trie.put(0xc000, new byte[] {2});
       engine.verifyUntouched();
       trie.commitAndVerifyHistory("split at a bit of the stored node");
+    }
+  }
+
+  private static void changeAll(final Fixture trie) {
+    for (final long key : trie.keys()) {
+      trie.put(key, new byte[] {2});
     }
   }
 
