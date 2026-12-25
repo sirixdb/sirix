@@ -10,10 +10,10 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.json.JsonItem;
 import io.brackit.query.module.StaticContext;
 import io.sirix.query.ImplicitRevisionResolver;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.query.json.JsonDBItem;
-import io.sirix.query.json.JsonItemFactory;
 
 /**
  * <p>
@@ -63,41 +63,34 @@ public final class LastExisting extends AbstractFunction {
     }
 
     if (revisions != null) {
-      final var revision = revisions[revisions.length - 1];
-      final var rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      final var hasMoved = rtx.moveTo(item.getNodeKey());
-
-      if (hasMoved) {
-        if (revision < mostRecent) {
-          // Has been inserted, but never been removed, thus open most recent revision.
-          rtx.close();
-          return getJsonItem(item, mostRecent, resourceSession);
-        } else {
-          rtx.moveTo(item.getNodeKey());
-          return new JsonItemFactory().getSequence(rtx, item.getCollection());
-        }
-      } else {
-        rtx.close();
-        return getJsonItem(item, revision - 1, resourceSession);
+      final int revision = revisions[revisions.length - 1];
+      if (revision < mostRecent) {
+        // Has been inserted, but never been removed, thus open most recent revision.
+        return TemporalNavigation.itemIn(item, exists(resourceSession, revision, item.getNodeKey())
+            ? mostRecent
+            : revision - 1);
       }
+      final JsonItem changed = TemporalNavigation.itemIn(item, revision);
+      return changed == null
+          ? TemporalNavigation.itemIn(item, revision - 1)
+          : changed;
     }
 
     // Revision 1 is the first revision a resource can hold a record in; revision 0 is the empty
     // bootstrap revision, which the guard above already answers for.
     for (int revisionNumber = mostRecent; revisionNumber >= 1; revisionNumber--) {
-      final var rtx = resourceSession.beginNodeReadOnlyTrx(revisionNumber);
-      if (rtx.moveTo(item.getNodeKey())) {
-        return new JsonItemFactory().getSequence(rtx, item.getCollection());
-      } else {
-        rtx.close();
+      final JsonItem found = TemporalNavigation.itemIn(item, revisionNumber);
+      if (found != null) {
+        return found;
       }
     }
     return null;
   }
 
-  private JsonItem getJsonItem(JsonDBItem item, int revision, JsonResourceSession resourceSession) {
-    final var trx = resourceSession.beginNodeReadOnlyTrx(revision);
-    trx.moveTo(item.getNodeKey());
-    return new JsonItemFactory().getSequence(trx, item.getCollection());
+  /** Whether {@code revision} holds the node; {@code false} for the revision that removed it. */
+  private static boolean exists(final JsonResourceSession session, final int revision, final long nodeKey) {
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      return rtx.moveTo(nodeKey);
+    }
   }
 }
