@@ -138,13 +138,17 @@ diagnostics and accepted termination signals. Run the checker regressions with
 ## NativeExecutableArtifact
 
 [NATIVE-508](../../spec/NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path)
-for a built `sirix-cli`. Run it on the host, and with the environment, that built the executable:
+for a built `sirix-cli` or `sirix-rest-api`. Run it on the host, and with the environment, that built
+the executable:
 
 ```sh
 python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli
+python3 tests/native/check_executable.py --server bundles/sirix-rest-api/build/native/nativeCompile/sirix-rest-api
 ```
 
 It fails when the executable or a library beside it names the repository, `$HOME`, the Gradle user
-home, `$GRAALVM_HOME` or `$JAVA_HOME`, when the executable's log output for a corrupt store
-differs from the shipped format, or when a check cannot finish. `test_check_executable.py` tests the
+home, `$GRAALVM_HOME` or `$JAVA_HOME`, when the executable's log output differs from the shipped
+format (the CLI on a corrupt store; the server at its start, for a refused request and at its
+shutdown), or when a check cannot finish. A short home such as `/root` also matches XML text like
+`</root>`; build and check as a user whose home is longer. `test_check_executable.py` tests the
 checker itself and needs no executable.

@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """NATIVE-508: a shipped executable names no location of its build host and still logs at run time.
 
-usage: check_executable.py EXECUTABLE
+usage: check_executable.py [--server] EXECUTABLE
 
 Scans the executable and every shared library the image build wrote beside it for the repository,
-the user's home, the Gradle user home and the GraalVM and Java homes, then runs the executable
-against a store with two corrupt headers and compares its log output exactly.
+the user's home, the Gradle user home and the GraalVM and Java homes, then runs the executable and
+compares its log output exactly: sirix-cli against a store with two corrupt headers, and with
+--server the REST server through its start, one refused request and its shutdown.
 """
 
 import argparse
+import http.client
+import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 
 
@@ -24,6 +29,10 @@ GZIP_MAGIC = b'\x1f\x8b\x08'
 BEACON_SLOTS = (4096, 8192)
 LOG_LINE = re.compile(r'\d\d:\d\d:\d\d\.\d{3} \[main\] ERROR io\.sirix\.io\.\S+ - '
                       r'Both UberPage beacons are corrupt — unrecoverable')
+SERVER_LINE = re.compile(r'\d\d:\d\d:\d\d\.\d{3} \[vert\.x-eventloop-thread-\d+\] (INFO |WARN |ERROR) '
+                         r'io\.sirix\.rest\.SirixVerticle - \S.*')
+# The start of a server without authentication warns about it; no route takes the path.
+SERVER_EVENTS = ('AUTHENTICATION IS DISABLED (auth.mode=none)', 'Request failed: GET /no/such/route/here (statusCode=404)')
 TIME_LIMIT_SECONDS = 60
 
 
@@ -87,8 +96,11 @@ def run(executable, *arguments):
 
 def logged_lines(result):
     """Log events and the backend's set-up notes on either stream; both start with the time."""
-    return [line for stream in (result.stdout, result.stderr) for line in stream.splitlines()
-            if re.match(r'\d\d:\d\d:\d\d', line)]
+    return [line for stream in (result.stdout, result.stderr) for line in log_lines(stream)]
+
+
+def log_lines(stream):
+    return [line for line in stream.splitlines() if re.match(r'\d\d:\d\d:\d\d', line)]
 
 
 def corrupt_beacons(database):
@@ -120,6 +132,56 @@ def check_logging(executable):
             yield f'reading a corrupt store logged {logged!r}, expected one line like {LOG_LINE.pattern}'
 
 
+def free_port():
+    with socket.create_server(('127.0.0.1', 0)) as probe:
+        return probe.getsockname()[1]
+
+
+def request_when_up(process, port, path):
+    """The status of a GET as soon as the server listens, or None when it exits or never does."""
+    deadline = time.monotonic() + TIME_LIMIT_SECONDS
+    while process.poll() is None and time.monotonic() < deadline:
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=TIME_LIMIT_SECONDS)
+        try:
+            connection.request('GET', path)
+            return connection.getresponse().status
+        except ConnectionRefusedError:
+            time.sleep(0.05)
+        finally:
+            connection.close()
+    return None
+
+
+def check_server_logging(executable):
+    """The server's events reach standard error in the shipped format; standard output stays empty."""
+    with tempfile.TemporaryDirectory() as directory:
+        port, output, errors = free_port(), Path(directory, 'output'), Path(directory, 'errors')
+        configuration = Path(directory, 'configuration.json')
+        configuration.write_text(json.dumps({'use.http': True, 'auth.mode': 'none', 'port': port}))
+        # The storage root lies below user.home; the empty environment is the same as for the CLI.
+        command = [str(executable), f'-Duser.home={directory}', 'io.sirix.rest.SirixVerticle', '-conf', str(configuration)]
+        with output.open('w') as out, errors.open('w') as err, \
+                subprocess.Popen(command, env={}, cwd=directory, stdout=out, stderr=err) as process:
+            try:
+                status = request_when_up(process, port, '/no/such/route/here')
+                process.terminate()
+                process.wait(TIME_LIMIT_SECONDS)
+            finally:
+                process.kill()
+        written, logged = output.read_text(encoding='utf-8'), errors.read_text(encoding='utf-8')
+        if status != 404:
+            yield f'the server answered {status} to a path no route takes, expected 404; standard error {logged!r}'
+        if written:
+            yield f'the server wrote to standard output: {written!r}'
+        events = log_lines(logged)
+        for line in events:
+            if not SERVER_LINE.fullmatch(line):
+                yield f'the server logged {line!r}, expected a line like {SERVER_LINE.pattern}'
+        for event in SERVER_EVENTS:
+            if sum(event in line for line in events) != 1:
+                yield f'the server did not log {event!r} once: {events!r}'
+
+
 def attempted(check, description):
     """A check that cannot finish is a failure of its own and leaves the other verdicts standing."""
     try:
@@ -130,13 +192,14 @@ def attempted(check, description):
 
 def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--server', action='store_true', help='the executable is sirix-rest-api, not sirix-cli')
     parser.add_argument('executable', type=Path)
     options = parser.parse_args(arguments)
     executable = options.executable.resolve(strict=True)
     paths = host_paths(os.environ)
     files = shipped_files(executable)
     failures = [*attempted(check_host_paths(files, paths), 'the scan for build-host paths'),
-                *attempted(check_logging(executable), 'the logging check')]
+                *attempted((check_server_logging if options.server else check_logging)(executable), 'the logging check')]
     for failure in failures:
         print(f'NATIVE-508: {failure}', file=sys.stderr)
     print(f'NATIVE-508: scanned {", ".join(file.name for file in files)} for {", ".join(paths)}: '

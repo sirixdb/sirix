@@ -203,10 +203,6 @@ graalvmNative {
             buildArgs.add('--add-modules=jdk.incubator.vector')
             buildArgs.add('-H:+ForeignAPISupport')
             buildArgs.add('-H:+UnlockExperimentalVMOptions')
-            // Logging frameworks - build time
-            buildArgs.add('--initialize-at-build-time=org.slf4j')
-            buildArgs.add('--initialize-at-build-time=ch.qos.logback')
-            buildArgs.add('--initialize-at-build-time=org.xml.sax.helpers')
             buildArgs.add('--initialize-at-build-time=com.fasterxml.jackson')
             // Netty - all run time
             buildArgs.add('--initialize-at-run-time=io.netty')
@@ -224,7 +220,7 @@ graalvmNative {
         }
         main {
             imageName = 'sirix-rest-api'
-            mainClass = 'io.vertx.launcher.application.VertxApplication'
+            mainClass = 'io.sirix.rest.MainKt'
             // Build executable, not shared library
             sharedLibrary = false
             buildArgs.add('--enable-native-access=ALL-UNNAMED')
@@ -243,10 +239,6 @@ graalvmNative {
             buildArgs.add('-H:IncludeResources=.*\\.xml$')
             buildArgs.add('-H:IncludeResources=.*\\.json$')
             buildArgs.add('-H:IncludeResources=.*\\.pem$')
-            // Logging frameworks - build time
-            buildArgs.add('--initialize-at-build-time=org.slf4j')
-            buildArgs.add('--initialize-at-build-time=ch.qos.logback')
-            buildArgs.add('--initialize-at-build-time=org.xml.sax.helpers')
             buildArgs.add('--initialize-at-build-time=com.fasterxml.jackson')
             // Netty - all run time to avoid InetAddress in image heap issues
             buildArgs.add('--initialize-at-run-time=io.netty')
@@ -279,7 +271,7 @@ graalvmNative {
             // Quick build uses less memory and is faster (disable for production)
             quickBuild = project.hasProperty('quick-build') ? true : false
             // Allocate memory to the native-image compiler
-            jvmArgs.add('-Xmx16g')
+            jvmArgs.add('-XX:MaxRAMPercentage=80')
         }
     }
     toolchainDetection = false
