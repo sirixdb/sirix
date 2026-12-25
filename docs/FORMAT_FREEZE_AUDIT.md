@@ -1,7 +1,7 @@
 # Audit of the 1.0 on-disk format before the freeze
 
 **Read:** `main` at `0f01d501e` and seven storage-format branches, on 2026-12-25. **Changed:** nothing
-in the product. This page lists what would be regretted after the freeze, ranked, each with its
+in the product by the audit itself; [section 0](#0-state-of-the-repairs) says what the repairs changed since. This page lists what would be regretted after the freeze, ranked, each with its
 evidence, the smallest change and the cost. Byte counts come from stores built for this audit; there
 are no timings in it. The one later commit on `main`, `919920878`, adds a planner and changes no storage code.
 Requirements of the FMT chapter that only a branch defines are written *branch 228*, without the prefix,
@@ -11,6 +11,109 @@ A change is only *needed before the freeze* if a later release could not make it
 allows additions: a new page kind, codec, record kind or extension entry behind an `incompat` bit. What
 it does not allow is changing the meaning or width of a field that every 1.0 store already holds. So a
 reader that is too tolerant is listed under *should be*, not under *must be*: the feature words cover it.
+
+## 0. State of the repairs
+
+The repairs are on the branch `claude/sirixdb-format-audit-repairs-ik2kqm`, on top of the integrated format.
+Sections 1 to 7 stay as they were written against `main` and the single branches; where a repair differs
+from the proposal, this table is right. Every item is one commit, or two when the archives of stored
+examples had to be written again, and can be taken out alone. "Work" compares the code before and after the item.
+
+| Item | State | Requirement | Bytes | Work | Not covered, and what differs from the proposal |
+|---|---|---|---|---|---|
+| M1 | done, last commits, for the maintainer to decide after the timing | FMT-249 | 8 per HOT child, older fragment and overflow reference; 1 per record or node-history page with overflow references: +1.5 % in the test store below | one hash per page read from the file, see below | offsets in the side map of a HOT leaf (long postings, projection segments) stay without one: the content hash beside them is checked |
+| M2 | done | FMT-502 | 0 to −3 per path and name | the same number of fields; a varint instead of four bytes | the count stops with an error at 2^63−1 |
+| M3 | done | CONF-113 | settings file 775 → 774 bytes with the checksum of S2 | none in a read or commit | |
+| M4 | settled by the merge | none needed | 0 | none | checked: `ChangeLogSlab.FORMAT` is 5 and `TemporalAggregateIndexes.FORMAT` is 6 |
+| S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record" | FMT-248 | 0 | none on a page that can be read | |
+| S2 | done | CONF-114 | 30 per file | one hash when a file is opened or written | the sidecar files of update operations and the publish record; a settings file changed by hand is refused |
+| S3 | done | CONF-115 | 12 per catalogue | none in a read or commit | |
+| S4 | done | FMT-245 | 0 | two int comparisons per page read from the file | the page key of HOT pages and older fragments (FMT-227 of pull request 1672) |
+| S5 | done | FMT-246 | 0 | one comparison per stored length | the counts inside a RoaringBitmap of live keys; without a checksum a bitmap longer by one is not refused |
+| S6 | done | FMT-503 | 4 plus the name, only for a freed entry that another name follows in its probe chain | the work of the probe, only for colliding names | pull request 1711 repairs the same fault in memory only; one of the two is needed |
+| S7 | done | FMT-224 | −27 per revision root, −4 per name page, and one record page per store | one page less at creation | index type 2 and slot 1 stay retired; a test in pull request 1682 names the removed constant |
+| S8 | done | FMT-305 | 0 per node, fewer nodes for long keys | one shift per key extraction and one addition per key byte; the vector path is unchanged | counts below |
+| S9 | done | FMT-247 | 0 | one comparison per commit | the last revision is 2^31−2. Opening a resource holds the times and offsets of all revisions in arrays, so memory ends earlier |
+| S10 | done with M3 | CONF-113 | `dbsetting.obj` 167 → 132 bytes, checksum included | none | |
+| S11 | done | FMT-102 | 0 | two comparisons per opening | |
+
+**S8, what it brings.** 60,000 names that share a prefix and differ in places far apart, in a NAME index.
+Only NAME keys can be longer than 255 bytes; CAS keys end at 236.
+
+| Built by | Prefix | Nodes | Height | Mean depth of a leaf |
+|---|---:|---:|---:|---:|
+| single insertions, before | 301 | 69 | 6 | 3.22 |
+| single insertions, after | 301 | 14 | 2 | 1.91 |
+| bulk build, before | 300 | 49 | 3 | 2.40 |
+| bulk build, after | 300 | 33 | 2 | 2.00 |
+
+**M1, what it costs.** Test store: 20,000 records with a CAS index and five commits of 200 changes, `SLIDING_SNAPSHOT`
+with a window of 4.
+
+| Store | Integrated format | With all repairs but M1 | With M1 |
+|---|---:|---:|---:|
+| page bytes | 1,768,509 | 1,768,119 | 1,795,258 (+1.5 %) |
+| of it parents of HOT leaves (kind 13) | 7,895 | 7,895 | 17,557 |
+| of it indirect pages (kind 4) | 21,229 | 21,229 | 38,607 |
+| of it revision roots (kind 5) | 1,310 | 1,171 | 1,174 |
+
+Instructions of the reading thread without the compiler, counted with callgrind on compiled code. Every operation starts
+with empty caches and opens the database, because only a page that comes from the file is hashed.
+
+| Operation | Without M1 | With M1 | Difference |
+|---|---:|---:|---:|
+| hash of 256, 4,096 and 32,768 bytes | | 1,512; 9,234; 66,890 | about 900 and 2.1 per byte |
+| open a revision | 12,269,764 | 12,342,686 | +0.6 % |
+| point read through a CAS index | 18,966,512 | 18,863,181 | −0.5 % |
+| scan of the document | 612,425,870 | 614,601,442 | +0.4 % |
+| group by one field | 643,240,111 | 648,231,814 | +0.8 % |
+
+The point read cannot cost less with a hash more, so differences below about 1 % are not resolved by this
+count. An estimate from the cost per byte: one HOT leaf and up to three older
+fragments of about 3,000 bytes per page of the document are about 25,000 instructions, 0.1 to 0.2 %. A read of cached pages and a commit do no more hashing: the writer had the hash already.
+
+*Can the hash be taken over bytes that are read anyway?* Yes. It covers the stored frame, which the reader loads
+whole when it verifies; the one path that loads parts of a frame is used only with verification off.
+
+*Do both ways cost the same?* The hash in the reference and the hash behind the length word cover the same
+bytes of the same pages, so the work of a read is the same. They differ in bytes (0.04 % and 1.9 % against 0.15 % and 0.18 % in the two
+stores of [M1](#m1-references-without-a-checksum)) and in what they find: only the first finds an old page at the right offset. The first is built.
+
+*Timing.* Nothing here is a timing. The paired run is a stage of its own in the driver, old arm the commit
+before M1:
+
+```bash
+bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
+```
+
+*To take it out:* revert the two commits "Store a checksum in every reference to a page" and
+"Write both fixture archives again for FMT-249", newest first.
+
+**The damage runs again,** same tool, seeds and trials as in [section 6](#6-the-damage-runs), over a store
+that each build wrote itself:
+
+| Run | Build | Trials | Refused or declined | Wrong answer, no message | Raw exception | No end, memory | Unchanged |
+|---|---|---:|---:|---:|---:|---:|---:|
+| every region, seed 11 | without M1 | 860 | 443 | 3 | 1 | 0 | 413 |
+| | with M1 | 860 | 454 | **0** | 0 | 0 | 406 |
+| kinds 1, 9 and 12, seed 77 | without M1 | 900 | 591 | 88 | 13 | 3 | 205 |
+| | with M1 | 900 | 763 | **0** | 0 | 0 | 137 |
+| kinds 1, 9, 12, 13 and 21, seed 99 | without M1 | 560 | 339 | 34 | 3 | 1 | 183 |
+| | with M1 | 560 | 410 | **0** | 0 | 0 | 150 |
+| every image, checksums off, seed 5 | without M1 | 360 | 123 | 12 | 5 | 1 | 219 |
+| | with M1 | 360 | 110 | 9 | 7 | 0 | 234 |
+
+*Why the column is not 0 without M1.* All 125 wrong answers with checksums on are in the pages that M1 is about: HOT leaves (kind 12),
+older fragments of record and node-history pages (kinds 1 and 21) and overflow pages (kind 9). The damaged byte is a value, a key
+or a member of a posting, and every value of it is a legal one, so no decoder can see it; the strict
+decoders of S4 and S5 find only what contradicts itself. The reads without an end follow a changed neighbour key inside a
+stored path node, which is legal in the same way. With checksums switched off by the user, M1 checks
+nothing, and the same is true of the last two rows.
+
+**Found on the way and not repaired.** All three are on `main` as well. (1) `keyForName` of a read
+transaction (`access/trx/node/AbstractNodeReadOnlyTrx.java:460`) hashes the name and ignores collisions, so it
+gives the key of the first of two colliding names. (2) A writer reports the name counts of the last commit
+inside an open transaction. (3) `readRevisions` loads the time and offset of every revision when a resource is opened.
 
 ## 1. Must be changed before the freeze
 
