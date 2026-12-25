@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @Isolated
 final class TemporalAggregateCatalogueWorkBudgetTest {
   private static final String CATALOGUE = """
-      <indexes><index type="TEMPORAL_AGGREGATE" dbType="JSON" id="0">
+      <indexes version="1"><index type="TEMPORAL_AGGREGATE" dbType="JSON" id="0">
       <path>/[]</path><temporalAggregate projection="2">
       <group left="1"/><lane left="3" right="-1" operations="14"/>
       </temporalAggregate></index></indexes>

@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONF-115](CONF-configuration.md#conf-115--the-names-of-an-index-catalogue) and amend CONF-103. An index
+  catalogue has a version and holds only the names of the table; dbsetting.obj holds five members in
+  their order. Anything else is refused with its name.
 - Add [CONF-114](CONF-configuration.md#conf-114--checksums-of-settings-files-and-index-catalogues). The two
   settings files and the index catalogues end with an XXH3-64 of all bytes before it, which is always
   verified. They are UTF-8 on every machine.

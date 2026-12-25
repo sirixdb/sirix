@@ -531,33 +531,45 @@ public final class DatabaseConfiguration {
     try (final JsonReader jsonReader =
         new JsonReader(new StringReader(TextFileChecksum.openJson(Files.readAllBytes(configFile), configFile)))) {
       jsonReader.beginObject();
-      final String firstName = jsonReader.nextName();
-      if (!firstName.equals("ID")) {
-        throw new SirixIOException(configFile + ": expected the member 'ID' first but found '" + firstName + "'");
+      final int ID = readMember(jsonReader, "ID", JsonReader::nextInt, configFile);
+      final long databaseId = readMember(jsonReader, "databaseId", JsonReader::nextLong, configFile);
+      final String type = readMember(jsonReader, "databaseType", JsonReader::nextString, configFile);
+      final long maxSegmentAllocationSize =
+          readMember(jsonReader, "maxSegmentAllocationSize", JsonReader::nextLong, configFile);
+      if (jsonReader.hasNext()) {
+        throw new SirixIOException(configFile + ": unknown database settings field '" + jsonReader.nextName() + "'");
       }
-      final int ID = jsonReader.nextInt();
-
-      // Read databaseId if present (for backward compatibility)
-      long databaseId = -1;
-      String nextName = jsonReader.nextName();
-      if (nextName.equals("databaseId")) {
-        databaseId = jsonReader.nextLong();
-        nextName = jsonReader.nextName();
-      }
-
-      assert nextName.equals("databaseType");
-      final String type = jsonReader.nextString();
-      final String maxSegmentAllocationSizeName = jsonReader.nextName();
-      assert maxSegmentAllocationSizeName.equals("maxSegmentAllocationSize");
-      final long maxSegmentAllocationSize = jsonReader.nextLong();
       jsonReader.endObject();
       final DatabaseType dbType =
-          DatabaseType.fromString(type).orElseThrow(() -> new IllegalStateException("Type can not be unknown."));
+          DatabaseType.fromString(type)
+                      .orElseThrow(() -> new SirixIOException(configFile + ": unknown databaseType '" + type + "'"));
 
       return new ParsedConfig(ID, databaseId, dbType, maxSegmentAllocationSize, attributes.lastModifiedTime(),
           attributes.size());
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  /** The members have a fixed order (CONF-103). */
+  private static <T> T readMember(final JsonReader reader, final String name, final MemberValue<T> value,
+      final Path file) throws IOException {
+    final String found = reader.hasNext()
+        ? reader.nextName()
+        : "";
+    if (!found.equals(name)) {
+      throw new SirixIOException(
+          file + ": expected the database settings field '" + name + "' but found '" + found + "'");
+    }
+    try {
+      return value.read(reader);
+    } catch (final IllegalStateException | NumberFormatException wrongKind) {
+      throw new SirixIOException(file + ": the database settings field '" + name + "' has no valid value", wrongKind);
+    }
+  }
+
+  @FunctionalInterface
+  private interface MemberValue<T> {
+    T read(JsonReader reader) throws IOException;
   }
 }

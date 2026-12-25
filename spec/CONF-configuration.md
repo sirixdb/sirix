@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110), the two supported hash kinds (CONF-111) and the names of formats that settings hold (CONF-113), and the checksums of the text files of a store (CONF-114). General tuning knobs are outside this persisted-settings freeze slice.
+P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110), the two supported hash kinds (CONF-111) and the names of formats that settings hold (CONF-113), the checksums of the text files of a store (CONF-114), and the names an index catalogue may hold (CONF-115). General tuning knobs are outside this persisted-settings freeze slice.
 
 ## Requirements
 
@@ -41,11 +41,11 @@ The resource-settings writer MUST emit the names, nesting and types in the table
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`deserializeOnce`
-- **Verified by:** [DatabaseConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/conf/DatabaseConfigurationTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** DatabaseSettingsConformance: atomic replacement under concurrent readers, moved/copied directory with old source present, cache mutation isolation and invalid JSON.
+- **Verified by:** [DatabaseSettingsFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseSettingsFormConformanceTest.java) (each member missing, renamed, moved or of a wrong kind); [DatabaseConfigurationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/conf/DatabaseConfigurationTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java) **Planned:** DatabaseSettingsConformance: atomic replacement under concurrent readers, moved/copied directory with old source present, cache mutation isolation and invalid JSON.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Database parser uses positional/assert checks in some places; resource-settings strict unknown-field guarantees are not claimed for this separate parser.
+- **Gap/note:** Until the format audit (S3) the parser checked the names with `assert` only, so a build without assertions took the next value for a member whatever its name was.
 
-dbsetting.obj MUST carry ID (maximum resource ID), databaseId (database identity when assigned), databaseType and maxSegmentAllocationSize. Serialization MUST write a temporary file, force its contents and atomically replace the settings file, and the replacement MUST be durable when serialization returns (TXN-616); it holds no path of the database (CONF-113), so a moved or restored directory is read where it lies. Cache reuse MUST NOT share mutable configuration instances among callers.
+dbsetting.obj MUST carry ID (maximum resource ID), databaseId (database identity, -1 when none is assigned), databaseType, maxSegmentAllocationSize and the checksum (CONF-114), in this order and nothing else. A reader MUST refuse a missing, misplaced or unknown member, an unknown databaseType and a value of the wrong kind with a message that names the file and the member. Serialization MUST write a temporary file, force its contents and atomically replace the settings file, and the replacement MUST be durable when serialization returns (TXN-616); it holds no path of the database (CONF-113), so a moved or restored directory is read where it lies. Cache reuse MUST NOT share mutable configuration instances among callers.
 
 ### CONF-104 — Current creation defaults
 
@@ -270,6 +270,48 @@ the three files of a store: every single flipped bit and every shortened length 
 bit in the version, is refused as another version. A rewritten file (CONF-109, FMT-209) holds a valid
 checksum. A name outside ASCII gives the same bytes under another default charset.
 
+### CONF-115 — The names of an index catalogue
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [IndexCatalogueForm.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexCatalogueForm.java); [Indexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/Indexes.java):`init`, `materialize`
+- **Verified by:** [IndexCatalogueFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/IndexCatalogueFormConformanceTest.java) (each attribute and element of a hand-made catalogue renamed, removed, added and repeated)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A reader ignored the names it did not know, so a definition of a later release would have been read as another definition ([audit, S3](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze)). This form has no optional extension: a release that adds a name to a catalogue raises the version, or sets a feature bit (FMT-205), because an engine that does not know a part of a definition cannot maintain the index.
+
+An index catalogue `indexes/<revision>.xml` holds the element `indexes` with `version="1"` and one element
+`index` for each definition, in the order the definitions were created. `index` has `id` and
+`dbType` (`XML` or `JSON`), and by its `type`:
+
+| `type` | Further attributes | Elements |
+|---|---|---|
+| `PATH` | none | `path`, any number |
+| `CAS` | `keyType`; optional `unique`, `numericValuesOnly`, `completeNumericCoverage` | `path`, any number |
+| `NAME` | none | at most one `excluding` and one `including`, each with any number of `name` |
+| `VALIDTIME` | `keyType`; `validTimeFormat` | `path`, any number |
+| `VECTOR` | `dimension`, `distanceType`, `hnswM`, `hnswEfConstruction`, `hnswEfSearch` | `path`, any number |
+| `PROJECTION` | none | at most one each of `path`, `projectionFields`, `projectionSort` |
+| `TEMPORAL_AGGREGATE` | none | at most one `path` and one `temporalAggregate` |
+
+- `path` holds the text of a JSON path, or for XML one `step` with `axis` and optionally `uri`, `prefix` and
+  `local` for each step. `name` has `uri`, `prefix` and `local`.
+- `projectionFields` holds a `projectionField` with `contentType` and the content of a `path` for each column;
+  `projectionSort` holds a `keyColumn` with `column` for each sort key.
+- `temporalAggregate` has `projection` and holds `group` with `left`, and `lane` with `left`, `right` (-1 for
+  none) and `operations`.
+- Numbers are decimal without sign or leading zero, `right` excepted. Truth values are `true` or `false`. An
+  absent truth value means `false`.
+
+A reader MUST refuse a catalogue without the version or with another one, an element, attribute or text
+that is not in the table, an attribute the table requires and that is missing, an element repeated beyond
+the table, and a number or truth value in another form. The refusal MUST name what is wrong. One case stays
+as it is: a `VALIDTIME` index without `validTimeFormat`, or with another value than 6, is not used, and the
+resource can be read but not written.
+
+**Acceptance criteria.** A catalogue made by hand with every type reads back with its definitions and is
+what the writer emits for them. Each change of it that the paragraph above lists is refused.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -367,4 +409,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
 | CONF-113 | See [CONF-113 verification](#conf-113--settings-name-formats-not-code-or-places). | partial |
 | CONF-114 | See [CONF-114 verification](#conf-114--checksums-of-settings-files-and-index-catalogues). | partial |
+| CONF-115 | See [CONF-115 verification](#conf-115--the-names-of-an-index-catalogue). | partial |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |
