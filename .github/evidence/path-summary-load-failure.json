@@ -4,7 +4,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathsummaryloadfailuretest.anunreadablerecordfailstheopenandleavesnopartialsummarybehind",
       "kind": "fail-before",
-      "commit": "12c730dc8f7c03ba6ec518f4f5f69ffca908eee7",
+      "commit": "e8e3d150b717e91f790eae62214f02f0093260f9",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.path.summary.PathSummaryLoadFailureTest.anUnreadableRecordFailsTheOpenAndLeavesNoPartialSummaryBehind",
@@ -14,13 +14,13 @@
       "head_tests": 6,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 4,
-      "base_failed": 3
+      "base_tests": 2,
+      "base_failed": 1
     },
     {
       "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathsummaryloadfailuretest.anopensummarywhoserootcannotbereadrefusesthepathlookup",
       "kind": "fail-before",
-      "commit": "12c730dc8f7c03ba6ec518f4f5f69ffca908eee7",
+      "commit": "e8e3d150b717e91f790eae62214f02f0093260f9",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.index.path.summary.PathSummaryLoadFailureTest.anOpenSummaryWhoseRootCannotBeReadRefusesThePathLookup",
@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.cache.reissuedrevisioncachetest",
       "kind": "fail-before",
-      "commit": "12c730dc8f7c03ba6ec518f4f5f69ffca908eee7",
+      "commit": "e8e3d150b717e91f790eae62214f02f0093260f9",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.cache.ReissuedRevisionCacheTest",
@@ -52,7 +52,7 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.reissuedrevisionquerytest",
       "kind": "fail-before",
-      "commit": "12c730dc8f7c03ba6ec518f4f5f69ffca908eee7",
+      "commit": "e8e3d150b717e91f790eae62214f02f0093260f9",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.ReissuedRevisionQueryTest",
@@ -68,17 +68,17 @@
     {
       "id": "fail-before-sirix-query-test-io.sirix.query.pageskiprevisionpropertytest",
       "kind": "fail-before",
-      "commit": "12c730dc8f7c03ba6ec518f4f5f69ffca908eee7",
+      "commit": "e8e3d150b717e91f790eae62214f02f0093260f9",
       "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-query:test",
       "filter": "io.sirix.query.PageSkipRevisionPropertyTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 4,
+      "head_tests": 5,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 4,
+      "base_tests": 5,
       "base_failed": 4
     }
   ]
