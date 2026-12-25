@@ -16,7 +16,7 @@
   copies them from the combined page when it is written. `KeyValueLeafPage.copySlotFromPage` looked
   for a slot or for the image beside the page, found neither, and returned. The reference stayed
   behind in the combined page, which is discarded. The page written ahead of a commit had a check for
-  this and failed instead.
+  this and failed instead, with "Async commit failed".
 - Why tests missed it: overflow records were tested with values that are too large from the start.
   Those are written as overflow records and copied together with their page. No test let records leave
   a page during a merge and then wrote that page again. The tests with a diff log could not see it
@@ -24,7 +24,8 @@
 - Regression test: `recordsThatOutgrowTheirPageTogetherAreKept` and
   `stringsThatFitOnlyWhileCompressedAreKept` in `RestoreWindowConformanceTest`:
   `./gradlew :sirix-core:test --tests '*RestoreWindowConformanceTest'`. Each runs all versioning types,
-  windows 1 to 3, with and without compression, and with and without a flush before the commit.
+  windows 1 to 3, with and without compression, and with and without a flush before the commit, on two
+  pages. `SlotCopyRefusalTest` covers the copy itself.
   `RestoreWindowPropertyTest` now draws long compressible strings for every window. The evidence
   manifest [restore-window-of-one.json](../../.github/evidence/restore-window-of-one.json) records the
   failure before the change.
@@ -33,7 +34,8 @@
 
 ## The change
 
-The copy takes over the reference when the source holds nothing else for the slot. The new page names
+The copy takes over the reference when the source holds nothing else for the slot. If the source does
+not hold the record at all, the copy fails and the page is not written. The new page names
 the same overflow page, so the value is written once. No stored form is new: a record held by a
 reference alone is what a large value has always been. A page whose records all fit does not
 reach the changed code.

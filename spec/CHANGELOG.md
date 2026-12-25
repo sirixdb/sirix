@@ -9,7 +9,7 @@
   window admits is refused.
 - Amend [VER-301](VER-versioning-bitemporal.md#ver-301--versioning-strategy-equivalence). A record that
   no longer fits its page once the fragments are combined is stored outside it, and every page written
-  from the combined one names it there.
+  from the combined one names it there. Writing a page fails if a record it has to keep is missing.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

@@ -304,8 +304,9 @@ final class RestoreWindowConformanceTest {
   @Verifies("VER-301")
   void recordsThatOutgrowTheirPageTogetherAreKept(final VersioningType type, final int window,
       final StringCompressionType compression, final boolean flushEarly) {
-    final int values = 1_000;
-    final int rewritesPerRevision = 200;
+    // Two pages of values.
+    final int values = 2_000;
+    final int rewritesPerRevision = 400;
     final int revisions = 7;
     final Random random = new Random(1);
     final List<List<String>> model = new ArrayList<>();
@@ -339,7 +340,9 @@ final class RestoreWindowConformanceTest {
       final StringCompressionType compression, final boolean flushEarly) {
     final List<List<String>> model = new ArrayList<>();
     final List<String> current = new ArrayList<>();
-    for (int i = 0; i < 1_100; i++) {
+    // Two pages of values, and a change to each of them per revision.
+    final int values = 2_000;
+    for (int i = 0; i < values; i++) {
       current.add(i % 8 == 0
           ? "y".repeat(Constants.MAX_RECORD_SIZE + 1) + i
           : "small-" + i);
@@ -347,6 +350,7 @@ final class RestoreWindowConformanceTest {
     model.add(List.copyOf(current));
     for (int revision = 2; revision <= 2 * window + 2; revision++) {
       current.set(revision, "changed-" + revision);
+      current.set(values - revision, "changed-" + revision);
       model.add(List.copyOf(current));
     }
     assertRewrittenPageKeepsEveryRecord(type, window, compression, flushEarly, model);
