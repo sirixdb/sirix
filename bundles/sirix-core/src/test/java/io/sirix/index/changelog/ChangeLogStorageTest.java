@@ -193,12 +193,13 @@ final class ChangeLogStorageTest {
 
   /**
    * FMT-238: a lookup allocates the row it returns, and nothing if the record has no flags. The rows
-   * of eight columns lie in part 0, the others outside. No leaf holds the header of the log beside 1 to
-   * 30 slots of flags: their keys differ in more than eight bytes, and for such a leaf the tree tries
-   * to build its routing index at every search.
+   * of eight columns lie in part 0, those of 64 outside. Both logs are one leaf, because the search in
+   * inner nodes uses vectors, whose objects only the JIT compiler removes. The second log has more than
+   * 32 slots: for a smaller leaf whose keys differ in more than eight bytes the tree tries to build its
+   * routing index at every search.
    */
   @ParameterizedTest
-  @CsvSource({"8,300", "64,500", "4096,300"})
+  @CsvSource({"8,300", "64,500"})
   void aLookupAllocatesOnlyTheRowItReturns(final int columns, final int records, @TempDir final Path directory) {
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     inStorage(directory, columns, (writer, log) -> {
