@@ -1131,13 +1131,15 @@ pages or allocate more than the plain form does. A thread MAY keep one table of 
 alone, as it was written and read before this requirement.
 
 - *Sum.* A sum over plain or divisor codes MUST take codes of 17 to 28 bits two from each load, and
-  all others from words that are each loaded once: for each width the loop that executes fewer
-  instructions.
+  all others from words that are each loaded once. Sums and extremes of a lane without codes MUST come
+  from its base and the number of rows, not from its cells.
 - *Decoding.* The codes of a plain run and of a divisor form of up to 28 bits MUST be taken two from
   one load. A plain run of wider codes MUST load each of its words once, not once per code. A run that
   ends behind its segment MUST be refused before the first cell is written.
-- *Pruned row groups.* A scan that skips a row group by its bounds or presence MUST NOT read the
-  lane behind the selector: neither the divisor, nor the entries, nor the codes.
+- *Pruned row groups.* A scan that skips a row group by its bounds MUST read nothing else of its
+  segment, and one that skips it by its presence nothing of its lane.
+- *Literals.* A filter over a dictionary MUST read the entries of a row group once, also for a range:
+  the first bound reads them in order and checks them, the second MUST look at no more than nine.
 - *State of a scan.* A scan MUST NOT allocate for the lanes it reads: a thread keeps one state per
   column of a scan and uses it again. A scan without a filter allocates nothing.
 - *Search for a divisor.* A writer MUST stop as soon as the divisor of the cells it has seen is too

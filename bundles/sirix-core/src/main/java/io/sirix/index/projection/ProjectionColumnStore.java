@@ -5036,6 +5036,11 @@ public final class ProjectionColumnStore {
     return ProjectionIndexRowGroupCodec.codesSummedInPairs();
   }
 
+  /** Entries of integer dictionaries read from their segments (FMT-240). */
+  public static long dictionaryEntriesRead() {
+    return ProjectionIntegerForms.entriesRead();
+  }
+
   /** Places looked at while a writer searched the dictionary entries of integer cells (FMT-240). */
   public static long dictionarySlotsProbed() {
     return ProjectionIntegerForms.slotsProbed();

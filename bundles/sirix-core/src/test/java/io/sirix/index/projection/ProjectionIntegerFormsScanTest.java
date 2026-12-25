@@ -13,6 +13,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.List;
@@ -92,6 +93,47 @@ final class ProjectionIntegerFormsScanTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(longs = {42, -42})
+  void aConstantColumnAnswersLikeALoop(final long cell) {
+    final long[] values = new long[ROWS];
+    Arrays.fill(values, cell);
+    final boolean[] present = new boolean[ROWS];
+    for (int row = 0; row < ROWS; row++) {
+      present[row] = row % 5 != 0;
+    }
+    final long[] others = new long[100];
+    Arrays.fill(others, 2 * cell);
+    final List<Column> groups =
+        List.of(Column.of(values), new Column(ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG, values, present),
+            Column.of(others), Lane.PLAIN.column(true));
+    groups.subList(0, 3).forEach(group -> assertEquals(0, group.lane()[8]));
+    final Store store = Store.of(groups.stream().map(Column::encoded).toList());
+    assertScan(store, groups, new ColumnPredicate[0]);
+    for (final Op op : new Op[] {Op.GT, Op.EQ, Op.NE}) {
+      assertScan(store, groups, new ColumnPredicate[] {ColumnPredicate.numeric(0, op, cell)});
+    }
+  }
+
+  /** The filter keeps only rows without a value, so the constant must not become an extreme. */
+  @Test
+  void aConstantThatNoKeptRowHoldsIsNoExtreme() {
+    final byte kind = ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG;
+    final ProjectionIndexRowGroupPage page = new ProjectionIndexRowGroupPage(new byte[] {kind, kind});
+    final boolean[] no = new boolean[2];
+    for (int row = 0; row < 100; row++) {
+      final boolean has = row % 2 == 0;
+      page.appendRow(row + 1L, new long[] {has
+          ? 42
+          : 0, row % 2}, no, new String[2], new boolean[] {has, true}, no, no, no);
+    }
+    final Store store = Store.of(List.of(ProjectionIndexColumnSegmentCodec.encode(page.serialize())));
+    final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(),
+        new ColumnPredicate[] {ColumnPredicate.numeric(1, Op.EQ, 1)}, 0, result, store.fetcher());
+    assertArrayEquals(new long[] {0, 0, Long.MAX_VALUE, Long.MIN_VALUE}, result);
+  }
+
   @Test
   void everyRowGroupIsReadWithItsOwnDictionary() {
     final List<Column> groups = IntStream.range(0, 3).mapToObj(group -> {
@@ -107,19 +149,19 @@ final class ProjectionIntegerFormsScanTest {
 
   /**
    * A row group whose bounds exclude the predicate is skipped by its bounds alone: whatever stands
-   * behind the selector is neither read nor checked. The same damage is refused as soon as a row
-   * group is read.
+   * behind them is neither read nor checked. The same damage is refused as soon as a row group is
+   * read.
    */
   @ParameterizedTest
-  @EnumSource(value = Lane.class, mode = EnumSource.Mode.EXCLUDE, names = "PLAIN")
-  void aPrunedRowGroupIsNotReadBehindItsSelector(final Lane lane) {
+  @EnumSource(Lane.class)
+  void aPrunedRowGroupIsNotReadBehindItsBounds(final Lane lane) {
     final Column column = lane.column(false);
     final Store store = Store.of(List.of(column.encoded()));
     final byte[] segment = store.columns().columnBytes(0, store.fetcher())[0];
-    Arrays.fill(segment, column.laneOffset() + 9, segment.length, (byte) 0);
+    // Behind the two bounds; 255 is no presence marker and no selector.
+    Arrays.fill(segment, 23, segment.length, (byte) 0xFF);
     final ColumnPredicate[] beyond = {ColumnPredicate.numeric(0, Op.GT, Long.MAX_VALUE - 1)};
     final ColumnPredicate[] within = {ColumnPredicate.numeric(0, Op.GE, column.values()[0])};
-    assertTrue(ProjectionColumnSegmentFoldScan.eligible(store.columns(), beyond, 0, store.fetcher()));
     assertEquals(0, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), beyond, store.fetcher()));
     final long[] nothing = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), beyond, 0, nothing, store.fetcher());
@@ -172,6 +214,9 @@ final class ProjectionIntegerFormsScanTest {
       assertBounds(cells, literal, ProjectionIntegerForms.translate(literal, Bound.FLOOR, lane, 9, 6, cells[0]),
           ProjectionIntegerForms.translate(literal, Bound.CEILING, lane, 9, 6, cells[0]),
           ProjectionIntegerForms.translate(literal, Bound.EXACT, lane, 9, 6, cells[0]));
+      assertBounds(cells, literal, ProjectionIntegerForms.search(literal, Bound.FLOOR, lane, 9, 6, cells[0]),
+          ProjectionIntegerForms.search(literal, Bound.CEILING, lane, 9, 6, cells[0]),
+          ProjectionIntegerForms.search(literal, Bound.EXACT, lane, 9, 6, cells[0]));
     }
   }
 

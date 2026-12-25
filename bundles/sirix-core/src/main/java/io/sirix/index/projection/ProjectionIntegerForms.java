@@ -51,6 +51,7 @@ final class ProjectionIntegerForms {
 
   /** Counted only where {@link ProjectionColumnStore#segmentDiagEnabled()}. */
   private static final LongAdder SLOTS_PROBED = new LongAdder();
+  private static final LongAdder ENTRIES_READ = new LongAdder();
 
   /** No code of a lane is as large: a literal beyond every cell translates to it. */
   private static final long BEYOND_EVERY_CODE = 1L << ProjectionIndexRowGroupCodec.MAX_PAIRED_WIDTH;
@@ -374,6 +375,9 @@ final class ProjectionIntegerForms {
       table[entry] = previous;
     }
     Arrays.fill(table, count, 1 << codeWidth(count), previous);
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      ENTRIES_READ.add(count - 1L);
+    }
   }
 
   /**
@@ -403,6 +407,10 @@ final class ProjectionIntegerForms {
       throw new IllegalStateException("Corrupt integer lane: dictionary entry " + entry + " follows " + previous);
     }
     return entry;
+  }
+
+  static long entriesRead() {
+    return ENTRIES_READ.sum();
   }
 
   static long slotsProbed() {
@@ -460,6 +468,48 @@ final class ProjectionIntegerForms {
       }
       met |= previous == literal;
     }
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      ENTRIES_READ.add(count - 1L);
+    }
+    return codeAt(bound, below, met);
+  }
+
+  /**
+   * {@link #translate(long, Bound, byte[], int, int, long)} for a second literal of the same row
+   * group: the entries are known to ascend, so it looks at few of them.
+   */
+  static long search(final long literal, final Bound bound, final byte[] segment, final int at, final int count,
+      final long base) {
+    int below = 0;
+    int end = count;
+    boolean met = false;
+    while (below < end) {
+      final int middle = below + end >>> 1;
+      final long entry = middle == 0
+          ? base
+          : entryAt(segment, at, middle);
+      if (entry < literal) {
+        below = middle + 1;
+      } else {
+        end = middle;
+        met = entry == literal;
+      }
+    }
+    return codeAt(bound, below, met);
+  }
+
+  private static long entryAt(final byte[] segment, final int at, final int entry) {
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      ENTRIES_READ.increment();
+    }
+    return ProjectionIndexRowGroupCodec.getLongLE(segment, at + 1 + (entry - 1 << 3));
+  }
+
+  /**
+   * The code of a literal that is above {@code below} entries and, if {@code met}, equal to the next
+   * one.
+   */
+  private static long codeAt(final Bound bound, final int below, final boolean met) {
     return switch (bound) {
       case CEILING -> below;
       case FLOOR -> met

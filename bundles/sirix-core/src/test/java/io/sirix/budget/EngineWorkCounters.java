@@ -225,6 +225,10 @@ public final class EngineWorkCounters {
       "one packed code summed two per load", ProjectionColumnStore::codesSummedInPairs,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
 
+  public static final WorkCounter PROJECTION_DICTIONARY_ENTRIES = WorkCounter.gated("projection.dictionaryEntries",
+      "one entry of an integer dictionary read from its segment", ProjectionColumnStore::dictionaryEntriesRead,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
   public static final WorkCounter PROJECTION_DICTIONARY_SLOTS = WorkCounter.gated("projection.dictionarySlots",
       "one place looked at for the integer dictionary entry of a cell", ProjectionColumnStore::dictionarySlotsProbed,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);

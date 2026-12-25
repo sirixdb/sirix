@@ -10,6 +10,7 @@ import io.sirix.budget.WorkReport;
 import io.sirix.index.projection.IntegerLaneModel.Column;
 import io.sirix.index.projection.IntegerLaneModel.Store;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
+import io.sirix.index.projection.ProjectionIndexScan.Op;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -79,6 +80,22 @@ final class ProjectionIntegerFormsWorkBudgetTest {
     }
   }
 
+  /** Widths only a plain lane has. The scan refuses wider ones here, as their sum could overflow. */
+  @Test
+  void aSumOfWideCodesLoadsEachWordOnce() throws Exception {
+    for (int width = 29; width <= 52; width++) {
+      final long[] values = new long[ROWS];
+      final long widest = (1L << width) - 1;
+      Arrays.setAll(values, row -> row * 0x9E3779B97F4A7C15L & widest);
+      values[1] = widest;
+      final Column column = Column.of(values);
+      assertEquals(width, column.lane()[8]);
+      sum(column).assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_IN_PAIRS, 0, "codes too wide for pairs")
+                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_SUMMED_BY_WORD, ROWS,
+                     "codes of " + width + " bits summed twice or by the wrong loop");
+    }
+  }
+
   /** Cells for which the dictionary is the form taken, spread the ways real columns are. */
   enum Cells {
     STATUS_CODES(8), DAYS_AND_A_SHIFT(200), SMALL_NUMBERS_FAR_APART(256), POWERS_OF_TWO(55), HIGH_BITS_ONLY(
@@ -128,6 +145,35 @@ final class ProjectionIntegerFormsWorkBudgetTest {
     written.work()
            .assertBetween(EngineWorkCounters.PROJECTION_DICTIONARY_SLOTS, searches, 2 * searches,
                "a search that passes more entries the more there are");
+  }
+
+  /**
+   * Entry 0 is the base of the lane; the second bound of a range searches the entries the first
+   * checked.
+   */
+  @ParameterizedTest
+  @EnumSource(value = Op.class,
+      names = {"GT", "EQ", "BETWEEN_GT_LT", "BETWEEN_GT_LE", "BETWEEN_GE_LT", "BETWEEN_GE_LE"})
+  void aFilterReadsTheEntriesOnce(final Op op) throws Exception {
+    final Store store = Store.of(List.of(Column.of(Cells.RANDOM_IDENTIFIERS.rows()).encoded()));
+    final long[] entries = Arrays.stream(Cells.RANDOM_IDENTIFIERS.rows()).distinct().sorted().toArray();
+    final boolean range = op.name().startsWith("BETWEEN");
+    final ColumnPredicate filter = range
+        ? ColumnPredicate.numericBetween(0, op == Op.BETWEEN_GT_LT || op == Op.BETWEEN_GT_LE
+            ? Op.GT
+            : Op.GE, entries[64],
+            op == Op.BETWEEN_GT_LT || op == Op.BETWEEN_GE_LT
+                ? Op.LT
+                : Op.LE,
+            entries[200])
+        : ColumnPredicate.numeric(0, op, entries[64]);
+    WorkCapture.of(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES)
+               .call(() -> ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(),
+                   new ColumnPredicate[] {filter}, store.fetcher()))
+               .work()
+               .assertBetween(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES, 255, range
+                   ? 255 + 9
+                   : 255, "a range that reads the entries once per bound");
   }
 
   /** One distinct cell more than a dictionary may have ends the search, not the last cell. */
