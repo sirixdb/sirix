@@ -4,6 +4,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -21,7 +22,8 @@ import java.util.Random;
 
 /**
  * The single steps of the projection change log, each as one repeatable operation: encoding and
- * decoding a slab, looking flags up, and keeping flags in one maintenance. {@link #NAMES} includes
+ * decoding a slab, committing and reading one, looking flags up, and keeping flags in one
+ * maintenance. {@link #NAMES} includes
  * the shapes that are worst for slabs stored as columns and for flags stored in blocks. Uses only
  * API that main at 1ca9f8879 has too, so that the same source is built against either arm.
  *
@@ -37,6 +39,9 @@ public final class ChangeLogOperations implements AutoCloseable {
    * times of day. {@code flags-*}: 20,000 records whose keys lie 27 apart and which share few flag
    * rows. {@code rows-*}: 64 columns, keys 2 apart and a flag row of its own for every record, so
    * that rows lie outside part 0. {@code same} keeps the flags of a record, the usual update.
+   * {@code write-*} commits a revision that has only such a slab, {@code read-*} reads one back with
+   * empty caches; {@code long} has a text of its own of 300 characters before and after each change,
+   * which no encoding here makes smaller, so that the slab lies in as many leaves as can be.
    */
   public static final List<String> NAMES = List.of("encode-1", "encode-20", "encode-200", "encode-5000",
       "encode-insert-5000", "encode-text-200", "encode-shapes-200", "encode-outlier-200", "encode-insert-outlier-200",
@@ -44,13 +49,16 @@ public final class ChangeLogOperations implements AutoCloseable {
       "decode-text-200", "decode-shapes-200", "decode-outlier-200", "decode-insert-outlier-200", "decode-seconds-5000",
       "flags-found", "flags-absent", "flags-same-1", "flags-change-1", "flags-change-20", "flags-change-200",
       "flags-insert-remove-1", "flags-load-20000", "rows-found", "rows-absent", "rows-same-1", "rows-change-1",
-      "rows-change-20", "rows-insert-remove-1", "rows-load-4096");
+      "rows-change-20", "rows-insert-remove-1", "rows-load-4096", "write-1", "write-200", "write-long-200", "read-1",
+      "read-200", "read-long-200");
 
   private static final int RECORDS = 20_000;
   private static final int COLUMNS = 8;
   private static final int WIDE = 64;
   /** Nodes of one object in the store of the bitemporal kit. */
   private static final int GAP = 27;
+  /** Revisions with a slab in the log that {@code read-*} reads from. */
+  private static final int SLABS = 12;
 
   private final Path directory;
   private final String name;
@@ -80,6 +88,8 @@ public final class ChangeLogOperations implements AutoCloseable {
     operation = switch (name.substring(0, dash)) {
       case "encode" -> encode(slab(shape));
       case "decode" -> decode(slab(shape).encode());
+      case "write" -> write(slab(shape));
+      case "read" -> read(slab(shape));
       case "flags" -> flags(shape, COLUMNS, GAP);
       // Dense record keys and a flag row of its own for nearly every record.
       case "rows" -> flags(shape, WIDE, 2);
@@ -98,9 +108,18 @@ public final class ChangeLogOperations implements AutoCloseable {
     return slots;
   }
 
-  /** Bytes of the slab of a slab operation, 0 for the others. */
+  /** Bytes of the slab of a slab operation or of the average commit of {@code write-*}, 0 for others. */
   public long slabBytes() {
-    return bytes;
+    return turn != 0 && name.startsWith("write")
+        ? (end() - bytes) / turn
+        : bytes;
+  }
+
+  /** Where the pages of the last commit end. */
+  private long end() {
+    try (StorageEngineReader reader = session.beginStorageEngineReader()) {
+      return reader.getReader().getRevisionFileData(reader.getActualRevisionRootPage().getRevision()).offset();
+    }
   }
 
   private Runnable encode(final ChangeLogSlab slab) {
@@ -111,6 +130,43 @@ public final class ChangeLogOperations implements AutoCloseable {
   private Runnable decode(final byte[] stored) {
     bytes = stored.length;
     return () -> sum += ChangeLogSlab.decode(stored).entries().size();
+  }
+
+  private Runnable write(final ChangeLogSlab slab) {
+    openLog(slab.kinds().length).close();
+    writer.commit();
+    bytes = end();
+    return () -> {
+      commit(slab);
+      turn++;
+    };
+  }
+
+  private Runnable read(final ChangeLogSlab slab) {
+    openLog(slab.kinds().length).close();
+    writer.commit();
+    final int first = writer.getRevisionNumber();
+    for (int i = 0; i < SLABS; i++) {
+      commit(slab);
+    }
+    bytes = slab.encode().length;
+    return () -> {
+      Databases.clearGlobalCaches();
+      final int revision = first + (int) (turn++ % SLABS);
+      try (StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+        sum += ChangeLogStorage.read(reader, 0, revision).entries().size();
+      }
+    };
+  }
+
+  /** Commit a revision whose log has a slab with these entries. */
+  private void commit(final ChangeLogSlab slab) {
+    final int revision = writer.getRevisionNumber();
+    try (ChangeLogStorage log = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
+      log.write(new ChangeLogSlab(0, revision, revision - 1, slab.kinds(), slab.entries()));
+      slots = log.slotsWritten();
+    }
+    writer.commit();
   }
 
   private static ChangeLogSlab slab(final String shape) {
@@ -132,6 +188,8 @@ public final class ChangeLogOperations implements AutoCloseable {
       kinds[1] = ChangeLogSlab.STRING;
       kinds[columns - 2] = ChangeLogSlab.STRING;
       kinds[columns - 1] = ChangeLogSlab.STRING;
+    } else if (kind.equals("long")) {
+      kinds[0] = ChangeLogSlab.STRING;
     }
     final List<Entry> entries = new ArrayList<>(count);
     for (int i = 0; i < count; i++) {
@@ -151,6 +209,11 @@ public final class ChangeLogOperations implements AutoCloseable {
           after.numbers[column] = random.nextInt(5_000);
         }
       }
+      if (kind.equals("long")) {
+        changed |= 1;
+        before.text[0] = longText(random);
+        after.text[0] = longText(random);
+      }
       if (kind.endsWith("outlier") && i == count / 2) {
         // One far value makes a whole lane 63 bits wide.
         for (int column = 0; column < columns - 2; column++) {
@@ -163,6 +226,14 @@ public final class ChangeLogOperations implements AutoCloseable {
           : before, after));
     }
     return new ChangeLogSlab(0, 1, 0, kinds, entries);
+  }
+
+  private static String longText(final Random random) {
+    final char[] text = new char[300];
+    for (int i = 0; i < text.length; i++) {
+      text[i] = (char) (' ' + random.nextInt(95));
+    }
+    return new String(text);
   }
 
   private static Row row(final String kind, final int columns, final Random random) {
@@ -194,16 +265,22 @@ public final class ChangeLogOperations implements AutoCloseable {
     return row;
   }
 
-  private Runnable flags(final String shape, final int columns, final int gap) {
+  /** The empty log of a new resource, in a revision that is not committed yet. */
+  private ChangeLogStorage openLog(final int columns) {
     Databases.createJsonDatabase(new DatabaseConfiguration(directory));
     database = Databases.openJsonDatabase(directory);
     database.createResource(ResourceConfiguration.newBuilder("log").storageType(StorageType.FILE_CHANNEL).build());
     session = database.beginResourceSession("log");
     writer = session.beginNodeTrx();
     writer.insertObjectAsFirstChild();
-    final StorageEngineWriter storage = writer.getStorageEngineWriter();
     final byte[] kinds = new byte[columns];
     Arrays.fill(kinds, ChangeLogSlab.LONG);
+    final ChangeLogStorage log = new ChangeLogStorage(writer.getStorageEngineWriter(), 0);
+    log.initialize(1, kinds);
+    return log;
+  }
+
+  private Runnable flags(final String shape, final int columns, final int gap) {
     final int dash = shape.lastIndexOf('-');
     final String kind = dash < 0
         ? shape
@@ -211,8 +288,7 @@ public final class ChangeLogOperations implements AutoCloseable {
     final int count = dash < 0
         ? 1
         : Integer.parseInt(shape.substring(dash + 1));
-    try (ChangeLogStorage log = new ChangeLogStorage(storage, 0)) {
-      log.initialize(1, kinds);
+    try (ChangeLogStorage log = openLog(columns)) {
       if (!kind.equals("load")) {
         for (int record = 0; record < RECORDS; record++) {
           log.provenance(record * (long) gap, flagRow(columns, columns == WIDE

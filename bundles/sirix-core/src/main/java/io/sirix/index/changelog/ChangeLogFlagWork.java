@@ -54,10 +54,9 @@ final class ChangeLogFlagWork {
     changes.clear();
   }
 
-  /** Hand the area on. The caller must not use it afterwards. */
+  /** Hand the area on without changes in it. The caller must not use it afterwards. */
   void release() {
     block.clear();
-    clearChanges();
     if (largest > KEPT_CHANGES) {
       changes = new Long2ObjectOpenHashMap<>();
       records = new long[0];

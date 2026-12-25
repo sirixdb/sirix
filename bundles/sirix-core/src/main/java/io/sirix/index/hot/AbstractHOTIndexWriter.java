@@ -5039,6 +5039,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         return null;
       }
     }
+    // The check has compacted a leaf that is at its limit, so that only the split below is left.
     final boolean fits = !exceedsLeafLimit(leaf, keyBuf, keyLen, valueLen);
     // Fast path: the entry fits the bucket. The leaf is mutated in place — already in the TIL.
     // No indirect structure changes, so no structural validation scope is needed (return null).

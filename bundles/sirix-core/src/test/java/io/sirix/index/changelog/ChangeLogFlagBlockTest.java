@@ -408,7 +408,11 @@ final class ChangeLogFlagBlockTest {
     final int numbers = stored[0].length - 3 * ChangeLogFlagBlock.rowBytes(2) - 1;
     assertEquals(0b10_01_00, stored[0][numbers]);
     stored[0][numbers] = 0b11_01_00;
-    assertThrows(IllegalStateException.class, () -> lookup(stored, 2, 2));
+    final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index();
+    index.reset(2);
+    final MemorySegment part0 = ChangeLogTestData.nativeCopy(stored[0]);
+    assertEquals(1, index.locate(part0, 0, stored[0].length, 1));
+    assertThrows(IllegalStateException.class, () -> index.locate(part0, 0, stored[0].length, 2));
     assertThrows(IllegalStateException.class, () -> load(stored, 2));
   }
 

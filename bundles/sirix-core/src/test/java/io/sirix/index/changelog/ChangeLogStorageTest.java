@@ -551,10 +551,11 @@ final class ChangeLogStorageTest {
   /** Two blocks have a part of the same number; a lookup never takes the one of the other block. */
   @Test
   void lookupsAlternateBetweenBlocks(@TempDir final Path directory) {
-    final int columns = 6000;
+    final int columns = 5000; // 1,876 bytes a row: two rows take a part each
     inStorage(directory, columns, (writer, log) -> {
       for (int block = 0; block < 2; block++) {
         log.provenance(block * 1024L, numbered(columns, 1 + block));
+        log.provenance(block * 1024L + 1, numbered(columns, 3));
       }
       log.close();
       try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
