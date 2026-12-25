@@ -4,6 +4,7 @@
 package io.sirix.cache;
 
 import io.sirix.index.hot.page.HOTIndirectPage;
+import io.sirix.page.AbstractForwardingPage;
 import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
@@ -251,6 +252,64 @@ final class PageCacheHeapBudgetTest {
           : 0;
     }
     assertTrue(released > 100, "most children were evicted, the parent let go of " + released);
+  }
+
+  /**
+   * Item 9: pages that point at record pages alone are weighed when they come and when they leave,
+   * however often the cache has to release the evicted ones.
+   */
+  @Test
+  @Verifies("MEM-303")
+  void pagesOfTheLastLevelAreNotVisitedForTheBoundOfOthers() {
+    final PageCache cache = new PageCache(UNBOUNDED_ENTRIES, 4_000_000L);
+    final List<LastLevelPage> pages = new ArrayList<>();
+    for (int i = 0; i < 1_000; i++) {
+      pages.add(new LastLevelPage(ParentPages.indirectPage(100, 7)));
+      cache.put(key(i), pages.getLast());
+      assertTrue(cache.chargedBytes() <= cache.maxBytes());
+    }
+    assertInsideBudget(cache);
+    assertTrue(cache.asMap().size() < 500, "most pages were evicted, in many rounds");
+    for (final LastLevelPage page : pages) {
+      assertEquals(0, page.walks, "references walked for other pages");
+      assertEquals(cache.asMap().containsValue(page)
+          ? 1
+          : 2, page.weighings);
+    }
+  }
+
+  /** An indirect page through which a read has reached a record page, counting its visits. */
+  private static final class LastLevelPage extends AbstractForwardingPage {
+
+    private final IndirectPage page;
+    private int walks;
+    private int weighings;
+
+    private LastLevelPage(final IndirectPage page) {
+      this.page = page;
+    }
+
+    @Override
+    protected Page delegate() {
+      return page;
+    }
+
+    @Override
+    public boolean pointsAtRecordPagesOnly() {
+      return true;
+    }
+
+    @Override
+    public List<PageReference> getReferences() {
+      walks++;
+      return super.getReferences();
+    }
+
+    @Override
+    public long retainedHeapBytes() {
+      weighings++;
+      return super.retainedHeapBytes();
+    }
   }
 
   /** The same for a child that was evicted and settled before its reader swizzled it. */

@@ -4642,7 +4642,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // value and side-reference copy; a retired or closed swizzle must fall through to reloading.
     final Page swizzled = reference.getPage();
     if (swizzled instanceof HOTIndirectPage) {
-      return null;
+      return HOTLeafEntry.BELOW_INDIRECT_PAGE;
     }
     if (swizzled instanceof HOTLeafPage hotSwizzled) {
       if (!hotSwizzled.isClosed() && hotSwizzled.acquireGuard()) {
@@ -4690,7 +4690,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (selected != null) {
           if (selected.indirect() != null) {
             shareIndirectPage(canonicalKey, reference, selected.indirect());
-          } else if (scope != null && selected.image() != null) {
+            return HOTLeafEntry.BELOW_INDIRECT_PAGE;
+          }
+          if (scope != null && selected.image() != null) {
             scope.rememberImage(this, reference, selected.image(), imageGeneration);
           }
           return selected.entry();
@@ -4708,7 +4710,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
       if (loaded instanceof HOTIndirectPage) {
-        return null;
+        return HOTLeafEntry.BELOW_INDIRECT_PAGE;
       }
       throw new SirixIOException("Projection point route at key " + reference.getKey() + " is not a HOT page");
     }
@@ -4739,8 +4741,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return StorageEngineReader.super.readHOTProjectionEntry(reference, key, sideReferenceKey, intent);
     }
     final HOTLeafEntry result = readHOTProjectionFragmentEntry(reference, canonicalKey, key, sideReferenceKey);
-    if (reference.getPage() instanceof HOTIndirectPage) {
-      return null; // Let the trie continue descent; never admit an indirect route as a leaf subset.
+    if (result == HOTLeafEntry.BELOW_INDIRECT_PAGE) {
+      return result; // Let the trie continue descent; never admit an indirect route as a leaf subset.
     }
     if (intent == HOTReadIntent.POINT
         && miniPages.admit(canonicalKey, generation, revisionNumber, key, sideReferenceKey, result, scope)) {
@@ -4769,7 +4771,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       chainExtent = pageReader.committedDataExtent();
       fragment = loadPointFragment(cache, canonicalKey, reference, true, chainExtent);
       if (fragment == null) {
-        return null; // An indirect page was swizzled while resolving the supposed leaf head.
+        return HOTLeafEntry.BELOW_INDIRECT_PAGE; // the supposed leaf head resolved to one
       }
     }
     int visited = 1;

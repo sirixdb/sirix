@@ -204,7 +204,8 @@ and overflowing values fail instead of falling back. Entry counts must be positi
 The deprecated `sirix.cache.page` byte estimate and the long `PageCache` constructor translate
 1,000 bytes to one entry, rounding down with a minimum of one. They do **not** measure or bound
 retained heap bytes: that bound is one eighth of the maximum heap (`-Xmx`), it includes the fragment
-lists of the cached pages, it applies beside the entry count and it has no property
+lists of the cached pages, it applies beside the entry count and it has no property. Reads over many revisions of a resource
+whose parent pages need more than that read them from storage again; a larger `-Xmx` keeps more of them
 ([MEM-303](../spec/MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes)). `sirix.cache.page.max.entries` takes precedence over the byte property, which
 takes precedence over the constructor estimate. The default remains 50,000 entries. An invalid
 explicit entry count fails rather than silently restoring the default. Estimates that would exceed

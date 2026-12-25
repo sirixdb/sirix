@@ -73,6 +73,17 @@ public interface Page extends AutoCloseable {
   }
 
   /**
+   * Whether every reference of this page leads to a record page, so that the page neither keeps
+   * another parent page alive nor grows while it is cached. A page answers {@code false} unless it is
+   * known; the page cache then has to look at its references.
+   *
+   * @return {@code true} if it is known that no reference points at a parent page
+   */
+  default boolean pointsAtRecordPagesOnly() {
+    return false;
+  }
+
+  /**
    * Commit page.
    *
    * @param storageEngineWriter {@link StorageEngineWriter} implementation

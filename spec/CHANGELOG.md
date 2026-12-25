@@ -5,7 +5,8 @@
 - Add [MEM-303](MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes). The Java
   heap that cached parent pages keep alive, the fragment lists of their references included, stays
   within one eighth of the maximum heap at every restore window; the entry bound of the page cache
-  stays as a second limit.
+  stays as a second limit. Keeping the bound never walks the references of an indirect page that
+  points at record pages alone.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

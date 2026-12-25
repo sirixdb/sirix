@@ -368,8 +368,8 @@ Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budge
 ### MEM-303 — Heap of cached parent pages is bounded in bytes
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [PageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageCache.java); [HeapCacheBudget.java](../bundles/sirix-core/src/main/java/io/sirix/cache/HeapCacheBudget.java) `parentPageBytes`; [PageFragments.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageFragments.java); [RetainedHeap.java](../bundles/sirix-core/src/main/java/io/sirix/page/RetainedHeap.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java) `loadPage`, `getIndexRootPage`, `shareIndirectPage`; [HOTTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/reader/HOTTrieReader.java) `getFirstKeyOfChild`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java) `retainedHeapBytes`
-- **Verified by:** `ParentPageHeapBoundTest`, `PageCacheHeapBudgetTest`, `PageCacheHeapBudgetProperty`, `RetainedHeapTest`, `PageFragmentsTest`, `HOTIndirectPageCacheTest`, `SharedIndirectPageTest`, `HOTTrieReaderBoundContractTest`, `HeapCacheBudgetTest`
+- **Code:** [PageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageCache.java); [HeapCacheBudget.java](../bundles/sirix-core/src/main/java/io/sirix/cache/HeapCacheBudget.java) `parentPageBytes`; [PageFragments.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageFragments.java); [RetainedHeap.java](../bundles/sirix-core/src/main/java/io/sirix/page/RetainedHeap.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java) `loadPage`, `getIndexRootPage`, `shareIndirectPage`; [KeyedTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/KeyedTrieReader.java) `getReferenceToLeafOfSubtree`; [HOTTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/reader/HOTTrieReader.java) `getFirstKeyOfChild`, `loadPage`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java) `retainedHeapBytes`
+- **Verified by:** `ParentPageHeapBoundTest`, `PageCacheHeapBudgetTest`, `PageCacheHeapBudgetProperty`, `RetainedHeapTest`, `PageFragmentsTest`, `HOTIndirectPageCacheTest`, `SharedIndirectPageTest`, `HOTTrieReaderBoundContractTest`, `HOTTrieReaderSwizzleTest`, `HOTProjectionReadUnderEvictionTest`, `KeyedTrieReaderLastLevelTest`, `HeapCacheBudgetTest`
 - **Evidence class:** doc-only
 - **Gap/note:** The other half of the heap (operations.md, *Memory configuration*) already
   held these pages before they had a byte bound, so the budget takes its bytes there and no share of the
@@ -398,12 +398,22 @@ reference (one that points at its loaded child), other parent pages.
 5. **Eviction.** Evicting a parent page MUST be safe while a reader uses it: the reader's page stays
    complete, and a later read through any reference finds the page again, from the cache or from
    storage. A swizzled reference in another cached page MUST NOT keep evicted pages alive beyond the
-   bound of item 1.
-6. **Same answers.** A read MUST return the same result at every budget.
+   bound of item 1, so a reader that points a reference of a cached page at another parent page MUST
+   report that page if it was evicted meanwhile.
+6. **Same answers.** A read MUST return the same result at every budget, also while other threads make
+   the cache evict. A swizzled reference may lose its page at any moment, so a reader MUST NOT take
+   anything but the way to the page from it: that a reference points at no page says nothing about the
+   entry looked for.
 7. **Fragment lists.** The fragment list of a reference MUST be immutable and MUST cost no object per
    entry, so copies of a reference share it. Its stored form is FMT's and does not change.
 8. **Hot path.** A read that finds its page through a swizzled reference or in the cache MUST NOT
    allocate or read a page because of this requirement.
+9. **Cost of the bound.** A cached page can point at another parent page or grow only if it is an index
+   root, an indirect page of a HOT trie or an indirect page above the last level of a keyed trie. An
+   indirect page of the last level points at record pages alone, and nearly all references of a long
+   history are in such pages. Once a read has reached a record page through it, the cache MUST visit its
+   references only to weigh it when it is put in, when it leaves, and when a reader swizzled it after it
+   left: never to keep the bound for other pages.
 
 ## Configuration and observability
 

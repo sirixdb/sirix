@@ -107,6 +107,9 @@ final class KeyedTrieReader {
           if (reference == null) {
             break;
           }
+          if (level == height - 1) {
+            derefPage.reachedRecordPage();
+          }
         } catch (final IndexOutOfBoundsException e) {
           throw new SirixIOException("Node key isn't supported, it's too big!");
         }

@@ -176,8 +176,9 @@ public final class PageCache implements Cache<PageReference, Page> {
 
   /**
    * One pass over the cached pages: release every evicted page one of them still points at, and weigh
-   * again every page that grew. It runs once for each {@link #unchargedLimit} bytes of evicted pages,
-   * so its cost is a fraction of what reading those pages cost.
+   * again every page that grew. Pages that point at record pages alone do neither and are passed
+   * over: they hold nearly all references of a long history, and walking those would cost more than
+   * reading the evicted pages again.
    */
   private void chargeWhatIsRetained() {
     // A page is counted after it left the cache: one counted before the reset is not taken for a cached
@@ -187,6 +188,9 @@ public final class PageCache implements Cache<PageReference, Page> {
     cached.addAll(cache.asMap().values());
     for (final Map.Entry<PageReference, Page> entry : cache.asMap().entrySet()) {
       final Page page = entry.getValue();
+      if (page.pointsAtRecordPagesOnly()) {
+        continue;
+      }
       releaseUncachedParents(page, cached);
       final OptionalInt charged = cache.policy().eviction().orElseThrow().weightOf(entry.getKey());
       if (charged.isPresent() && charged.getAsInt() != weightOf(entry.getKey(), page)) {

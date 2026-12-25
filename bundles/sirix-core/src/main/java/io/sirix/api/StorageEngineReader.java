@@ -548,10 +548,11 @@ public interface StorageEngineReader extends AutoCloseable {
    *
    * <p>
    * A structural split can leave fragment metadata on a reference that now names an indirect page. In
-   * that case swizzle the indirect page and return null; the trie reader must continue descent from
-   * that reference. A fragment list alone is not proof that a reference names a leaf.
+   * that case return {@link HOTLeafEntry#BELOW_INDIRECT_PAGE}; the trie reader must load that page
+   * and continue its descent there. A fragment list alone is not proof that a reference names a leaf,
+   * and neither is a reference without a page: the page cache may have released the page again.
    *
-   * @return the detached slot, or null for absence or an indirect page swizzled on the reference
+   * @return the detached slot, null for absence, or {@link HOTLeafEntry#BELOW_INDIRECT_PAGE}
    */
   default @Nullable HOTLeafEntry readHOTProjectionEntry(final PageReference reference, final byte[] key,
       final long sideReferenceKey) {
@@ -570,8 +571,7 @@ public interface StorageEngineReader extends AutoCloseable {
     Objects.requireNonNull(intent);
     final Page page = loadHOTPageAndGuard(reference);
     if (page instanceof HOTIndirectPage) {
-      reference.setPage(page);
-      return null;
+      return HOTLeafEntry.BELOW_INDIRECT_PAGE;
     }
     if (!(page instanceof HOTLeafPage leaf)) {
       throw new IllegalStateException("Projection slot reference does not resolve to a HOT leaf");
