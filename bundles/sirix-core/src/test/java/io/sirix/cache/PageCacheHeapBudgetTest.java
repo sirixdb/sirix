@@ -202,6 +202,34 @@ final class PageCacheHeapBudgetTest {
     }
   }
 
+  /**
+   * Items 4 and 5: charging a page that grew evicts others, which their cached parent then gives up.
+   */
+  @Test
+  @Verifies("MEM-303")
+  void pagesEvictedForOneThatGrewAreNotKeptAliveByTheirParent() {
+    final PageCache cache = new PageCache(UNBOUNDED_ENTRIES, 4_000_000L);
+    final int children = 60;
+    final IndirectPage parent = ParentPages.indirectPage(children, 0);
+    cache.put(key(1_000_000), parent);
+    for (int i = 0; i < children; i++) {
+      final IndirectPage child = ParentPages.indirectPage(200, 7);
+      cache.put(key(i), child);
+      parent.referenceAt(i).setPage(child);
+      cache.get(key(1_000_000));
+    }
+    assertEquals(children + 1, cache.asMap().size(), "everything fits before one page grows");
+    final IndirectPage growing = (IndirectPage) parent.referenceAt(children - 1).getPage();
+    final long before = growing.retainedHeapBytes();
+    for (int i = 0; i < 200; i++) {
+      for (int fragment = 0; fragment < 1_000; fragment++) {
+        growing.referenceAt(i).addPageFragment(0, fragment);
+      }
+    }
+    cache.cachedPageGrew(growing.retainedHeapBytes() - before);
+    assertInsideBudget(cache);
+  }
+
   /** Item 5: an evicted child that a second cached parent still points at is not kept alive by it. */
   @Test
   @Verifies("MEM-303")
