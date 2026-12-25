@@ -1637,3 +1637,87 @@ smallest > largest becomes >=, which differs only when both are equal, that is f
 distinct value. The original then returns bits(largest - smallest) = bits(0) = 0 and the mutant
 returns 0. The stored width, base and bytes are the same, and at this single boundary input the
 mutant leaves out one constant-time step."""
+
+# REST-204: the writer scope of the REST update handlers, from the changed-line PIT report.
+[[mutant]]
+class = "io.sirix.rest.crud.json.JsonUpdate"
+method = "update$lambda$0"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/json/JsonUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [226, 242]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "dbdd8e9c44ac052b59d7c79d85fc2f31d0775cb4"
+justification = """The removed call closes the write transaction at the end of `wtx.use`, on the normal
+and on the exceptional exit. The block sits inside `manager.use`, and closing the resource session
+rolls back and closes every transaction still open on it (AbstractResourceSession.closeQuiescent),
+before the handler answers. On the normal exit every insertion mode has committed, so the rollback
+discards nothing and the echo and the ETag read the committed revision through the session. On an
+exceptional exit (a refused precondition, a missing node, a malformed body) the original close and
+the session's rollback both discard the pending change and the same exception reaches the failure
+handler. No status, body, header, revision or persisted byte differs; only the moment the write
+permit is released moves from the end of the block to the end of the enclosing one, within the same
+request. The completed report measured SURVIVED over 35 tests."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.xml.XmlUpdate"
+method = "update$lambda$0"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/xml/XmlUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [202, 218]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "dbdd8e9c44ac052b59d7c79d85fc2f31d0775cb4"
+justification = """The same writer scope as JsonUpdate, for XML: the removed call closes the write
+transaction at the end of `wtx.use`, and the enclosing `manager.use` closes the resource session,
+which rolls back and closes every transaction still open on it before the handler answers. Every
+XML insertion mode, replace included, has committed on the normal exit, so nothing is discarded; on
+an exceptional exit the pending change is discarded either way and the same exception reaches the
+failure handler. No status, body, header, revision or persisted byte differs; only the moment the
+write permit is released moves to the end of the enclosing block, within the same request. The
+completed report measured SURVIVED over 33 tests."""
+
+# REST-204/REST-212: the two node-key guards of WriteTarget.precondition, from the changed-line
+# PIT report of this change. Their boundary input is the document root, which every factory has
+# already turned into the resource target.
+[[mutant]]
+class = "io.sirix.rest.crud.WriteTarget"
+method = "precondition"
+descriptor = "(JI)Lio/sirix/api/WritePrecondition;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [18]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0c04a252f200a1682a70d5b0be2088f74bbc42cb"
+justification = """REST-212 over the construction contract of WriteTarget: the constructor is
+private, so the only targets in the program are the RESOURCE constant and what the three
+companion factories return. subtree, firstChildOf and siblingOf each answer RESOURCE for the
+document root, node key 0 (Fixed.DOCUMENT_NODE_KEY), before they build a node-scoped target,
+and siblingOf routes an anchor its cursor cannot reach back through subtree. A SUBTREE target
+therefore never carries node key 0: its key is negative, when the request named a key that is
+no node, or greater than zero. `nodeKey < 0` and the mutated `nodeKey <= 0` differ only at node
+key 0, so for every target the contract admits both forms return the same value - null for a
+negative key, else the same WritePrecondition.subtreeUnchanged - and the request is answered
+with the same 412 or evaluated against the same engine precondition. Cost is identical: one
+long comparison and one conditional jump either way, with no extra step, allocation or read."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.WriteTarget"
+method = "precondition"
+descriptor = "(JI)Lio/sirix/api/WritePrecondition;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [36]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0c04a252f200a1682a70d5b0be2088f74bbc42cb"
+justification = """The same guard for the insertion point, and the same reason: firstChildOf and
+siblingOf, the only factories that build an INSERTION_POINT target, answer RESOURCE for the
+document root before they build one, and siblingOf hands an anchor its cursor cannot reach to
+subtree, so an insertion point never carries anchor key 0. Its key is negative, when the request
+named a key that is no node, or greater than zero, and the anchor decides the parent key too:
+it is the anchor itself for a first child and the parent a cursor read for the anchor for a
+sibling. `nodeKey < 0` and the mutated `nodeKey <= 0` therefore agree on every target the
+contract admits, returning null for a negative anchor and the same
+WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
+412 or evaluated against the same engine precondition. Cost is identical: one long comparison
+and one conditional jump either way, with no extra step, allocation or read."""

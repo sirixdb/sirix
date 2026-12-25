@@ -10,6 +10,7 @@ import io.sirix.access.trx.node.json.objectvalue.*
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.rest.crud.json.JsonInsertionMode.Companion.getInsertionModeByName
 import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
@@ -314,9 +315,21 @@ class JsonUpdate(location: Path) :
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
                     val commitTimestamp = getCommitTimestamp(ctx)
+                    // The insertion mode is part of the request's shape: an absent or unknown one is
+                    // refused before the writer is admitted and before the precondition is read.
+                    if (insertionMode == null) {
+                        throw IllegalArgumentException("Insertion mode must be given.")
+                    }
+                    val insertionModeByName = getInsertionModeByName(insertionMode)
                     val wtx = manager.beginNodeTrx()
-                    val revision = wtx.revisionNumber
-                    val (maxNodeKey, hash) = wtx.use {
+                    // The head this writer published: it appends at the head, so once it has
+                    // committed, the revision it is based on is the one it published.
+                    var revision = -1
+                    val maxNodeKey = wtx.use {
+                        // REST-204: after writer admission, before any mutation. A supplied
+                        // precondition is evaluated first, so a node that no longer exists answers
+                        // 412; without one the absent node keeps its 404.
+                        checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, insertionModeByName.name))
                         if (nodeId != null) {
                             wtx.moveToOrNotFound(nodeId)
                         }
@@ -324,14 +337,8 @@ class JsonUpdate(location: Path) :
                         if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
                             wtx.moveToFirstChild()
                         }
-                        checkHashCode(ctx, wtx, manager.resourceConfig)
-                        if (insertionMode == null) {
-                            throw IllegalArgumentException("Insertion mode must be given.")
-                        }
 
                         val jsonReader = JsonShredder.createStringReader(resFileToStore)
-
-                        val insertionModeByName = getInsertionModeByName(insertionMode)
 
                         if (jsonReader.peek() != JsonToken.BEGIN_ARRAY && jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
                             insertScalar(insertionModeByName, wtx, jsonReader, commitMessage, commitTimestamp)
@@ -339,22 +346,13 @@ class JsonUpdate(location: Path) :
                             insertionModeByName.insertSubtree(wtx, jsonReader, commitMessage, commitTimestamp)
                         }
 
-                        if (nodeId != null) {
-                            wtx.moveTo(nodeId)
-                        }
-
-                        if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
-                            wtx.moveToFirstChild()
-                        }
-
-                        Pair(wtx.maxNodeKey, wtx.hash)
+                        revision = wtx.revisionNumber - 1
+                        wtx.maxNodeKey
                     }
 
-                    if (maxNodeKey > 5000) {
-                        handleResponse(ctx, maxNodeKey, hash, manager.resourceConfig, null)
-                    } else {
+                    if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {
                         val out = ByteArrayOutputStream()
-                        val serializerBuilder = JsonSerializer.newBuilder(manager, out)
+                        val serializerBuilder = JsonSerializer.newBuilder(manager, out, revision)
                         val serializer = serializerBuilder.build()
 
                         body = JsonSerializeHelper().serialize(
@@ -362,10 +360,10 @@ class JsonUpdate(location: Path) :
                             out,
                             ctx,
                             manager,
-                            intArrayOf(revision),
-                            nodeId
+                            intArrayOf(revision)
                         )
                     }
+                    putPublishedToken(ctx, manager.resourceConfig, revision)
                 }
             }
 
