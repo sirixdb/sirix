@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clauses 5 and 6. A rename or a removal gives up a record's names only after the path summary
+  has let go of them, because a freed dictionary key goes to the next name with the same hash code.
+  A name dictionary holds a name at most once, also behind a key that another name has freed.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

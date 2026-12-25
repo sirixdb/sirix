@@ -15,6 +15,7 @@ import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.roaringbitmap.longlong.LongIterator;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 import org.jspecify.annotations.Nullable;
@@ -52,6 +53,13 @@ public final class Names {
    */
   private final Int2IntMap countNameMapping;
 
+  /**
+   * The keys of the live names that are not stored at the head of their probe chain, by that head;
+   * {@code null} while there is none, which is the normal case. A removal can open a gap in front of
+   * such a name, and only this map finds it behind the gap.
+   */
+  private @Nullable Int2ObjectMap<IntArrayList> displacedKeys;
+
   private long maxNodeKey;
 
   private final int indexNumber;
@@ -79,6 +87,13 @@ public final class Names {
     this.countNodeMap = new Int2LongOpenHashMap(names.countNodeMap);
     this.nameMap = new Int2ObjectOpenHashMap<>(names.nameMap);
     this.countNameMapping = new Int2IntOpenHashMap(names.countNameMapping);
+    if (names.displacedKeys != null) {
+      final Int2ObjectMap<IntArrayList> copied = new Int2ObjectOpenHashMap<>(names.displacedKeys.size());
+      for (final Int2ObjectMap.Entry<IntArrayList> entry : names.displacedKeys.int2ObjectEntrySet()) {
+        copied.put(entry.getIntKey(), new IntArrayList(entry.getValue()));
+      }
+      displacedKeys = copied;
+    }
   }
 
   /**
@@ -111,7 +126,7 @@ public final class Names {
         final int key = hashEntryNode.getKey();
 
         final String name = hashEntryNode.getValue();
-        nameMap.put(key, new NameEntry(name, getBytes(name)));
+        putName(key, name);
 
         final long nodeKeyOfCountNode = i + 1;
         final var countNode = storageEngineReader.getRecord(nodeKeyOfCountNode, IndexType.NAME, indexNumber);
@@ -159,7 +174,7 @@ public final class Names {
       final HashEntryNode hashEntryNode = (HashEntryNode) nameNode;
       final int key = hashEntryNode.getKey();
       final String name = hashEntryNode.getValue();
-      nameMap.put(key, new NameEntry(name, getBytes(name)));
+      putName(key, name);
 
       final long nodeKeyOfCountNode = entryNodeKey + 1;
       final var countNode = storageEngineReader.getRecord(nodeKeyOfCountNode, IndexType.NAME, indexNumber);
@@ -227,7 +242,8 @@ public final class Names {
       final long countNodeKey = countNodeMap.get(key);
 
       if (prevValue - 1 == 0) {
-        nameMap.remove(key);
+        final NameEntry removed = nameMap.remove(key);
+        forgetDisplacedKey(key, chainHead(removed.string().hashCode()));
         countNameMapping.remove(key);
 
         storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
@@ -240,6 +256,42 @@ public final class Names {
         hashCountEntryNode.decrementValue();
       }
     }
+  }
+
+  /**
+   * Store a name at its key.
+   */
+  private void putName(final int key, final String name) {
+    nameMap.put(key, new NameEntry(name, getBytes(name)));
+    final int head = chainHead(name.hashCode());
+    if (key != head) {
+      if (displacedKeys == null) {
+        displacedKeys = new Int2ObjectOpenHashMap<>();
+      }
+      displacedKeys.computeIfAbsent(head, _ -> new IntArrayList(1)).add(key);
+    }
+  }
+
+  private void forgetDisplacedKey(final int key, final int head) {
+    if (key == head || displacedKeys == null) {
+      return;
+    }
+    final IntArrayList keys = displacedKeys.get(head);
+    keys.rem(key);
+    if (keys.isEmpty()) {
+      displacedKeys.remove(head);
+    }
+  }
+
+  /**
+   * The first key of the probe chain of a hash. -1 is the "this node has no name" sentinel every name
+   * node carries, so it can never be handed out as a real key: a name stored there would read back as
+   * having no name at all.
+   */
+  private static int chainHead(final int hash) {
+    return hash == NO_NAME_KEY
+        ? 0
+        : hash;
   }
 
   /**
@@ -280,7 +332,7 @@ public final class Names {
       // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
       // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
       // row even though only the first occurrence needs stored bytes.
-      nameMap.put(key, new NameEntry(name, getBytes(name)));
+      putName(key, name);
       countNameMapping.put(key, 1);
 
       return key;
@@ -338,7 +390,7 @@ public final class Names {
     writer.createRecord(new HashCountEntryNode(countKey, 1), IndexType.NAME, indexNumber);
     maxNodeKey = countKey;
     countNodeMap.put(key, countKey);
-    nameMap.put(key, new NameEntry(name, getBytes(name)));
+    putName(key, name);
     countNameMapping.put(key, 1);
   }
 
@@ -383,32 +435,32 @@ public final class Names {
    * the same field agreeing on a key.
    *
    * <p>
-   * KNOWN LIMITATION, pre-existing and NOT addressed here: {@link #removeName} clears a slot outright
-   * when a name's last occurrence goes away, which truncates the chain of anything that had probed
-   * past it. Delete every record named {@code "Aa"} and then add one named {@code "BB"} and the walk
-   * stops at the freed 2112, giving {@code "BB"} a second entry alongside the 2113 it already owns.
-   * The standard repair is a tombstone, and it cannot be applied here as it stands: a key is not an
-   * internal slot number but a value persisted in every record that carries the name, so entries can
-   * be neither shifted nor renumbered, and tombstones would have to be part of the on-disk
-   * dictionary. The hazard needs a name to be fully deleted first; what this method fixes fired on
-   * the very first document containing a collision.
+   * {@link #removeName} clears a slot outright when a name's last occurrence goes, which cuts the
+   * chain of a name that had probed past it: with {@code "Aa"} at 2112 and {@code "BB"} at 2113,
+   * removing every {@code "Aa"} leaves a gap in front of {@code "BB"}. A key is persisted in every
+   * record that carries the name, so entries can be neither shifted nor renumbered, and a tombstone
+   * would have to be part of the on-disk dictionary. A walk that ends at a free slot therefore asks
+   * {@link #displacedKeys} whether the name lives behind the gap. Without that, the next {@code "BB"}
+   * got a second entry at 2112, and the records and the path node of one name no longer agreed on a
+   * key.
    *
    * @param name the name to locate
    * @param hash {@code String.hashCode()} of the name, the head of its probe chain
    * @return the key the name owns, occupied or free
    */
   private int probe(final String name, final int hash) {
-    // -1 is the "this node has no name" sentinel every name node carries, so it can never be handed
-    // out as a real key: a name stored there would read back as having no name at all. Skip it both
-    // as a chain head (a name CAN hash to -1) and mid-walk.
-    int key = hash == NO_NAME_KEY
-        ? 0
-        : hash;
+    final int head = chainHead(hash);
+    int key = head;
     // Bound the walk by the table's population: a full pass means every slot is taken, and the
     // dictionary cannot hold another name.
     for (int probed = 0, live = nameMap.size(); probed <= live; probed++) {
       final NameEntry stored = nameMap.get(key);
-      if (stored == null || stored.string().equals(name)) {
+      if (stored == null) {
+        return displacedKeys == null
+            ? key
+            : keyBehindGap(name, head, key);
+      }
+      if (stored.string().equals(name)) {
         return key;
       }
       key = key == Integer.MAX_VALUE
@@ -420,6 +472,19 @@ public final class Names {
     }
 
     throw new IllegalStateException("Name dictionary " + indexNumber + " is full; cannot store '" + name + "'.");
+  }
+
+  private int keyBehindGap(final String name, final int head, final int freeKey) {
+    final IntArrayList keys = displacedKeys.get(head);
+    if (keys != null) {
+      for (int i = 0, size = keys.size(); i < size; i++) {
+        final int key = keys.getInt(i);
+        if (nameMap.get(key).string().equals(name)) {
+          return key;
+        }
+      }
+    }
+    return freeKey;
   }
 
   /**

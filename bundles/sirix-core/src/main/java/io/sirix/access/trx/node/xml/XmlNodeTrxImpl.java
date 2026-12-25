@@ -1860,15 +1860,32 @@ final class XmlNodeTrxImpl extends
 
     notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, node, node.getPathNodeKey());
     final NodeKind nodeKind = node.getKind();
-    final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    page.removeName(node.getPrefixKey(), nodeKind, storageEngineWriter);
-    page.removeName(node.getLocalNameKey(), nodeKind, storageEngineWriter);
-    page.removeName(node.getURIKey(), NodeKind.NAMESPACE, storageEngineWriter);
+    final int prefixKey = node.getPrefixKey();
+    final int localNameKey = node.getLocalNameKey();
+    final int uriKey = node.getURIKey();
 
     assert nodeKind != NodeKind.XML_DOCUMENT;
     if (buildPathSummary) {
       pathSummaryWriter.remove(node);
     }
+    releaseNames(prefixKey, localNameKey, uriKey, nodeKind);
+  }
+
+  /**
+   * Give up one record's occurrences of its names. The path summary resolves names through the
+   * dictionary, and a name that is gone leaves its key to the next colliding name, so the summary has
+   * to be adapted before this is called (TXN-911 clause 5).
+   *
+   * @param prefixKey the key of the prefix the record held
+   * @param localNameKey the key of the local name the record held
+   * @param uriKey the key of the namespace URI the record held
+   * @param nodeKind the kind of the record, which selects the dictionary of prefix and local name
+   */
+  private void releaseNames(final int prefixKey, final int localNameKey, final int uriKey, final NodeKind nodeKind) {
+    final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
+    page.removeName(prefixKey, nodeKind, storageEngineWriter);
+    page.removeName(localNameKey, nodeKind, storageEngineWriter);
+    page.removeName(uriKey, NodeKind.NAMESPACE, storageEngineWriter);
   }
 
   /**
@@ -1956,15 +1973,12 @@ final class XmlNodeTrxImpl extends
           // PCR. Re-indexed under the new name/path after the adaptation below (see the INSERT).
           notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, node.getPathNodeKey());
 
-          // Remove old keys from mapping.
+          // The old names stay in the dictionary until the path summary has let go of them: see
+          // releaseNames below.
           final NodeKind nodeKind = node.getKind();
           final int oldPrefixKey = node.getPrefixKey();
           final int oldLocalNameKey = node.getLocalNameKey();
           final int oldUriKey = node.getURIKey();
-          final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-          page.removeName(oldPrefixKey, nodeKind, storageEngineWriter);
-          page.removeName(oldLocalNameKey, nodeKind, storageEngineWriter);
-          page.removeName(oldUriKey, NodeKind.NAMESPACE, storageEngineWriter);
 
           // Create new keys for mapping.
           final int prefixKey = name.getPrefix() != null && !name.getPrefix().isEmpty()
@@ -1986,6 +2000,7 @@ final class XmlNodeTrxImpl extends
             pathSummaryWriter.adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey,
                 PathSummaryWriter.OPType.SETNAME);
           }
+          releaseNames(oldPrefixKey, oldLocalNameKey, oldUriKey, nodeKind);
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
           // singleton to a different node, because the remap it delegates to prepares every
