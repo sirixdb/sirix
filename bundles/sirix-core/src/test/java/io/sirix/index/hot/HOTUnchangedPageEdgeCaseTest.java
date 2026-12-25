@@ -438,6 +438,20 @@ final class HOTUnchangedPageEdgeCaseTest {
     }
   }
 
+  /** A put makes one copy of its leaf, and none while the transaction holds the leaf. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aPutCopiesItsLeafOnce(final VersioningType versioning) {
+    try (HOTIndexHistory history = loaded(HOTIndexKind.PATH, versioning, 3)) {
+      final AtomicInteger copies = new AtomicInteger();
+      history.beforeEngineCall("getResourceSession", ignored -> copies.incrementAndGet());
+      history.put(RUN[600], 2);
+      assertEquals(1, copies.get());
+      history.put(RUN[600], 3);
+      assertEquals(1, copies.get());
+    }
+  }
+
   /**
    * Eviction that saw a leaf unguarded takes it from the cache although a guard was acquired since.
    * The writer has made its copy by then; it starts over from the leaf as storage has it.
