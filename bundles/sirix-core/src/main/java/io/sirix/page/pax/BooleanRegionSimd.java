@@ -74,7 +74,7 @@ public final class BooleanRegionSimd {
     // Body: whole words, eight at a time through the vector unit's population count.
     final int lastFullWord = end >>> 6;
     int word = bit >>> 6;
-    if (end - bit >= BITS_PER_VECTOR && BitUnpackSimd.vectorProfitable(end - bit)) {
+    if (end - bit >= BITS_PER_VECTOR && BitUnpackSimd.plainVectorProfitable(end - bit)) {
       LongVector acc = LongVector.zero(ColumnLoad.LONG_SPECIES);
       boolean any = false;
       for (; word + LANES <= lastFullWord; word += LANES) {

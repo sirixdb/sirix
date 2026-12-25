@@ -69,8 +69,20 @@ public final class ColumnLoad {
   /** Lanes per vector, i.e. values per group for a 64-bit-lane kernel. */
   public static final int LANES = LONG_SPECIES.length();
 
+  /**
+   * Whether vectors pay for unpacking bit-packed values and for collecting a comparison into match
+   * bits (CONV-311). With two longs per vector they do not: such a kernel takes its loop there. A
+   * constant for the JIT, so the form that is not used is no code.
+   */
+  public static final boolean WIDE_VECTORS = isWide(LONG_SPECIES.vectorBitSize());
+
   /** Bytes consumed by one vector load. */
   public static final int BYTES_PER_VECTOR = BYTE_SPECIES.length();
+
+  /** Whether vectors of {@code bits} are wide enough for the kernels {@link #WIDE_VECTORS} names. */
+  static boolean isWide(final int bits) {
+    return bits >= 256;
+  }
 
   private ColumnLoad() {
   }

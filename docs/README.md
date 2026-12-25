@@ -108,6 +108,7 @@ proposals alongside the descriptions of implemented designs.
 | [COMPARISON_POSTGRES_BULK.md](COMPARISON_POSTGRES_BULK.md) | Report | The 2 GB bulk JSON comparison, run because the smaller corpus could not support any storage claim. |
 | [COMPARISON_DUCKDB.md](COMPARISON_DUCKDB.md) | Report | The head-to-head with DuckDB on the analytical fast paths at 100M records. |
 | [bench/CONDITIONS.md](bench/CONDITIONS.md) | Reference | The dated record of every measurement condition a timed result depends on. |
+| [bench/VECTOR_WIDTHS.md](bench/VECTOR_WIDTHS.md) | Report | The vector kernels at 128, 256 and 512 bits against a plain loop: the rule fixed before the runs, the processors, and the ratios, instructions and bytes. |
 | [performance/cheap-first/README.md](performance/cheap-first/README.md) | Design | The cheap-first conjunction ordering pass: what it reorders, its switch, and the evidence kept with it. |
 | [performance/fast-timestamp/README.md](performance/fast-timestamp/README.md) | Design | The stored timestamp fast path: which spellings it accepts, what it memoizes, and what falls back. |
 | [performance/routed-membership-codefactor.md](performance/routed-membership-codefactor.md) | Report | The CodeFactor repair evidence for the routed-membership change, with the method-level CSV beside it. |

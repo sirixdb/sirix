@@ -152,7 +152,7 @@ public final class NumberRegionDeltaSimd {
         i++;
       }
     }
-    if (BitUnpackSimd.vectorProfitable(to - i)) {
+    if (BitUnpackSimd.plainVectorProfitable(to - i)) {
       final LongVector loV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, lo);
       final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, hi - lo);
       for (; i <= to - LANES; i += LANES) {
@@ -281,7 +281,7 @@ public final class NumberRegionDeltaSimd {
         }
         final int from = Math.max(0, start - blockStart);
         int i = from;
-        if (BitUnpackSimd.vectorProfitable(produced - from)) {
+        if (BitUnpackSimd.plainVectorProfitable(produced - from)) {
           LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
           LongVector minV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
           LongVector maxV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MIN_VALUE);

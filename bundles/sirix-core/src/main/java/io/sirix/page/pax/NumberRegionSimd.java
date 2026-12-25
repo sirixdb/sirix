@@ -371,7 +371,7 @@ public final class NumberRegionSimd {
       final long lo, final long hi, final long[] liveBits) {
     long count = 0;
     int i = start;
-    if (BitUnpackSimd.vectorProfitable(end - start)) {
+    if (BitUnpackSimd.plainVectorProfitable(end - start)) {
       final LongVector loV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, lo);
       final LongVector spanV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, hi - lo);
       for (; i <= end - LANES; i += LANES) {
@@ -691,7 +691,7 @@ public final class NumberRegionSimd {
     long min = Long.MAX_VALUE;
     long max = Long.MIN_VALUE;
     int i = start;
-    if (BitUnpackSimd.vectorProfitable(end - start)) {
+    if (BitUnpackSimd.plainVectorProfitable(end - start)) {
       LongVector sumV = LongVector.zero(ColumnLoad.LONG_SPECIES);
       LongVector minV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MAX_VALUE);
       LongVector maxV = LongVector.broadcast(ColumnLoad.LONG_SPECIES, Long.MIN_VALUE);

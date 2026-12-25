@@ -973,6 +973,19 @@ allocation gate and checks both cached lookup overloads against unsigned key ord
 and zero allocation for byte, short and int partial keys. The normal-width clean fork
 also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
 
+Where vectors have fewer than 256 bits, the kernels over packed columns and the projection match words
+take their loops
+([CONV-311](../spec/CONV-conventions.md#conv-311--kernels-that-follow-the-processors-vector-width)).
+The normal core task starts two forks with 16-byte vectors for them:
+`:sirix-core:narrowVectorColumnAllocationTest` holds these loops to zero allocation, and
+`:sirix-core:narrowVectorColumnTest` runs the suites that define the kernels' answers, which `test` runs at
+the machine's width. `:sirix-benchmarks:verifyVectorWidthKernels` compares every kernel that follows the
+processor with a plain loop, without timing. The workflow `vector-width-bench.yml`, started by hand, runs
+`VectorWidthBenchmark` on hosted machines and prints the ratios of the widths within a job, with
+instructions and allocation; [bench/VECTOR_WIDTHS.md](bench/VECTOR_WIDTHS.md) has the results. Its report
+script's surviving mutants are recorded in
+[`MUTATION_DISPOSITIONS_VECTOR_WIDTH_REPORT.md`](../.github/scripts/tests/MUTATION_DISPOSITIONS_VECTOR_WIDTH_REPORT.md).
+
 The normal core task also runs `StorageEpochStoreIdentityTest`,
 `StorageEpochDifferentialTest` and `StorageEpochFsstInlineDecisionTest` in a separate JVM
 with deterministic codec selection (`sirix.codecBakeoff.probeInterval=1`). Run them alone with
@@ -1051,10 +1064,11 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest'
-# To run all exact-zero allocation forks directly, including the narrow-vector lane (CONV-306):
+# To run all exact-zero allocation forks directly, including the narrow-vector lanes (CONV-306):
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
-          :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-query:zeroAllocationBudgetTest \
+          :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-core:narrowVectorColumnAllocationTest \
+          :sirix-query:zeroAllocationBudgetTest \
           :sirix-query:bitemporalLoaderAllocationTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'

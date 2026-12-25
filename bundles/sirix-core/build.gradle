@@ -445,6 +445,42 @@ def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAlloc
     }
 }
 
+// CONV-311 clause 4: with 16-byte vectors the kernels over packed columns take their loops. Blocking
+// compilation, as CONV-306's drained lane needs it.
+def narrowVectorColumnAllocationTest = tasks.register('narrowVectorColumnAllocationTest', Test) {
+    group = 'verification'
+    description = 'Checks that the column kernels allocate nothing with 128-bit vectors, in a clean JVM.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
+    filter {
+        includeTestsMatching 'io.sirix.page.pax.NarrowVectorColumnAllocationTest'
+        includeTestsMatching 'io.sirix.index.projection.NarrowVectorMatchWordAllocationTest'
+    }
+}
+
+// CONV-311 clause 3: the suites that define the answers of the column kernels, with 16-byte vectors.
+// A JVM of its own, so the allocation fork above stays clean.
+def narrowVectorColumnTest = tasks.register('narrowVectorColumnTest', Test) {
+    group = 'verification'
+    description = 'Checks the answers of the column and projection kernels with 128-bit vectors.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching 'io.sirix.page.pax.VectorWidthRuleTest'
+        includeTestsMatching 'io.sirix.page.pax.ColumnKernelEquivalenceTest'
+        includeTestsMatching 'io.sirix.page.pax.ColumnKernelFuzzTest'
+        includeTestsMatching 'io.sirix.page.pax.NumberRegionPerTagForTest'
+        includeTestsMatching 'io.sirix.index.projection.MatchWordPropertyTest'
+        includeTestsMatching 'io.sirix.index.projection.LaneScanKernelEquivalenceTest'
+    }
+}
+
 // TXN-907 clause 5: the descendant-count allocation budget counts allocation as the code writes it,
 // in a clean JVM with escape analysis and the Graal JIT off as in CONV-302's allocation legs (the
 // Unlock flag makes -UseJVMCICompiler a no-op on a HotSpot build without JVMCI). Planned until
@@ -559,7 +595,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, narrowVectorColumnAllocationTest, narrowVectorColumnTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -628,6 +664,12 @@ gradle.projectsEvaluated {
         // Temurin requires the experimental unlock before even disabling JVMCI.
         jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16'
     }
+    narrowVectorColumnAllocationTest.configure {
+        jvmArgs '-Xbatch', '-XX:MaxVectorSize=16'
+    }
+    narrowVectorColumnTest.configure {
+        jvmArgs '-XX:MaxVectorSize=16'
+    }
     storageEpochStoreIdentityTest.configure {
         systemProperty 'sirix.codecBakeoff.probeInterval', '1'
     }
@@ -640,6 +682,7 @@ gradle.projectsEvaluated {
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
+            narrowVectorColumnAllocationTest.get(), narrowVectorColumnTest.get(),
             descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
             allocatorColdStartupTest.get(), cleanerStartupTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
@@ -695,6 +738,8 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/page/HOTLeafCodecAllocationTest*.class'
     exclude 'io/sirix/page/HOTLeafRefusalAllocationTest*.class'
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
+    exclude 'io/sirix/page/pax/NarrowVectorColumnAllocationTest*.class'
+    exclude 'io/sirix/index/projection/NarrowVectorMatchWordAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
@@ -724,6 +769,8 @@ tasks.named('test', Test).configure {
     dependsOn zeroAllocationBudgetTest
     dependsOn topTierAllocationBudgetTest
     dependsOn hotLeafNarrowVectorAllocationTest
+    dependsOn narrowVectorColumnAllocationTest
+    dependsOn narrowVectorColumnTest
     dependsOn descendantCountAllocationTest
     dependsOn storageEpochStoreIdentityTest
 }

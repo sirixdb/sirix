@@ -4,7 +4,9 @@
 package io.sirix.index.projection;
 
 import io.sirix.index.projection.ProjectionIndexScan.Op;
+import io.sirix.page.pax.ColumnLoad;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.LongVector;
@@ -86,12 +88,8 @@ final class ProjectionVectorKernels {
    * take {@code candidates & compareWord(...)}. Measured crossover ≈ 2 set bits at 8 lanes (walk
    * 0.125&nbsp;ns/row at 1/64 vs vector 0.21; vector already ahead at 4/64) and ≈ 4 at 4 lanes, where
    * the vector's fixed per-word cost is the same but the same box ran it at half throughput.
-   * Sub-4-lane species (128-bit NEON on Graviton and Apple Silicon, pre-AVX x86) were unmeasurable on
-   * the profiling host — its 128-bit mask conversions hit a JVM slow path far off any real
-   * narrow-lane machine — so they follow the 4-lane value rather than a walk-biased guess: the cost
-   * model above (fixed per-word vector cost vs ~6.5&nbsp;ns per set bit) favours the vector arm past
-   * ~2 bits at every width, and inventing a wider walk band would be a measurement-free regression on
-   * that hardware. Re-run {@code ProjectionFoldKernelBenchmark} there to replace the inherited value.
+   * With 128-bit vectors the dense arm is {@link #compareWordInLoop} (CONV-311), whose cost per word is
+   * fixed as well. Its crossover to the walk was not measured, so it keeps the 4-lane value.
    */
   static final int COMPARE_WALK_MAX_BITS = LANES >= 8
       ? 2
@@ -101,7 +99,7 @@ final class ProjectionVectorKernels {
    * Sparse-word aggregate-fold dispatch: at most this many surviving bits go to the ntz walk; denser
    * words take the masked vector accumulate. Measured crossover ≈ 8 set bits at both 8 and 4 lanes
    * (walk 0.099&nbsp;ns/row at 4/64 vs masked vector 0.194; vector 2.4× ahead by 16/64); sub-4-lane
-   * species inherit it for the reason above.
+   * species inherit it unmeasured.
    */
   static final int FOLD_WALK_MAX_BITS = 8;
 
@@ -127,9 +125,12 @@ final class ProjectionVectorKernels {
    */
   static long compareWord(final long[] vals, final int rowBase, final Op op, final long lit, final long high) {
     return switch (op) {
-      case GT, LT, GE, LE, EQ, NE -> compareWordSingleBound(vals, rowBase, op, lit);
-      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE ->
-        compareWordBetween(vals, rowBase, op, lit, high);
+      case GT, LT, GE, LE, EQ, NE -> ColumnLoad.WIDE_VECTORS
+          ? compareWordSingleBound(vals, rowBase, op, lit)
+          : compareWordInLoop(vals, rowBase, op, lit, high);
+      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE -> ColumnLoad.WIDE_VECTORS
+          ? compareWordBetween(vals, rowBase, op, lit, high)
+          : compareWordInLoop(vals, rowBase, op, lit, high);
       // A string op here is a routing defect — an all-zero mask would silently drop every row.
       case STR_LT, STR_LE, STR_GT, STR_GE, STR_CONTAINS ->
         throw new IllegalStateException("string op in the numeric compare kernel: " + op);
@@ -142,15 +143,96 @@ final class ProjectionVectorKernels {
   /** {@link #compareWord} over a lane segment: the 64 values at byte offset {@code at}. */
   static long compareWordLane(final MemorySegment lane, final long at, final Op op, final long lit, final long high) {
     return switch (op) {
-      case GT, LT, GE, LE, EQ, NE -> compareWordLaneSingleBound(lane, at, op, lit);
-      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE ->
-        compareWordLaneBetween(lane, at, op, lit, high);
+      case GT, LT, GE, LE, EQ, NE -> ColumnLoad.WIDE_VECTORS
+          ? compareWordLaneSingleBound(lane, at, op, lit)
+          : compareWordLaneInLoop(lane, at, op, lit, high);
+      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE -> ColumnLoad.WIDE_VECTORS
+          ? compareWordLaneBetween(lane, at, op, lit, high)
+          : compareWordLaneInLoop(lane, at, op, lit, high);
       case STR_LT, STR_LE, STR_GT, STR_GE, STR_CONTAINS ->
         throw new IllegalStateException("string op in the numeric compare kernel: " + op);
       case KEY_IN -> throw new IllegalStateException("record-key set in the numeric compare kernel");
     };
   }
 
+  /**
+   * {@link #compareWord} as a loop without a branch per value, for processors whose vectors are not
+   * {@linkplain ColumnLoad#WIDE_VECTORS wide}: collecting a mask of two lanes into bits costs more
+   * there than the comparison saves (CONV-311).
+   */
+  static long compareWordInLoop(final long[] vals, final int rowBase, final Op op, final long lit, final long high) {
+    if (isEmpty(op, lit, high)) {
+      return 0L;
+    }
+    final long lowest = lowest(op, lit);
+    final long highest = highest(op, lit, high);
+    long out = 0L;
+    for (int k = 0; k < 64; k++) {
+      final long value = vals[rowBase + k];
+      out |= (value >= lowest && value <= highest
+          ? 1L
+          : 0L) << k;
+    }
+    return op == Op.NE
+        ? ~out
+        : out;
+  }
+
+  /** {@link #compareWordInLoop} over a lane segment. */
+  static long compareWordLaneInLoop(final MemorySegment lane, final long at, final Op op, final long lit,
+      final long high) {
+    if (isEmpty(op, lit, high)) {
+      return 0L;
+    }
+    final long lowest = lowest(op, lit);
+    final long highest = highest(op, lit, high);
+    long out = 0L;
+    for (int k = 0; k < 64; k++) {
+      final long value = lane.get(LANE_WORD, at + ((long) k << 3));
+      out |= (value >= lowest && value <= highest
+          ? 1L
+          : 0L) << k;
+    }
+    return op == Op.NE
+        ? ~out
+        : out;
+  }
+
+  /** Whether an open bound lies at the end of the range, where the inclusive one would wrap around. */
+  private static boolean isEmpty(final Op op, final long lit, final long high) {
+    return switch (op) {
+      case GT -> lit == Long.MAX_VALUE;
+      case LT -> lit == Long.MIN_VALUE;
+      case BETWEEN_GT_LE -> lit == Long.MAX_VALUE;
+      case BETWEEN_GE_LT -> high == Long.MIN_VALUE;
+      case BETWEEN_GT_LT -> lit == Long.MAX_VALUE || high == Long.MIN_VALUE;
+      default -> false;
+    };
+  }
+
+  /** The lowest value in the interval of a predicate; NE is the complement of EQ's interval. */
+  private static long lowest(final Op op, final long lit) {
+    return switch (op) {
+      case GE, EQ, NE, BETWEEN_GE_LT, BETWEEN_GE_LE -> lit;
+      case GT, BETWEEN_GT_LT, BETWEEN_GT_LE -> lit + 1;
+      case LT, LE -> Long.MIN_VALUE;
+      default -> throw new IllegalStateException("not a numeric comparison: " + op);
+    };
+  }
+
+  /** The highest value in the interval of a predicate. */
+  private static long highest(final Op op, final long lit, final long high) {
+    return switch (op) {
+      case LE, EQ, NE -> lit;
+      case LT -> lit - 1;
+      case BETWEEN_GT_LE, BETWEEN_GE_LE -> high;
+      case BETWEEN_GT_LT, BETWEEN_GE_LT -> high - 1;
+      case GT, GE -> Long.MAX_VALUE;
+      default -> throw new IllegalStateException("not a numeric comparison: " + op);
+    };
+  }
+
+  private static final ValueLayout.OfLong LANE_WORD = ValueLayout.JAVA_LONG_UNALIGNED;
   private static final ByteOrder LANE_ORDER = ByteOrder.nativeOrder();
 
   private static long compareWordLaneSingleBound(final MemorySegment lane, final long at, final Op op, final long lit) {
@@ -331,9 +413,23 @@ final class ProjectionVectorKernels {
    * result.
    */
   static long equalsIdWord(final int[] ids, final int rowBase, final int targetId) {
+    if (!ColumnLoad.WIDE_VECTORS) {
+      return equalsIdWordInLoop(ids, rowBase, targetId);
+    }
     long out = 0L;
     for (int k = 0; k < 64; k += INT_LANES) {
       out |= IntVector.fromArray(INT_SPECIES, ids, rowBase + k).compare(VectorOperators.EQ, targetId).toLong() << k;
+    }
+    return out;
+  }
+
+  /** {@link #equalsIdWord} as a loop, for the reason {@link #compareWordInLoop} gives. */
+  static long equalsIdWordInLoop(final int[] ids, final int rowBase, final int targetId) {
+    long out = 0L;
+    for (int k = 0; k < 64; k++) {
+      out |= (ids[rowBase + k] == targetId
+          ? 1L
+          : 0L) << k;
     }
     return out;
   }

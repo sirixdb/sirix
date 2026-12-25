@@ -305,7 +305,7 @@ public final class DoubleRegionSimd {
       final double dlo, final double dhi, final long @Nullable [] liveBits) {
     long count = 0;
     int i = 0;
-    if (BitUnpackSimd.vectorProfitable(n)) {
+    if (BitUnpackSimd.plainVectorProfitable(n)) {
       final DoubleVector loV = DoubleVector.broadcast(SPECIES, dlo);
       final DoubleVector hiV = DoubleVector.broadcast(SPECIES, dhi);
       // Two loops, selected once: the unmasked path is what every non-merged scan runs, and it

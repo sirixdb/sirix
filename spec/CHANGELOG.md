@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONV-311](CONV-conventions.md#conv-311--kernels-that-follow-the-processors-vector-width). A kernel
+  without a fixed width takes the widest vectors of the processor. Where they have fewer than 256 bits, a
+  kernel that unpacks bit-packed values or collects a comparison into match bits takes its loop, which
+  allocates nothing.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

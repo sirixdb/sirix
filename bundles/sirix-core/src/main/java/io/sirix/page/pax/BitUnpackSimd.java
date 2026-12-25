@@ -182,8 +182,29 @@ public final class BitUnpackSimd {
    * certainly compiled them, then switch over for good. The budget is spent in whatever units of
    * work arrive; a long-running server crosses it during its first analytical query and never
    * thinks about it again, while a short-lived one never pays the interpreted-vector penalty at all.
+   *
+   * <p><b>The vectors hold two values.</b> Unpacking then costs more than the loop, so this gate stays
+   * shut (CONV-311). A kernel that only reads whole words asks {@link #plainVectorProfitable} instead.
    */
   public static boolean vectorProfitable(final int n) {
+    if (!ColumnLoad.WIDE_VECTORS || n < MIN_VECTOR_RANGE) {
+      return false;
+    }
+    final int remaining = warmupRemaining;
+    if (remaining <= 0) {
+      return true;
+    }
+    warmupRemaining = remaining - n;
+    return false;
+  }
+
+  /**
+   * {@link #vectorProfitable} for a kernel that neither unpacks values nor collects match bits, which
+   * takes the vectors of every processor. The two share the warmup budget. The body is written out
+   * twice on purpose: one gate calling the other made C2 compile the packed sum with 512 bits to 6% more
+   * instructions.
+   */
+  static boolean plainVectorProfitable(final int n) {
     if (n < MIN_VECTOR_RANGE) {
       return false;
     }
