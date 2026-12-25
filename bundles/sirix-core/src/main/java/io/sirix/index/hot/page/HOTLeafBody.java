@@ -739,17 +739,26 @@ public final class HOTLeafBody {
         : findBytes(key, prefixLength, keyLength - prefixLength);
   }
 
+  /**
+   * FMT-234 search in suffix bytes. The first word decides nearly every step; the zeros behind the
+   * end of a short suffix keep the order, and equal words are compared as bytes with their lengths.
+   */
   private int findBytes(final byte[] key, final int prefixLength, final int wanted) {
+    final long probe = probeWord(key, prefixLength, wanted);
     int low = 0;
     int high = count;
     while (low < high) {
       final int middle = (low + high) >>> 1;
       final long span = span(middle, leastKey, keyTotal, keyColumn, keyWidth);
       final int length = (int) span;
-      int comparison =
-          compareRange(keyPool + (int) (span >>> Integer.SIZE), key, prefixLength, Math.min(wanted, length));
+      final int start = keyPool + (int) (span >>> Integer.SIZE);
+      HOTLeafPage.countSuffixProbe();
+      int comparison = Long.compareUnsigned(wordBE(start, length), probe);
       if (comparison == 0) {
-        comparison = length - wanted;
+        comparison = compareRange(start, key, prefixLength, Math.min(wanted, length));
+        if (comparison == 0) {
+          comparison = length - wanted;
+        }
       }
       if (comparison < 0) {
         low = middle + 1;
@@ -763,47 +772,57 @@ public final class HOTLeafBody {
   }
 
   /**
-   * FMT-234 search. The probe is reduced to its codes once; each step compares one code of the leaf.
+   * FMT-234 search. The words of the first group become one code, which each step compares with a
+   * code of the leaf; the other words of the probe are read only for an entry whose first code is
+   * equal.
+   *
+   * <p>
    * A probe that differs from the constant bits is in no entry: its bits behind the first such
    * position are set to all ones or all zeros, which places it behind or in front of every key that
    * agrees with it so far, and {@code tie} decides an equal code.
    */
   private int findBits(final byte[] key, final int from, final int wanted) {
+    final long first = groups == 0
+        ? words
+        : group(0);
+    final int end = (int) first & BYTE_MASK;
     final int own = Math.min(wanted, longestKey);
-    final int firstEnd = groups == 0
-        ? 0
-        : (int) group(0) & BYTE_MASK;
-    int differing = words;
-    long fixed = 0;
     int tie = 0;
     long code = 0;
-    for (int word = 0; word < words; word++) {
-      long probe = probeWord(key, from + (word << 3), own - (word << 3));
-      final int at = WORD_LONGS * word;
-      final long difference = (probe ^ wordCodes[at + 2]) & ~(wordCodes[at] | wordCodes[at + 1]);
-      if (difference != 0) {
-        final long bit = Long.highestOneBit(difference);
-        if ((probe & bit) != 0) {
-          probe |= bit - 1;
-          tie = -1;
-        } else {
-          probe &= -bit;
-          tie = 1;
+    for (int word = 0; word < end; word++) {
+      long probe = tie >> 31;
+      if (tie == 0) {
+        probe = probeWord(key, from + (word << 3), own - (word << 3));
+        final long difference = constantDifference(probe, word);
+        if (difference != 0) {
+          tie = side(probe, difference);
+          probe = fill(probe, difference);
         }
-        differing = word;
-        fixed = probe;
       }
-      if (word < firstEnd) {
-        code = join(code, probe, word);
-      }
-      if (tie != 0) {
-        break;
-      }
+      code = join(code, probe, word);
     }
-    for (int word = differing + 1; word < firstEnd; word++) {
-      code = join(code, tie >> 31, word);
-    }
-    return searchCodes(code, key, from, wanted, differing, fixed, tie);
+    return searchCodes(first, code, key, from, wanted, tie);
+  }
+
+  /** The constant bits of a key word in which a probe differs. */
+  private long constantDifference(final long probe, final int word) {
+    final int at = WORD_LONGS * word;
+    return (probe ^ wordCodes[at + 2]) & ~(wordCodes[at] | wordCodes[at + 1]);
+  }
+
+  /** How the keys compare to a probe that has a one, or a zero, where they agree on the opposite. */
+  private static int side(final long probe, final long difference) {
+    return (probe & Long.highestOneBit(difference)) != 0
+        ? -1
+        : 1;
+  }
+
+  /** The probe with all bits behind the first difference like the one it has there. */
+  private static long fill(final long probe, final long difference) {
+    final long bit = Long.highestOneBit(difference);
+    return (probe & bit) != 0
+        ? probe | bit - 1
+        : probe & -bit;
   }
 
   /** Append the code of a key word to those in front of it. */
@@ -814,25 +833,31 @@ public final class HOTLeafBody {
         : code << bits | pack(key, word);
   }
 
-  /** Binary search for the first group's {@code code}; the other groups decide between equal ones. */
-  private int searchCodes(final long code, final byte[] key, final int from, final int wanted, final int differing,
-      final long fixed, final int tie) {
-    final long first = groups == 0
-        ? 0
-        : group(0);
+  /**
+   * Binary search for the first group's {@code code}; the other groups decide between equal ones. A
+   * code of more bits than one load is sure to hold is compared by its highest bits first: they
+   * decide nearly every step.
+   */
+  private int searchCodes(final long first, final long code, final byte[] key, final int from, final int wanted,
+      final int tie) {
     final int column = groupBits(first);
     final int width = groupWidth(first);
-    final long mask = BitUnpackSimd.maskFor(width);
+    final int behind = Math.max(0, width - ONE_LOAD_BITS);
+    final long mask = BitUnpackSimd.maskFor(width - behind);
+    final long top = code >>> behind;
     int low = 0;
     int high = count;
     while (low < high) {
       final int middle = (low + high) >>> 1;
       HOTLeafPage.countSuffixProbe();
-      int comparison = width == 0
-          ? 0
-          : Long.compareUnsigned(codeAt(column + middle * width, width) & mask, code);
+      int comparison = 0;
+      if (width != 0) {
+        final int bit = column + middle * width + behind;
+        // At most 57 bits, so both sides are positive.
+        comparison = Long.compare(wordLE(bit >>> 3) >>> (bit & 7) & mask, top);
+      }
       if (comparison == 0) {
-        comparison = compareRest(middle, key, from, wanted, differing, fixed, tie);
+        comparison = compareEqualTop(middle, behind, column, code, key, from, wanted, tie);
       }
       if (comparison < 0) {
         low = middle + 1;
@@ -845,34 +870,51 @@ public final class HOTLeafBody {
     return -low - 1;
   }
 
-  /** Compare an entry whose first code equals the probe's: its other codes, then its length. */
-  private int compareRest(final int index, final byte[] key, final int from, final int wanted, final int differing,
-      final long fixed, final int tie) {
-    for (int next = 1; next < groups; next++) {
-      final long group = group(next);
-      final int width = groupWidth(group);
-      final long stored = codeAt(groupBits(group) + index * width, width) & BitUnpackSimd.maskFor(width);
-      long code = 0;
-      for (int word = (int) group >>> GROUP_FROM_SHIFT & BYTE_MASK, to = (int) group & BYTE_MASK; word < to; word++) {
-        final long probe;
-        if (word < differing) {
-          probe = probeWord(key, from + (word << 3), Math.min(wanted, longestKey) - (word << 3));
-        } else {
-          // Behind the difference: all ones for a probe above its neighbours, else all zeros.
-          probe = word == differing
-              ? fixed
-              : tie >> 31;
-        }
-        code = join(code, probe, word);
-      }
-      final int comparison = Long.compareUnsigned(stored, code);
+  /** Compare an entry whose first code has the highest bits of the probe's. */
+  private int compareEqualTop(final int index, final int behind, final int column, final long code, final byte[] key,
+      final int from, final int wanted, final int tie) {
+    if (behind != 0) {
+      final int width = behind + ONE_LOAD_BITS;
+      final int comparison =
+          Long.compareUnsigned(codeAt(column + index * width, width) & BitUnpackSimd.maskFor(width), code);
       if (comparison != 0) {
         return comparison;
       }
     }
     return tie != 0
         ? tie
-        : keyTailLength(index) - wanted;
+        : compareRest(index, key, from, wanted);
+  }
+
+  /** Compare an entry whose first code equals the probe's: its other codes, then its length. */
+  private int compareRest(final int index, final byte[] key, final int from, final int wanted) {
+    final int own = Math.min(wanted, longestKey);
+    int tie = 0;
+    for (int next = 1; next < groups; next++) {
+      final long group = group(next);
+      long code = 0;
+      for (int word = (int) group >>> GROUP_FROM_SHIFT & BYTE_MASK, to = (int) group & BYTE_MASK; word < to; word++) {
+        long probe = tie >> 31;
+        if (tie == 0) {
+          probe = probeWord(key, from + (word << 3), own - (word << 3));
+          final long difference = constantDifference(probe, word);
+          if (difference != 0) {
+            tie = side(probe, difference);
+            probe = fill(probe, difference);
+          }
+        }
+        code = join(code, probe, word);
+      }
+      final int width = groupWidth(group);
+      final long stored = codeAt(groupBits(group) + index * width, width) & BitUnpackSimd.maskFor(width);
+      final int comparison = Long.compareUnsigned(stored, code);
+      if (comparison != 0 || tie != 0) {
+        return comparison != 0
+            ? comparison
+            : tie;
+      }
+    }
+    return keyTailLength(index) - wanted;
   }
 
   // ------------------------------------------------------------------ values
