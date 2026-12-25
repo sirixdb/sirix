@@ -4,6 +4,7 @@ import com.sun.management.ThreadMXBean;
 import io.sirix.benchmark.HotLeafStoreWork.Read;
 import io.sirix.benchmark.HotLeafWork.Operation;
 import io.sirix.benchmark.HotLeafWork.Shape;
+import java.lang.management.CompilationMXBean;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 
@@ -24,7 +25,9 @@ import java.nio.file.Path;
  * {@link HotLeafCommitBenchmark}.</li>
  * </ul>
  * The counter is chosen by {@link WorkCounter}; under {@code perf} a process counts one operation.
- * Prints one line per operation. {@code allocated} is what the calling thread allocated per call.
+ * Prints one line per operation. {@code allocated} is what the calling thread allocated per call,
+ * {@code compiling} the milliseconds the JIT compiler worked while the counter was on: {@code perf}
+ * counts them too, so they must be few.
  */
 public final class HotLeafCountMain {
 
@@ -54,6 +57,7 @@ public final class HotLeafCountMain {
     final int warmUp = args.length == 4
         ? Integer.parseInt(args[3])
         : WARM_UP_CALLS;
+    final CompilationMXBean compiler = ManagementFactory.getCompilationMXBean();
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     try (Subject subject = subject(args[0]); WorkCounter counter = WorkCounter.open()) {
       for (final String operation : args[1].split(",")) {
@@ -62,11 +66,13 @@ public final class HotLeafCountMain {
         final long before = threads.getCurrentThreadAllocatedBytes();
         repeat(subject, operation, repetitions);
         final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+        final long compiling = compiler.getTotalCompilationTime();
         counter.start();
         final long check = repeat(subject, operation, repetitions);
         counter.stop();
-        System.out.printf("count shape=%s operation=%s n=%d allocated=%.1f %s check=%d%n", args[0], operation,
-            repetitions, allocated / (double) repetitions, subject, check);
+        final long compiled = compiler.getTotalCompilationTime() - compiling;
+        System.out.printf("count shape=%s operation=%s n=%d allocated=%.1f compiling=%d %s check=%d%n", args[0],
+            operation, repetitions, allocated / (double) repetitions, compiled, subject, check);
       }
     }
   }

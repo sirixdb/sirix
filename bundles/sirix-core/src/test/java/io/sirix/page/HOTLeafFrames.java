@@ -3,6 +3,7 @@ package io.sirix.page;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.sirix.access.ResourceConfiguration;
@@ -135,6 +136,13 @@ public final class HOTLeafFrames {
       for (int pos = 0; pos <= key.length - Integer.BYTES; pos++) {
         assertEquals(ByteBuffer.wrap(key).getInt(pos), page.readKeyIntBE(i, pos), at);
       }
+      for (int length = 0; length <= key.length; length++) {
+        final byte[] target = new byte[length];
+        page.copyKeyPrefix(i, target);
+        assertArrayEquals(Arrays.copyOf(key, length), target, at);
+      }
+      final int index = i;
+      assertThrows(IllegalArgumentException.class, () -> page.copyKeyPrefix(index, new byte[key.length + 1]), at);
       if (key.length == Long.BYTES) {
         assertEquals(ByteBuffer.wrap(key).getLong(), page.decodeKey8BE(i), at);
       }

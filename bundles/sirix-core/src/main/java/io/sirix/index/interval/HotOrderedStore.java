@@ -430,12 +430,14 @@ public final class HotOrderedStore implements OrderedStore {
       positionAtChunk();
       merge: for (int attempt = 0;; attempt++) {
         checkRetries(attempt);
+        // The cursor still stands on the slot the composite was copied from.
+        boolean head = attempt == 0;
         while (cursor.hasNext()) {
           final HOTLeafPage leaf = cursor.currentLeafPage();
           final int index = cursor.currentEntryIndex();
           final boolean end;
           try {
-            end = leaf.compareKeyPrefix(index, composite, COMPOSITE_BYTES) != 0;
+            end = !head && leaf.compareKeyPrefix(index, composite, COMPOSITE_BYTES) != 0;
             if (!end) {
               final int length = leaf.getKeyLength(index);
               final boolean ok;
@@ -472,6 +474,7 @@ public final class HotOrderedStore implements OrderedStore {
           if (end) {
             break;
           }
+          head = false;
           cursor.advance();
         }
         break;
@@ -489,18 +492,9 @@ public final class HotOrderedStore implements OrderedStore {
         try {
           final HOTLeafPage leaf = cursor.currentLeafPage();
           final int index = cursor.currentEntryIndex();
-          if (leaf.getKeyLength(index) < COMPOSITE_BYTES) {
-            throw new IllegalArgumentException("Unreadable VALIDTIME posting chunk key");
-          }
-          if (leaf.compareKeyPrefix(index, composite, ValidTimeKeySerializer.KEY_BYTES) != 0) {
-            // Range scans can cross logical keys; reuse the composite scratch for the next one.
-            for (int offset = 1; offset < ValidTimeKeySerializer.KEY_BYTES; offset += Integer.BYTES) {
-              HOTKeySerializer.writeChunkIdxBE(composite, offset, leaf.readKeyIntBE(index, offset));
-            }
-          }
-          final int chunkIndex = leaf.readKeyIntBE(index, ValidTimeKeySerializer.KEY_BYTES);
+          // The scratch counts only once the leaf is validated; a torn copy is written over.
+          leaf.copyKeyPrefix(index, composite);
           if (cursor.validateLeaf()) {
-            HOTKeySerializer.writeChunkIdxBE(composite, ValidTimeKeySerializer.KEY_BYTES, chunkIndex);
             positioned = true;
           } else {
             cursor.recoverTorn(attempt + 1, "VALIDTIME posting chunk");

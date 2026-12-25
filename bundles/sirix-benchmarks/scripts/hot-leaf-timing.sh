@@ -223,12 +223,13 @@ count_one() { # <arm> <subject> <operation> <repetitions> <warm-up calls>
       -cp "$out/$arm.jar" "${arguments[@]}" > "$count/$name.log" 2>&1 || die "$name failed, see $count/$name.log"
   else
     # The JVM reads registers in its signal handler, and compiles code while it runs.
-    valgrind --tool=callgrind --instr-atstart=no --callgrind-out-file="$out/tmp/$name" --smc-check=all \
+    valgrind --tool=callgrind --separate-threads=yes --instr-atstart=no --callgrind-out-file="$out/tmp/$name" --smc-check=all \
       --vex-iropt-register-updates=allregs-at-mem-access "${command[@]}" -XX:UseAVX=2 -Xms512m -Xmx1g \
       "-Dsirix.count.valgrind=$out/tmp/libcount.so" -cp "$out/$arm.jar" "${arguments[@]}" \
       > "$count/$name.log" 2>&1 || die "$name failed, see $count/$name.log"
-    # Threads that ran meanwhile have files of their own; `totals` is the sum of one file.
-    awk '/^totals:/ {sum += $2} END {printf "%d,,instructions:u\n", sum}' "$out/tmp/$name".1* > "$count/$name.perf"
+    # Every thread has a file of its own. Those of the JIT compiler are left out.
+    grep -L 'CompileBroker::' "$out/tmp/$name".1* \
+      | xargs awk '/^totals:/ {sum += $2} END {printf "%d,,instructions:u\n", sum}' > "$count/$name.perf"
     rm -f "$out/tmp/$name"*
   fi
 }
@@ -262,7 +263,13 @@ stage_count() {
   done
   for number in "${changes[@]}"; do
     for arm in baseline candidate; do
-      count_one "$arm" commit "$number" 20 $((number == 1 ? 200 : 40))
+      # A commit runs so much code that its compilation takes long; `compiling` shows what is left of it.
+      case $counter-$number in
+        perf-1) count_one "$arm" commit 1 200 3000 ;;
+        perf-*) count_one "$arm" commit "$number" 40 400 ;;
+        *-1) count_one "$arm" commit 1 20 200 ;;
+        *) count_one "$arm" commit "$number" 5 30 ;;
+      esac
     done
   done
   python3 - "$count" <<'PY' | tee "$out/count.md"
@@ -280,7 +287,8 @@ def figures(directory, arm):
         line = next(re.finditer(r"^count (.*)$", log.read_text(errors="replace"), re.M))[1]
         fields = dict(field.split("=", 1) for field in line.split())
         calls = int(fields["n"])
-        row = {"allocated": float(fields["allocated"]), "check": fields["check"]}
+        row = {name: float(fields[name]) for name in ("allocated", "compiling")}
+        row["check"] = fields["check"]
         for counted in log.with_suffix(".perf").read_text().splitlines():
             columns = counted.split(",")
             if len(columns) > 2 and columns[0].isdigit():
@@ -300,15 +308,18 @@ def pair(old, new, name):
 
 directory = Path(sys.argv[1])
 old, new = figures(directory, "baseline"), figures(directory, "candidate")
-print("| Subject | Operation | " + " | ".join(EVENTS) + " | allocated bytes |")
-print("|---|---|" + "---:|" * (len(EVENTS) + 1))
+print("Per call, main → branch (ratio). The last column is the time the JIT compiler still worked during")
+print("the whole count, which the processor's counters include.\n")
+print("| Subject | Operation | " + " | ".join(EVENTS) + " | allocated bytes | ms compiling |")
+print("|---|---|" + "---:|" * (len(EVENTS) + 2))
 different = []
 for key, before in old.items():
     after = new[key]
     if before["check"] != after["check"]:
         different.append(key)
     print(f"| {key[0]} | {key[1]} | " + " | ".join(pair(before, after, event) for event in EVENTS)
-          + " | " + pair(before, after, "allocated") + " |")
+          + " | " + pair(before, after, "allocated")
+          + f" | {before['compiling']:.0f} → {after['compiling']:.0f} |")
 if different:
     sys.exit(f"the arms gave different results for {different}")
 PY

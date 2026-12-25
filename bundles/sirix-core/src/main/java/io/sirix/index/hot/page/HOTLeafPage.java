@@ -1685,6 +1685,25 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
+   * Copy the first {@code target.length} bytes of a key, which must have as many, without a new
+   * array.
+   */
+  public void copyKeyPrefix(final int index, final byte[] target) {
+    Objects.checkIndex(index, entryCount);
+    if (!isKeyLongerThan(index, target.length - 1)) {
+      throw new IllegalArgumentException("key of entry " + index + " is shorter than " + target.length + " bytes");
+    }
+    final int shared = Math.min(commonPrefixLen, target.length);
+    System.arraycopy(commonPrefix, 0, target, 0, shared);
+    if (packedBody != null) {
+      packedBody.copyKeyTail(index, target.length - shared, target, shared);
+    } else {
+      MemorySegment.copy(slotMemory, ValueLayout.JAVA_BYTE, slotOffsets[index] + 2L, target, shared,
+          target.length - shared);
+    }
+  }
+
+  /**
    * Zero-alloc lexicographic comparison of the key at {@code index} against {@code bound} (treated as
    * an unsigned byte sequence). Returns the usual tri-value: {@code <0} if key&lt;bound, {@code 0} if
    * equal, {@code >0} if key&gt;bound. Avoids the {@code byte[]} allocation that {@link #getKey} and
