@@ -12,6 +12,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -30,6 +31,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
@@ -67,6 +69,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -419,6 +422,54 @@ final class UnchangedContainerPagesTest {
     final CASPage withSpilledPage = new CASPage();
     withSpilledPage.getOrCreateReference(0).setKey(IOStorage.spillKey(1, 64));
     assertTrue(UnchangedContainerPages.hasChildInCommit(withSpilledPage));
+  }
+
+  /**
+   * From 1,009 indexes on a container keeps one slot per possible index, and the slots without an
+   * index hold no reference. Such a container is kept and written like every other one.
+   */
+  @Test
+  void aContainerWithEmptySlotsIsKeptOrWrittenLikeEveryOther() throws IOException {
+    final int indexes = BitmapReferencesPage.THRESHOLD + 1;
+    final Path databasePath = temporaryDirectory.resolve("database");
+    createDatabase(databasePath, VersioningType.SLIDING_SNAPSHOT, false, false, StorageType.FILE_CHANNEL);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      final long storedPage;
+      try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1]"), JsonNodeTrx.Commit.NO);
+        wtx.commit();
+        final StorageEngineReader reader = wtx.getStorageEngineReader();
+        storedPage = reader.getActualRevisionRootPage().getIndirectDocumentIndexPageReference().getKey();
+        // The index trees do not matter here: every slot names a page that is stored already.
+        final CASPage container = wtx.getStorageEngineWriter().prepareSecondaryIndexPage(IndexType.CAS);
+        for (int index = 0; index < indexes; index++) {
+          container.getIndirectPageReference(index).setKey(storedPage);
+        }
+        assertTrue(container.getReferences().contains(null), "no slot is empty");
+        wtx.commit();
+      }
+      final long containerKey = casContainerKey(session, 2);
+      try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.getStorageEngineWriter().prepareSecondaryIndexPage(IndexType.CAS);
+        wtx.commit();
+        assertEquals(containerKey, casContainerKey(session, 3), "the container did not change");
+        final CASPage container = wtx.getStorageEngineWriter().prepareSecondaryIndexPage(IndexType.CAS);
+        container.getIndirectPageReference(indexes).setKey(storedPage);
+        wtx.commit();
+        assertNotEquals(containerKey, casContainerKey(session, 4), "the container got one more index");
+      }
+      try (StorageEngineReader reader = session.beginStorageEngineReader(4)) {
+        final CASPage container = reader.getCASPage(reader.getActualRevisionRootPage());
+        assertEquals(storedPage, container.getIndirectPageReference(indexes).getKey());
+      }
+    }
+  }
+
+  private static long casContainerKey(final JsonResourceSession session, final int revision) {
+    try (StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+      return reader.getActualRevisionRootPage().getCASPageReference().getKey();
+    }
   }
 
   @Test

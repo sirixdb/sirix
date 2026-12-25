@@ -151,7 +151,8 @@ final class UnchangedContainerPages {
     final List<PageReference> references = container.getReferences();
     for (int i = 0, size = references.size(); i < size; i++) {
       final PageReference child = references.get(i);
-      if (child.getLogKey() != Constants.NULL_ID_INT || IOStorage.isSpillKey(child.getKey())) {
+      // A container of more than 1,008 indexes answers its slots without an index as null.
+      if (child != null && (child.getLogKey() != Constants.NULL_ID_INT || IOStorage.isSpillKey(child.getKey()))) {
         return true;
       }
     }
