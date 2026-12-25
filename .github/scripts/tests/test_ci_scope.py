@@ -1,0 +1,618 @@
+"""Which jobs a pull request runs and what became of them (spec/CONV-conventions.md, CONV-501-504).
+
+The rule is checked on a small repository against the requirement's four clauses, and by properties
+against a plain model of it. `RepositoryTest` compares the rule's table with the real workflow, so a
+new job, a renamed check or a new module test that the table does not know fails here.
+"""
+import contextlib
+import io
+import itertools
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import yaml
+from hypothesis import given, settings, strategies as st
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+import ci_scope  # noqa: E402  (the script directory is not a package)
+
+settings.register_profile('scope', max_examples=150, deadline=None, derandomize=True)
+settings.load_profile('scope')
+
+ROOT = SCRIPTS.parents[1]
+WORKFLOWS = ROOT / '.github/workflows'
+ALWAYS = {'Build', 'PythonTooling', 'ChangelogFragments', 'PrivateText', 'EvidenceManifest',
+          'SpecTrace', 'BenchTooling'}
+MUTATION = {'MutationTesting', 'MutationTestingRest'}
+CORE_TESTS = {'TestCore', 'TestPlatformsCore'}
+QUERY_TESTS = {'TestQuery', 'TestPlatformsQuery', 'NativeImageTest', 'TestRestApi'}
+EVERY = ALWAYS | MUTATION | CORE_TESTS | QUERY_TESTS | {'Sonar'}
+
+
+def module(directory, *dependencies, literals=()):
+    return ci_scope.Module(directory, frozenset(dependencies), frozenset(literals))
+
+
+MODULES = {
+    'sirix-core': module('bundles/sirix-core', literals={'spec/JAPI.md'}),
+    'sirix-query': module('bundles/sirix-query', 'sirix-core', literals={'native-image'}),
+    'sirix-rest-api': module('bundles/sirix-rest-api', 'sirix-core', 'sirix-query'),
+    'sirix-kotlin-api': module('bundles/sirix-kotlin-api', 'sirix-core'),
+    'sirix-kotlin-cli': module('bundles/sirix-kotlin-cli', 'sirix-core', 'sirix-query'),
+    'sirix-mcp': module('bundles/sirix-mcp', 'sirix-core', 'sirix-query'),
+    'sirix-benchmarks': module('bundles/sirix-benchmarks', 'sirix-core', 'sirix-query'),
+    'sirix-example': module('bundles/sirix-examples', 'sirix-core'),
+    'sirix-pit-changed-lines': module('tools/pit-changed-lines'),
+}
+
+
+def running(paths, event='pull_request', sonar=True, divided=False, modules=None):
+    plan = ci_scope.decide(event, paths, MODULES if modules is None else modules, sonar, divided)
+    return {name for name, entry in plan.items() if entry['run']}
+
+
+# @Verifies("CONV-501")
+class RuleTest(unittest.TestCase):
+
+    def test_a_module_affects_the_jobs_that_test_it_or_what_depends_on_it(self):
+        for path, expected in (
+                ('bundles/sirix-core/src/main/java/A.java', EVERY),
+                ('bundles/sirix-core/src/test/java/ATest.java', EVERY),
+                ('bundles/sirix-core/README.md', EVERY),
+                ('bundles/sirix-query/build.gradle', EVERY - CORE_TESTS),
+                ('bundles/sirix-kotlin-cli/src/main/kotlin/A.kt',
+                 EVERY - CORE_TESTS - {'TestRestApi'}),
+                ('bundles/sirix-kotlin-api/src/main/kotlin/A.kt',
+                 EVERY - CORE_TESTS - {'TestRestApi', 'NativeImageTest'}),
+                ('bundles/sirix-rest-api/src/main/kotlin/A.kt',
+                 EVERY - CORE_TESTS - {'TestPlatformsQuery'}),
+                ('bundles/sirix-mcp/src/main/java/A.java',
+                 ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
+                ('tools/pit-changed-lines/src/main/java/A.java',
+                 ALWAYS | MUTATION | {'Sonar', 'TestQuery'}),
+                ('bundles/sirix-examples/src/main/java/A.java', ALWAYS | MUTATION | {'Sonar'})):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), expected)
+
+    def test_a_file_a_module_reads_affects_the_jobs_that_test_the_module(self):
+        self.assertEqual(running(['spec/JAPI.md']), ALWAYS | CORE_TESTS | QUERY_TESTS)
+        self.assertEqual(running(['native-image/agent.sh']), EVERY)
+
+    def test_text_affects_no_test_mutation_or_analysis_job(self):
+        for path in ('README.md', 'docs/VERIFICATION.md', 'docs/a/plot.svg', 'spec/CONV.md',
+                     'spec/schemas/a.json', 'changelog.d/a.md', 'images/a.png', 'logo.png', 'LICENSE',
+                     'DCO', '.github/evidence/a.json', '.github/pull_request_template.md',
+                     '.github/ISSUE_TEMPLATE/bug.md', '.github/CODEOWNERS'):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), ALWAYS)
+
+    def test_the_repositorys_tooling_affects_the_analysis_and_the_lane_that_reads_it(self):
+        for path in ('.github/scripts/dco_signoff.py', '.github/scripts/tests/test_x.py',
+                     '.github/workflows/dco.yml', '.github/workflows/nightly-bench.yml',
+                     '.github/private-text-terms.txt', '.github/dependabot.yml',
+                     'spec/tools/tests/test_spec_trace.py', 'tests/native/smoke.c',
+                     'tests/release/test_a.py'):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), ALWAYS | {'Sonar'})
+        for path in ('.github/scripts/pr_mutation.py', 'spec/tools/spec_trace.py'):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), ALWAYS | MUTATION | {'Sonar'})
+        for path in ('.github/mutation-dispositions.toml',
+                     '.github/mutation-test-associations.toml'):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), ALWAYS | MUTATION)
+
+    def test_everything_else_affects_every_job(self):
+        for path in ('build.gradle', 'settings.gradle', 'libraries.gradle', 'gradle.properties',
+                     'gradle/pr-mutation.gradle', 'gradle/wrapper/gradle-wrapper.properties',
+                     '.github/workflows/gradle.yml', '.github/scripts/ci_scope.py',
+                     '.github/actions/setup-jdk/action.yml', 'docker-compose.yml', 'Dockerfile',
+                     'justfile', 'include/sirix.h', 'bundles/sirix-gui/src/A.java',
+                     'bundles/sirix-core2/A.java', 'new-directory/file', 'docsx/a.md', 'speculation',
+                     '.gitattributes', 'eclipse/sirix-formatter.xml', 'README.md.sh'):
+            with self.subTest(path=path):
+                self.assertEqual(running([path]), EVERY)
+
+    def test_no_changed_file_runs_every_job(self):
+        self.assertEqual(running([]), EVERY)
+
+    def test_another_event_runs_every_job_that_exists_for_it(self):
+        platforms = {'TestPlatformsMacOS'}
+        pull_request_only = {'ChangelogFragments', 'PrivateText', 'EvidenceManifest'} | MUTATION
+        for event, expected in (('push', EVERY - pull_request_only | platforms | {'Deploy'}),
+                                ('schedule', EVERY - pull_request_only | platforms | {'Deploy'}),
+                                ('workflow_dispatch', EVERY - pull_request_only | platforms)):
+            with self.subTest(event=event):
+                self.assertEqual(running(['README.md'], event), expected)
+                self.assertEqual(running(['README.md'], event, divided=True), expected)
+
+    def test_the_analysis_needs_its_secrets_and_the_parts_a_divided_change(self):
+        core = ['bundles/sirix-core/src/main/java/A.java']
+        self.assertEqual(running(core, sonar=False), EVERY - {'Sonar'})
+        self.assertEqual(running(core, divided=True), EVERY | {'MutationParts'})
+        self.assertEqual(running(['README.md'], divided=True), ALWAYS)
+
+    def test_every_decision_says_why(self):
+        plan = ci_scope.decide('pull_request', ['docs/a.md', 'bundles/sirix-mcp/A.java',
+                                                'spec/JAPI.md'], MODULES)
+        self.assertEqual(plan['TestQuery']['reason'], 'bundles/sirix-mcp/A.java is part of sirix-mcp')
+        self.assertEqual(plan['TestCore']['reason'], 'sirix-core reads spec/JAPI.md')
+        self.assertIn('not enabled', plan['Sonar']['reason'])
+        self.assertIn('runs only for', plan['Deploy']['reason'])
+        plan = ci_scope.decide('pull_request', ['docs/a.md', 'justfile'], MODULES)
+        self.assertEqual(plan['TestCore']['reason'], 'justfile is outside the closed lists')
+        plan = ci_scope.decide('pull_request', ['docs/a.md'], MODULES)
+        self.assertIn('CONV-501', plan['TestCore']['reason'])
+
+
+PATHS = st.sampled_from((
+    'README.md', 'docs/a.md', 'spec/JAPI.md', 'spec/X.md', 'changelog.d/a.md', 'justfile',
+    '.github/scripts/x.py', '.github/scripts/pr_mutation.py', '.github/mutation-dispositions.toml',
+    '.github/workflows/gradle.yml', 'gradle/x.gradle', 'native-image/x',
+    *(f'{value.directory}/src/A.java' for value in MODULES.values())))
+
+
+# @Verifies("CONV-501")
+class RulePropertyTest(unittest.TestCase):
+
+    @given(st.lists(PATHS, min_size=1, max_size=6, unique=True))
+    def test_the_jobs_of_a_change_are_those_of_its_files_together(self, paths):
+        self.assertEqual(running(paths), set().union(*(running([path]) for path in paths)))
+
+    @given(st.lists(PATHS, min_size=1, max_size=5, unique=True), PATHS)
+    def test_a_further_file_never_takes_a_job_away(self, paths, more):
+        self.assertLessEqual(running(paths), running(paths + [more]))
+
+    @given(st.text(alphabet='abdocsre./-_mpg', min_size=1, max_size=20))
+    def test_a_path_the_requirement_does_not_name_runs_everything(self, path):
+        named = re.match(r'(docs|images|changelog\.d|spec)/.', path) \
+            or re.fullmatch(r'[^/]+\.(md|png|svg)', path)
+        self.assertEqual(running([path]) == EVERY, not named)
+
+    @given(st.dictionaries(st.sampled_from('abcdefg'), st.sets(st.sampled_from('abcdefg')),
+                           min_size=1), st.data())
+    def test_the_closure_is_reachability(self, edges, data):
+        edges = {name: {other for other in others if other in edges} for name, others in edges.items()}
+        modules = {name: module(name, *others) for name, others in edges.items()}
+        start = data.draw(st.sampled_from(sorted(edges)))
+        reached = {start}
+        for _ in edges:
+            reached |= {other for name in reached for other in edges[name]}
+        self.assertEqual(ci_scope.closure(modules, [start]), reached)
+
+
+# @Verifies("CONV-501")
+class ReadersTest(unittest.TestCase):
+    """Clause 2: a module reads what its sources name as a path outside the module."""
+
+    UP = 'Path d = d.getParent();\n'
+
+    def modules(self, source, settings=None, script='', suffix='java'):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for path in ('spec/JAPI.md', 'spec/CONV.md', 'docs/a.md', 'README.md'):
+                (root / path).parent.mkdir(exist_ok=True)
+                (root / path).write_text('text')
+            (root / 'settings.gradle').write_text(settings or (
+                "include(':a')\ninclude(':b')\n// include(':c')\n"
+                "project(':a').projectDir = file('bundles/a')\n"
+                "project(':b').projectDir = file('bundles/b')\n"))
+            for name, text in (('a', script), ('b', "dependencies { api project(':a') }")):
+                (root / 'bundles' / name / 'src/test').mkdir(parents=True)
+                (root / 'bundles' / name / 'build.gradle').write_text(text)
+            (root / f'bundles/a/src/test/T.{suffix}').write_text(source)
+            return ci_scope.read_modules(root)
+
+    def reads(self, source, path, **options):
+        return ci_scope.reads(self.modules(source, **options)['a'], path)
+
+    def test_the_dependencies_come_from_the_build_scripts(self):
+        modules = self.modules('')
+        self.assertEqual({name: value.dependencies for name, value in modules.items()},
+                         {'a': frozenset(), 'b': frozenset({'a'})})
+        for script in ("project(path: ':a', configuration: 'testArtifacts')", 'project(":a")',
+                       "dependsOn ':a:testJar'"):
+            with self.subTest(script=script):
+                self.assertEqual(self.modules('', script='')['b'].dependencies, {'a'})
+
+    def test_a_named_file_a_named_directory_and_nothing_else_is_read(self):
+        for source, path, expected in (
+                (self.UP + 'd.resolve("docs/a.md")', 'docs/a.md', True),
+                (self.UP + 'd.resolve("docs")', 'docs/a.md', True),
+                (self.UP + 'd.resolve("docs/")', 'docs/sub/b.md', True),
+                (self.UP + 'd.resolve("spec").resolve("JAPI.md")', 'spec/JAPI.md', True),
+                (self.UP + 'd.resolve("spec").resolve("JAPI.md")', 'spec/CONV.md', False),
+                (self.UP + 'Files.list(d.resolve("spec")); "JAPI.md"', 'spec/CONV.md', True),
+                (self.UP + 'd.resolve("spec").resolve("GONE.md")', 'spec/CONV.md', True),
+                (self.UP + '"the docs say so"', 'docs/a.md', False),
+                (self.UP + 'd.resolve("doc")', 'docs/a.md', False),
+                ('Path.of("../../docs/a.md")', 'docs/a.md', False),
+                ('Path.of("..", "..", "docs")', 'docs/a.md', True),
+                ('assertEquals("README.md", name)', 'README.md', False),
+                (self.UP + '"README.md"', 'README.md', True)):
+            with self.subTest(source=source, path=path):
+                self.assertEqual(self.reads(source, path), expected)
+
+    def test_kotlin_and_build_scripts_are_read_too(self):
+        self.assertTrue(self.reads('dir.parent.resolve("docs")', 'docs/a.md', suffix='kt'))
+        self.assertTrue(self.reads('', 'docs/a.md', script='rootProject.file(\'docs/a.md\')'))
+        self.assertTrue(self.reads('', 'docs/a.md', script='fileTree("$rootDir/x"); "docs"'))
+        self.assertFalse(self.reads(self.UP + '"docs"', 'docs/a.md', suffix='json'))
+
+    def test_a_project_without_a_literal_directory_stops_the_rule(self):
+        for settings in ("include(':a')\n", "project(':a').projectDir = file('bundles/a')\n",
+                         "include(':a')\nproject(':a').projectDir = file(where)\n", 'nothing'):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                self.modules('', settings=settings)
+
+
+# @Verifies("CONV-501")
+# @Verifies("CONV-502")
+class CommandLineTest(unittest.TestCase):
+
+    def repository(self, temp):
+        root = Path(temp) / 'repository'
+        for name, value in MODULES.items():
+            (root / value.directory / 'src').mkdir(parents=True)
+            (root / value.directory / 'build.gradle').write_text('')
+        (root / 'settings.gradle').write_text(''.join(
+            f"include(':{name}')\nproject(':{name}').projectDir = file('{value.directory}')\n"
+            for name, value in MODULES.items()))
+        (root / 'moved.md').write_text('a text that keeps its content when it moves\n' * 9)
+        self.git(root, 'init', '-q', '-b', 'main')
+        self.commit(root)
+        return root
+
+    @staticmethod
+    def git(root, *arguments):
+        return subprocess.run(['git', '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@t',
+                               '-c', 'commit.gpgsign=false', *arguments], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, root):
+        self.git(root, 'add', '-A')
+        self.git(root, 'commit', '-q', '--allow-empty', '-m', 'c')
+        return self.git(root, 'rev-parse', 'HEAD')
+
+    def run_main(self, *arguments, **environment):
+        with tempfile.TemporaryDirectory() as temp:
+            files = {name: str(Path(temp) / name) for name in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY')}
+            out, err = io.StringIO(), io.StringIO()
+            with patch.dict(os.environ, {**files, **environment}), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(err):
+                code = ci_scope.main([str(value) for value in arguments])
+            read = {name: Path(path).read_text() if Path(path).exists() else ''
+                    for name, path in files.items()}
+        outputs = dict(line.split('=', 1) for line in read['GITHUB_OUTPUT'].splitlines())
+        return code, outputs, read['GITHUB_STEP_SUMMARY'], err.getvalue()
+
+    def test_the_plan_judges_the_files_since_the_merge_base(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            self.git(root, 'checkout', '-q', '-b', 'topic')
+            (root / 'docs').mkdir()
+            (root / 'docs/übersicht of all.md').write_text('text')
+            self.commit(root)
+            self.git(root, 'checkout', '-q', 'main')
+            (root / 'justfile').write_text('main moved on')
+            base = self.commit(root)
+            self.git(root, 'checkout', '-q', 'topic')
+            arguments = ('plan', '--event', 'pull_request', '--base-sha', base, '--root', root)
+            code, outputs, summary, _ = self.run_main(*arguments)
+            self.assertEqual((code, outputs['TestCore'], outputs['Build']), (0, 'false', 'true'))
+            self.assertEqual(json.loads(outputs['plan'])['TestCore']['run'], False)
+            self.assertIn('| TestCore | no | no changed file can affect it (CONV-501) |', summary)
+            # A file that leaves a module affects the module it left.
+            self.git(root, 'mv', 'moved.md', 'bundles/sirix-core/moved.md')
+            self.commit(root)
+            self.assertEqual(self.run_main(*arguments)[1]['TestCore'], 'true')
+
+    def test_parts_and_analysis_reach_the_plan(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            base = self.git(root, 'rev-parse', 'HEAD')
+            (root / 'justfile').write_text('x')
+            self.commit(root)
+            for parts, sonar, expected in (('', 'false', ('false', 'false')),
+                                           ('[]', 'true', ('false', 'true')),
+                                           ('[{"part": "1/2"}]', 'false', ('true', 'false'))):
+                with self.subTest(parts=parts):
+                    _, outputs, _, _ = self.run_main(
+                        'plan', '--event', 'pull_request', '--base-sha', base, '--root', root,
+                        '--parts', parts, '--sonar', sonar)
+                    self.assertEqual((outputs['MutationParts'], outputs['Sonar']), expected)
+
+    def test_a_rule_that_cannot_be_evaluated_fails_and_plans_nothing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.repository(temp)
+            base = self.git(root, 'rev-parse', 'HEAD')
+            for arguments in (('--base-sha', ''), ('--base-sha', 'main'), ('--base-sha', '0' * 40),
+                              ('--base-sha', base, '--parts', '[')):
+                with self.subTest(arguments=arguments):
+                    code, outputs, _, error = self.run_main(
+                        'plan', '--event', 'pull_request', '--root', root, *arguments)
+                    self.assertEqual((code, outputs), (2, {}))
+                    self.assertTrue(error.startswith('ci_scope: '), error)
+
+    def test_a_module_the_build_does_not_include_stops_the_rule(self):
+        with self.assertRaisesRegex(ValueError, 'sirix-mcp'):
+            running(['bundles/sirix-core/A.java'],
+                    modules={name: value for name, value in MODULES.items() if name != 'sirix-mcp'})
+
+    def test_another_event_needs_no_base(self):
+        code, outputs, _, _ = self.run_main('plan', '--event', 'push', '--base-sha', '',
+                                            '--sonar', 'true')
+        self.assertEqual((code, outputs['TestCore'], outputs['Deploy']), (0, 'true', 'true'))
+
+    def verdict(self, plan, results, *options):
+        needs = {name: {'result': result, 'outputs': {}} for name, result in results.items()}
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / 'verdict.json'
+            code, _, summary, error = self.run_main('verdict', '--output', output, *options,
+                                                    PLAN=plan, NEEDS=json.dumps(needs))
+            return code, json.loads(output.read_text()) if output.exists() else None, summary, error
+
+    def test_the_verdict_is_written_for_people_and_for_scripts(self):
+        plan = ci_scope.decide('pull_request', ['docs/a.md'], MODULES)
+        results = {name: 'success' if entry['run'] else 'skipped' for name, entry in plan.items()}
+        code, document, summary, _ = self.verdict(json.dumps(plan), results)
+        self.assertEqual((code, document['passed']), (0, True))
+        self.assertEqual(document['checks']['Test sirix-core (non-index)'],
+                         {'job': 'TestCore', 'state': 'left out',
+                          'reason': 'no changed file can affect it (CONV-501)'})
+        self.assertIn('| Test sirix-core (non-index) | left out |', summary)
+        code, document, summary, _ = self.verdict(
+            json.dumps(plan), {**results, 'MutationTesting': 'failure', 'Build': 'failure'},
+            '--advisory', 'MutationTesting')
+        self.assertEqual((code, document['passed']), (1, False))
+        self.assertIn('## CI verdict (CONV-502)\n\nFAILED. ', summary)
+
+    def test_a_failure_that_github_hides_is_still_a_failure(self):
+        plan = ci_scope.decide('push', [], {}, sonar=True)
+        for result, outputs, expected in (('success', {'outcome': 'failure'}, 'failed'),
+                                          ('success', {'outcome': ''}, 'failed'),
+                                          ('success', {'outcome': 'success'}, 'passed'),
+                                          ('success', {'plan': '{}'}, 'passed'),
+                                          ('failure', {'outcome': 'success'}, 'failed'),
+                                          ('cancelled', {'outcome': 'failure'}, 'not judged'),
+                                          ('skipped', {}, 'not judged')):
+            needs = {name: {'result': 'success' if entry['run'] else 'skipped'}
+                     for name, entry in plan.items()}
+            needs['Build'] = {'result': result, 'outputs': outputs}
+            with self.subTest(result=result, outputs=outputs), \
+                    tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / 'verdict.json'
+                code, *_ = self.run_main('verdict', '--output', output, PLAN=json.dumps(plan),
+                                         NEEDS=json.dumps(needs))
+                state = json.loads(output.read_text())['checks']['Compile and package']['state']
+                self.assertEqual((state, code), (expected, int(expected != 'passed')))
+
+    def test_without_a_plan_every_job_counts_as_planned(self):
+        results = {name: 'skipped' for name in ci_scope.JOBS}
+        for plan in ('', 'null'):
+            code, document, _, _ = self.verdict(plan, {**results, 'Build': 'failure'})
+            self.assertEqual(code, 1)
+            self.assertEqual({value['state'] for value in document['checks'].values()},
+                             {'failed', 'not judged'})
+
+    def test_a_result_the_table_does_not_know_stops_the_verdict(self):
+        plan = json.dumps(ci_scope.decide('push', [], {}))
+        code, document, _, error = self.verdict(plan, {'Build': 'success'})
+        self.assertEqual((code, document), (2, None))
+        self.assertIn('TestCore', error)
+
+
+RESULTS = st.sampled_from(('success', 'failure', 'cancelled', 'skipped'))
+
+
+# @Verifies("CONV-502")
+class VerdictTest(unittest.TestCase):
+
+    @given(st.fixed_dictionaries({name: st.tuples(st.booleans(), RESULTS) for name in ci_scope.JOBS}),
+           st.sets(st.sampled_from(sorted(ci_scope.JOBS))))
+    def test_each_check_has_the_one_state_the_requirement_gives_it(self, jobs, advisory):
+        plan = {name: {'run': run, 'reason': 'why'} for name, (run, _) in jobs.items()}
+        checks, failing = ci_scope.judge(plan, {name: result for name, (_, result) in jobs.items()},
+                                         advisory)
+        self.assertEqual(sorted(checks), sorted(itertools.chain.from_iterable(
+            job.checks for job in ci_scope.JOBS.values())))
+        for check, value in checks.items():
+            run, result = jobs[value['job']]
+            expected = {'success': 'passed', 'failure': 'failed', 'cancelled': 'not judged',
+                        'skipped': 'not judged' if run else 'left out'}[result]
+            self.assertEqual(value['state'], expected)
+            self.assertEqual(check in failing, expected in ('failed', 'not judged')
+                             and value['job'] not in advisory)
+
+    def test_a_skipped_job_whose_prerequisite_failed_is_not_left_out(self):
+        plan = ci_scope.decide('push', [], {}, sonar=True)
+        results = {name: 'success' if entry['run'] else 'skipped' for name, entry in plan.items()}
+        self.assertEqual(ci_scope.judge(plan, results)[1], [])
+        results.update(Build='failure', TestCore='skipped')
+        checks, failing = ci_scope.judge(plan, results)
+        self.assertEqual(checks['Test sirix-core (non-index)']['state'], 'not judged')
+        self.assertIn('Test sirix-core (non-index)', failing)
+
+
+def load(path):
+    # BaseLoader keeps the Actions trigger key "on" and every version a string.
+    return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+
+
+def combinations(job):
+    matrix = job.get('strategy', {}).get('matrix', {})
+    if isinstance(matrix.get('include'), str):
+        return [{}]  # computed at run time: one entry stands for all
+    axes = {name: values for name, values in matrix.items() if name != 'include'}
+    crossed = [dict(zip(axes, values)) for values in itertools.product(*axes.values())] if axes else []
+    return (crossed + matrix.get('include', [])) or [{}]
+
+
+def fill(text, combination):
+    def value(match):
+        found = combination
+        for name in match[1].split('.'):
+            found = found[name]
+        return found
+    return re.sub(r'\$\{\{ matrix\.([\w.]+) \}\}', value, text) if combination else text
+
+
+# @Verifies("CONV-501")
+# @Verifies("CONV-502")
+class RepositoryTest(unittest.TestCase):
+    """The rule's table against the workflow it decides for."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = load(WORKFLOWS / 'gradle.yml')['jobs']
+        cls.verdict = cls.jobs.pop('Verdict')
+        cls.modules = ci_scope.read_modules(ROOT)
+
+    def test_the_table_names_every_job_and_every_check(self):
+        self.assertEqual(set(ci_scope.JOBS), set(self.jobs))
+        for name, job in self.jobs.items():
+            with self.subTest(job=name):
+                names = [fill(job['name'], combination) for combination in combinations(job)]
+                if name == 'MutationParts':
+                    names = [names[0].partition(' (')[0]]
+                self.assertEqual(sorted(ci_scope.JOBS[name].checks), sorted(names))
+
+    def test_every_job_the_rule_can_leave_out_asks_the_rule(self):
+        for name, job in ci_scope.JOBS.items():
+            condition = self.jobs[name].get('if', '')
+            with self.subTest(job=name):
+                asked = f"needs.Build.outputs.{name} == 'true'" in condition
+                ruled = job.event != ci_scope.NOT_PULL_REQUEST and bool(
+                    job.modules or job.mutation or job.code)
+                self.assertEqual(asked, ruled)
+                if ruled:
+                    needs = self.jobs[name]['needs']
+                    self.assertIn('Build', [needs] if isinstance(needs, str) else needs)
+                    self.assertEqual(self.jobs['Build']['outputs'][name],
+                                     f'${{{{ steps.scope.outputs.{name} }}}}')
+                self.assertEqual("github.event_name == 'pull_request'" in condition,
+                                 job.event == ci_scope.PULL_REQUEST)
+                self.assertEqual("github.event_name != 'pull_request'" in condition,
+                                 job.event == ci_scope.NOT_PULL_REQUEST)
+                if not (ruled or job.event):
+                    self.assertEqual(condition, '')
+
+    def test_the_table_holds_every_module_a_jobs_commands_name(self):
+        for name, job in ci_scope.JOBS.items():
+            if job.modules is None:
+                continue
+            named = set()
+            for combination in combinations(self.jobs[name]):
+                for step in self.jobs[name]['steps']:
+                    command = fill(step.get('run', ''), combination)
+                    named |= {task for task in re.findall(r'(?<![\w-]):([\w-]+):\w+', command)}
+            with self.subTest(job=name):
+                self.assertTrue(named)
+                self.assertEqual(set(job.modules), named & set(self.modules))
+
+    def test_every_included_module_is_known_with_its_dependencies(self):
+        self.assertEqual(self.modules['sirix-core'].dependencies, frozenset())
+        for name in ('sirix-query', 'sirix-rest-api', 'sirix-kotlin-cli', 'sirix-mcp',
+                     'sirix-kotlin-api', 'sirix-benchmarks', 'sirix-example'):
+            self.assertIn('sirix-core', self.modules[name].dependencies)
+        self.assertTrue(ci_scope.reads(self.modules['sirix-core'],
+                                       'spec/JAPI-stable-api-manifest.md'))
+        self.assertFalse(ci_scope.reads(self.modules['sirix-core'], 'spec/CONV-conventions.md'))
+
+    def test_the_verdict_waits_for_every_job_and_runs_whatever_they_did(self):
+        self.assertEqual(set(self.verdict['needs']), set(self.jobs))
+        self.assertEqual(self.verdict['if'], '${{ !cancelled() }}')
+        self.assertEqual(self.verdict['name'], 'CI verdict')
+        self.assertNotIn('continue-on-error', self.verdict)
+
+    def test_a_judging_job_that_may_fail_quietly_reports_its_own_outcome(self):
+        quiet = {name for name, job in self.jobs.items() if 'continue-on-error' in job}
+        # A part gives no verdict: its lane's job fails when the part left no usable evidence.
+        self.assertEqual(quiet, {'MutationTesting', 'MutationTestingRest', 'MutationParts'})
+        for name in quiet - {'MutationParts'}:
+            steps = {step.get('id'): step.get('run', '') for step in self.jobs[name]['steps']}
+            with self.subTest(job=name):
+                self.assertIn(' judge ', steps['judge'])
+                self.assertIn(' run ', steps['analysis'])
+                self.assertEqual(self.jobs[name]['outputs']['outcome'],
+                                 "${{ (steps.judge.outcome == 'success' || steps.analysis.outcome == "
+                                 "'success') && 'success' || 'failure' }}")
+
+    def test_the_mutation_jobs_and_the_parts_name_the_same_modules(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import pr_mutation
+        for name, artifact in (('MutationTesting', 'pr-mutation'),
+                               ('MutationTestingRest', 'pr-mutation-rest')):
+            option = ' '.join(f'--{key} {module}' for key, modules in
+                              pr_mutation.LANES[artifact].items() for module in modules)
+            commands = [step['run'] for step in self.jobs[name]['steps']
+                        if re.search(r'pr_mutation\.py (run|judge)', step.get('run', ''))]
+            with self.subTest(job=name):
+                self.assertEqual(len(commands), 2)
+                self.assertTrue(all(option in command and f'/{artifact}"' in command
+                                    for command in commands), commands)
+
+
+def trigger_names(workflow):
+    on = workflow['on']
+    return {on} if isinstance(on, str) else set(on)
+
+
+# @Verifies("CONV-503")
+class SupersededRunTest(unittest.TestCase):
+    """CONV-503, for every workflow of the repository."""
+
+    GROUP = '${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}'
+    CANCEL = "${{ github.event_name == 'pull_request' }}"
+
+    def test_a_new_push_cancels_the_older_run_of_its_pull_request_and_nothing_else(self):
+        names = []
+        for path in sorted(WORKFLOWS.glob('*.y*ml')):
+            workflow = load(path)
+            names.append(workflow['name'])
+            groups = [workflow.get('concurrency'), *(job.get('concurrency')
+                                                     for job in workflow['jobs'].values())]
+            with self.subTest(workflow=path.name):
+                if 'pull_request' in trigger_names(workflow):
+                    self.assertEqual(groups[0], {'group': self.GROUP, 'cancel-in-progress': self.CANCEL})
+                    groups = groups[1:]
+                for group in filter(None, groups):
+                    self.assertEqual(group['cancel-in-progress'], 'false')
+        self.assertEqual(len(names), len(set(names)), 'two workflows would share a group')
+
+
+# @Verifies("CONV-504")
+class PlatformTest(unittest.TestCase):
+    """CONV-504."""
+
+    def test_the_lanes_of_each_platform_on_a_pull_request_and_on_main(self):
+        def lanes(event):
+            plan = ci_scope.decide(event, [], {})
+            return {re.fullmatch(r'Cross-platform tests \((.+) / (.+)\)', check).groups()
+                    for name, entry in plan.items() if entry['run'] and name.startswith('TestPlatforms')
+                    for check in ci_scope.JOBS[name].checks}
+        every = set(itertools.product(('macos-latest', 'windows-latest', 'ubuntu-24.04-arm'),
+                                      ('core-index', 'core-non-index', 'query')))
+        self.assertEqual(lanes('push'), every)
+        self.assertEqual(lanes('schedule'), every)
+        self.assertEqual(lanes('pull_request'),
+                         every - {('macos-latest', 'core-index'), ('macos-latest', 'query')})
+
+    def test_the_three_platform_jobs_run_the_same_steps(self):
+        jobs = load(WORKFLOWS / 'gradle.yml')['jobs']
+        first = jobs['TestPlatformsCore']
+        for name in ('TestPlatformsQuery', 'TestPlatformsMacOS'):
+            for key in ('steps', 'env', 'timeout-minutes', 'runs-on', 'needs'):
+                self.assertEqual(jobs[name][key], first[key])
+
+
+if __name__ == '__main__':
+    unittest.main()

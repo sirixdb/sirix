@@ -23,9 +23,10 @@ on:
 permissions:
   contents: read
 
+# CONV-503: a new push to a pull request ends its older run; no other run is cancelled.
 concurrency:
-  group: native-library-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke:

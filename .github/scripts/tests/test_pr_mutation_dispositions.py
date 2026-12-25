@@ -755,7 +755,9 @@ class ReviewTest(unittest.TestCase):
         # --only/--skip choose which modules a split lane's job analyses (CONV-204); neither
         # carries a disposition, and every entry is still judged by exactly one job.
         self.assertEqual(actions['run'], {'-h', '--help', '--output', '--seconds', '--blocking',
-                                          '--root', '--only', '--skip'})
+                                          '--root', '--only', '--skip', '--part'})
+        self.assertEqual(actions['judge'], {'-h', '--help', '--output', '--parts', '--blocking',
+                                            '--root', '--only', '--skip'})
         self.assertEqual(actions['select'], {'-h', '--help', '--output', '--base', '--head',
                                              '--root'})
         with lane() as work, patch.dict('os.environ', {'PR_MUTATION_DISPOSITIONS': entry()}):

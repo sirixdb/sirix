@@ -207,8 +207,9 @@ Error Prone 2.51.0 ([upstream bug](https://github.com/google/error-prone/issues/
 ## SonarCloud analysis
 
 The `Run Sonarqube` job in [`gradle.yml`](../.github/workflows/gradle.yml) runs on pushes to
-`main` and eligible pull requests targeting `main`, after all Linux x86 core lanes and the query/Kotlin
-lane succeed. The core lanes upload raw JaCoCo probes and test results; the query/Kotlin lane uploads
+`main` and eligible pull requests targeting `main`, after the Linux x86 core lanes and the query/Kotlin
+lane succeeded or were left out by [the rule for pull requests](#which-jobs-a-pull-request-runs);
+the coverage of a lane that was left out is absent. It does not run when one of them failed or was cancelled. The core lanes upload raw JaCoCo probes and test results; the query/Kotlin lane uploads
 reports and test results. The scanner restores the same run's compiled modules and reports and never
 reruns tests. The checkout matches the producing
 lanes (the PR merge ref on pull requests), so coverage probes and analyzed bytecode use the same sources.
@@ -278,6 +279,40 @@ Review issues against the low-latency requirements in `AGENTS.md`. Prefer clean 
 costs no hot-path performance. Any rule exception must name the specific rule and scope, with
 a short reason explaining the performance cost; do not weaken allocation or work-budget tests.
 
+## Which jobs a pull request runs
+
+`Compile and package` in [gradle.yml](../.github/workflows/gradle.yml) decides once, with
+`ci_scope.py plan`, which jobs of the run the changed files can affect; every other job asks that
+decision. The rule is
+[CONV-501](../spec/CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs) and its table is
+`JOBS` in [ci_scope.py](../.github/scripts/ci_scope.py). The job summary lists each job with the
+reason. In short: a module's files start the jobs that test it or a module that depends on it, text
+starts none of the test jobs, and a file the lists do not name starts all of them. Every other event
+than a pull request runs every job. The rule can be asked locally:
+
+```bash
+python3 .github/scripts/ci_scope.py plan --event pull_request --base-sha "$(git rev-parse origin/main)"
+```
+
+A new job, a renamed check or a further module in a job's Gradle command needs a change of the
+table; `RepositoryTest` in `.github/scripts/tests/test_ci_scope.py` fails until both agree.
+
+**Reading the result**
+([CONV-502](../spec/CONV-conventions.md#conv-502--left-out-passed-and-not-judged-are-different-results)).
+GitHub shows `skipped` for a job the rule left out and also for one whose prerequisite failed, and a
+matrix job that was left out appears once, as `Test sirix-core (${{ matrix.lane }})`. The last job,
+`CI verdict`, tells these apart: it lists every check by its full name as passed, left out, failed or
+not judged, and fails for the last two. A script that merges reads the conclusion of the check
+`CI verdict` on the head commit, or the `ci-verdict` artifact of the run
+(`{"passed": …, "checks": {"<check name>": {"job", "state", "reason"}}}`). It must not wait for
+each check name on its own, because a check that was left out never reports under that name.
+`DCO sign-off` is a workflow of its own, is never left out and is not part of the verdict.
+
+**Superseded runs**
+([CONV-503](../spec/CONV-conventions.md#conv-503--a-new-push-ends-the-older-run-of-its-pull-request)).
+A new push to a pull request cancels the older runs of that pull request. No run for `main`, a release
+branch, a tag, the schedule or a dispatch is cancelled.
+
 ## PR mutation testing
 
 `PIT changed-source mutation testing` in [gradle.yml](../.github/workflows/gradle.yml) runs
@@ -295,7 +330,18 @@ Each job's **55-minute job limit** outlives its analysis with margin; within a j
 room for setup and report upload. Each module may use all the time still left except a
 `MIN_MODULE_SECONDS` floor for every module after it. Modules run in name order; a module that
 finishes early donates its remainder to those that follow. If the remaining budget cannot
-provide that floor for every pending module, it is divided equally among them. A deadline kills the
+provide that floor for every pending module, it is divided equally among them.
+
+A change with more than 400 changed lines for one of the two jobs is **divided**
+([CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs)): `Build`
+lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
+analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
+their evidence and gives the one verdict (`judge --parts DIR`). It is not clean when a part is
+missing, belongs to another selection or did not finish. To judge a large change locally, run
+`select`, then `run --part K/N --output DIR/pr-mutation-part-K` for every part on a copy of the
+selection, then `judge`.
+
+A deadline kills the
 launcher's process group and detached descendants, then waits for their termination before
 artifact reads or the next module. Every invocation uses `--no-daemon`: its fresh, single-use
 Gradle daemon is a descendant of that invocation's launcher. Daemon reuse was tried and dropped
@@ -1046,11 +1092,20 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # way, via :sirix-core:descendantCountAllocationTest, and DescendantCountWorkBudgetTest with the
 # other count tests. StreamingImportReReadBudgetTest (TXN-904) is planned until step 3 of
 # CountSteps lands; -Dsirix.counts.planned=run runs it now.
+# The classes named one by one assert engine work from outside the budget packages (CONV-301).
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
-  --tests 'io.sirix.query.json.IndexedArrayPositionTest'
+  --tests 'io.sirix.query.json.IndexedArrayPositionTest' \
+  --tests 'io.sirix.query.TemporalAggregateBoundPresenceTest' \
+  --tests 'io.sirix.query.bench.bitemporal.BitemporalTemporalAggregateTimestampTest' \
+  --tests 'io.sirix.query.compiler.translator.BucketedSideReuseInterleavingTest' \
+  --tests 'io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest' \
+  --tests 'io.sirix.query.function.jn.temporal.ValidTimeContainerMoveQueryTest'
 ./gradlew :sirix-core:test --tests 'io.sirix.budget.*' \
                            --tests 'io.sirix.index.projection.*WorkBudgetTest' \
-                           --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest'
+                           --tests 'io.sirix.access.trx.node.WriterCatalogueHandoffTest' \
+                           --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest' \
+                           --tests 'io.sirix.index.projection.ProjectionOpenRowGroupTailTest' \
+                           --tests 'io.sirix.index.projection.RecordKeySetPredicateTest'
 # To run all exact-zero allocation forks directly, including the narrow-vector lane (CONV-306):
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \

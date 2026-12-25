@@ -2,6 +2,21 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONV-501](CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs) to
+  [CONV-504](CONV-conventions.md#conv-504--what-each-platform-runs): one rule decides which CI jobs a
+  pull request runs, a job that was left out is told apart from one that passed or was not judged, a
+  new push ends the older runs of its pull request and of nothing else, and each platform's tests are
+  named.
+- Add [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs): a mutation
+  analysis of more than 400 changed lines is divided over jobs and judged once.
+  [CONV-204](CONV-conventions.md#conv-204--lane-test-associations) and
+  [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) count coverage once per part.
+- Amend [CONV-301](CONV-conventions.md#conv-301--official-work-budgets): the
+  *Work budgets* block names the work-bound classes outside the budget packages, two more than the
+  chapter listed, and a test keeps it complete.
+- Amend [CONV-403](CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test): a matrix list
+  computed at run time adds no lane.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
