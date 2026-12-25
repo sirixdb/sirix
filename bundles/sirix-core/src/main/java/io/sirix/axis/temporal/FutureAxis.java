@@ -60,14 +60,11 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
   protected R computeNext() {
     // != a little bit faster?
     if (revision <= resourceSession.getMostRecentRevisionNumber()) {
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = openAt(resourceSession, revision, nodeKey);
       revision++;
-      if (rtx.moveTo(nodeKey)) {
-        return rtx;
-      } else {
-        rtx.close();
-        return endOfData();
-      }
+      return rtx == null
+          ? endOfData()
+          : rtx;
     } else {
       return endOfData();
     }

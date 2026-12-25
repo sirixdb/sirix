@@ -34,6 +34,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -172,6 +174,134 @@ final class ReaderOwnershipFailureTest {
               () -> collection.openRevisions("r", first, Instant.now().plusSeconds(60)));
           readers.assertUnchanged("a range that fails at revision 3, beside a reader of revision " + opened);
         }
+      }
+    }
+  }
+
+  /**
+   * Each reader closes and then reports an error: the next one is closed all the same, and the caller
+   * learns why the range failed.
+   */
+  @Test
+  @Verifies("QRY-804")
+  void aRevisionRangeClosesEveryReaderAlthoughAClosingFails() throws Exception {
+    try (final var store = threeRevisions(true)) {
+      final Database<JsonResourceSession> database = store.lookup("db").getDatabase();
+      final JsonResourceSession session = database.beginResourceSession("r");
+      final JsonDBCollection collection = collectionOver(store, database, reportingOnClose(session, 3, 0));
+      final Instant first;
+      try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
+        first = reader.getRevisionTimestamp();
+      }
+
+      try (final var readers = new OpenReaders(session, 1)) {
+        final var failure = assertThrows(IllegalStateException.class,
+            () -> collection.openRevisions("r", first, Instant.now().plusSeconds(60)));
+        assertEquals("revision 3 cannot be read", failure.getMessage());
+        readers.assertUnchanged("a range whose readers report an error when they are closed");
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @Verifies("QRY-804")
+  void anItemHistoryClosesEveryReaderAlthoughAClosingFails(final boolean nodeHistory) throws Exception {
+    try (final var store = threeRevisions(nodeHistory);
+        final var context = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+      final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r");
+      final JsonDBItem node = (JsonDBItem) new Query(chain, "jn:doc('db','r').x").evaluate(context);
+      // The first reader only looks up the revisions; it is closed before the history opens the others.
+      context.bind(new QNm("item"), over(node, reportingOnClose(session, 1, 1)));
+
+      try (final var readers = new OpenReaders(session, 3)) {
+        final RuntimeException failure = assertThrows(RuntimeException.class, () -> TemporalReaderFixture.run(chain,
+            context, "declare variable $item external; sdb:item-history($item)"));
+        Throwable cause = failure;
+        while (cause.getCause() != null) {
+          cause = cause.getCause();
+        }
+        assertEquals("revision 1 cannot be read", cause.getMessage());
+        readers.assertUnchanged("a history whose readers report an error when they are closed");
+      }
+    }
+  }
+
+  /**
+   * {@code session}, on which {@code unreadable} cannot be opened and every reader after the first
+   * {@code silent} ones reports an error once it is closed.
+   */
+  private static JsonResourceSession reportingOnClose(final JsonResourceSession session, final int unreadable,
+      final int silent) {
+    final JsonResourceSession failing = mock(JsonResourceSession.class, delegatesTo(session));
+    final AtomicInteger opens = new AtomicInteger();
+    doAnswer(begin -> {
+      final int revision = begin.getArgument(0);
+      if (revision == unreadable) {
+        throw new IllegalStateException("revision " + revision + " cannot be read");
+      }
+      final JsonNodeReadOnlyTrx opened = session.beginNodeReadOnlyTrx(revision);
+      if (opens.getAndIncrement() < silent) {
+        return opened;
+      }
+      final JsonNodeReadOnlyTrx reader = mock(JsonNodeReadOnlyTrx.class, delegatesTo(opened));
+      doAnswer(close -> {
+        opened.close();
+        throw new IllegalStateException("the close reports an error");
+      }).when(reader).close();
+      return reader;
+    }).when(failing).beginNodeReadOnlyTrx(anyInt());
+    return failing;
+  }
+
+  /** The node of {@code item} as an item that reads through {@code session}. */
+  private static Sequence over(final JsonDBItem item, final JsonResourceSession session) {
+    final JsonNodeReadOnlyTrx cursor = mock(JsonNodeReadOnlyTrx.class, delegatesTo(item.getTrx()));
+    doReturn(session).when(cursor).getResourceSession();
+    return new JsonItemFactory().getSequence(cursor, item.getCollection());
+  }
+
+  /**
+   * The node is read in revision 2, so each function has another revision to open. The node
+   * {@code age} was never changed: its last revision is not the last one that holds it.
+   */
+  @ParameterizedTest
+  @CsvSource({"jn:first,x,1,true", "jn:first,x,1,false", "jn:previous,x,1,true", "jn:previous,x,1,false",
+      "jn:next,x,3,true", "jn:next,x,3,false", "jn:last,x,3,true", "jn:last,x,3,false", "jn:first-existing,x,1,true",
+      "jn:first-existing,x,1,false", "jn:last-existing,x,3,true", "jn:last-existing,x,3,false",
+      "jn:last-existing,age,7,true"})
+  @Verifies("QRY-804")
+  void aTemporalStepHandsOutItsReaderOrClosesIt(final String function, final String field, final String value,
+      final boolean nodeHistory) throws Exception {
+    try (final var store = threeRevisions(nodeHistory);
+        final var context = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+      final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r");
+      final JsonDBItem node = (JsonDBItem) new Query(chain, "jn:doc('db','r',2)." + field).evaluate(context);
+      final JsonResourceSession unreadable = mock(JsonResourceSession.class, delegatesTo(session));
+      doAnswer(begin -> {
+        final JsonNodeReadOnlyTrx reader =
+            mock(JsonNodeReadOnlyTrx.class, delegatesTo(session.beginNodeReadOnlyTrx(begin.<Integer>getArgument(0))));
+        doThrow(new IllegalStateException("unreadable node")).when(reader).moveTo(anyLong());
+        return reader;
+      }).when(unreadable).beginNodeReadOnlyTrx(anyInt());
+      final String step = "declare variable $item external; " + function + "($item)";
+
+      try (final var readers = new OpenReaders(session, 2)) {
+        context.bind(new QNm("item"), node);
+        for (int call = 1; call <= CALLS; call++) {
+          assertEquals(value, TemporalReaderFixture.run(chain, context, step));
+          readers.assertOnlyHandedOut(call, function);
+        }
+        readers.recount();
+        context.bind(new QNm("item"), over(node, unreadable));
+        for (int call = 0; call < CALLS; call++) {
+          final var failure =
+              assertThrows(IllegalStateException.class, () -> TemporalReaderFixture.run(chain, context, step));
+          assertEquals("unreadable node", failure.getMessage());
+        }
+        readers.assertUnchanged(function + " on a node that cannot be read");
       }
     }
   }

@@ -47,15 +47,11 @@ public final class NextAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     if (revision <= resourceSession.getMostRecentRevisionNumber() && first) {
       first = false;
 
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = openAt(resourceSession, revision, nodeKey);
       revision++;
-
-      if (rtx.moveTo(nodeKey)) {
-        return rtx;
-      } else {
-        rtx.close();
-        return endOfData();
-      }
+      return rtx == null
+          ? endOfData()
+          : rtx;
     } else {
       return endOfData();
     }

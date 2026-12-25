@@ -2121,7 +2121,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   public synchronized PathSummaryReader openPathSummary(final int revision) {
     assertAccess(revision);
 
-    StorageEngineReader storageEngineReader;
+    final StorageEngineReader storageEngineReader;
 
     final ObjectPool<StorageEngineReader> currentPool = this.pool.get();
 
@@ -2138,7 +2138,17 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       storageEngineReader = beginStorageEngineReader(revision);
     }
 
-    return PathSummaryReader.getInstance(storageEngineReader, this);
+    try {
+      return PathSummaryReader.getInstance(storageEngineReader, this);
+    } catch (final RuntimeException | Error failure) {
+      // TXN-205: the summary, which would close its reader, was never built.
+      try {
+        storageEngineReader.close();
+      } catch (final RuntimeException | Error cleanupFailure) {
+        ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
   }
 
   @Override

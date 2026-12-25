@@ -45,13 +45,10 @@ public final class PreviousAxis<R extends NodeReadOnlyTrx & NodeCursor, W extend
   protected R computeNext() {
     if (revision > 0 && first) {
       first = false;
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
-      if (rtx.moveTo(nodeKey)) {
-        return rtx;
-      } else {
-        rtx.close();
-        return endOfData();
-      }
+      final R rtx = openAt(resourceSession, revision, nodeKey);
+      return rtx == null
+          ? endOfData()
+          : rtx;
     } else {
       return endOfData();
     }

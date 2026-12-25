@@ -170,7 +170,6 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final int last = session.getRevisionNumber(to, ceiling);
     final JsonDBItem[] documents = new JsonDBItem[last - first + 1];
     int opened = 0;
-    boolean transferred = false;
     try {
       for (int revision = first; revision <= last; revision++) {
         final JsonDBItem document = openDocument(session, revision);
@@ -178,17 +177,15 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
           documents[opened++] = document;
         }
       }
-      final var result = new ItemSequence(opened == documents.length
+      return new ItemSequence(opened == documents.length
           ? documents
           : Arrays.copyOf(documents, opened));
-      transferred = true;
-      return result;
-    } finally {
-      if (!transferred) {
-        for (int i = 0; i < opened; i++) {
-          ThreadSafeJsonReadOnlyTrx.releaseOwner(documents[i].getTrx());
-        }
+    } catch (final RuntimeException | Error failure) {
+      for (int i = 0; i < opened; i++) {
+        final JsonDBItem document = documents[i];
+        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
       }
+      throw failure;
     }
   }
 

@@ -9,7 +9,9 @@
     three per call, also when it was served;
   - `sdb:item-history`, one per revision opened before the one that failed;
   - a vectorized filter that matched no row, one per call;
-  - an XML path step that failed after it opened its path summary, one storage reader per call.
+  - an XML path step that failed after it opened its path summary, one storage reader per call;
+  - `jn:first`, `jn:previous`, `jn:next`, `jn:last`, `jn:first-existing` and `jn:last-existing`, one
+    per call that could not move its reader to the node, and the temporal axes behind them likewise.
 - Symptom, readers closed that belonged to others: the histogram collector, the planner's
   statistics and a failing vectorized filter closed the shared resource session, and with it every
   transaction any thread had open on it. `importResource` and `addAll`, and `openRevisions` when it
@@ -26,7 +28,8 @@
 - Regression tests: `ReaderOwnershipTest`, `RoutedReaderOwnershipTest`, `ReaderOwnershipFailureTest`
   and the jqwik `ReaderOwnershipPropertyTest`. Each counts the open node transactions and storage
   readers of the session before and after repeated calls, while a second thread holds a reader of its
-  own and a shared one, and then reads through both.
+  own and a shared one, and then reads through both. `TemporalAxisReaderOwnershipTest` in
+  sirix-core does the same for the temporal axes, on one thread.
   `./gradlew :sirix-query:test --tests 'io.sirix.query.ReaderOwnership*' --tests 'io.sirix.query.RoutedReaderOwnershipTest'`.
   On `main` 45 of the 49 cases fail, for example with `open node transactions: the bitemporal opener
   ==> expected: <2> but was: <11>` after three calls and `the borrowed session stays open: clearing
@@ -35,6 +38,12 @@
   through it, and nobody closes a session they borrowed. `ThreadSafeJsonReadOnlyTrx.releaseOwner`
   closes the reader behind a document and nothing else; it uses the owner release the proxy already
   had. No reference counting.
+- Found by the local validation on 2026-12-25, after the first version of this fix: the temporal
+  functions above, and the loops of `sdb:item-history` and `openRevisions` that close the readers
+  opened so far. Those stopped at the first close that reported an error, left the rest open and
+  hid why the call had failed. The first audit had looked for a missing close, not for a close that a
+  failing `moveTo` or an earlier failing close skips. The axes now open their readers in one place,
+  `AbstractTemporalAxis.openAt`.
 - Siblings: a lookup that failed to open its reader closed the shared session, as QRY-801 then
   required. The maintainer changed that rule on 2026-12-24; see
   [the write-up](2026-12-24-failed-lookup-closes-session.md).

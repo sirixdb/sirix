@@ -112,13 +112,13 @@ Committing, rollback, revert and recovery MUST leave every retained reachable hi
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`beginStorageEngineReader`; [FileChannelStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelStorage.java):`createReader`
+- **Code:** [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`beginStorageEngineReader`, `openPathSummary`; [FileChannelStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelStorage.java):`createReader`; [MMStorage.java](../bundles/sirix-core/src/main/java/io/sirix/io/memorymapped/MMStorage.java):`createReader`
 - **Verified by:** [FailedReaderOpenTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FailedReaderOpenTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Added on 2026-12-24 with the change of QRY-801 ([write-up](../docs/postmortems/2026-12-24-failed-lookup-closes-session.md)). Partial until the tests have passed in a default CI lane. Not covered: Java closes a file channel when a thread is interrupted while it reads through it. Readers of the FILE_CHANNEL backend share at most eight channels for a resource, so an interrupted read can fail the open readers that share its channel. Those readers have to be opened again; the session does not.
 
-Opening a read-only transaction or a storage engine reader that fails MUST release everything the
-attempt acquired - the page reader with its share of the storage's channels or mappings, its
+Opening a read-only transaction, a path summary or a storage engine reader that fails MUST release
+everything the attempt acquired - the page reader with its share of the storage's channels or mappings, its
 revision-epoch slot and its registrations - and MUST raise the failure of the open, with a failure
 of the release attached to it. The session's number of open node transactions and of open storage
 readers MUST equal the numbers before the attempt, however often it fails. The session, its other
@@ -129,6 +129,10 @@ because its thread was interrupted, the next reader opened on the same session M
 not other readers are open. An open channel MUST be lent again: readers MUST NOT make the
 FILE_CHANNEL backend hold more channels of a resource than the eight pairs it shares, however many
 are open and however often they are opened.
+
+When the MEMORY_MAPPED backend cannot map a file that has grown, the mapping it had MUST stay the
+current one: readers that use it read on, the next open maps the file again, and each mapping is
+released exactly once, so the session can still be closed.
 
 ### TXN-301 — Revision allocation
 

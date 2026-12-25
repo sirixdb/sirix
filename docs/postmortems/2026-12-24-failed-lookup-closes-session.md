@@ -30,6 +30,14 @@
   that failed is dropped from the cache; its reader stays open for whoever holds it.
   When closing a reader reports an error too, that error is attached to the one of the lookup. It
   used to replace it, and in a sequence it kept the remaining documents open.
+- Two more cases of TXN-205, found by the local validation on 2026-12-25:
+  - `openPathSummary` opened a storage reader and built the summary from it. When a page of the summary
+    could not be read, nobody closed the reader; one stayed open per attempt.
+  - `MMStorage.createReader` retired its current mapping before it mapped the grown file. When the
+    mapping failed, for example because the process had no file descriptor left, the new arena stayed
+    mapped, and the retired mapping stayed the current one. The next open retired it again, so it was
+    released twice, and closing the session failed with `Already closed`. The successor is now
+    mapped first.
 - Why tests missed it: a test asserted the close, as the rule asked. It held readers of the same
   thread only and checked that they were closed. No test failed an open and then used the session.
 - Regression tests: `FailedLookupTest`, `ReaderOwnershipPropertyTest` with failing lookups, the

@@ -33,10 +33,9 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
   private boolean hasMoved;
 
   /**
-   * Upper bound for the walk. Equals the most-recent revision when the node is
-   * still alive at the latest, or the last entry from the
-   * {@link io.sirix.index.IndexType#RECORD_TO_REVISIONS} index when the index is
-   * present and tells us the last revision the node was touched.
+   * Upper bound for the walk. Equals the most-recent revision when the node is still alive at the
+   * latest, or the last entry from the {@link io.sirix.index.IndexType#RECORD_TO_REVISIONS} index
+   * when the index is present and tells us the last revision the node was touched.
    */
   private final int maxRevision;
 
@@ -55,23 +54,22 @@ public final class AllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends
     // avoids opening one NodeReadOnlyTrx (UberPage navigation, RevisionRootPage load,
     // indirect-page traversal) per useless revision.
     final int[] revs = RecordRevisionsLookup.revisionsFor(rtx, nodeKey);
-    revision = revs == null ? 1 : revs[0];
+    revision = revs == null
+        ? 1
+        : revs[0];
   }
 
   @Override
   protected R computeNext() {
     while (revision <= maxRevision) {
-      final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
+      final R rtx = openAt(resourceSession, revision, nodeKey);
       revision++;
-      if (rtx.moveTo(nodeKey)) {
+      if (rtx != null) {
         hasMoved = true;
         return rtx;
       }
-      // moveTo failed: either we're still in the prefix before the node was created, or
-      // the node was deleted after a prior yield. Either way, this rtx is ours alone —
-      // close it so it does not leak. (Past/FutureAxis already do this; AllTimeAxis used
-      // to leak the prefix rtxs.)
-      rtx.close();
+      // The revision does not hold the node: either we're still in the prefix before the node was
+      // created, or the node was deleted after a prior yield.
       if (hasMoved) {
         return endOfData();
       }

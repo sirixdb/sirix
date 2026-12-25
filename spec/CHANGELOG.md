@@ -17,8 +17,9 @@
   no longer releases the shared session or the cached documents of other revisions. The error is the
   same. A failed write may still close the session of its resource.
 - Add [TXN-205](TXN-transactions-durability.md#txn-205--a-failed-reader-open-leaves-the-session-usable):
-  a failed reader open releases everything it acquired and leaves the session usable, also after an
-  interrupted read closed a shared file channel.
+  a failed open of a read transaction, a path summary or a storage reader releases everything it
+  acquired and leaves the session usable, also after an interrupted read closed a shared file
+  channel or a grown file could not be mapped.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one
