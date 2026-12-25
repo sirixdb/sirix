@@ -299,8 +299,8 @@ public final class NumberRegionDeltaSimd {
             maxV = maxV.max(v);
           }
           sum += sumV.reduceLanes(VectorOperators.ADD);
-          min = Math.min(min, minV.reduceLanes(VectorOperators.MIN));
-          max = Math.max(max, maxV.reduceLanes(VectorOperators.MAX));
+          min = Math.min(min, LaneExtremes.min(minV, LANES));
+          max = Math.max(max, LaneExtremes.max(maxV, LANES));
         }
         for (; i < produced; i++) {
           final long v = block[i];

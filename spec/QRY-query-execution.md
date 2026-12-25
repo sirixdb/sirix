@@ -776,7 +776,7 @@ selects:
 - **Code:** `parallelGenericPredicateAggregate`, `setRegionOnlyCountEnabled` and the `filteredAggregatePages*` counters of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); `aggregateMatching` of [NumberRegionSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java)
 - **Verified by:** [FilteredNumberAggregateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/FilteredNumberAggregateWorkBudgetTest.java); [FilteredNumberAggregateReadsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateReadsTest.java); [NumberRegionFilteredAggregateAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateAllocationTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** A page that falls back costs its column read in addition to its record read. The stop rule bounds that per worker.
+- **Gap/note:** A page that falls back costs its column read in addition to its record read. The stop rule bounds that per worker. With 128-bit vectors the kernel takes its scalar loop, because x86 compiles neither masks nor shuffles of two longs. The older kernels of the package do not check this: on x86 with 128-bit vectors they allocate for every group of packed values.
 
 - A page answered from its number column MUST NOT read the page's records, nor prefetch them.
 - A worker MUST stop trying the column route once the pages that fell back outnumber 4 plus an

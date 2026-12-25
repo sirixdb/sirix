@@ -808,7 +808,8 @@ params. The recorder refuses a set that breaks any of these before it measures.
 - **Code:** [ZeroAllocationBudget.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudget.java)
   `assertAllocatesNothing`, `assertZeroInBothWindows`, `checkLane`, `drainTopTier`, `hasTopTierCompiler`, `plant`,
   `counter`; the lanes [sirix-core/build.gradle](../bundles/sirix-core/build.gradle)
-  `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest` and
+  `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest`,
+  `numberColumnAvx2AllocationTest` and
   [sirix-query/build.gradle](../bundles/sirix-query/build.gradle) `zeroAllocationBudgetTest`,
   `bitemporalLoaderAllocationTest`
 - **Verified by:** [ZeroAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudgetTest.java):
@@ -906,7 +907,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `HOTCommitAllocationBudgetTest` | session workspace acquisition, clean-root and resident-dirty normalization, spine metadata propagation, a refused fold | drained top tier: the class's fold and publication budgets hold only in top-tier code |
 | `sirix-core` `HOTLeafLookupAllocationTest` | prepared cached lookups | drained top tier: the lookup's vectors exist only in top-tier code |
 | `sirix-core` `HOTLeafCodecAllocationTest` | the raw leaf writer and the cached leaf lookup | drained top tier: the class's arm-to-arm comparison needs the same JVM |
-| `sirix-core` `NumberRegionFilteredAggregateAllocationTest` | the filtered aggregate over one number column (QRY-905) | drained top tier: the loop's vectors are objects until the top tier compiles it |
+| `sirix-core` `NumberRegionFilteredAggregateAllocationTest` | the filtered (QRY-905) and the unfiltered aggregate over one number column, at the machine's vector width, with AVX2 and with 128-bit vectors | drained top tier: the loop's vectors are objects until the top tier compiles it |
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 

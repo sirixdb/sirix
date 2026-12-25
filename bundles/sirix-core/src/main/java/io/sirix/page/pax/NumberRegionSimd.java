@@ -709,8 +709,8 @@ public final class NumberRegionSimd {
       }
       if (any) {
         sum = sumV.reduceLanes(VectorOperators.ADD);
-        min = minV.reduceLanes(VectorOperators.MIN);
-        max = maxV.reduceLanes(VectorOperators.MAX);
+        min = LaneExtremes.min(minV, LANES);
+        max = LaneExtremes.max(maxV, LANES);
       }
     }
     for (; i < end; i++) {
@@ -756,8 +756,8 @@ public final class NumberRegionSimd {
       }
       if (groups > 0) {
         sum = sumV.reduceLanes(VectorOperators.ADD) + valueBase * (long) groups * LANES;
-        min = minV.reduceLanes(VectorOperators.MIN) + valueBase;
-        max = maxV.reduceLanes(VectorOperators.MAX) + valueBase;
+        min = LaneExtremes.min(minV, LANES) + valueBase;
+        max = LaneExtremes.max(maxV, LANES) + valueBase;
       }
     }
     final long mask = BitUnpackSimd.maskFor(bitWidth);
@@ -861,7 +861,8 @@ public final class NumberRegionSimd {
    * an offset of at most {@code hi - lo}, and {@code lo} is added back once per match count at the
    * end. The vector loop adds offsets in 64 bits and is entered only when even {@code n} times the
    * largest offset fits; otherwise the scalar loop, which carries into a second word, takes the whole
-   * range.
+   * range. So it does with two lanes: x86 compiles neither masks nor shuffles of two longs, and each
+   * group would allocate.
    */
   private static void aggregateOffsets(final MemorySegment payload, final int valueBytesOffset, final int bitWidth,
       final long base, final int start, final int n, final long lo, final long hi, final long[] liveBits,
@@ -875,8 +876,8 @@ public final class NumberRegionSimd {
     long minOffset = -1L; // the largest unsigned offset
     long maxOffset = 0L;
     int i = start;
-    if (Math.unsignedMultiplyHigh(span, n) == 0L && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth))
-        && BitUnpackSimd.vectorProfitable(n)) {
+    if (LANES >= 4 && Math.unsignedMultiplyHigh(span, n) == 0L
+        && (bitWidth == Long.SIZE || BitUnpackSimd.supports(bitWidth)) && BitUnpackSimd.vectorProfitable(n)) {
       final BitUnpackSimd.Plan plan = bitWidth == Long.SIZE
           ? null
           : BitUnpackSimd.planFor(bitWidth);
@@ -906,8 +907,8 @@ public final class NumberRegionSimd {
       // Several values times the span fit 64 bits, so a matching offset is not negative and the signed
       // extremes are the right ones.
       sumLo = sumV.reduceLanes(VectorOperators.ADD);
-      minOffset = minV.reduceLanes(VectorOperators.MIN);
-      maxOffset = maxV.reduceLanes(VectorOperators.MAX);
+      minOffset = LaneExtremes.min(minV, LANES);
+      maxOffset = LaneExtremes.max(maxV, LANES);
     }
     final long mask = BitUnpackSimd.maskFor(bitWidth);
     for (; i < end; i++) {

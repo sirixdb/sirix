@@ -428,11 +428,11 @@ def topTierAllocationBudgetTest = tasks.register('topTierAllocationBudgetTest', 
     }
 }
 
-// The two HOT leaf classes as the drained lane above, with narrow vectors; CONV-306's drained lane
+// The HOT leaf and number column classes as the drained lane above, with narrow vectors; CONV-306
 // needs blocking compilation here too, which this fork already has.
 def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAllocationTest', Test) {
     group = 'verification'
-    description = 'Checks HOT lookup and codec allocations with 128-bit HotSpot vectors in a clean JVM.'
+    description = 'Checks HOT leaf and number column allocations with 128-bit HotSpot vectors in a clean JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
@@ -443,6 +443,24 @@ def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAlloc
     filter {
         includeTestsMatching 'io.sirix.page.HOTLeafCodecAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
+        includeTestsMatching 'io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest'
+    }
+}
+
+// The number column's aggregates as the drained lane above, with 256-bit vectors: AVX2 lacks vector
+// operations that AVX-512 has, and HotSpot boxes a vector for each one it cannot compile.
+def numberColumnAvx2AllocationTest = tasks.register('numberColumnAvx2AllocationTest', Test) {
+    group = 'verification'
+    description = 'Checks number column aggregate allocations with AVX2 vectors in a clean JVM.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
+    filter {
+        includeTestsMatching 'io.sirix.page.pax.NumberRegionFilteredAggregateAllocationTest'
     }
 }
 
@@ -560,7 +578,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, numberColumnAvx2AllocationTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -629,6 +647,11 @@ gradle.projectsEvaluated {
         // Temurin requires the experimental unlock before even disabling JVMCI.
         jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16'
     }
+    numberColumnAvx2AllocationTest.configure {
+        // UseAVX exists on x86 only; elsewhere the flag is ignored and the fork repeats the native width.
+        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler',
+                '-XX:+IgnoreUnrecognizedVMOptions', '-XX:UseAVX=2'
+    }
     storageEpochStoreIdentityTest.configure {
         systemProperty 'sirix.codecBakeoff.probeInterval', '1'
     }
@@ -641,6 +664,7 @@ gradle.projectsEvaluated {
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
+            numberColumnAvx2AllocationTest.get(),
             descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
             allocatorColdStartupTest.get(), cleanerStartupTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
@@ -726,6 +750,7 @@ tasks.named('test', Test).configure {
     dependsOn zeroAllocationBudgetTest
     dependsOn topTierAllocationBudgetTest
     dependsOn hotLeafNarrowVectorAllocationTest
+    dependsOn numberColumnAvx2AllocationTest
     dependsOn descendantCountAllocationTest
     dependsOn storageEpochStoreIdentityTest
 }
