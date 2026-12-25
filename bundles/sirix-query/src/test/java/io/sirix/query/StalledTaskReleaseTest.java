@@ -239,6 +239,26 @@ final class StalledTaskReleaseTest {
     assertEquals(beforeTheFailure, awaitOpenReaders(beforeTheFailure));
   }
 
+  /** One bound for the end of the shell, however many of its queries left a read behind. */
+  @Test
+  @Verifies("QRY-806")
+  void theWaitAtTheEndDoesNotAddUpOverQueries() {
+    final List<String> queries = fixture();
+    final int stalled = 4;
+    for (int i = 0; i < stalled; i++) {
+      queries.add(FAILING);
+    }
+    final long[] ending = new long[1];
+
+    session(queries, () -> ending[0] = System.nanoTime());
+
+    final Duration waited = Duration.ofNanos(System.nanoTime() - ending[0]);
+    assertEquals(stalled, atEnd.errors().lines().count(), atEnd.errors());
+    assertTrue(waited.compareTo(Duration.ofSeconds(2)) >= 0, waited.toString());
+    // A bound for each query would take eight seconds.
+    assertTrue(waited.compareTo(Duration.ofSeconds(7)) < 0, waited.toString());
+  }
+
   @Test
   @Verifies("QRY-806")
   void aShellWhoseReadsHaveEndedClosesItsStores() {
