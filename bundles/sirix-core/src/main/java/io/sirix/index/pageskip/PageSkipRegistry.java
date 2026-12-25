@@ -114,6 +114,18 @@ public final class PageSkipRegistry {
       byNameKey.putIfAbsent(nameKey, new Entry(matchingPages, totalPagesAtScan));
     }
 
+    /** The pages of {@code nameKey}, whichever revision they were recorded for. */
+    public int[] pagesFor(final int nameKey, final long incarnationId, final int revision) {
+      final Entry e = byNameKey.get(nameKey);
+      return e == null ? null : e.bitmap.toArray();
+    }
+
+    /** {@link #record(int, RoaringBitmap, long)}, which does not keep the revision. */
+    public void record(final int nameKey, final RoaringBitmap matchingPages, final long incarnationId,
+        final int revision) {
+      record(nameKey, matchingPages, -1L);
+    }
+
     /** @return distinct nameKey count recorded so far. */
     public int size() {
       return byNameKey.size();
@@ -163,6 +175,13 @@ public final class PageSkipRegistry {
       final RoaringBitmap matchingPages, final long totalPagesAtScan) {
     final Handle h = handleFor(resourceKey);
     if (h != null) h.record(nameKey, matchingPages, totalPagesAtScan);
+  }
+
+  /** {@link #recordCompleteScan(String, int, RoaringBitmap, long)}, which does not keep the revision. */
+  public static void recordCompleteScan(final String resourceKey, final int nameKey,
+      final RoaringBitmap matchingPages, final long incarnationId, final int revision) {
+    final Handle h = handleFor(resourceKey);
+    if (h != null) h.record(nameKey, matchingPages, incarnationId, revision);
   }
 
   // Package-private helper for diagnostic toString in tests.
