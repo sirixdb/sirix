@@ -427,7 +427,9 @@ public final class HnswGraph {
     store.setNeighbors(nodeKey, level, links, count);
     boolean attached = false;
     for (final long neighborKey : links) {
-      attached |= addLink(neighborKey, nodeKey, vector, level, false);
+      if (addLink(neighborKey, nodeKey, vector, level, false)) {
+        attached = true;
+      }
     }
     if (!attached) {
       attach(nodeKey, level, new LongArrayList(links));
@@ -577,23 +579,24 @@ public final class HnswGraph {
   }
 
   private void removeLink(final long owner, final int level, final long key) {
+    if (!hasLink(owner, level, key)) {
+      return;
+    }
     final long[] links = store.getNeighbors(owner, level);
     final int count = store.getNeighborCount(owner, level);
-    final long[] left = new long[count];
+    final long[] left = new long[count - 1];
     int leftCount = 0;
     for (int i = 0; i < count; i++) {
       if (links[i] != key) {
         left[leftCount++] = links[i];
       }
     }
-    if (leftCount < count) {
-      store.setNeighbors(owner, level, Arrays.copyOf(left, leftCount), leftCount);
-    }
+    store.setNeighbors(owner, level, left, leftCount);
   }
 
   /** Makes those of the keys that are not deleted the candidates, nearest to the vector first. */
   private int loadLiveCandidates(final long[] keys, final int count, final float[] vector) {
-    ensureCapacity(count + 1);
+    ensureCandidates();
     int live = 0;
     for (int i = 0; i < count; i++) {
       final long key = keys[i];
@@ -618,7 +621,7 @@ public final class HnswGraph {
   /** Makes the results of {@link #searchLayer} the candidates, nearest first. */
   private int drainResults() {
     final int count = resultHeap.size();
-    ensureCapacity(count);
+    ensureCandidates();
     for (int i = count - 1; i >= 0; i--) {
       final float distance = resultHeap.peekDistance();
       final long key = resultHeap.poll();
@@ -627,13 +630,13 @@ public final class HnswGraph {
     return count;
   }
 
-  private void ensureCapacity(final int count) {
-    if (candidateKeys.length < count) {
-      // The most an insert finds, and with common parameters more than a full list: this happens once.
-      final int capacity = Math.max(count, params.efConstruction());
-      candidateKeys = new long[capacity];
-      candidateDistances = new float[capacity];
-      candidateVectors = new float[capacity][];
+  private void ensureCandidates() {
+    if (candidateKeys == NO_LINKS) {
+      // Neither the results of an insert nor a full list and one more are ever longer.
+      final int longest = Math.max(params.efConstruction(), Math.max(params.m(), params.mMax0()) + 1);
+      candidateKeys = new long[longest];
+      candidateDistances = new float[longest];
+      candidateVectors = new float[longest][];
     }
   }
 

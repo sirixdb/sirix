@@ -37,11 +37,11 @@ tests = ["io.sirix.index.vector.VectorIndexLaterCommitTest"]
 
 [[association]]
 class = "io.sirix.index.vector.PageBackedVectorStore"
-tests = ["io.sirix.index.vector.VectorIndexLaterCommitTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.budget.VectorIndexWorkBudgetTest"]
+tests = ["io.sirix.index.vector.VectorIndexStoredGraphTest", "io.sirix.index.vector.VectorIndexLaterCommitTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.budget.VectorIndexWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.vector.ReadOnlyPageBackedVectorStore"
-tests = ["io.sirix.index.vector.VectorIndexLaterCommitTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.budget.VectorIndexWorkBudgetTest"]
+tests = ["io.sirix.index.vector.VectorIndexStoredGraphTest", "io.sirix.index.vector.VectorIndexLaterCommitTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.budget.VectorIndexWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.vector.json.JsonVectorIndexImpl"
@@ -49,7 +49,7 @@ tests = ["io.sirix.index.vector.VectorIndexDeletionTest"]
 
 [[association]]
 class = "io.sirix.index.vector.hnsw.HnswParams"
-tests = ["io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.index.vector.hnsw.HnswGraphTest"]
+tests = ["io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.index.vector.hnsw.HnswGraphTest", "io.sirix.index.vector.hnsw.HnswGraphDeletionPropertyTest"]
 
 # What holds the graph together is checked over random histories, how good its links are by the recall.
 [[association]]
