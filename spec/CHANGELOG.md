@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain). A length or a
+  number of entries in a metadata page, a string or an integer is compared with the bytes that remain before
+  anything is allocated for it.
 - Add [FMT-245](FMT-disk-format.md#fmt-245--the-head-of-a-record-page). A reader refuses a record page with an
   unknown header flag or structural flag, with a region kind that is there twice, or whose two copies of key,
   revision and index type differ, and a record page that is not the one its reference stands for.

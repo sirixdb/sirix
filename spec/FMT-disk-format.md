@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
+Persistent file identity, geometry, page framing, strict readers, feature negotiation, salts, golden pins, the single-format baseline with its export/import path, the descendant-count field of container records (FMT-501), the reference counts of paths and names (FMT-502), the slots of temporal aggregates (FMT-601 to FMT-605), the identity of the update-diff sidecar cache (FMT-218), the one number type tag table of every number payload (FMT-219), the reservations made before the freeze, a codec ID for Zstandard (FMT-220), an indirect-page flag for a later reference form (FMT-221), and a store feature bit and three page-extension tags for access-group encryption (FMT-222, FMT-223), the retired identifiers (FMT-224), the identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes (FMT-225), the reserved header fields (FMT-226), the head of a record page (FMT-245), the check of stored lengths (FMT-246), the compatibility rules after 1.0 (FMT-403), the rule that every persisted structure has one form (FMT-404), and format-relevant HOT decisions, including the runtime safety of HOT writes against page-cache eviction (FMT-304), which persists no bytes of its own but protects the HOT format decisions kept here. Commit ordering belongs to TXN; persisted JSON settings belong to CONF. Full index algorithms remain P1.
 
 ## Requirements
 
@@ -1941,6 +1941,29 @@ refusal with and without interest in it. Point the reference of one record page 
 of the same index, with its checksum, and require a refusal that names both keys from the record read
 and from the column read, while the other page stays readable in its own place.
 
+### FMT-246 — A length is compared with the bytes that remain
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
+- **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The counts inside a live-key bitmap of the name page belong to the format of the RoaringBitmap library, which allocates by them without a check; the checksum of the name page (FMT-202) is the only protection there. Node-history pages have the same rule in FMT-242.
+
+A reader of a metadata page (revision root, name, path summary, path, CAS, DeweyID and vector page)
+MUST compare each stored length and each stored number of entries with the bytes that remain in the
+page before it allocates for it or skips by it. A negative one, and one whose entries at their
+smallest size need more bytes than remain, MUST be refused with an error that names the field. The
+same holds for the length of a string and of an arbitrary-precision integer in any page. Damage in a
+length MUST NOT end in an out-of-memory error, which a caller cannot tell from a real lack of memory.
+
+**Acceptance criteria.** For the commit message, the user name, the maximum node keys, the levels, the
+number of live-key bitmaps and the size of one, require a refusal by name for the largest int32, for
+one byte more than remains, and for negative values. Overwrite every four consecutive bytes of each
+metadata page outside the live-key bitmaps with such values and require that no read ends with an
+out-of-memory error or a negative array size.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -2792,6 +2815,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-243 | See [FMT-243 evidence and remaining gaps](#fmt-243--node-history-is-read-in-place). | partial |
 | FMT-244 | See [FMT-244 evidence and remaining gaps](#fmt-244--joined-lists-of-a-node-history-page). | partial |
 | FMT-245 | [RecordPageHeadConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordPageHeadConformanceTest.java) | partial |
+| FMT-246 | [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java) | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

@@ -5441,15 +5441,15 @@ public enum PageKind {
           final NamePage namePage =
               new NamePage(delegate, maxNodeKeys, maxHotPageKeys, currentMaxLevelsOfIndirectPages, numberOfArrays);
           // Approach B: per-dictionary live entry node-keys (Roaring) for O(live) reconstruction.
-          final int liveEntryNodeKeySize = source.readInt();
+          final int liveEntryNodeKeySize = readCount(source, Integer.BYTES, "live-key bitmaps");
           for (int i = 0; i < liveEntryNodeKeySize; i++) {
-            final int sizeInBytes = source.readInt();
+            final int sizeInBytes = readCount(source, Byte.BYTES, "live-key bitmap");
             final byte[] buf = new byte[sizeInBytes];
             source.read(buf, 0, sizeInBytes);
             final Roaring64Bitmap bitmap = new Roaring64Bitmap();
             try {
               bitmap.deserialize(ByteBuffer.wrap(buf));
-            } catch (final IOException e) {
+            } catch (final IOException | RuntimeException e) {
               throw new IllegalStateException("NamePage live-key bitmap deserialization failed", e);
             }
             namePage.putLiveEntryNodeKeys(i, bitmap);
@@ -5592,7 +5592,7 @@ public enum PageKind {
           String commitMessage = null;
           User user = null;
           if (source.readBoolean()) {
-            final byte[] commitMessageBytes = new byte[source.readInt()];
+            final byte[] commitMessageBytes = new byte[readCount(source, Byte.BYTES, "commit message")];
             source.read(commitMessageBytes);
             commitMessage = new String(commitMessageBytes, Constants.DEFAULT_ENCODING);
           }
@@ -5689,13 +5689,13 @@ public enum PageKind {
         case V0 -> {
           Page delegate = PageUtils.createDelegate(source, type);
 
-          final int maxNodeKeysSize = source.readInt();
+          final int maxNodeKeysSize = readCount(source, Long.BYTES, "maximum node keys");
           Int2LongMap maxNodeKeys = new Int2LongOpenHashMap(maxNodeKeysSize);
           for (int i = 0; i < maxNodeKeysSize; i++) {
             maxNodeKeys.put(i, source.readLong());
           }
 
-          final int currentMaxLevelOfIndirectPagesSize = source.readInt();
+          final int currentMaxLevelOfIndirectPagesSize = readCount(source, Byte.BYTES, "levels of indirect pages");
           Int2IntMap currentMaxLevelsOfIndirectPages = new Int2IntOpenHashMap(currentMaxLevelOfIndirectPagesSize);
           for (int i = 0; i < currentMaxLevelOfIndirectPagesSize; i++) {
             currentMaxLevelsOfIndirectPages.put(i, source.readByte() & 0xFF);
@@ -6310,8 +6310,23 @@ public enum PageKind {
     }
   }
 
+  /**
+   * Read the number of entries that follow, and prove that the page can hold them before anything is
+   * sized by it (FMT-246).
+   *
+   * @param entryBytes the fewest bytes one entry takes
+   */
+  private static int readCount(final BytesIn<?> source, final int entryBytes, final String entries) {
+    final int count = source.readInt();
+    if (count < 0 || (long) count * entryBytes > source.remaining()) {
+      throw new IllegalStateException("Corrupt metadata page: " + count + " as the size of its " + entries + ", with "
+          + source.remaining() + " bytes left");
+    }
+    return count;
+  }
+
   private static Int2LongMap deserializeMaxNodeKeys(final BytesIn<?> source) {
-    final int maxNodeKeysSize = source.readInt();
+    final int maxNodeKeysSize = readCount(source, Long.BYTES, "maximum node keys");
     final Int2LongMap maxNodeKeys = new Int2LongOpenHashMap((int) Math.ceil(maxNodeKeysSize / 0.75));
 
     for (int i = 0; i < maxNodeKeysSize; i++) {
@@ -6396,7 +6411,7 @@ public enum PageKind {
   }
 
   private static Int2IntMap deserializeCurrentMaxLevelsOfIndirectPages(final BytesIn<?> source) {
-    final int currentMaxLevelOfIndirectPagesSize = source.readInt();
+    final int currentMaxLevelOfIndirectPagesSize = readCount(source, Byte.BYTES, "levels of indirect pages");
     final Int2IntMap currentMaxLevelsOfIndirectPages =
         new Int2IntOpenHashMap((int) Math.ceil(currentMaxLevelOfIndirectPagesSize / 0.75));
 
@@ -7987,6 +8002,14 @@ public enum PageKind {
   /** {@code expandEntryInto} range discriminator: the slot's left-sibling varint. */
   private static final int INJECT_LEFT_SIB_KEY = 6;
 
+  /** The structural flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_STRUCT_FLAGS = STRUCT_FLAG_HASH_ELISION | STRUCT_FLAG_PARENT_KEY_COLUMN
+      | STRUCT_FLAG_PATH_NODE_KEY_COLUMN | STRUCT_FLAG_VALUE_ELISION | STRUCT_FLAG_NAME_KEY_ELISION
+      | STRUCT_FLAG_DERIVED_ELISION | STRUCT_FLAG_EXTENDED;
+
+  /** The extended structural flags a 1.0 reader knows (FMT-245). */
+  private static final int KNOWN_EXT_FLAGS = EXT_FLAG_RIGHT_SIB_COLUMN | EXT_FLAG_LEFT_SIB_COLUMN;
+
   /**
    * Read the structural flags of a page with templates. A second flags byte only exists when one of
    * the levers that did not fit the first is on, so a page using none of them is byte-identical to
@@ -8012,14 +8035,7 @@ public enum PageKind {
       throw new SirixIOException(
           "page " + pageKey + " announces an extended structural-flags byte that turns nothing on");
     }
-  /** The structural flags a 1.0 reader knows (FMT-245). */
-  private static final int KNOWN_STRUCT_FLAGS = STRUCT_FLAG_HASH_ELISION | STRUCT_FLAG_PARENT_KEY_COLUMN
-      | STRUCT_FLAG_PATH_NODE_KEY_COLUMN | STRUCT_FLAG_VALUE_ELISION | STRUCT_FLAG_NAME_KEY_ELISION
-      | STRUCT_FLAG_DERIVED_ELISION | STRUCT_FLAG_EXTENDED;
-
-  /** The extended structural flags a 1.0 reader knows (FMT-245). */
-  private static final int KNOWN_EXT_FLAGS = EXT_FLAG_RIGHT_SIB_COLUMN | EXT_FLAG_LEFT_SIB_COLUMN;
-
+    return structuralFlags | extendedFlags << Byte.SIZE;
   }
 
   /** Post-codec attribution class: a fused {@code OBJECT_NAMED_*} record. */
@@ -8035,7 +8051,6 @@ public enum PageKind {
   private static final int OBJECT_KIND_ID = 24;
 
   /** Node kind id of {@code ARRAY}. */
-    return structuralFlags | extendedFlags << Byte.SIZE;
   private static final int ARRAY_KIND_ID = 25;
 
   /** Diagnostic-only codec output, sized for whatever section the attribution is measuring. */

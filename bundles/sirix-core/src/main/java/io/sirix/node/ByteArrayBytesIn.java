@@ -163,6 +163,9 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
     if (length < 0) {
       return null;
     }
+    if (length > remaining()) {
+      throw new IllegalStateException("Invalid string length: " + length);
+    }
     byte[] bytes = new byte[length];
     read(bytes);
     return new String(bytes, StandardCharsets.UTF_8);
@@ -171,6 +174,9 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
   @Override
   public BigInteger readBigInteger() {
     int length = readInt();
+    if (length < 0 || length > remaining()) {
+      throw new IllegalStateException("Invalid BigInteger length: " + length);
+    }
     byte[] bytes = new byte[length];
     read(bytes);
     return new BigInteger(bytes);
