@@ -93,7 +93,8 @@ final class CorpusGenerator {
    * @param arguments the output directory and the names of the members to write
    */
   public static void main(final String[] arguments) throws Exception {
-    final Path directory = Path.of(arguments[0]);
+    // Without aliases: the engine makes a key only for an encryption handler that names the resolved path.
+    final Path directory = Path.of(arguments[0]).toRealPath();
     final List<String> names = List.of(arguments).subList(1, arguments.length);
     for (final CorpusMember member : CorpusMembers.all()) {
       if (names.contains(member.name())) {
