@@ -153,7 +153,7 @@ public final class RevisionListCodec {
     }
     int found = 0;
     int mostGroups = 0;
-    long candidates = periodCandidates(size);
+    long candidates = periodCandidates();
     while (true) {
       final int zeros = Long.numberOfLeadingZeros(candidates);
       final int period = zeros >>> 1;
@@ -192,14 +192,14 @@ public final class RevisionListCodec {
    *
    * @return a word with bit 62 - 2 p for each period p from 1 to 31 that may hold
    */
-  private long periodCandidates(final int size) {
+  private long periodCandidates() {
     final long bits = sketch;
-    // In front of the group, and of the first gap, which may stand alone, nothing contradicts.
-    final long open = (1L << Long.SIZE - 2 * size + 1) - 1;
     long candidates = LOW_BIT_OF_PAIRS >>> 2;
     for (int behind = 0; behind < 2 * CHECKED_GAPS; behind += 2) {
       final long unlike = bits ^ (bits << behind >>> Long.SIZE - 2) * LOW_BIT_OF_PAIRS;
-      final long like = ~(unlike | unlike >>> 1) | open;
+      // The first gap of a full group may stand alone, so it contradicts no period. A shorter group is
+      // the last one, and the periods it can have reach only gaps that it holds.
+      final long like = ~(unlike | unlike >>> 1) | 1;
       candidates &= like << behind | (1L << behind) - 1;
     }
     return candidates;

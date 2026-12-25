@@ -775,6 +775,32 @@ final class NodeHistoryPageConformanceTest {
     }
   }
 
+  /** What a newer fragment says stays, also inside a run of which a part goes to overflow pages. */
+  @Test
+  void aNewerEntryInARunThatSpillsStays() {
+    final Object[][] fragments = new Object[2][SLOTS];
+    final Object[] expected = new Object[SLOTS];
+    for (int slot = 0; slot < SLOTS; slot++) {
+      final int[] list = wide(395);
+      for (int i = 0; i < list.length; i++) {
+        list[i] += slot / 3;
+      }
+      expected[slot] = fragments[slot / 512][slot] = list;
+      if (slot >= 512 && slot % 3 == 1) {
+        expected[slot] = fragments[0][slot] = list(slot, slot + 5_000);
+      }
+    }
+    final KeyValueLeafPage newer = read(UNSALTED, NodeHistoryImage.of(5, 8, 0, fragments[0], NO_OVERFLOW).bytes());
+    final KeyValueLeafPage older = read(UNSALTED, NodeHistoryImage.of(5, 7, 0, fragments[1], NO_OVERFLOW).bytes());
+    final KeyValueLeafPage merged = KeyValueLeafPage.mergeNodeHistory(List.of(newer, older), 9);
+    try {
+      assertSlottedPageSays(UNSALTED, expected, merged);
+      assertFalse(merged.getReferencesMap().isEmpty(), "the merged page has room for every list");
+    } finally {
+      List.of(newer, older, merged).forEach(KeyValueLeafPage::close);
+    }
+  }
+
   /** Of a run for which the largest frame has room in part, only the rest goes to overflow pages. */
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 2})

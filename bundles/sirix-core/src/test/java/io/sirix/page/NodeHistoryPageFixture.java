@@ -179,6 +179,8 @@ final class NodeHistoryPageFixture {
       assertTrue(PageLayout.getHeapEnd(frame) >= end, "records lie behind the end of the heap");
       final boolean replaced = (wanted[preserved >>> 6] >>> preserved & 1) != 0 && entries[preserved] != null;
       assertEquals(!replaced, PageLayout.isSlotPreserved(frame, preserved));
+      assertArrayEquals(NodeHistoryImage.of(pageKey, 12, 0, expected, new TreeMap<>()).bytes(), write(config, working),
+          "the page writes what it held before it took the entries");
       for (final int slot : new int[] {preserved, SLOTS - 1 - preserved}) {
         expected[slot] = new int[] {slot, 5_000};
         working.setRecord(record(pageKey * SLOTS + slot, expected[slot]));
