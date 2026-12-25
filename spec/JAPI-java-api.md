@@ -73,7 +73,7 @@ Callers MUST confine mutable node-cursor operations to one thread unless an API 
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test inspection only; the stable manifest is a review baseline, not a published compatibility certification.
 
-moveTo(key) MUST return false for an absent node and preserve the prior cursor position; successful movement MUST select exactly that node key. Accessors MUST observe the selected revision’s node. Callers MUST check failed movement before mutation or serialization rather than accidentally using the document root.
+moveTo(key) MUST return false for an absent node and preserve the prior cursor position; successful movement MUST select exactly that node key. A node on an unreadable page is not absent: the movement MUST fail as [FMT-701](FMT-disk-format.md#fmt-701--an-unreadable-page-is-an-error-never-an-answer) requires and MUST preserve the prior position as well. Accessors MUST observe the selected revision’s node. Callers MUST check failed movement before mutation or serialization rather than accidentally using the document root.
 
 ### JAPI-106 — Errors preserve outcome distinctions
 

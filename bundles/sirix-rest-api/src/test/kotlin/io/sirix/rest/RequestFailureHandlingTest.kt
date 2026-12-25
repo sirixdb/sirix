@@ -2,7 +2,9 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.brackit.query.atomic.QNm
+import io.sirix.exception.SirixCorruptionException
 import io.sirix.rest.crud.PreconditionFailureException
+import io.sirix.spec.Verifies
 import io.vertx.ext.web.handler.HttpException
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
@@ -67,6 +69,37 @@ class RequestFailureHandlingTest {
             } catch (failure: Throwable) {
                 testContext.failNow(failure)
             }
+        }
+    }
+
+    @Test
+    @Verifies("REST-209")
+    @Verifies("FMT-701")
+    fun unreadablePageIsAServerErrorThatNamesThePage(vertx: Vertx) = runBlocking {
+        val page = SirixCorruptionException(4711, "Page at offset 4711 of resource 'r' in database 'd' cannot be read")
+        val failures = mapOf(
+            "/direct" to page,
+            "/index" to IllegalStateException("wrapped", page),
+            "/query" to QueryException(IllegalStateException("wrapped", page), QNm("outer")),
+            "/argument" to IllegalArgumentException("wrapped", page)
+        )
+        val router = Router.router(vertx)
+        failures.forEach { (path, failure) ->
+            router.get(path).coroutineHandler(CoroutineScope(vertx.dispatcher())) { throw failure }
+        }
+        router.route().failureHandler(routerFailureHandler())
+        val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
+        val client = WebClient.create(vertx)
+        try {
+            for (path in failures.keys) {
+                val response = client.get(server.actualPort(), "localhost", path).send().coAwait()
+                assertEquals(500, response.statusCode(), path)
+                assertEquals(500, response.bodyAsJsonObject()!!.getInteger("statusCode"), path)
+                assertEquals(page.message, response.bodyAsJsonObject()!!.getString("message"), path)
+            }
+        } finally {
+            client.close()
+            server.close().coAwait()
         }
     }
 

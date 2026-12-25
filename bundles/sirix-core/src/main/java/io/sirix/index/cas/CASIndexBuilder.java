@@ -2,7 +2,6 @@ package io.sirix.index.cas;
 
 import io.sirix.api.visitor.VisitResult;
 import io.sirix.api.visitor.VisitResultType;
-import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.index.AtomicUtil;
 import io.sirix.index.IndexDef;
@@ -107,7 +106,7 @@ public final class CASIndexBuilder {
           indexNode(node.getNodeKey(), value);
         }
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
     return VisitResultType.CONTINUE;
@@ -168,7 +167,7 @@ public final class CASIndexBuilder {
       } else {
         indexWriter.indexNodeKey(value, nodeKey);
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
   }
@@ -208,7 +207,7 @@ public final class CASIndexBuilder {
    * corpus where a value repeats k times, k(k+1)/2 slot writes instead of k.
    * </p>
    */
-  private void indexNode(final long nodeKey, final CASValue value) throws SirixIOException {
+  private void indexNode(final long nodeKey, final CASValue value) {
     if (bulkLoader != null) {
       bulkLoader.add(value, nodeKey);
     } else {
