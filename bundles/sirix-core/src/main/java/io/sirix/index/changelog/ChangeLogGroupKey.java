@@ -2,8 +2,10 @@ package io.sirix.index.changelog;
 
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -34,6 +36,9 @@ public final class ChangeLogGroupKey {
 
   /** The size of no key: the row has a value that no group key can hold, or too many bytes. */
   private static final int NO_KEY = 0;
+
+  private static final VarHandle INT = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle SHORT = MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
 
   private ChangeLogGroupKey() {}
 
@@ -156,10 +161,24 @@ public final class ChangeLogGroupKey {
       return -1;
     }
     key[offset] = (byte) code;
-    for (int at = length; at > 0; at--) {
-      key[offset + at] = (byte) (number >>> ((length - at) << 3));
-    }
+    putNumber(key, offset + 1, number, length);
     return offset + 1 + length;
+  }
+
+  /**
+   * Writes the low bytes of a number, the most significant one first. Two stores that may overlap
+   * cover each length without a loop: a commit writes the key of every changed row.
+   */
+  private static void putNumber(final byte[] key, final int offset, final long number, final int length) {
+    if (length >= Integer.BYTES) {
+      INT.set(key, offset, (int) (number >>> ((length - Integer.BYTES) << 3)));
+      INT.set(key, offset + length - Integer.BYTES, (int) number);
+    } else if (length >= Short.BYTES) {
+      SHORT.set(key, offset, (short) (number >>> ((length - Short.BYTES) << 3)));
+      key[offset + length - 1] = (byte) number;
+    } else if (length != 0) {
+      key[offset] = (byte) number;
+    }
   }
 
   private static int integerCode(final long value) {
