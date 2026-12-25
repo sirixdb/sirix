@@ -239,6 +239,11 @@ public final class PageBackedVectorStore implements VectorStore {
     final RevisionRootPage revisionRootPage = storageEngineWriter.getActualRevisionRootPage();
     final VectorPage vectorPage = storageEngineWriter.getVectorPage(revisionRootPage);
     final long nextKey = vectorPage.getMaxNodeKey(indexNumber) + 1;
+    if (nextKey <= metadataNodeKey) {
+      // Stored before index numbers with gaps kept their counter: the vector would replace the metadata.
+      throw new IllegalStateException("Vector index " + indexNumber + " was stored without its highest key, "
+          + "so it cannot take further vectors. Create an index with another number and insert the vectors there.");
+    }
 
     // Create the VectorNode with the predicted key.
     final int revision = storageEngineWriter.getRevisionToRepresent();
