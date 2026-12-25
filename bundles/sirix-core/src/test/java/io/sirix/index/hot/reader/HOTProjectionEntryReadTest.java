@@ -29,7 +29,9 @@ import io.sirix.index.hot.page.HOTProjectionRead;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
+import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -521,6 +523,27 @@ final class HOTProjectionEntryReadTest {
   }
 
   @Test
+  @Verifies("FMT-249")
+  void everyFragmentIsReadWithTheChecksumThatItsParentStores() {
+    try (Fixture fixture = new Fixture(false)) {
+      for (int revision = 5; revision >= 1; revision--) {
+        fixture.add(revision);
+      }
+      fixture.chain.setHash(1005L);
+      final List<PageFragmentKey> hashed = new ArrayList<>();
+      for (final PageFragmentKey fragment : fixture.chain.getPageFragments()) {
+        hashed.add(new PageFragmentKeyImpl(fragment.revision(), fragment.key(), 0, 0, true, 1000L + fragment.key()));
+      }
+      fixture.chain.setPageFragments(hashed);
+
+      fixture.read();
+
+      assertEquals(List.of(5L, 4L, 3L, 2L, 1L), fixture.reads);
+      assertEquals(List.of(1005L, 1004L, 1003L, 1002L, 1001L), fixture.readHashes);
+    }
+  }
+
+  @Test
   void completeDumpBoundsAbsenceEvenWhenAnOlderValueExists() {
     try (Fixture fixture = new Fixture(false)) {
       fixture.add(5);
@@ -848,6 +871,8 @@ final class HOTProjectionEntryReadTest {
     private final Map<Long, HOTLeafPage> images = new HashMap<>();
     private final List<HOTLeafPage> leaves = new ArrayList<>();
     private final List<Long> reads = new ArrayList<>();
+    /** The checksum each read would be compared with, or null. */
+    private final List<Long> readHashes = new ArrayList<>();
     private final PageReference chain = new PageReference().setKey(5);
     private final BufferManager buffers = mock(BufferManager.class);
     private final Reader disk = mock(Reader.class);
@@ -891,8 +916,12 @@ final class HOTProjectionEntryReadTest {
           disk.readHOTLeafFragments(any(PageReference[].class), any(ResourceConfiguration.class))).thenCallRealMethod();
       when(disk.read(any(PageReference[].class), any(ResourceConfiguration.class))).thenCallRealMethod();
       when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenAnswer(invocation -> {
-        final long offset = invocation.<PageReference>getArgument(0).getKey();
+        final PageReference read = invocation.getArgument(0);
+        final long offset = read.getKey();
         reads.add(offset);
+        readHashes.add(read.hasHash()
+            ? read.getHashAsLong()
+            : null);
         return images.get(offset);
       });
       for (int revision = headRevision - 1; revision >= 1; revision--) {

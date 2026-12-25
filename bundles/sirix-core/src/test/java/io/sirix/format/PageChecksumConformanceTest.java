@@ -16,7 +16,6 @@ import io.sirix.axis.DescendantAxis;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
-import io.sirix.index.IndexType;
 import io.sirix.index.cas.CASFilter;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;

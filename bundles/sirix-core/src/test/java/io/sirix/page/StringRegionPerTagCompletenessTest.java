@@ -76,8 +76,8 @@ final class StringRegionPerTagCompletenessTest {
   /**
    * V0 wire snapshot of the all-or-nothing completeness fixture with the later codec levers off. The
    * current layout omits primitive-leaf hashes and their offset entries. The round-trip tests above
-   * separately check every reconstructed record. The byte 0 behind the count of overflow references is their
-   * checksum form (FMT-249).
+   * separately check every reconstructed record. The byte 0 behind the count of overflow references
+   * is their checksum form (FMT-249).
    */
   private static final String GOLDEN_KILL_SWITCH_PAGE =
       "0100000001000000010000000000000000010000001f00d5060000d506000001000000000000000000ffffff7f000000"
