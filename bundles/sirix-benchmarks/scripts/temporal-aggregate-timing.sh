@@ -23,7 +23,11 @@
 #
 # Start with `count`: it takes minutes, does not need a quiet machine as much as the timing does, and
 # sees a change far below the 4 % that a timing campaign resolves. Then `warm` and `write` matter
-# most. @DURATIONS@
+# most.
+#
+# Durations on 4 processors with TIER=t100k, without processor counters: build 3 min, stores 6 to
+# 8 min, answers 25 s, count 12 min with COUNT_SECONDS=6 and COUNT_SCALE=5. Counters double `count`,
+# because each operation then runs once more under perf.
 #
 # The kit writes only below <directory>. That includes the two source trees (shared clones, not work
 # trees), Gradle's home, temporary files and, unless SIRIX_BENCH_LEDGER names another one, the
@@ -126,6 +130,10 @@ requirements() {
   for tool in git python3 awk taskset flock; do
     command -v "$tool" > /dev/null || fail "$tool is missing"
   done
+  local needed found
+  needed=$(sed -n 's/.*JavaLanguageVersion\.of(\([0-9]*\)).*/\1/p' "$root/build.gradle" | head -1)
+  found=$("$java" -XshowSettings:properties -version 2>&1 | awk '$1 == "java.specification.version" {print $3}')
+  ((found >= needed)) || fail "$java is Java $found, but the build targets Java $needed; set JAVA_HOME"
   if [[ ! -f $out/commits ]]; then
     local base head
     base=$(git -C "$root" rev-parse --verify --quiet \
@@ -241,7 +249,7 @@ warm_operations=(day/sums/last/point day/extrema/last/point day/sums/first/point
   sh1/sums/last/point sh1/extrema/last/point sh1/extrema/first/point sh1/sums/last/groups sh1/extrema/last/groups
   sh1/q4 sh1/q9 sh1/q12 sh1/q6 sh1/q7 sh1/q8 sh1/q11)
 cold_operations=(day/extrema/last/point single/sums/last/point deltas/sums/last/point
-  sh1/sums/last/groups sh1/extrema/last/groups sh1/extrema/first/point
+  sh1/sums/last/point sh1/extrema/last/point sh1/extrema/first/point sh1/sums/last/groups sh1/extrema/last/groups
   sh1/q4 sh1/q9 sh1/q12 sh1/q7 sh1/q8)
 write_operations=()
 for size in "${sizes[@]}"; do
