@@ -154,6 +154,7 @@ final class ValidTimeSplitFunctionsTest {
       "declare function local:f() { SPLIT }; declare function local:g() { (local:f(), 7) }; let $m := (local:g(), 7) return 7",
       "declare function local:g() { (local:f(), 7) }; declare function local:f() { SPLIT }; let $m := (local:g(), 7) return 7",
       "declare function local:f() { for $i in (1) return SPLIT }; let $m := local:f() return ($m, $m)",
+      "declare %local:once function local:f() { SPLIT }; let $m := (local:f(), 7) return 7",
       "declare function local:g($a) { ($a, $a) }; local:g((for $i in (1) return SPLIT))",
       "declare function local:g($a) { 7 }; local:g((for $i in (1) return SPLIT))"})
   @Verifies("VTP-601")
