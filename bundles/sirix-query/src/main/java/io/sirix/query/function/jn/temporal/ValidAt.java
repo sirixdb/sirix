@@ -11,11 +11,11 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.sirix.access.ValidTimeConfig;
-import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.function.DateTimeToInstant;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 
 import java.time.Instant;
 
@@ -77,8 +77,21 @@ public final class ValidAt extends AbstractFunction {
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
 
-    final JsonNodeReadOnlyTrx rtx = document.getTrx();
-    final JsonResourceSession resourceSession = rtx.getResourceSession();
+    // QRY-804: the document is handed out in the answer; a refusal or a failure closes its reader.
+    boolean handedOut = false;
+    try {
+      final Sequence answer = validObjects(document, validTime);
+      handedOut = true;
+      return answer;
+    } finally {
+      if (!handedOut) {
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+      }
+    }
+  }
+
+  private static Sequence validObjects(final JsonDBItem document, final Instant validTime) {
+    final JsonResourceSession resourceSession = document.getTrx().getResourceSession();
     final ValidTimeConfig validTimeConfig = resourceSession.getResourceConfig().getValidTimeConfig();
 
     if (validTimeConfig == null) {

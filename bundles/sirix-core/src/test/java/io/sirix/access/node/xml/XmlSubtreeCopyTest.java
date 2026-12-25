@@ -4,6 +4,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.Movement;
@@ -12,6 +13,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -310,6 +312,51 @@ final class XmlSubtreeCopyTest {
         assertTrue(writer.moveToFirstChild());
         assertThrows(IllegalStateException.class, () -> position.copy(writer, reader), "beside the root element");
         assertEquals(document, describe(writer, 0L), "a refused copy inserts nothing");
+        writer.rollback();
+      }
+    }
+  }
+
+  /**
+   * An attribute or a namespace is no subtree root. The refused copy inserts nothing and leaves the
+   * source's session with the transactions and storage readers it had, however often it is refused;
+   * an accepted copy does the same.
+   */
+  @ParameterizedTest
+  @EnumSource(Position.class)
+  @Verifies("JAPI-303")
+  void aCopyLeavesTheSourceSessionsReadersAsItFoundThem(final Position position) {
+    try (final XmlResourceSession session = database.beginResourceSession(SOURCE)) {
+      final long recordKey = writeRecord(session);
+      final long anchorKey = anchorOf(session);
+      final AbstractResourceSession<?, ?> sessionState = (AbstractResourceSession<?, ?>) session;
+      try (final XmlNodeReadOnlyTrx attribute = session.beginNodeReadOnlyTrx();
+          final XmlNodeReadOnlyTrx namespace = session.beginNodeReadOnlyTrx();
+          final XmlNodeReadOnlyTrx element = session.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertTrue(attribute.moveTo(recordKey) && attribute.moveToAttribute(0));
+        assertTrue(namespace.moveTo(recordKey) && namespace.moveToNamespace(0));
+        assertTrue(element.moveTo(recordKey));
+        assertTrue(writer.moveTo(anchorKey));
+        final List<String> document = describe(writer, 0L);
+        final int transactions = session.activeTrxCount();
+        final int storageReaders = sessionState.activeStorageEngineReaderCount();
+
+        for (int call = 0; call < 3; call++) {
+          assertThrows(IllegalStateException.class, () -> position.copy(writer, attribute), "attribute source");
+          assertThrows(IllegalStateException.class, () -> position.copy(writer, namespace), "namespace source");
+        }
+        assertEquals(document, describe(writer, 0L), "a refused copy inserts nothing");
+        assertEquals(transactions, session.activeTrxCount(), "open node transactions after refused copies");
+        assertEquals(storageReaders, sessionState.activeStorageEngineReaderCount(),
+            "open storage readers after refused copies");
+        assertTrue(attribute.isAttribute() && namespace.isNamespace(), "the sources' cursors stay where they were");
+
+        assertTrue(writer.moveTo(anchorKey));
+        position.copy(writer, element);
+        assertEquals(transactions, session.activeTrxCount(), "open node transactions after a copy");
+        assertEquals(storageReaders, sessionState.activeStorageEngineReaderCount(),
+            "open storage readers after a copy");
         writer.rollback();
       }
     }
