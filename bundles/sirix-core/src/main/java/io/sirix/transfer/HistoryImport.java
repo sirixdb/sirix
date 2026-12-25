@@ -205,7 +205,7 @@ public final class HistoryImport {
       throw lines.refuse("Expected revision " + number, null);
     }
     lines.place(resource, number);
-    return new RevisionLines(lines, number, config.withPathSummary);
+    return new RevisionLines(lines, number, config);
   }
 
   private void requireNoContent(final RevisionLines bootstrap) {

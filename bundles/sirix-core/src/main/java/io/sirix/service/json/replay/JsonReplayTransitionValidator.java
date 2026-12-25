@@ -1,5 +1,6 @@
 package io.sirix.service.json.replay;
 
+import io.sirix.access.trx.node.HashType;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -363,7 +364,9 @@ public final class JsonReplayTransitionValidator {
         && expected.firstChild() == actual.firstChild() && expected.lastChild() == actual.lastChild()
         && expected.childCount() == actual.childCount() && expected.descendantCount() == actual.descendantCount()
         && expected.pathKey() == actual.pathKey() && expected.nameKey() == actual.nameKey()
-        && expected.hash() == actual.hash() && Objects.equals(expected.deweyID(), actual.deweyID())
+        // A resource without hashes stores none, and a node computes the one it answers with.
+        && (manifest.hashType() == HashType.NONE || expected.hash() == actual.hash())
+        && Objects.equals(expected.deweyID(), actual.deweyID())
         && Objects.equals(expected.name(), actual.name())
         && Objects.equals(expected.stringValue(), actual.stringValue())
         && Objects.equals(expected.numberValue(), actual.numberValue())

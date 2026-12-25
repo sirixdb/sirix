@@ -1,6 +1,8 @@
 package io.sirix.transfer;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.ImportedCommit;
 import io.sirix.index.IndexDef;
 import io.sirix.node.NodeKind;
@@ -24,6 +26,8 @@ final class RevisionLines implements JsonRevisionStream {
 
   private final ImportLines lines;
   private final int revision;
+  private final boolean withHashes;
+  private final boolean withDeweyIDs;
   private final ImportedCommit commit;
   private final long maxNodeKey;
   private final long maxPathKey;
@@ -44,11 +48,13 @@ final class RevisionLines implements JsonRevisionStream {
    *
    * @param lines the export, at a {@code revision} line
    * @param expected the number the revision must have
-   * @param withPathSummary whether the resource keeps a path summary
+   * @param config the settings of the resource
    */
-  RevisionLines(final ImportLines lines, final int expected, final boolean withPathSummary) throws IOException {
+  RevisionLines(final ImportLines lines, final int expected, final ResourceConfiguration config) throws IOException {
     this.lines = lines;
     revision = expected;
+    withHashes = config.hashType != HashType.NONE;
+    withDeweyIDs = config.areDeweyIDsStored;
     if (lines.integer() != expected) {
       throw lines.refuse("Expected revision " + expected, null);
     }
@@ -66,7 +72,7 @@ final class RevisionLines implements JsonRevisionStream {
     }
     commit = new ImportedCommit(committed, author, message, reverted);
     maxNodeKey = lines.required("maxNodeKey", 0);
-    maxPathKey = withPathSummary
+    maxPathKey = config.withPathSummary
         ? lines.required("maxPathKey", 0)
         : -1;
     lines.endLine();
@@ -300,12 +306,19 @@ final class RevisionLines implements JsonRevisionStream {
     final long nodePath = lines.optional("path", -1);
     final int previous = lines.optionalInt("previous", -1);
     final int modified = lines.optionalInt("modified", -1);
-    final long hash = lines.member("hash")
+    final long hash = withHashes && lines.member("hash")
         ? hash()
         : 0;
-    final SirixDeweyID deweyID = lines.member("dewey")
-        ? deweyID()
-        : null;
+    final SirixDeweyID deweyID;
+    if (withDeweyIDs) {
+      lines.required("dewey");
+      deweyID = deweyID();
+    } else {
+      // The document has the root id, whether or not the resource stores any.
+      deweyID = recordKey == 0
+          ? SirixDeweyID.newRootID()
+          : null;
+    }
     String string = null;
     Number number = null;
     boolean bool = false;

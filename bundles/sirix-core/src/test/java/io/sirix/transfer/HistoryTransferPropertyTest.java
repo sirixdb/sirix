@@ -11,12 +11,10 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.ShrinkingMode;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,12 +47,12 @@ class HistoryTransferPropertyTest {
       final Path source = directory.resolve("source");
       final Path copy = directory.resolve("copy");
       final List<String> model = history.write(source);
-      final byte[] export = export(source);
+      final byte[] export = TransferTestSupport.export(source);
       Databases.clearGlobalCaches();
       final var created = new HistoryImport(new ByteArrayInputStream(export)).into(copy);
       assertEquals(List.of(new TransferredResource(RandomHistory.RESOURCE, model.size() - 1)), created);
       Databases.clearGlobalCaches();
-      assertEquals(new String(export, StandardCharsets.UTF_8), new String(export(copy), StandardCharsets.UTF_8));
+      assertEquals(new String(export, StandardCharsets.UTF_8), new String(TransferTestSupport.export(copy), StandardCharsets.UTF_8));
       try (var sourceDatabase = Databases.openJsonDatabase(source);
           var copyDatabase = Databases.openJsonDatabase(copy);
           var original = sourceDatabase.beginResourceSession(RandomHistory.RESOURCE);
@@ -68,9 +66,9 @@ class HistoryTransferPropertyTest {
           assertEquals(insertedKey(next), insertedKey(nextOfCopy));
         }
       }
-      assertEquals(content(export(source)), content(export(copy)));
+      assertEquals(content(TransferTestSupport.export(source)), content(TransferTestSupport.export(copy)));
     } finally {
-      delete(directory);
+      TransferTestSupport.delete(directory);
     }
   }
 
@@ -95,21 +93,5 @@ class HistoryTransferPropertyTest {
                                                          && !line.startsWith("{\"check\"")
                                                          && !line.startsWith("{\"end\""))
                                                      .toList();
-  }
-
-  static byte[] export(final Path path) throws IOException {
-    final var out = new ByteArrayOutputStream();
-    try (var database = Databases.openJsonDatabase(path)) {
-      new HistoryExport(database).write(out);
-    }
-    return out.toByteArray();
-  }
-
-  private static void delete(final Path directory) throws IOException {
-    try (var paths = Files.walk(directory)) {
-      for (final Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-        Files.delete(path);
-      }
-    }
   }
 }

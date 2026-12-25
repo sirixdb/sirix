@@ -1546,12 +1546,11 @@ so the stream can be written and read once from front to back.
 |---|---|---|
 | `{"sirixExport":1,…}` | `databaseType` (`"JSON"`) | first line; the number is the form version |
 | `{"resource":"<name>",…}` | `settings` (object, FMT-604), `revisions` (number of the newest one) | begins a resource; the lines up to the next `resource` or `end` line belong to it |
-| `{"revision":<r>,…}` | `committed`, `author`, `message`, `reverted`, `maxNodeKey` | begins revision *r*; the lines up to the next `revision`, `resource` or `end` line describe it |
-| `{"indexes":[…]}` | none | every index definition of this revision; written only when they differ from the revision before |
+| `{"revision":<r>,…}` | `committed`, `author`, `message`, `reverted`, `maxNodeKey`, `maxPathKey` | begins revision *r*; the lines up to the next `revision`, `resource` or `end` line describe it |
+| `{"indexes":[…]}` | none | every index definition of this revision, by type and id, each as the XML text of its `index` element; written only when they differ from the revision before |
 | `{"path":<key>,…}`, `{"removedPath":<key>}` | below | an added or changed, or a removed, class of the path summary |
-| `{"removed":<key>}` | none | the node is not part of this revision any more |
-| `{"node":<key>,…}` | below | the node as it is in this revision, added or changed |
-| `{"history":<key>,…}`, `{"removedHistory":<key>}` | `keep`, `add` | the stored node history of a resource that keeps one: the first `keep` revisions of the entry before, followed by the revisions in `add` |
+| `{"node":<key>,…}`, `{"removed":<key>}` | below | the node as it is in this revision, added or changed; or a node that is not part of it any more |
+| `{"history":<key>,…}`, `{"removedHistory":<key>}` | `keep`, `add` | the stored node history of a resource that keeps one: the first `keep` revisions of the entry before, followed by the revisions in `add`; they never go back, and a node that one commit changed twice has the revision twice |
 | `{"check":<n>,…}` | `sha256` | the *n* lines before this one are complete |
 | `{"end":<n>,…}` | `sha256` | last line; the *n* lines before it are the whole export |
 
@@ -1560,18 +1559,24 @@ gap. `committed` is the effective commit timestamp (VER-201) as an ISO 8601 inst
 its microseconds. `author` is an object with `name` and `id` (a UUID) and is absent when the commit
 recorded no user. `message` is absent when the commit recorded none; an empty message is `""`.
 `reverted` is present, and `true`, exactly when the commit published a revert (FMT-209).
-`maxNodeKey` is the highest node key allocated so far, by a revert left as it was.
+`maxNodeKey` is the highest node key allocated so far, by a revert left as it was. `maxPathKey` is the
+same for the classes of the path summary and is present exactly when the resource keeps one.
 
 **Content.** Revision 0 is the empty resource that its creation committed. It has no content lines.
 Revision 1 lists every node. Every later revision lists the *changes* against the revision directly
 before it: a `node` line holds the complete node, never a part of it, and a node without a line is
 unchanged. Applying the lines of revisions 1 to *r* to an empty map from key to node therefore gives
 exactly the document of revision *r*. Within a revision the lines MUST come in the order of the
-table: `indexes`, path lines, `removed` lines, `node` lines, history lines, each kind by ascending
-key. A key MUST NOT occur twice in one kind of a revision.
+table: `indexes`, then the path lines, then the node lines, then the history lines. In each of the
+three groups the lines, those that add and those that remove, come by ascending key, and a key MUST
+NOT occur twice. One walk over the changed record pages gives this order, so nothing is sorted.
 
-**Nodes.** Keys are the node keys of the resource. A member that has the value given here as *absent*
-MUST be left out.
+**Text.** In a string, `"` and `\` are written as `\"` and `\\`, a control character as `\u00` with two
+lowercase digits, and every other character as itself. A string that is no Unicode text cannot be
+exported.
+
+**Nodes.** Keys are the node keys of the resource. The members come in the order of this table. A
+member that has the value given here as *absent* MUST be left out.
 
 | Member | Value | Absent means |
 |---|---|---|
@@ -1580,7 +1585,7 @@ MUST be left out.
 | `nameKey` | key of the name in the dictionary; exactly with `name` | no name |
 | `parent`, `left`, `right`, `first`, `last` | node keys of the parent, the siblings, the first and the last child | there is none |
 | `children`, `descendants` | stored counts | 0, or not stored (FMT-604) |
-| `path` | key of the node's class in the path summary | none |
+| `path` | key of the node's class in the path summary; 0 for a node that belongs to none, and for every node of a resource without a path summary | none |
 | `previous`, `modified` | revision stamps of the node (VER-206) | none |
 | `hash` | node hash, 16 lowercase hexadecimal digits | 0, or not stored |
 | `dewey` | DeweyID, divisions joined by `.` | not stored |
@@ -1591,9 +1596,10 @@ A `float` or `double` that JSON has no number for is written as the string `"NaN
 `"-Infinity"`. The digits of a number are exact: reading them as the named type gives the stored
 value, and for `decimal` also its scale.
 
-**Paths.** A `path` line has `kind` (the node kind of the class), `name`, `nameKey`, `parent`,
-`left`, `right`, `first`, `last`, `children`, `descendants`, `level`, `references`, `previous` and
-`modified`, with the rules above. Class 0, the root of the summary, has `kind` `document`.
+**Paths.** A `path` line has `kind`, `name`, `nameKey`, `parent`, `left`, `right`, `first`, `last`,
+`children`, `descendants`, `level`, `references`, `previous` and `modified`, in this order and with the
+rules above; `level` and `references` are absent when they are 0. `kind` is `document` for class 0, the
+root of the summary, `field` for the class of a field, and `array` for the class of an array.
 
 **Checks.** `sha256` is the SHA-256 digest, in lowercase hexadecimal, of every byte of the stream
 before the line that holds it. A `check` line MUST end every revision, and at most 4096 other lines
@@ -1679,7 +1685,9 @@ allocate the node keys that the source would allocate.
 
 An import is complete or it leaves nothing. When it fails for any reason, a resource it created MUST
 be removed, a database it created MUST be removed, and resources that existed before MUST be
-unchanged. It MUST NOT report success before the `end` line was verified.
+unchanged. It MUST NOT report success before the `end` line was verified. A process that ends during an
+import can leave the first revisions of a resource behind; it is a valid resource with fewer
+revisions than the export states, and MUST be removed before the import is repeated.
 
 The first revision that loads content into the empty document MUST be imported with a bounded number
 of nodes in memory, whatever its size. Every other revision MAY hold the nodes it changes. The links,
@@ -1710,7 +1718,10 @@ every ancestor of every change and could only confirm what the digest already pr
 the secondary indexes of every kind but `VECTOR`, in the revision whose definitions first name them,
 and their maintenance in every later one; the temporal aggregates; and the statistics of the path
 summary. A statistic answers exactly or not at all, so a query gives the same result over rebuilt
-ones. An index id that a revert set free and a later revision used again is built from an empty tree.
+ones. An index id that a revert set free and a later revision used again is built from an empty tree;
+for a temporal aggregate, whose ids are never used twice, the import refuses such a history. What a
+definition says about values that its index leaves out is carried: an index that the source calls
+incomplete is incomplete in the copy, too, and one that the source calls complete is built complete.
 
 **Settings.** `settings` holds the members of CONF-102 under their names, except these:
 `binaryEncoding`, `persistenter`, `resourceID` and `aggregateKernel` describe the store and not the

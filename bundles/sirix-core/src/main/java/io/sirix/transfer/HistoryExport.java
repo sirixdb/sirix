@@ -2,6 +2,7 @@ package io.sirix.transfer;
 
 import io.sirix.access.DatabaseType;
 import io.sirix.access.User;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -186,6 +187,8 @@ public final class HistoryExport {
     private final int newest;
     private final ExportLines lines;
     private final boolean withPathSummary;
+    private final boolean withHashes;
+    private final boolean withDeweyIDs;
     private List<String> indexes = List.of();
 
     ResourceLines(final JsonResourceSession session, final int newest, final ExportLines lines) {
@@ -193,6 +196,9 @@ public final class HistoryExport {
       this.newest = newest;
       this.lines = lines;
       withPathSummary = session.getResourceConfig().withPathSummary;
+      withDeweyIDs = session.getResourceConfig().areDeweyIDsStored;
+      // Without stored hashes a node computes one when it is asked, and so does its copy.
+      withHashes = session.getResourceConfig().hashType != HashType.NONE;
     }
 
     void write(final String name) throws IOException {
@@ -324,10 +330,10 @@ public final class HistoryExport {
            .memberUnless("path", node.pathKey(), -1)
            .memberUnless("previous", node.previousRevision(), -1)
            .memberUnless("modified", node.lastModifiedRevision(), -1);
-      if (node.hash() != 0) {
+      if (withHashes && node.hash() != 0) {
         lines.member("hash").value(HEX.toHexDigits(node.hash()));
       }
-      if (node.deweyID() != null) {
+      if (withDeweyIDs && node.deweyID() != null) {
         lines.member("dewey").value(node.deweyID().toString());
       }
       if (node.stringValue() != null) {
