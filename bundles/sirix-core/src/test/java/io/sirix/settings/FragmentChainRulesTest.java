@@ -46,14 +46,7 @@ final class FragmentChainRulesTest {
     final List<Arguments> arguments = new ArrayList<>();
     for (final VersioningType versioning : VersioningType.values()) {
       for (final int window : new int[] {1, 2, 3, 8, 32}) {
-        // With a window of 1 the two types that chain fragments list one fragment, which is one more
-        // than the window allows, and a reader with assertions on stops at it. That is a fault of its
-        // own, recorded with VER-305 and not corrected by this test.
-        final boolean chains =
-            versioning == VersioningType.INCREMENTAL || versioning == VersioningType.SLIDING_SNAPSHOT;
-        if (window > 1 || !chains) {
-          arguments.add(Arguments.of(versioning, window));
-        }
+        arguments.add(Arguments.of(versioning, window));
       }
     }
     return arguments.stream();

@@ -94,7 +94,7 @@ final class ParentPageSlotsStrictTest {
     final byte[] image = new byte[2 + 129 + 3];
     image[0] = (byte) 129;
     image[2 + 128] = 1;
-    assertRefusal("1024", () -> SerializationType.DATA.deserializeFullReferencesPage(input.of(image)));
+    assertRefusal("slot 1024 ", () -> SerializationType.DATA.deserializeFullReferencesPage(input.of(image)));
   }
 
   @ParameterizedTest

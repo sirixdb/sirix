@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules): a restore window of 1 is tested
+  for all versioning types and has no exception any more.
 - Amend [FMT-207](FMT-disk-format.md#fmt-207--strict-reference-decoding). A reader refuses a slot bitmap
   with a zero byte at its end or a negative length, a slot that a full body does not have, and more
   than four references in a four-slot body.

@@ -309,9 +309,9 @@ Revert MUST stage retained historical state for a new commit and preserve interv
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** [FragmentChainRulesTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java) (count and order of every stored fragment list of record pages and HOT leaves for the four versioning types and restore windows 1, 2, 3, 8 and 32, and every revision against a FULL-versioned store: I3, I4, I5; window 1 for FULL and DIFFERENTIAL only)
+- **Verified by:** [FragmentChainRulesTest.java](../bundles/sirix-core/src/test/java/io/sirix/settings/FragmentChainRulesTest.java) (count and order of every stored fragment list of record pages and HOT leaves for the four versioning types and restore windows 1, 2, 3, 8 and 32, and every revision against a FULL-versioned store: I3, I4, I5); [WholeFormatHistoryDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/WholeFormatHistoryDifferentialTest.java) (random histories with windows 1, 3 and 8 and every index kind)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Written down for issue 1395: the stored size of a parent page (FMT-230) and the heap of a cached one depend on the length of these lists, and FMT-229 leaves their order to the writer. Not a new rule; it states what the four types do. Known and not changed here: under INCREMENTAL a full dump of a record page does not shorten the list, so entries behind it are stored although no read needs them. Found while writing the test and not changed here: with a restore window of 1, INCREMENTAL and SLIDING_SNAPSHOT list one fragment, one more than this rule allows, and a reader that runs with assertions stops at `combineRecordPages`; the test leaves these two combinations out.
+- **Gap/note:** Written down for issue 1395: the stored size of a parent page (FMT-230) and the heap of a cached one depend on the length of these lists, and FMT-229 leaves their order to the writer. Not a new rule; it states what the four types do. Known and not changed here: under INCREMENTAL a full dump of a record page does not shorten the list, so entries behind it are stored although no read needs them.
 
 The older fragments a stored child reference lists (FMT-228) MUST be fragments of the same page,
 ordered from the newest to the oldest. No listed fragment MUST have a revision above the one
@@ -321,8 +321,7 @@ no fragment that the reference of that revision does not list, and the head toge
 listed fragments MUST rebuild the page as the same series of changes leaves it under FULL
 (VER-301).
 
-**Acceptance criteria.** For each versioning type and for restore windows 1, 2, 3, 8 and 32 (window 1
-only for FULL and DIFFERENTIAL, see the note) run a
+**Acceptance criteria.** For each versioning type and for restore windows 1, 2, 3, 8 and 32 run a
 series of commits that inserts, changes and removes records on document pages and on the leaves of
 a HOT index, with a revert and a reopen in it. Decode every stored parent of every revision and
 check the count and the order of each list. Read every revision and compare it with the content a

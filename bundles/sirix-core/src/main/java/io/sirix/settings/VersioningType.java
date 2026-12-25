@@ -470,13 +470,6 @@ public enum VersioningType {
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference.
       // NOTE (F7, re-deferred 2026-06-10): resetting this chain to empty on a full dump
@@ -488,7 +481,7 @@ public enum VersioningType {
       // Versioning/diff). The chain reset must be gated on the SAME predicate the serializer
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(olderFragments(firstPage, reference, revToRestore, storageEngineReader));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
@@ -738,16 +731,9 @@ public enum VersioningType {
       assert noFragmentIsLazy(pages);
       final T firstPage = pages.getFirst();
       final long recordPageKey = firstPage.getPageKey();
-      final var previousPageFragmentKeys = new ArrayList<PageFragmentKey>(reference.getPageFragments().size() + 1);
-      previousPageFragmentKeys.add(new PageFragmentKeyImpl(firstPage.getRevision(), reference.getKey(),
-          (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-      for (int i = 0, previousRefKeysSize = reference.getPageFragments().size(); i < previousRefKeysSize
-          && previousPageFragmentKeys.size() < revToRestore - 1; i++) {
-        previousPageFragmentKeys.add(reference.getPageFragments().get(i));
-      }
 
       // Update pageFragments on original reference
-      reference.setPageFragments(previousPageFragmentKeys);
+      reference.setPageFragments(olderFragments(firstPage, reference, revToRestore, storageEngineReader));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
@@ -1914,6 +1900,28 @@ public enum VersioningType {
     // on overflow detection breaks. Enabled only with `-ea`.
     assert next.size() <= chainCap : "chain overflow: size=" + next.size() + " > chainCap=" + chainCap;
     return false;
+  }
+
+  /**
+   * The older fragments of the record page that this commit writes as a new fragment (VER-305): the
+   * fragment read last and those its reference lists, as many as the window leaves room for. A window
+   * of one leaves none; the caller then writes every slot into the new fragment.
+   */
+  private static List<PageFragmentKey> olderFragments(final KeyValuePage<?> newest, final PageReference reference,
+      final int revToRestore, final StorageEngineReader storageEngineReader) {
+    final int room = revToRestore - 1;
+    if (room <= 0) {
+      return List.of();
+    }
+    final List<PageFragmentKey> listed = reference.getPageFragments();
+    final int size = Math.min(room, listed.size() + 1);
+    final List<PageFragmentKey> fragments = new ArrayList<>(size);
+    fragments.add(new PageFragmentKeyImpl(newest.getRevision(), reference.getKey(),
+        (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
+    for (int i = 0; i < size - 1; i++) {
+      fragments.add(listed.get(i));
+    }
+    return fragments;
   }
 
   /**
