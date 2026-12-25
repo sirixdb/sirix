@@ -374,7 +374,8 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
     for (final IndexDef definition : definitions) {
       if (current.hasSameDefinition(definition)) {
         // An index that left values out cannot become complete by a statement of the source.
-        return current.hasCompleteNumericCoverage() || !definition.hasCompleteNumericCoverage();
+        return (current.hasCompleteNumericCoverage() || !definition.hasCompleteNumericCoverage())
+            && (current.hasNumericValuesOnly() || !definition.hasNumericValuesOnly());
       }
     }
     return false;
@@ -438,7 +439,12 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
     }
     for (final IndexDef definition : definitions) {
       final IndexDef current = indexes.getIndexDef(definition.getID(), definition.getType());
-      if (current != null && !definition.hasCompleteNumericCoverage()) {
+      if (current == null) {
+        continue;
+      }
+      if (!definition.hasNumericValuesOnly()) {
+        current.markNonNumericValue();
+      } else if (!definition.hasCompleteNumericCoverage()) {
         current.markIncompleteNumericCoverage();
       }
     }

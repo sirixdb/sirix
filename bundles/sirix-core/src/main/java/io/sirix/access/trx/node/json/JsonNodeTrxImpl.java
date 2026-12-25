@@ -104,6 +104,7 @@ import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.openhft.hashing.LongHashFunction;
 import org.jspecify.annotations.Nullable;
@@ -4756,7 +4757,7 @@ final class JsonNodeTrxImpl extends
         return;
       }
       final List<IndexDef> definitions = revision.definitions();
-      final var side = new JsonDetachedSideState(revision, buildPathSummary);
+      final var side = new JsonDetachedSideState(revision, storageEngineWriter);
       final var delta = JsonIdentityDelta.read(detachedManifest(revision), revision);
       installRevision(delta, side, Set.of(), new ImportedState(revision.commit(), definitions == null
           ? List.copyOf(indexController.getIndexes().getIndexDefs())
@@ -4790,7 +4791,7 @@ final class JsonNodeTrxImpl extends
           ? List.copyOf(controller.getIndexes().getIndexDefs())
           : stated;
       final Set<IndexDef> missing = controller.dropForImport(definitions, true, this);
-      final var side = new JsonDetachedSideState(revision, buildPathSummary);
+      final var side = new JsonDetachedSideState(revision, storageEngineWriter);
       importPaths(side);
       final JsonReplayManifest manifest = detachedManifest(revision);
       storageEngineWriter.getActualRevisionRootPage().setMaxNodeKeyInDocumentIndex(revision.maxNodeKey());
@@ -4897,9 +4898,12 @@ final class JsonNodeTrxImpl extends
       additionalIndexKeys.addAll(reclassified);
       final boolean derivesStatistics =
           side.derivesStatistics() && pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
+      final LongSet recounted = derivesStatistics
+          ? replayRecountedValues(delta)
+          : LongSets.EMPTY_SET;
       if (derivesStatistics) {
         replayStatistics(delta.deletes(), false);
-        replayStatistics(delta.puts().keySet(), false);
+        replayStatistics(recounted, false);
         replayStatistics(reclassified, false);
       }
       // Direct record import cannot truthfully emit a public mutation sidecar. Cache miss is safe.
@@ -4947,7 +4951,7 @@ final class JsonNodeTrxImpl extends
         }
       }
       if (derivesStatistics) {
-        replayStatistics(delta.puts().keySet(), true);
+        replayStatistics(recounted, true);
         replayStatistics(reclassified, true);
       }
       for (final var listener : indexController.getChangeListenerSnapshot()) {
@@ -5079,6 +5083,42 @@ final class JsonNodeTrxImpl extends
       } while (moveToRightSibling());
     }
     return values;
+  }
+
+  /**
+   * The written nodes whose value, or whose path class, is another one than before. The others keep
+   * their place in the statistics: to take a value out marks the bounds it touches as unknown.
+   */
+  private LongSet replayRecountedValues(final JsonIdentityDelta delta) {
+    final LongSet recounted = new LongOpenHashSet();
+    for (final var target : delta.puts().values()) {
+      if (target.kind() != NodeKind.JSON_DOCUMENT && !(moveTo(target.key()) && holdsValueOf(target, delta))) {
+        recounted.add(target.key());
+      }
+    }
+    return recounted;
+  }
+
+  /** Whether the node under the cursor counts like the record that replaces it. */
+  private boolean holdsValueOf(final JsonReplayRecord target, final JsonIdentityDelta delta) {
+    if (getKind() != target.kind()) {
+      return false;
+    }
+    final boolean sameValue = switch (target.kind()) {
+      case STRING_VALUE, OBJECT_NAMED_STRING -> getValue().equals(target.stringValue());
+      case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> getNumberValue().equals(target.numberValue());
+      case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> getBooleanValue() == target.booleanValue();
+      default -> true;
+    };
+    if (!sameValue || target.kind().playsObjectKeyRole()) {
+      return sameValue && getPathNodeKey() == target.pathKey();
+    }
+    // An array element counts under the class of its array.
+    if (getParentKey() != target.parent()) {
+      return false;
+    }
+    final JsonReplayRecord parent = delta.puts().get(target.parent());
+    return parent == null || !moveToParent() || getPathNodeKey() == parent.pathKey();
   }
 
   /** Subtract the values of the nodes from the statistics of their path classes, or add them. */

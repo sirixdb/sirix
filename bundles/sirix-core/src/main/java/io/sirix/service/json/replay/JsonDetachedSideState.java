@@ -14,6 +14,7 @@ import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.json.JsonDocumentRootNode;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.jspecify.annotations.Nullable;
 
 import static java.util.Objects.requireNonNull;
@@ -29,19 +30,28 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
   /** The changed classes by key; {@code null} for a removed one. */
   private final Long2ObjectOpenHashMap<@Nullable JsonReplayPathRecord> paths = new Long2ObjectOpenHashMap<>();
 
+  private final LongSet logicalRoots = new LongOpenHashSet();
+
   private final boolean withPathSummary;
 
   /**
-   * Reads the path changes of the revision.
+   * Reads the path changes of the revision and compares their names with those of the revision
+   * before. That has to happen before a node is written: a name that takes the place of another one
+   * with the same hash takes its key in the dictionary too.
    *
    * @param revision the revision, before its first change was read
-   * @param withPathSummary whether the resource keeps a path summary
+   * @param target the importing writer, before its first change
    */
-  public JsonDetachedSideState(final JsonRevisionStream revision, final boolean withPathSummary) {
+  public JsonDetachedSideState(final JsonRevisionStream revision, final StorageEngineWriter target) {
     this.revision = requireNonNull(revision);
-    this.withPathSummary = withPathSummary;
+    withPathSummary = target.getResourceSession().getResourceConfig().withPathSummary;
     while (revision.nextPath()) {
-      paths.put(revision.key(), revision.path());
+      final long key = revision.key();
+      final JsonReplayPathRecord path = revision.path();
+      paths.put(key, path);
+      if (withPathSummary && key != 0 && (path == null || changesNamespace(target, path, existingPath(target, key)))) {
+        logicalRoots.add(key);
+      }
     }
     if (!withPathSummary && !paths.isEmpty()) {
       throw new IllegalStateException("The resource keeps no path summary, but the revision changes one");
@@ -51,7 +61,6 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
   @Override
   public JsonReplayPaths.Changes importPaths(final StorageEngineWriter target) {
     final var changed = new Long2ObjectOpenHashMap<@Nullable StructNode>(paths.size());
-    final var logicalRoots = new LongOpenHashSet();
     if (withPathSummary) {
       for (final var entry : paths.long2ObjectEntrySet()) {
         final long key = entry.getLongKey();
@@ -62,7 +71,6 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
             throw new IllegalStateException("Removed path " + key + " does not exist");
           }
           target.removeRecord(key, IndexType.PATH_SUMMARY, 0);
-          logicalRoots.add(key);
           changed.put(key, null);
           continue;
         }
@@ -74,9 +82,6 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
                 path.descendantCount(), target.getResourceSession().getResourceConfig().nodeHashFunction)
             : pathNode(path, old);
         target.persistRecord(imported, IndexType.PATH_SUMMARY, 0);
-        if (key != 0 && changesNamespace(target, path, old)) {
-          logicalRoots.add(key);
-        }
         changed.put(key, imported);
       }
       target.getPathSummaryPage(target.getActualRevisionRootPage()).setMaxNodeKey(0, revision.maxPathKey());
@@ -151,9 +156,10 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
     final int[] revisions = new int[kept + added.length];
     System.arraycopy(before, 0, revisions, 0, kept);
     System.arraycopy(added, 0, revisions, kept, added.length);
+    // A node that one commit changed twice has the revision twice.
     for (int index = Math.max(1, kept); index < revisions.length; index++) {
-      if (revisions[index] <= revisions[index - 1]) {
-        throw new IllegalStateException("The history of node " + key + " is not ascending");
+      if (revisions[index] < revisions[index - 1]) {
+        throw new IllegalStateException("The history of node " + key + " goes back");
       }
     }
     target.persistRecord(new RevisionReferencesNode(key, revisions), IndexType.RECORD_TO_REVISIONS, 0);
