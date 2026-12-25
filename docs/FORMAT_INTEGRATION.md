@@ -3,13 +3,15 @@
 Seven branches each built one part of the 1.0 on-disk format. This page records how they were joined, where
 they met, what the whole stores and costs against `main`, and what has to be done to take a part out again.
 The layouts are owned by the [format chapter](../spec/FMT-disk-format.md); what a part costs alone is in its
-own document. Everything here is counted. No time was measured: that needs the
+own document. Everything here is counted, except the processor time in
+[one section](#nodes-that-change-together). No elapsed time was measured: that needs the
 [driver](#counting-and-timing-it) on a quiet machine.
 
 ## Parts
 
-`Main` is the merge base `ac48cdf65`. Each part is one merge commit, in this order. "Later commits" are those
-that change the same files under `src/main`.
+`Main` is the merge base `ac48cdf65`. Main `0f01d501e` was merged after the seven parts (`2aa440070`); it changes no
+format, and the counts below are against the merge base. Each part is one merge commit, in this order. "Later commits"
+are those that change the same files under `src/main`.
 
 | # | Part | Requirements | Head | Merge | Later commits that touch the same code |
 |---:|---|---|---|---|---|
@@ -72,10 +74,10 @@ part 5, revert it first.
 
 | Error | On main too | Where |
 |---|---|---|
-| A restore window of one listed an older fragment nobody reads | yes | `606ade684` |
-| Vectors added by a later commit were lost | yes | `3d66dd2cc` |
-| A projection kept in memory outlived a truncate | yes | `3d66dd2cc` |
-| Node history was wrong after some reverts | yes | part 5 |
+| A restore window of one listed an older fragment nobody reads | yes | `606ade684`; in main pull request 1682 |
+| Vectors added by a later commit were lost | yes | `3d66dd2cc`; in main pull request 1704 |
+| A projection kept in memory outlived a truncate | yes | `3d66dd2cc` (`NodeStorageEngineWriter.truncateTo`); main gets a repair of all caches from another branch |
+| Node history was wrong after some reverts | yes | part 5; in main pull request 1673 |
 | An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
 
 `WholeFormatHistoryDifferentialTest` compares random histories of a store with a plain model: all four
@@ -229,10 +231,10 @@ gets 0.2 % smaller. Counted with 33,024 and with 16,512 bytes:
 | Many deltas, last revision, all groups | 111 / 574,276 | 20 / 170,162 | 81 / 185,316 | 97 / 176,668 |
 | Extrema, last revision, all groups | 1,781 / 13,866,275 | 1,459 / 14,892,242 | 1,839 / 13,102,489 | 1,778 / 7,810,108 |
 
-It is **not built in**, because it is a trade: the joined format opens the fewest pages in an empty cache, and the limit
-gives that back, down to one read call more than main at a point and 3 % more over all groups. 33,024 is the better of
-the two. A limit only for leaves that mix kinds of keys, such as the one with the header, changes nothing: what is
-stored again lies in leaves of parts.
+It is **not built in**. The line stays here for the case that the timing shows slower commits. It is a trade: the
+joined format opens the fewest pages in an empty cache, and the limit gives that back, down to one read call more than
+main at a point and 3 % more over all groups. 33,024 is the better of the two. A limit only for leaves that mix kinds
+of keys, such as the one with the header, changes nothing: what is stored again lies in leaves of parts.
 
 ### Nodes that change together
 
@@ -275,6 +277,15 @@ and the variables. Start with `count`, which needs no quiet machine.
 
 ## Left for a pull request
 
+* Main has these repairs in pull requests of their own, and their version replaces the one here when they are merged:
+  1682 (it replaces `606ade684`), 1704 (it replaces the vector half of `3d66dd2cc`) and 1673 (part 5 needs its last
+  state). Pull request 1692 has later commits of part 1 than this branch.
+* The mutation report of the joined lists has 156 survivors among 1,868 mutants of the five classes they touch. The 50
+  in `NodeHistoryJoiner` are nearly all limits that decide how much the writer tries. Survivors in two other places
+  showed behaviour without a test, which has one now. None of them has a disposition yet, and the dispositions of part 5 for `NodeHistoryEncoder` need new positions, which only the report of the pull request can
+  confirm ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
+* `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
+  same process, on main too.
 * The evidence manifest of part 5 (`.github/evidence/revert-history.json`) names the commit it was recorded on. Its
   11 entries are stale on every later head and have to be recorded again on the last one
   ([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)).
@@ -285,7 +296,7 @@ and the variables. Start with `count`, which needs no quiet machine.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.
-* An error of main, found by the write stage and not repaired here: **a commit fails when batches of records are
+* An error of main, found by the write stage, which another branch repairs: **a commit fails when batches of records are
   inserted again and again at the front of an array with a projection**, with `projection structural-order spread
   exceeded 8 descents`. Each batch is spread evenly over the gap before the first label and leaves the next one only
   the part of that gap before its own first label; the rebalancing moves at most 512 siblings on a side. On the kit's
