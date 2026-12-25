@@ -172,6 +172,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private static volatile int consolidationIntervalForTesting;
 
+  /** Bytes of slots at which an insert splits its leaf; see {@link #limitLeafBytes}. */
+  private int leafByteLimit = HOTLeafPage.DEFAULT_SIZE;
+
   /** This writer's consolidation cadence: the production constant unless a test overrode it. */
   private final int consolidationInterval;
 
@@ -530,6 +533,25 @@ public abstract class AbstractHOTIndexWriter<K> {
     this.consolidationInterval = cadenceOverride > 0
         ? cadenceOverride
         : CONSOLIDATION_INTERVAL;
+  }
+
+  /**
+   * Split a leaf before its slots take more than {@code bytes}, keys and lengths included, instead of
+   * when they no longer fit the page. For an index whose commits are small: they store again what
+   * leaves the versioning window, which grows with the leaf.
+   */
+  protected final void limitLeafBytes(final int bytes) {
+    if (bytes < 1 || bytes > HOTLeafPage.DEFAULT_SIZE) {
+      throw new IllegalArgumentException("Leaf limit outside a page: " + bytes);
+    }
+    leafByteLimit = bytes;
+  }
+
+  /** Whether the entry would take {@code leaf} past {@link #leafByteLimit}, garbage left aside. */
+  private boolean exceedsLeafLimit(final HOTLeafPage leaf, final int keyLen, final int valueLen) {
+    final int free = leafByteLimit - keyLen - valueLen - 2 * Short.BYTES;
+    return leafByteLimit != HOTLeafPage.DEFAULT_SIZE && leaf.getUsedSlotsSize() > free && leaf.canSplit()
+        && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
   }
 
   /**
@@ -5005,6 +5027,9 @@ public abstract class AbstractHOTIndexWriter<K> {
         mergeIntoReferencedChunk(leaf, index, valueBuf, valueLen);
         return null;
       }
+    }
+    if (exceedsLeafLimit(leaf, keyLen, valueLen)) {
+      return splitLeafAndDischargeOverflow(navResult, leaf, keyBuf, keyLen, valueBuf, valueLen, projectionValue);
     }
     // Fast path: the entry fits the bucket. The leaf is mutated in place — already in the TIL.
     // No indirect structure changes, so no structural validation scope is needed (return null).

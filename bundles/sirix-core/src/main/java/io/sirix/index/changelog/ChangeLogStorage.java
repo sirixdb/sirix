@@ -1,5 +1,7 @@
 package io.sirix.index.changelog;
 
+import io.sirix.index.hot.page.HOTLeafEntry;
+import io.sirix.index.hot.reader.HOTReadIntent;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.index.hot.reader.HOTRangeCursor;
 import io.sirix.api.StorageEngineReader;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Predicate;
 
 /**
  * One revision-owned change-log tree per source projection. Values are bounded inline HOT slots.
@@ -48,6 +51,11 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   private static final int FLAG_BUFFER_BYTES = 1 << 20;
   private static final int STABLE_READ_ATTEMPTS = 16;
   private static final byte[] REMOVED = {};
+  /** FMT-237: about as many slabs as a full page held as stored rows. */
+  static final int LEAF_BYTES = 16_384;
+  /** The change log keeps nothing beside its leaves. */
+  private static final long NO_SIDE_REFERENCE = -1;
+  private static final Predicate<byte[]> NO_SIDE_REFERENCES = _ -> false;
   private static final byte[] NEXT_AGGREGATE_ID = {5, -1, -1, -1, -1};
   private byte[] keyBuffer = new byte[16];
   private final HOTTrieReader reader;
@@ -82,6 +90,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
 
   public ChangeLogStorage(final StorageEngineWriter writer, final int projection) {
     super(writer, IndexType.CHANGE_LOG, projection);
+    limitLeafBytes(LEAF_BYTES);
     initializeChangeLogIndex();
     reader = new HOTTrieReader(writer);
     header = get(HEADER);
@@ -558,28 +567,17 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     return read(reader, rootReference, key);
   }
 
+  /**
+   * One slot, or {@code null} if it is absent or removed. Outside a write transaction it comes from
+   * the newest fragment that holds it; a leaf holds many revisions, and merging its fragments for one
+   * slot would load up to a whole versioning window (FMT-237).
+   */
   static byte @Nullable [] read(final HOTTrieReader reader, final PageReference root, final byte[] key) {
-    for (int attempt = 0; attempt < 16; attempt++) {
-      final MemorySegment value = reader.get(root, key);
-      if (value == null) {
-        return null;
-      }
-      try {
-        // Unlike toArray, this wraps the new array in no segment.
-        final byte[] copy = new byte[(int) value.byteSize()];
-        MemorySegment.copy(value, ValueLayout.JAVA_BYTE, 0, copy, 0, copy.length);
-        if (reader.validateCurrentLeaf()) {
-          return copy.length == 0
-              ? null
-              : copy;
-        }
-      } catch (final RuntimeException failure) {
-        if (reader.validateCurrentLeaf()) {
-          throw failure;
-        }
-      }
-    }
-    throw new IllegalStateException("Change-log leaf did not stabilize");
+    final HOTLeafEntry entry =
+        reader.readProjectionEntry(root, key, NO_SIDE_REFERENCE, HOTReadIntent.POINT, NO_SIDE_REFERENCES);
+    return entry == null || entry.value().length == 0
+        ? null
+        : entry.value();
   }
 
   byte[] publicationIdentity() {

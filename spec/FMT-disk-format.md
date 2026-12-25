@@ -1063,8 +1063,8 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java); [ChangeLogSlabEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabEncoder.java); [ChangeLogSlabDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabDecoder.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`, `put`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`storePassedLeafAsFragment`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
-- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (leaves passed on the way)
+- **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java); [ChangeLogSlabEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabEncoder.java); [ChangeLogSlabDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabDecoder.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`, `put`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`storePassedLeafAsFragment`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readHOTProjectionEntry`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
+- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (leaves passed on the way); [ChangeLogSlotReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlotReadTest.java) (fragments loaded for one slot)
 - **Evidence class:** code+test
 - **Gap/note:** Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); the maintainer accepted choices 1 to 15 on 2026-12-24 and choice 16, which limits the rule for passed leaves to the change log for now, on 2026-12-25; open to change until the 1.0 format is frozen. The size limit is tested on the output buffer with a small limit, not with a slab of 2^31 bytes. The change log exists for JSON resources only.
 
@@ -1131,6 +1131,19 @@ key order of those with the shortest value, as a fragment. The chain of fragment
 content it combines are those of a commit that replaced this slot by an equal one. Slots about to leave
 the versioning window are stored again as in every other commit.
 
+*Size of a leaf.* An insert MUST NOT let the slots of a change-log leaf, keys and lengths included, take
+more than 16,384 bytes while the leaf can be split; it splits the leaf instead. A commit stores the slots
+of its leaves again that are about to leave the versioning window, so what a small commit stores grows with
+the leaf it ends in. Slab columns take about a quarter of the bytes that stored rows took, so a leaf of this
+size holds about as many slabs as one of 64 KiB did with stored rows. The limit is the writer's; a reader
+MUST accept every leaf that is a valid page.
+
+*Reading a slot.* A leaf of the change log holds the slots of many revisions, so most leaves have older
+fragments. Outside a write transaction, a read of one slot MUST take it from the newest fragment that
+holds it and MUST NOT load an older one. The extent and the chunks of a slab are in the newest fragment of
+their leaf at the revision that wrote them, so reading a slab at its own revision loads no older fragment.
+A reader MAY build the complete leaf after it has read several slots of one leaf.
+
 *Damage.* The reader MUST refuse, with an error and without returning any entry, a slab that has
 another magic or format, a number outside its limits, a non-canonical stop-bit integer, a non-zero
 unused bit, a shape or string that no entry uses or that is out of order, a value whose
@@ -1142,7 +1155,8 @@ count that the remaining bytes cannot hold.
 frozen bytes of an empty slab and of one slab with every kind; each width from 0 to 64; the extreme
 values of every kind; refusal of every truncation, of a trailing byte and of each rule under
 *Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy; the slots
-stored by a commit whose keys pass a full leaf, and reads of every revision after such commits have
+stored by a commit whose keys pass a full leaf, the size of every stored leaf after small and large
+commits; the older fragments loaded for a slab read at its own revision with empty caches, and reads of every revision after such commits have
 filled the window several times.
 
 ### FMT-238 — Change-log flag blocks

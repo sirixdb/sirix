@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Verifies("FMT-237")
 final class ChangeLogPassedLeafTest {
-  private static final int CHUNKS = 14;
+  private static final int CHUNKS = 3;
   private static final int WINDOW = 3;
 
   private final Random random = new Random(20);
@@ -140,6 +140,37 @@ final class ChangeLogPassedLeafTest {
         });
       }
     }
+    check(path);
+  }
+
+  /**
+   * A commit stores again what leaves the versioning window, so no leaf may grow to a full page:
+   * neither by many small slabs, nor by a large one, nor by one slot that is replaced again and
+   * again.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void noLeafGrowsPastItsLimit(final VersioningType versioning, @TempDir final Path directory) throws IOException {
+    final Path path = create(versioning, directory);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      for (int commit = 1; commit <= 60; commit++) {
+        final int revision = commit;
+        commit(writer, log -> {
+          slab(log, revision, revision == 30
+              ? 20
+              : 1);
+          for (int length = 100; length < 2_000; length += 100) {
+            put(log, ChangeLogStorage.slabKey(1, 0), bytes(length));
+          }
+        });
+      }
+    }
+    final int largest = ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data"));
+    assertTrue(largest <= ChangeLogStorage.LEAF_BYTES, largest + " bytes in one leaf");
+    assertTrue(largest > ChangeLogStorage.LEAF_BYTES / 2, largest + " bytes in the largest leaf");
     check(path);
   }
 

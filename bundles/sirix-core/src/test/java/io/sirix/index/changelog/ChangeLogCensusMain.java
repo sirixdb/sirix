@@ -39,6 +39,7 @@ public final class ChangeLogCensusMain {
   private final TreeMap<Integer, Long> revisions = new TreeMap<>();
   private final TreeMap<Integer, List<String>> keysByRevision = new TreeMap<>();
   private long worstExcess = Long.MIN_VALUE;
+  private int largestLeaf;
   private long fileBytes;
   private long framedBytes;
 
@@ -79,6 +80,13 @@ public final class ChangeLogCensusMain {
       throw new IOException("No change-log leaf in " + file);
     }
     return census.worstExcess;
+  }
+
+  /** The most bytes that the slots of one stored change-log leaf of {@code file} take. */
+  static int largestLeaf(final Path file) throws IOException {
+    final ChangeLogCensusMain census = new ChangeLogCensusMain();
+    census.scan(file);
+    return census.largestLeaf;
   }
 
   /** The keys, in hexadecimal, of the change-log slots each revision stored in {@code file}. */
@@ -137,6 +145,7 @@ public final class ChangeLogCensusMain {
     final int slots = page.getInt() & Integer.MAX_VALUE;
     final List<String> stored = keysByRevision.computeIfAbsent(revision, ignored -> new ArrayList<>());
     final int region = page.getInt();
+    largestLeaf = Math.max(largestLeaf, region);
     final int directory = page.position();
     final int start = directory + slots * Short.BYTES;
     add("0 leaf headers, common prefixes, frame length", Integer.BYTES + (long) directory, 1);
