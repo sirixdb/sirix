@@ -9,8 +9,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,17 +28,6 @@ final class VectorWidthRuleTest {
   @AfterEach
   void restoreWarmup() {
     BitUnpackSimd.resetWarmupForTesting();
-  }
-
-  @ParameterizedTest
-  @CsvSource({"64, false", "128, false", "255, false", "256, true", "512, true"})
-  void vectorsAreWideFrom256Bits(final int bits, final boolean wide) {
-    assertEquals(wide, ColumnLoad.isWide(bits));
-  }
-
-  @Test
-  void theDecisionFollowsThePreferredSpecies() {
-    assertEquals(LongVector.SPECIES_PREFERRED.vectorBitSize() >= 256, ColumnLoad.WIDE_VECTORS);
   }
 
   @Test

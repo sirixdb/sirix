@@ -4,7 +4,7 @@
 package io.sirix.index.projection;
 
 import io.sirix.index.projection.ProjectionIndexScan.Op;
-import io.sirix.page.pax.ColumnLoad;
+import io.sirix.utils.NativeVectors;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteOrder;
@@ -125,10 +125,10 @@ final class ProjectionVectorKernels {
    */
   static long compareWord(final long[] vals, final int rowBase, final Op op, final long lit, final long high) {
     return switch (op) {
-      case GT, LT, GE, LE, EQ, NE -> ColumnLoad.WIDE_VECTORS
+      case GT, LT, GE, LE, EQ, NE -> NativeVectors.WIDTH_256
           ? compareWordSingleBound(vals, rowBase, op, lit)
           : compareWordInLoop(vals, rowBase, op, lit, high);
-      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE -> ColumnLoad.WIDE_VECTORS
+      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE -> NativeVectors.WIDTH_256
           ? compareWordBetween(vals, rowBase, op, lit, high)
           : compareWordInLoop(vals, rowBase, op, lit, high);
       // A string op here is a routing defect — an all-zero mask would silently drop every row.
@@ -143,10 +143,10 @@ final class ProjectionVectorKernels {
   /** {@link #compareWord} over a lane segment: the 64 values at byte offset {@code at}. */
   static long compareWordLane(final MemorySegment lane, final long at, final Op op, final long lit, final long high) {
     return switch (op) {
-      case GT, LT, GE, LE, EQ, NE -> ColumnLoad.WIDE_VECTORS
+      case GT, LT, GE, LE, EQ, NE -> NativeVectors.WIDTH_256
           ? compareWordLaneSingleBound(lane, at, op, lit)
           : compareWordLaneInLoop(lane, at, op, lit, high);
-      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE -> ColumnLoad.WIDE_VECTORS
+      case BETWEEN_GT_LT, BETWEEN_GT_LE, BETWEEN_GE_LT, BETWEEN_GE_LE -> NativeVectors.WIDTH_256
           ? compareWordLaneBetween(lane, at, op, lit, high)
           : compareWordLaneInLoop(lane, at, op, lit, high);
       case STR_LT, STR_LE, STR_GT, STR_GE, STR_CONTAINS ->
@@ -157,7 +157,7 @@ final class ProjectionVectorKernels {
 
   /**
    * {@link #compareWord} as a loop without a branch per value, for processors whose vectors are not
-   * {@linkplain ColumnLoad#WIDE_VECTORS wide}: collecting a mask of two lanes into bits costs more
+   * {@linkplain NativeVectors#WIDTH_256 wide}: collecting a mask of two lanes into bits costs more
    * there than the comparison saves (CONV-311).
    */
   static long compareWordInLoop(final long[] vals, final int rowBase, final Op op, final long lit, final long high) {
@@ -415,7 +415,7 @@ final class ProjectionVectorKernels {
    * result.
    */
   static long equalsIdWord(final int[] ids, final int rowBase, final int targetId) {
-    if (!ColumnLoad.WIDE_VECTORS) {
+    if (!NativeVectors.WIDTH_256) {
       return equalsIdWordInLoop(ids, rowBase, targetId);
     }
     long out = 0L;

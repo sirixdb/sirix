@@ -4,6 +4,7 @@
 package io.sirix.page.pax;
 
 import io.sirix.node.LE;
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.LongVector;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorShuffle;
@@ -202,7 +203,7 @@ public final class BitUnpackSimd {
    * instead.
    */
   public static boolean vectorProfitable(final int n) {
-    if (!ColumnLoad.WIDE_VECTORS || n < MIN_VECTOR_RANGE) {
+    if (!NativeVectors.WIDTH_256 || n < MIN_VECTOR_RANGE) {
       return false;
     }
     final int remaining = warmupRemaining;
