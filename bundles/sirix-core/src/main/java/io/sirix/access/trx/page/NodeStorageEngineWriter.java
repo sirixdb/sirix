@@ -89,13 +89,13 @@ import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.index.projection.SegmentScopedReadDictionaries;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
 import io.sirix.page.OverflowPage;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageLayout;
 import io.sirix.access.DatabaseType;
 import io.sirix.page.NamePage;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.utils.FSSTCompressor;
 import io.sirix.page.PageKind;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.page.PageReference;
 import io.sirix.page.PageSectionDiag;
 import io.sirix.page.PathPage;
@@ -2811,10 +2811,10 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * final.
    */
   private static void requireNoSpillKeys(final PageReference reference, final Page page) {
-    final List<PageFragmentKey> fragments = reference.getPageFragments();
+    final PageFragments fragments = reference.getPageFragments();
     for (int i = 0; i < fragments.size(); i++) {
-      if (IOStorage.isSpillKey(fragments.get(i).key())) {
-        throw new SirixIOException("Spill key " + fragments.get(i).key() + " leaked into the fragment chain of "
+      if (IOStorage.isSpillKey(fragments.key(i))) {
+        throw new SirixIOException("Spill key " + fragments.key(i) + " leaked into the fragment chain of "
             + page.getClass().getSimpleName() + " at reference " + reference);
       }
     }
@@ -2834,11 +2834,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (storagePageReaderWriter.supportsReclaimableUncommittedWrites()) {
       hasUncommittedReclaimableWrites = true;
     }
-    final List<PageFragmentKey> fragments = reference.getPageFragments();
+    final PageFragments fragments = reference.getPageFragments();
     for (int i = 0; i < fragments.size(); i++) {
-      if (IOStorage.isSpillKey(fragments.get(i).key())) {
+      if (IOStorage.isSpillKey(fragments.key(i))) {
         throw new SirixIOException(
-            "Spill key " + fragments.get(i).key() + " leaked into the fragment chain of spilled page " + reference);
+            "Spill key " + fragments.key(i) + " leaked into the fragment chain of spilled page " + reference);
       }
     }
     final ResourceConfiguration config = getResourceSession().getResourceConfig();

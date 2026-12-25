@@ -9,7 +9,8 @@ enabled and pass, and the status stays below `enforced` until a passing default-
 attributed to it (CONV-102). Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same
 terms; MEM-203, the step's acceptance, is recorded with one verdict that the maintainer accepted on
 2026-12-09; its note says which and why. Step 3
-(MEM-301, MEM-302) is implemented and `partial` on the same terms.
+(MEM-301, MEM-302) is implemented and `partial` on the same terms, and so is MEM-303, which bounds the
+Java heap of the metadata page cache beside the frame budget.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
 
@@ -248,7 +249,8 @@ Three limits remain. None is a cap an operator can put on a frame cache:
 - **Heap-only caches** (page, revision root, names, path summary, HOT mini pages, projection blobs,
   compact HOT images, HOT lookups, verdicts, dictionary records) hold no allocator frame, so no frame
   relief can shrink them. They keep their bounds: entry counts and the `HeapCacheBudget` pools. The
-  heap-only HOT caches stay sized from a quarter of *B*/2.
+  heap-only HOT caches stay sized from a quarter of *B*/2. The page cache has both bounds, its entry
+  count and the byte budget of MEM-303.
 - **The verification buffer manager** of a backup check (`BufferManagerImpl.forVerification`) is
   private to one check and is not the allocator's pressure listener, so the pool cannot ask it for
   frames. Its record-page and record-fragment caches keep fixed caps of 1 MiB each; its HOT frame
@@ -362,6 +364,56 @@ memory outside the account. Lease and release on a warm pool MUST NOT allocate o
 - **Gap/note:** Elastic slabs bring back the occupancy reclaimer that failed four review rounds.
 
 Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budget from them.
+
+### MEM-303 — Heap of cached parent pages is bounded in bytes
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [PageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/PageCache.java); [HeapCacheBudget.java](../bundles/sirix-core/src/main/java/io/sirix/cache/HeapCacheBudget.java) `parentPageBytes`; [PageFragments.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageFragments.java); [RetainedHeap.java](../bundles/sirix-core/src/main/java/io/sirix/page/RetainedHeap.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java) `loadPage`, `getIndexRootPage`, `shareIndirectPage`; [KeyedTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/KeyedTrieReader.java) `getReferenceToLeafOfSubtree`; [HOTTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/reader/HOTTrieReader.java) `getFirstKeyOfChild`, `loadPage`; [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java) `retainedHeapBytes`
+- **Verified by:** `ParentPageHeapBoundTest`, `PageCacheHeapBudgetTest`, `PageCacheHeapBudgetProperty`, `RetainedHeapTest`, `PageFragmentsTest`, `HOTIndirectPageCacheTest`, `SharedIndirectPageTest`, `HOTTrieReaderBoundContractTest`, `HOTTrieReaderSwizzleTest`, `HOTProjectionReadUnderEvictionTest`, `KeyedTrieReaderLastLevelTest`, `HeapCacheBudgetTest`
+- **Evidence class:** doc-only
+- **Gap/note:** The other half of the heap (operations.md, *Memory configuration*) already
+  held these pages before they had a byte bound, so the budget takes its bytes there and no share of the
+  `HeapCacheBudget` envelope shrinks.
+
+A *parent page* is a page that holds references to other pages and lives on the Java heap: an indirect
+page of a keyed trie, an indirect page of a HOT trie, and an index-root page. A cached parent page
+keeps alive itself, its references, the fragment list of each reference, and, through a *swizzled*
+reference (one that points at its loaded child), other parent pages.
+
+1. **Bound.** The Java heap retained by the parent pages the page cache of a database's buffer manager
+   keeps alive, counted from the cache and including everything named above, MUST stay within one
+   eighth of the maximum heap, at every restore window. Pages a running reader holds are that
+   reader's; when it swizzles one that was evicted meanwhile, the next page put in brings the cache back
+   inside the bound. Frame-holding leaf pages belong to MEM-201. A cached page too large for the
+   budget is served to its reader and not kept.
+2. **Entry bound.** The entry bound of the page cache MUST hold as a second limit: the cache keeps no
+   more pages than it allows, however small they are.
+3. **One accounting.** The budget MUST come from `HeapCacheBudget`, the owner of every other
+   heap-cache ceiling, and MUST be taken from the half of the heap that the cache envelope leaves free.
+   There is no property for it (MEM-401).
+4. **No drift.** A page is weighed when it is put in or put in again, never on a read. Whatever changes a
+   page afterwards, removing the page MUST give back exactly what it was charged. A change that makes
+   a cached page larger MUST be reported to the cache and MUST be charged before the unreported and
+   the detached bytes together exceed one eighth of the budget.
+5. **Eviction.** Evicting a parent page MUST be safe while a reader uses it: the reader's page stays
+   complete, and a later read through any reference finds the page again, from the cache or from
+   storage. A swizzled reference in another cached page MUST NOT keep evicted pages alive beyond the
+   bound of item 1, so a reader that points a reference of a cached page at another parent page MUST
+   report that page if it was evicted meanwhile.
+6. **Same answers.** A read MUST return the same result at every budget, also while other threads make
+   the cache evict. A swizzled reference may lose its page at any moment, so a reader MUST NOT take
+   anything but the way to the page from it: that a reference points at no page says nothing about the
+   entry looked for.
+7. **Fragment lists.** The fragment list of a reference MUST be immutable and MUST cost no object per
+   entry, so copies of a reference share it. Its stored form is FMT's and does not change.
+8. **Hot path.** A read that finds its page through a swizzled reference or in the cache MUST NOT
+   allocate or read a page because of this requirement.
+9. **Cost of the bound.** A cached page can point at another parent page or grow only if it is an index
+   root, an indirect page of a HOT trie or an indirect page above the last level of a keyed trie. An
+   indirect page of the last level points at record pages alone, and nearly all references of a long
+   history are in such pages. Once a read has reached a record page through it, the cache MUST visit its
+   references only to weigh it when it is put in, when it leaves, and when a reader swizzled it after it
+   left: never to keep the bound for other pages.
 
 ## Configuration and observability
 

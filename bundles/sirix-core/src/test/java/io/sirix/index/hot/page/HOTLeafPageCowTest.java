@@ -3,7 +3,7 @@
  */
 package io.sirix.index.hot.page;
 
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
@@ -17,7 +17,6 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +26,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.foreign.Arena;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -116,7 +114,7 @@ final class HOTLeafPageCowTest {
     final HOTLeafPage source = newPopulatedLeaf(indexType, 1);
     final HOTLeafPage failingFragment = mock(HOTLeafPage.class);
     final StorageEngineReader reader = mock(StorageEngineReader.class);
-    final List<PageFragmentKey> originalFragments = List.of(new PageFragmentKeyImpl(1, 16L, 1L, 1L));
+    final PageFragments originalFragments = PageFragments.of(1, 16L);
     final PageReference reference = new PageReference().setKey(17L).setPageFragments(originalFragments);
     final List<HOTLeafPage> fragments = List.of(failingFragment);
     final AssertionError carryFailure = new AssertionError("injected carry-forward failure");
@@ -152,7 +150,7 @@ final class HOTLeafPageCowTest {
   void everyVersioningTypeRestoresFragmentChainWhenCopyFails(final VersioningType versioningType) {
     final HOTLeafPage source = mock(HOTLeafPage.class);
     final StorageEngineReader reader = mock(StorageEngineReader.class);
-    final ArrayList<PageFragmentKey> originalFragments = new ArrayList<>();
+    final PageFragments originalFragments = PageFragments.EMPTY;
     final PageReference reference = new PageReference().setKey(17L).setPageFragments(originalFragments);
     final OutOfMemoryError copyFailure = new OutOfMemoryError("injected CoW allocation failure");
 
@@ -178,7 +176,7 @@ final class HOTLeafPageCowTest {
     final HOTLeafPage source = newPopulatedLeaf(IndexType.PATH, 1);
     final HOTLeafPage olderFragment = newPopulatedLeaf(IndexType.PATH, 1);
     final StorageEngineReader reader = mock(StorageEngineReader.class);
-    final List<PageFragmentKey> originalFragments = List.of(new PageFragmentKeyImpl(1, 16L, 1L, 1L));
+    final PageFragments originalFragments = PageFragments.of(1, 16L);
     final PageReference reference = new PageReference().setKey(17L).setPageFragments(originalFragments);
     final List<HOTLeafPage> fragments = List.of(olderFragment);
     final IllegalStateException releaseFailure = new IllegalStateException("injected fragment release failure");

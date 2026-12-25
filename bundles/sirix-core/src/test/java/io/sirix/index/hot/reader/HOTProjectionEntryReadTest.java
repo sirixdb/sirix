@@ -15,6 +15,7 @@ import io.sirix.cache.Cache;
 import io.sirix.cache.EmptyCache;
 import io.sirix.index.hot.cache.HOTMiniPageCache;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
+import io.sirix.cache.PageCache;
 import io.sirix.cache.ProjectionBlobCache;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.exception.SirixIOException;
@@ -26,7 +27,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.index.hot.page.HOTProjectionImage;
 import io.sirix.index.hot.page.HOTProjectionRead;
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
 import io.sirix.settings.VersioningType;
@@ -262,7 +263,7 @@ final class HOTProjectionEntryReadTest {
   @EnumSource(VersioningType.class)
   void completePointImagePublishesAFullyBuiltLeafWithoutPartialAdmissions(final VersioningType versioning) {
     try (Fixture fixture = new Fixture(true, versioning)) {
-      fixture.chain.setPageFragments(new ArrayList<>());
+      fixture.chain.setPageFragments(PageFragments.EMPTY);
       final HOTLeafPage complete = fixture.add(5);
       complete.setCompleteDump(true);
       complete.put(KEY, VALUE);
@@ -677,7 +678,7 @@ final class HOTProjectionEntryReadTest {
   void shortChainsResolveOnlyRequestedSlotsThenReusePositiveAndNegativeMiniEntries(final VersioningType versioning) {
     for (int length = 1; length <= 3; length++) {
       try (Fixture fixture = new Fixture(true, versioning)) {
-        fixture.chain.setPageFragments(new ArrayList<>(fixture.chain.getPageFragments().subList(0, length)));
+        fixture.chain.setPageFragments(newest(fixture.chain.getPageFragments(), length));
         fixture.add(5).put(KEY, VALUE);
         for (int revision = 4; revision >= 5 - length; revision--) {
           fixture.add(revision);
@@ -729,7 +730,7 @@ final class HOTProjectionEntryReadTest {
       fixture.add(5);
       fixture.add(4).put(KEY, VALUE);
       fixture.add(3).setCompleteDump(true);
-      fixture.chain.setPageFragments(new ArrayList<>(fixture.chain.getPageFragments().subList(0, 2)));
+      fixture.chain.setPageFragments(newest(fixture.chain.getPageFragments(), 2));
       assertArrayEquals(VALUE, fixture.read().value());
       // A disk read returns a new image, not the object already owned by the raw cache.
       final HOTLeafPage freshHead = fixture.images.get(5L).copy();
@@ -840,6 +841,14 @@ final class HOTProjectionEntryReadTest {
     }
   }
 
+  private static PageFragments newest(final PageFragments chain, final int length) {
+    PageFragments newest = PageFragments.EMPTY;
+    for (int i = 0; i < length; i++) {
+      newest = newest.append(chain.revision(i), chain.key(i));
+    }
+    return newest;
+  }
+
   private static final class Fixture implements AutoCloseable {
     private final Arena arena = Arena.ofShared();
     private final ShardedPageCache<HOTLeafPage> completeCache = new ShardedPageCache<>(1L << 20);
@@ -882,6 +891,7 @@ final class HOTProjectionEntryReadTest {
       when(buffers.getHOTLeafPageCache()).thenReturn(completeCache);
       when(buffers.getHOTLeafFragmentCache()).thenReturn(fragmentCache);
       when(buffers.getHOTMiniPageCache()).thenReturn(miniCache);
+      when(buffers.getPageCache()).thenReturn(new PageCache(8));
       when(buffers.getProjectionBlobCache()).thenReturn(ProjectionBlobCache.disabled());
       when(disk.readHOTLeafFragment(any(PageReference.class), any(ResourceConfiguration.class))).thenCallRealMethod();
       when(disk.readHOTLeafFragment(any(PageReference.class), any(ResourceConfiguration.class),
@@ -896,7 +906,7 @@ final class HOTProjectionEntryReadTest {
         return images.get(offset);
       });
       for (int revision = headRevision - 1; revision >= 1; revision--) {
-        chain.addPageFragment(new PageFragmentKeyImpl(revision, revision, 0, 0));
+        chain.addPageFragment(revision, revision);
       }
       storage = new NodeStorageEngineReader(1, session, new UberPage(), headRevision, disk, buffers,
           mock(RevisionRootPageReader.class), null);

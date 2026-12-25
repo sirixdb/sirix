@@ -760,6 +760,12 @@ retained in the 3-hour soak's class histogram (KeyValueLeafPage,
 NamePage, PathSummaryPage, PageReference, Int2*OpenHashMap all growing
 linearly with cumulative commits past the cache's apparent capacity).
 
+`PageCache` meets the invariant for its own keys on every exit. The references of other cached pages
+are distinct instances, so it also counts the bytes that left the cache and, before these exceed an
+eighth of its budget, clears every reference of a cached page to a parent page that is no longer
+cached. It passes over the pages whose references are known to lead to record pages alone ([MEM-303](../spec/MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes),
+[`PageCacheHeapBudgetTest`](../bundles/sirix-core/src/test/java/io/sirix/cache/PageCacheHeapBudgetTest.java)).
+
 ### Cache-exit paths and their Inv 10.2 status
 
 The cache-exit paths in {@code ShardedPageCache} (the dominant cache by

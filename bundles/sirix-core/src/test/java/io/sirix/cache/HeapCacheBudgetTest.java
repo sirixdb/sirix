@@ -4,6 +4,7 @@ import io.sirix.cache.HeapCacheBudget.Limit;
 import io.sirix.cache.HeapCacheBudget.Pool;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryValueBlockNode;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -25,6 +26,24 @@ final class HeapCacheBudgetTest {
     assertEquals(heap / 4, budget.projectionFillBytes(), "a per-store fill keeps a quarter of the heap");
     assertEquals(heap / 8, budget.queryWorkspaceBytes());
     assertBounded(budget);
+  }
+
+  /** MEM-303 item 3: the budget lies in the reserved half, beside the query workspace. */
+  @Test
+  @Verifies("MEM-303")
+  void parentPagesHaveAnEighthOfTheHeapThatNoPoolGivesUp() {
+    for (final long heap : new long[] {0, 7, 8, 1L << 20, 6L << 30, Long.MAX_VALUE}) {
+      final HeapCacheBudget budget = new HeapCacheBudget(heap, ignored -> null);
+      assertEquals(heap / 8, budget.parentPageBytes());
+      assertEquals(heap / 8, budget.metrics().parentPageBytes());
+      assertTrue(budget.parentPageBytes() + budget.queryWorkspaceBytes() <= budget.metrics().workspaceReserveBytes());
+      assertBounded(budget);
+    }
+    final HeapCacheBudget withoutCaches = new HeapCacheBudget(8000,
+        name -> HeapCacheBudget.MAX_BYTES_PROPERTY.equals(name)
+            ? "0"
+            : null);
+    assertEquals(1000, withoutCaches.parentPageBytes(), "the envelope's size does not move it");
   }
 
   @Test

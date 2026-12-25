@@ -15,7 +15,7 @@ import io.sirix.io.StorageType;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
-import io.sirix.page.PageFragmentKeyImpl;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -26,7 +26,6 @@ import io.sirix.settings.VersioningType;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -64,11 +63,11 @@ final class WriterRecordPageCacheTest {
     reference.setHash(42L);
     final KeyValueLeafPage changedHash = cache.get(reference);
     assertNotSame(first, changedHash);
-    reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 50, 0, 0)));
+    reference.setPageFragments(PageFragments.of(1, 50));
     final KeyValueLeafPage changedHistory = cache.get(reference);
     assertNotSame(changedHash, changedHistory);
     assertSame(changedHistory, cache.get(reference));
-    reference.setPageFragments(List.of(new PageFragmentKeyImpl(2, 50, 0, 0)));
+    reference.setPageFragments(PageFragments.of(2, 50));
     assertNotSame(changedHistory, cache.get(reference));
 
     for (int i = 0; i < WriterRecordPageCache.MIN_CAPACITY; i++) {

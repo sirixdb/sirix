@@ -4,7 +4,6 @@ import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.page.delegates.FullReferencesPage;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +33,7 @@ public final class FullReferencesPageSerializationTest {
     // A reference with a key, two page fragments and an 8-byte hash.
     final PageReference first = new PageReference();
     first.setKey(42L);
-    first.setPageFragments(List.of(new PageFragmentKeyImpl(1, 200L, 0L, 0L), new PageFragmentKeyImpl(2, 763L, 0L, 0L)));
+    first.setPageFragments(PageFragments.of(1, 200L).append(2, 763L));
     first.setHash(PAGE_HASH);
     refs[0] = first;
 
@@ -66,12 +65,12 @@ public final class FullReferencesPageSerializationTest {
     assertEquals(42L, back[0].getKey());
     assertTrue(back[0].hasHash());
     assertEquals(PAGE_HASH, back[0].getHashAsLong());
-    final List<PageFragmentKey> fragments = back[0].getPageFragments();
+    final PageFragments fragments = back[0].getPageFragments();
     assertEquals(2, fragments.size());
-    assertEquals(1, fragments.get(0).revision());
-    assertEquals(200L, fragments.get(0).key());
-    assertEquals(2, fragments.get(1).revision());
-    assertEquals(763L, fragments.get(1).key());
+    assertEquals(1, fragments.revision(0));
+    assertEquals(200L, fragments.key(0));
+    assertEquals(2, fragments.revision(1));
+    assertEquals(763L, fragments.key(1));
 
     assertEquals(9_999_999L, back[500].getKey());
     assertTrue(back[500].getPageFragments().isEmpty());

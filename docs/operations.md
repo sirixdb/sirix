@@ -124,13 +124,14 @@ guide has always asked for remains a safe setting for the server.
 
 Sirix's `BufferManager` is a multi-tier cache. The caches that hold page frames share
 one budget, the frame budget of the **effective process allocator allowance**; the
-metadata caches have fixed entry counts. Startup system properties change both.
+metadata caches have fixed entry counts, `PageCache` a share of the heap besides. Startup system
+properties change the frame budget and the entry counts.
 
 | Cache | Default | Property | Purpose |
 |---|---|---|---|
 | `RecordPageCache` | no cap: shares the frame budget | — | Most-recent record-page versions — primary data cache |
 | `RecordPageFragmentCache` | no cap: shares the frame budget | — | Older revision fragments needed to reconstruct historical records |
-| `PageCache` | 50,000 entries | `sirix.cache.page.max.entries` | Metadata pages, not records; count cap rather than a heap byte limit |
+| `PageCache` | 50,000 entries | `sirix.cache.page.max.entries` | Metadata pages, not records; also bounded at one eighth of the maximum heap |
 | `RevisionRootPageCache` | 20,000 entries | `sirix.cache.revisionRoot.max.entries` | Revision root pointers |
 | `HOTLookupCache` | [Budget-derived and heap-share bounded](HOT_INDEX_SPECIFICATION.md#61-behaviour) | `sirix.hotLookupCache.maxEntries` | Memoized committed-revision point lookups (`0` disables) |
 | `NamesCache` | 500 entries (fixed) | — | Interned QName / property-name strings |
@@ -202,7 +203,10 @@ and overflowing values fail instead of falling back. Entry counts must be positi
 
 The deprecated `sirix.cache.page` byte estimate and the long `PageCache` constructor translate
 1,000 bytes to one entry, rounding down with a minimum of one. They do **not** measure or bound
-retained heap bytes. `sirix.cache.page.max.entries` takes precedence over the byte property, which
+retained heap bytes: that bound is one eighth of the maximum heap (`-Xmx`), it includes the fragment
+lists of the cached pages, it applies beside the entry count and it has no property. Reads over many revisions of a resource
+whose parent pages need more than that read them from storage again; a larger `-Xmx` keeps more of them
+([MEM-303](../spec/MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes)). `sirix.cache.page.max.entries` takes precedence over the byte property, which
 takes precedence over the constructor estimate. The default remains 50,000 entries. An invalid
 explicit entry count fails rather than silently restoring the default. Estimates that would exceed
 2,147,483,647 entries also fail; use the explicit entry cap instead.

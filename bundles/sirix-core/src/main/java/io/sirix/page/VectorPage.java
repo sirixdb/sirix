@@ -204,4 +204,10 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
     maxNodeKeys.put(indexNo, newMaxNodeKey);
     return newMaxNodeKey;
   }
+
+  @Override
+  public long retainedHeapBytes() {
+    return super.retainedHeapBytes() + RetainedHeap.ofIntMap(maxNodeKeys.size())
+        + RetainedHeap.ofIntMap(currentMaxLevelsOfIndirectPages.size());
+  }
 }

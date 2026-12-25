@@ -15,6 +15,14 @@ import java.util.function.Predicate;
  * physically present projection tombstone. The value owns its bytes; no native leaf frame escapes.
  */
 public record HOTLeafEntry(byte[] value, @Nullable PageReference sideReference) {
+
+  /**
+   * The answer of a slot read whose reference names an indirect page: the slot is below that page,
+   * and nothing is known about it yet. Compared by identity.
+   */
+  // spec: MEM-303
+  public static final HOTLeafEntry BELOW_INDIRECT_PAGE = new HOTLeafEntry(new byte[0], null);
+
   public HOTLeafEntry {
     Objects.requireNonNull(value);
   }

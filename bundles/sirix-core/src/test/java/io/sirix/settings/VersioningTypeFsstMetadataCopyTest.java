@@ -19,8 +19,8 @@ import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NodeFieldLayout;
 import io.sirix.page.OverflowPage;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageLayout;
-import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
 import io.sirix.utils.FSSTCompressor;
@@ -109,7 +109,7 @@ final class VersioningTypeFsstMetadataCopyTest {
       when(reader.getUberPage()).thenReturn(new UberPage(3));
       final PageReference reference = new PageReference().setKey(99L);
       if (hasCommittedFragment) {
-        reference.setPageFragments(new ArrayList<>(List.of(new PageFragmentKeyImpl(2, 88L, 1L, 2L))));
+        reference.setPageFragments(PageFragments.of(2, 88L));
       }
       container = versioningType.combineOwnedRecordPagesForModification(hasCommittedFragment
           ? List.of(owned, committed)

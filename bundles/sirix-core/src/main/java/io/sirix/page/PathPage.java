@@ -281,4 +281,9 @@ public final class PathPage extends AbstractForwardingPage implements IndexRootP
     }
     return allocatorMap;
   }
+
+  @Override
+  public long retainedHeapBytes() {
+    return super.retainedHeapBytes() + RetainedHeap.ofIntMap(maxHotPageKeys.size());
+  }
 }

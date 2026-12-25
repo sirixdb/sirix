@@ -16,8 +16,8 @@ import io.sirix.index.SearchMode;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -179,13 +179,13 @@ final class HOTLeafRevisionMetadataTest {
         final PageReference leafReference = leafReferenceForKey(reader, sparseRootReference, targetKey);
         assertEquals(1, leafReference.getPageFragments().size(),
             "the updated child must carry its base leaf through the indirect child reference");
-        assertEquals(baseRevision, leafReference.getPageFragments().getFirst().revision());
+        assertEquals(baseRevision, leafReference.getPageFragments().revision(0));
 
         final List<HOTLeafPage> fragments = reader.loadHOTLeafFragments(leafReference);
         try {
           assertEquals(updateRevision, fragments.getFirst().getRevision());
           assertEquals(baseRevision, fragments.get(1).getRevision());
-          assertEquals(fragments.get(1).getRevision(), leafReference.getPageFragments().getFirst().revision());
+          assertEquals(fragments.get(1).getRevision(), leafReference.getPageFragments().revision(0));
         } finally {
           reader.releaseHOTLeafFragments(fragments, null);
         }
@@ -268,7 +268,7 @@ final class HOTLeafRevisionMetadataTest {
         JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
       final StorageEngineReader reader = rtx.getStorageEngineReader();
       final PageReference rootReference = pathRootReference(reader);
-      final List<PageFragmentKey> fragmentKeys = rootReference.getPageFragments();
+      final PageFragments fragmentKeys = rootReference.getPageFragments();
       final List<HOTLeafPage> physicalFragments = reader.loadHOTLeafFragments(rootReference);
       final long logicalPageKey;
       try {
@@ -279,10 +279,9 @@ final class HOTLeafRevisionMetadataTest {
             "unexpected " + revision + " fragment-chain length");
         assertEquals(1 + fragmentKeys.size(), physicalFragments.size());
         for (int i = 0; i < fragmentKeys.size(); i++) {
-          final PageFragmentKey fragmentKey = fragmentKeys.get(i);
-          assertEquals(expectedFragmentRevisions[i], fragmentKey.revision(),
+          assertEquals(expectedFragmentRevisions[i], fragmentKeys.revision(i),
               "unexpected physical revision at chain position " + i + " in revision " + revision);
-          assertEquals(physicalFragments.get(i + 1).getRevision(), fragmentKey.revision(),
+          assertEquals(physicalFragments.get(i + 1).getRevision(), fragmentKeys.revision(i),
               "fragment metadata must describe the physical image at the corresponding offset");
         }
       } finally {

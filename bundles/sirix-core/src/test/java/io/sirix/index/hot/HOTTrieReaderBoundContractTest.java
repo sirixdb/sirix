@@ -3,6 +3,10 @@
  */
 package io.sirix.index.hot;
 
+import io.sirix.cache.BufferManager;
+import io.sirix.cache.Cache;
+import io.sirix.cache.EmptyCache;
+import io.sirix.cache.PageCache;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -11,6 +15,7 @@ import io.sirix.index.hot.reader.HOTRangeCursor;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -24,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.atomic.LongAdder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -465,7 +472,10 @@ final class HOTTrieReaderBoundContractTest {
         final IllegalStateException readFailure = new IllegalStateException("leaf read failed");
         final boolean[] armed = {true};
 
+        final BufferManager buffers = mock(BufferManager.class);
+        when(buffers.getPageCache()).thenReturn(new EmptyCache<>());
         final StorageEngineReader storage = mock(StorageEngineReader.class);
+        when(storage.getBufferManager()).thenReturn(buffers);
         when(storage.loadHOTPageAndGuard(root)).thenReturn(rootPage);
         when(storage.loadHOTPage(leftRef)).thenAnswer(_ -> leafCopy(arena, copies, 0x18, 0x19));
         when(storage.loadHOTPageAndGuard(leftRef)).thenAnswer(_ -> guarded(leafCopy(arena, copies, 0x18, 0x19)));
@@ -594,6 +604,32 @@ final class HOTTrieReaderBoundContractTest {
     return new FourLeafNode(trie(node, a, b, c, d), node, a, b, c, d);
   }
 
+  /**
+   * MEM-303 item 4: the first keys a lookup remembers make a cached page grow by what is reported.
+   */
+  @Test
+  @Verifies("MEM-303")
+  void aLookupReportsWhatItAddsToAParentPage() {
+    final HOTLeafPage left = leaf(0x18, 0x19);
+    final HOTLeafPage right = leaf(0x1A, 0x1B);
+    final HOTIndirectPage parent = HOTIndirectPage.createBiNode(nextPageKey++, 1, 6, ref(left), ref(right), 1);
+    final Trie trie = trie(parent, left, right);
+    final PageCache cache = mock(PageCache.class);
+    final LongAdder reported = new LongAdder();
+    doAnswer(call -> {
+      reported.add(call.getArgument(0));
+      return null;
+    }).when(cache).cachedPageGrew(anyLong());
+    final long before = parent.retainedHeapBytes();
+    try (HOTTrieReader reader = reader(true, cache)) {
+      reader.lowerBound(trie.root, key(0x12));
+      assertTrue(reported.sum() > 0, "the lookup remembers a first key");
+      assertEquals(before + reported.sum(), parent.retainedHeapBytes());
+      reader.lowerBound(trie.root, key(0x12));
+      assertEquals(before + reported.sum(), parent.retainedHeapBytes(), "a remembered key is not reported again");
+    }
+  }
+
   private record FourLeafNode(Trie trie, HOTIndirectPage node, HOTLeafPage a, HOTLeafPage b, HOTLeafPage c,
       HOTLeafPage d) {
   }
@@ -650,7 +686,14 @@ final class HOTTrieReaderBoundContractTest {
    * leftmost descent. Both must give the same answers.
    */
   private static HOTTrieReader reader(final boolean firstKeyMemo) {
+    return reader(firstKeyMemo, new EmptyCache<>());
+  }
+
+  private static HOTTrieReader reader(final boolean firstKeyMemo, final Cache<PageReference, Page> pageCache) {
+    final BufferManager buffers = mock(BufferManager.class);
+    when(buffers.getPageCache()).thenReturn(pageCache);
     final StorageEngineReader storage = mock(StorageEngineReader.class);
+    when(storage.getBufferManager()).thenReturn(buffers);
     when(storage.hasTrxIntentLog()).thenReturn(!firstKeyMemo);
     return new HOTTrieReader(storage);
   }

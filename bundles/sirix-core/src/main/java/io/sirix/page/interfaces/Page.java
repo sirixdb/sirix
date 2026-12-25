@@ -23,6 +23,7 @@ package io.sirix.page.interfaces;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.io.IOStorage;
 import io.sirix.page.PageReference;
+import io.sirix.page.RetainedHeap;
 import io.sirix.settings.Constants;
 
 import java.util.List;
@@ -56,6 +57,30 @@ public interface Page extends AutoCloseable {
    */
   default int getReferencesCount() {
     return getReferences().size();
+  }
+
+  /**
+   * The Java heap this page keeps alive by itself, in bytes: the page, its references and their
+   * fragment lists, but no page a reference points at. An upper bound that costs one pass over the
+   * references, for the byte budget of the page cache; never called on a read of a cached page.
+   *
+   * @return the retained bytes
+   */
+  default long retainedHeapBytes() {
+    final List<PageReference> references = getReferences();
+    return RetainedHeap.OBJECT_BYTES + RetainedHeap.ofReferenceArray(references.size())
+        + RetainedHeap.ofReferences(references);
+  }
+
+  /**
+   * Whether every reference of this page leads to a record page, so that the page neither keeps
+   * another parent page alive nor grows while it is cached. A page answers {@code false} unless it is
+   * known; the page cache then has to look at its references.
+   *
+   * @return {@code true} if it is known that no reference points at a parent page
+   */
+  default boolean pointsAtRecordPagesOnly() {
+    return false;
   }
 
   /**

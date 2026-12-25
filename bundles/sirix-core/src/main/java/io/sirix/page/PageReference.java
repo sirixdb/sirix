@@ -26,14 +26,11 @@ import io.sirix.io.HashAlgorithm;
 import io.sirix.utils.ToStringHelper;
 import org.jspecify.annotations.Nullable;
 import io.sirix.page.interfaces.Page;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
+import java.util.Objects;
 
 /**
  * <p>
@@ -105,7 +102,7 @@ public final class PageReference {
   /** Explicit checksum presence; every {@code long} value, including zero, is a valid XXH3 result. */
   private boolean pageHashPresent;
 
-  private List<PageFragmentKey> pageFragments;
+  private PageFragments pageFragments;
 
   private int hash;
 
@@ -113,12 +110,11 @@ public final class PageReference {
    * Default constructor setting up an uninitialized page reference.
    */
   public PageReference() {
-    pageFragments = Collections.emptyList();
+    pageFragments = PageFragments.EMPTY;
   }
 
   /**
-   * Copy constructor. Creates an independent copy; the {@code pageFragments} list is deep-copied so
-   * mutations to the copy do not affect the original.
+   * Copy constructor. Creates an independent copy; the immutable fragment list is shared.
    *
    * @param reference {@link PageReference} to copy
    */
@@ -149,13 +145,7 @@ public final class PageReference {
     cacheRevision = reference.cacheRevision;
     pageHash = reference.pageHash;
     pageHashPresent = reference.pageHashPresent;
-    // Preserve the shared immutable empty sentinel. The overwhelmingly common reference has no
-    // fragments, and allocating an empty ArrayList for every CoW/reference copy retained roughly
-    // one million otherwise-useless lists in a 10M-row ClickBench live-heap histogram. A later
-    // addPageFragment call already replaces any empty list with a private mutable list.
-    pageFragments = reference.pageFragments == null || reference.pageFragments.isEmpty()
-        ? Collections.emptyList()
-        : new ArrayList<>(reference.pageFragments);
+    pageFragments = reference.pageFragments;
     hash = reference.hash;
   }
 
@@ -234,36 +224,34 @@ public final class PageReference {
   }
 
   /**
-   * Add a page fragment key.
-   * 
-   * @param key the page fragment key to add.
+   * Add an older page fragment at the end of the list.
+   *
+   * @param revision the revision that wrote the fragment
+   * @param key the offset of the fragment in the storage file
    * @return this instance
    */
-  public PageReference addPageFragment(final PageFragmentKey key) {
-    if (pageFragments.isEmpty()) {
-      pageFragments = new ArrayList<>(2);
-    }
-    pageFragments.add(key);
+  public PageReference addPageFragment(final int revision, final long key) {
+    pageFragments = pageFragments.append(revision, key);
     return this;
   }
 
   /**
-   * Get the page fragments keys.
-   * 
-   * @return the page fragments keys
+   * Get the older fragments of the referenced page, newest first.
+   *
+   * @return the immutable fragment list
    */
-  public List<PageFragmentKey> getPageFragments() {
+  public PageFragments getPageFragments() {
     return pageFragments;
   }
 
   /**
-   * Set the page fragment keys.
-   * 
-   * @param previousPageFragmentKeys the previous page fragment keys to set
+   * Set the older fragments of the referenced page.
+   *
+   * @param pageFragments the fragment list, newest first
    * @return this instance
    */
-  public PageReference setPageFragments(final List<PageFragmentKey> previousPageFragmentKeys) {
-    pageFragments = previousPageFragmentKeys;
+  public PageReference setPageFragments(final PageFragments pageFragments) {
+    this.pageFragments = Objects.requireNonNull(pageFragments);
     return this;
   }
 
@@ -510,9 +498,8 @@ public final class PageReference {
    * handle: cache admission accepts only the already-materialized, shallow durable shape.
    */
   public boolean isRawCanonicalHOTCacheReference() {
-    return page == null && pageFragments != null && pageFragments.isEmpty() && key != Constants.NULL_ID_LONG
-        && logKey == Constants.NULL_ID_INT && activeTilGeneration == -1 && transactionLogReference == null
-        && !hasPendingPageWrite();
+    return page == null && pageFragments.isEmpty() && key != Constants.NULL_ID_LONG && logKey == Constants.NULL_ID_INT
+        && activeTilGeneration == -1 && transactionLogReference == null && !hasPendingPageWrite();
   }
 
   /**

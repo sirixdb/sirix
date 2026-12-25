@@ -869,7 +869,9 @@ public final class HOTTrieReader implements AutoCloseable {
             throw structuralCorruption("indirect child " + childIdx + " resolves to an empty leaf");
           }
           if (firstKeyCacheEnabled) {
-            parent.cacheChildFirstKey(childIdx, firstKey);
+            storageEngineReader.getBufferManager()
+                               .getPageCache()
+                               .cachedPageGrew(parent.cacheChildFirstKey(childIdx, firstKey));
           }
           return firstKey;
         }
@@ -959,14 +961,15 @@ public final class HOTTrieReader implements AutoCloseable {
           final HOTLeafEntry entry = scope == null
               ? storageEngineReader.readHOTProjectionEntry(reference, key, sideReferenceKey, intent)
               : storageEngineReader.readHOTProjectionEntry(reference, key, sideReferenceKey, intent, scope);
-          if (!(reference.getPage() instanceof HOTIndirectPage)) {
+          if (entry != HOTLeafEntry.BELOW_INDIRECT_PAGE) {
             return entry != null && entry.sideReference() != null && sideReferenceNeeded != null
                 && !sideReferenceNeeded.test(entry.value())
                     ? new HOTLeafEntry(entry.value(), null)
                     : entry;
           }
-          // A split may leave the old leaf's fragment list on an indirect reference. Its newly
-          // swizzled page, not the stale list, determines the route; keep the same bounded descent.
+          // A split may leave the old leaf's fragment list on an indirect reference. The page it names,
+          // not the stale list, determines the route; keep the same bounded descent. The page is loaded
+          // again if the page cache has released it meanwhile.
         }
         final Page page = loadPage(reference);
         if (page instanceof HOTLeafPage leaf) {
@@ -1401,9 +1404,7 @@ public final class HOTTrieReader implements AutoCloseable {
       if (page == null) {
         return null;
       }
-      // Swizzle the loaded page so future descents skip I/O. This publishes an object reference,
-      // not a lifetime guard; stamp validation below still protects against eviction.
-      ref.setPage(page);
+      swizzle(ref, page);
     }
 
     if (!(page instanceof HOTLeafPage leaf)) {
@@ -1437,6 +1438,23 @@ public final class HOTTrieReader implements AutoCloseable {
     currentLeafBinding = binding;
     currentLeafStamp = stamp;
     return leaf;
+  }
+
+  /**
+   * Point the reference at the page just loaded so future descents skip I/O. This publishes an object
+   * reference, not a lifetime guard; stamp validation still protects against eviction.
+   *
+   * <p>
+   * An indirect page of a read-only transaction is shared, and the storage engine reader has pointed
+   * the reference at it. The page cache may have evicted and released it since, and would not learn
+   * that the reference points at it again.
+   * </p>
+   */
+  // spec: MEM-303
+  private void swizzle(final PageReference ref, final Page page) {
+    if (page instanceof HOTLeafPage || storageEngineReader.hasTrxIntentLog()) {
+      ref.setPage(page);
+    }
   }
 
   /** Keep the loader's guard through the caller's complete read batch, including cache handoff. */
@@ -1568,7 +1586,7 @@ public final class HOTTrieReader implements AutoCloseable {
       try {
         final Page loaded = storageEngineReader.loadHOTPage(ref);
         if (loaded != null) {
-          ref.setPage(loaded);
+          swizzle(ref, loaded);
         }
       } catch (Throwable t) {
         // Prefetch is a hint — swallow failures. The synchronous read path

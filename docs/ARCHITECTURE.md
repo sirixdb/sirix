@@ -1796,15 +1796,13 @@ Instead of rewriting everything, track which records exist in the in-window frag
 
 ### Page Fragment Storage
 
-Page fragments are linked via `PageFragmentKey` for reconstruction:
+Page fragments are linked via the `PageFragments` of a `PageReference` for reconstruction, one immutable
+list, newest fragment first:
 
 ```java
-record PageFragmentKey(
-    int revision,        // Which revision this fragment is from
-    long storageKey,     // Offset in data file
-    int databaseId,      // For multi-database deployments
-    int resourceId       // Which resource within database
-) {}
+int size();
+int revision(int index);   // Which revision this fragment is from
+long key(int index);       // Offset in data file
 ```
 
 During commit, the storage engine:
@@ -1812,8 +1810,8 @@ During commit, the storage engine:
 2. Compresses with the page's body codec and the configured byte-handler pipeline
    (the [page codecs and their reserved ids](DISK_FORMAT.md#2-pages) are authoritative)
 3. Writes to append-only data file
-4. Creates `PageFragmentKey` pointing to new fragment
-5. Links to previous fragments in `PageReference.pageFragments`
+4. Sets the key of the `PageReference` to the new fragment
+5. Puts the revision and key of the previous newest fragment in front of its `PageFragments`
 
 ### Fragment Fetching & Recombination
 
@@ -2264,7 +2262,7 @@ Capacities, units and startup overrides are owned by
 |-------|---------|-----------------|
 | **RecordPageCache** | Hot data pages | Clock with second chance, on allocator pressure |
 | **RecordPageFragmentCache** | Version fragments | Clock with second chance, on allocator pressure |
-| **PageCache** | Metadata pages | Caffeine LRU |
+| **PageCache** | Metadata pages | Caffeine W-TinyLFU, by retained heap and entry count |
 | **RevisionRootPageCache** | Revision roots | Caffeine LRU |
 | **PathSummaryCache** | Path summary data | Caffeine LRU |
 

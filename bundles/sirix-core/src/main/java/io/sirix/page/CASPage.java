@@ -281,4 +281,9 @@ public final class CASPage extends AbstractForwardingPage implements IndexRootPa
     }
     return allocatorMap;
   }
+
+  @Override
+  public long retainedHeapBytes() {
+    return super.retainedHeapBytes() + RetainedHeap.ofIntMap(maxHotPageKeys.size());
+  }
 }

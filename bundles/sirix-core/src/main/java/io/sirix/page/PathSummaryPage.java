@@ -187,4 +187,9 @@ public final class PathSummaryPage extends AbstractForwardingPage implements Ind
     return newMaxNodeKey;
   }
 
+  @Override
+  public long retainedHeapBytes() {
+    return super.retainedHeapBytes() + RetainedHeap.ofIntMap(maxNodeKeys.size())
+        + RetainedHeap.ofIntMap(currentMaxLevelsOfIndirectPages.size());
+  }
 }

@@ -12,7 +12,6 @@ import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.page.delegates.FullReferencesPage;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 import org.junit.jupiter.api.Test;
 
@@ -208,12 +207,11 @@ final class StructuralPageNativeWireTest {
           sink.writeByte((byte) 0);
         } else {
           sink.writeLong(reference.getKey());
-          final List<PageFragmentKey> fragments = reference.getPageFragments();
+          final PageFragments fragments = reference.getPageFragments();
           sink.writeByte((byte) fragments.size());
           for (int fragmentIndex = 0; fragmentIndex < fragments.size(); fragmentIndex++) {
-            final PageFragmentKey fragment = fragments.get(fragmentIndex);
-            sink.writeInt(fragment.revision());
-            sink.writeLong(fragment.key());
+            sink.writeInt(fragments.revision(fragmentIndex));
+            sink.writeLong(fragments.key(fragmentIndex));
           }
         }
       }
@@ -276,12 +274,11 @@ final class StructuralPageNativeWireTest {
   }
 
   private static void writeLegacyReference(final MemorySegmentBytesOut sink, final PageReference reference) {
-    final List<PageFragmentKey> fragments = reference.getPageFragments();
+    final PageFragments fragments = reference.getPageFragments();
     sink.writeByte((byte) fragments.size());
     for (int index = 0; index < fragments.size(); index++) {
-      final PageFragmentKey fragment = fragments.get(index);
-      sink.writeInt(fragment.revision());
-      sink.writeLong(fragment.key());
+      sink.writeInt(fragments.revision(index));
+      sink.writeLong(fragments.key(index));
     }
     sink.writeLong(reference.getKey());
     if (!reference.hasHash()) {
@@ -339,7 +336,7 @@ final class StructuralPageNativeWireTest {
     for (int index = 0; index < count; index++) {
       references[index] = new PageReference().setKey(keyBase + index);
     }
-    references[0].addPageFragment(new PageFragmentKeyImpl(2, keyBase - 1, 0L, 0L));
+    references[0].addPageFragment(2, keyBase - 1);
     return references;
   }
 

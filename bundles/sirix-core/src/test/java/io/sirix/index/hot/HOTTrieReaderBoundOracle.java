@@ -5,6 +5,8 @@ package io.sirix.index.hot;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.cache.BufferManager;
+import io.sirix.cache.EmptyCache;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
@@ -158,8 +160,11 @@ public final class HOTTrieReaderBoundOracle {
             || !HOTInvariantValidator.validate(root, mock(StorageEngineReader.class)).violations().isEmpty()) {
           throw new AssertionError(context + ": the bulk builder produced a malformed trie");
         }
+        final BufferManager buffers = mock(BufferManager.class);
+        when(buffers.getPageCache()).thenReturn(new EmptyCache<>());
         final StorageEngineReader storage = mock(StorageEngineReader.class);
         // Alternate between the memoized and the descending first-key resolution.
+        when(storage.getBufferManager()).thenReturn(buffers);
         when(storage.hasTrxIntentLog()).thenReturn((seed + shape.ordinal()) % 2 == 0);
         try (HOTTrieReader reader = new HOTTrieReader(storage)) {
           total.add(check(reader, root, oracle, probes(oracle, shape, random), random, context));

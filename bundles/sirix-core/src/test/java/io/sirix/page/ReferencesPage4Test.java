@@ -30,10 +30,7 @@ package io.sirix.page;
 
 import org.junit.jupiter.api.Test;
 import io.sirix.page.delegates.ReferencesPage4;
-import io.sirix.page.interfaces.PageFragmentKey;
 
-import java.util.ArrayList;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -53,8 +50,7 @@ public final class ReferencesPage4Test {
     assert pageReference != null;
     pageReference.setLogKey(5);
 
-    final List<PageFragmentKey> pageFragmentKeys =
-        List.of(new PageFragmentKeyImpl(1, 200, 1, 1), new PageFragmentKeyImpl(2, 763, 1, 1));
+    final PageFragments pageFragmentKeys = PageFragments.of(1, 200).append(2, 763);
 
     pageReference.setPageFragments(pageFragmentKeys);
 
@@ -67,15 +63,15 @@ public final class ReferencesPage4Test {
     assert copiedPageReference != null;
     assertEquals(pageReference.getLogKey(), copiedPageReference.getLogKey());
 
-    final List<PageFragmentKey> copiedPageFragmentKeys = copiedPageReference.getPageFragments();
+    final PageFragments copiedPageFragmentKeys = copiedPageReference.getPageFragments();
 
     assertEquals(copiedPageFragmentKeys.size(), 2);
 
-    assertEquals(pageFragmentKeys.get(0).revision(), copiedPageFragmentKeys.get(0).revision());
-    assertEquals(pageFragmentKeys.get(1).revision(), copiedPageFragmentKeys.get(1).revision());
+    assertEquals(pageFragmentKeys.revision(0), copiedPageFragmentKeys.revision(0));
+    assertEquals(pageFragmentKeys.revision(1), copiedPageFragmentKeys.revision(1));
 
-    assertEquals(pageFragmentKeys.get(0).key(), copiedPageFragmentKeys.get(0).key());
-    assertEquals(pageFragmentKeys.get(1).key(), copiedPageFragmentKeys.get(1).key());
+    assertEquals(pageFragmentKeys.key(0), copiedPageFragmentKeys.key(0));
+    assertEquals(pageFragmentKeys.key(1), copiedPageFragmentKeys.key(1));
   }
 
   @Test
@@ -84,19 +80,14 @@ public final class ReferencesPage4Test {
 
     final var pageReference = referencesPage4.getOrCreateReference(0);
     assert pageReference != null;
-    final List<PageFragmentKey> mutableFragments = new ArrayList<>();
-    mutableFragments.add(new PageFragmentKeyImpl(1, 200, 1, 1));
-    pageReference.setPageFragments(mutableFragments);
+    pageReference.addPageFragment(1, 200);
 
     final var clonedPage = new ReferencesPage4(referencesPage4);
     final var clonedReference = clonedPage.getOrCreateReference(0);
     assert clonedReference != null;
 
-    assertNotSame(pageReference.getPageFragments(), clonedReference.getPageFragments(),
-        "the clone must own its fragment list (FullReferencesPage/BitmapReferencesPage semantics)");
-
-    mutableFragments.add(new PageFragmentKeyImpl(2, 763, 1, 1));
+    pageReference.addPageFragment(2, 763);
     assertEquals(1, clonedReference.getPageFragments().size(),
-        "mutating the committed page's fragment list must not leak into the clone");
+        "adding a fragment to the committed page's reference must not leak into the clone");
   }
 }

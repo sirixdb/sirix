@@ -671,7 +671,7 @@ public final class BufferManagerImpl implements BufferManager {
         recordPageCache, hotLeafPageCache};
 
     // PageCache uses Caffeine which internally uses long for weights
-    pageCache = new PageCache(maxPageCacheWeight);
+    pageCache = new PageCache(PageCache.resolveMaxEntries(maxPageCacheWeight), heapBudget.parentPageBytes());
 
     // Register a pressure listener that evicts the frame caches on allocator exhaustion, on the
     // refused thread: uncapped frame caches have no background sweeper (MEM-201). A byte shortfall

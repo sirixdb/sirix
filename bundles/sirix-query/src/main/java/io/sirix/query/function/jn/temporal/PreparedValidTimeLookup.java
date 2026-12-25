@@ -11,7 +11,7 @@ import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.interval.ValidTimeIntervalIndexWriter;
 import io.sirix.page.PageReference;
-import io.sirix.page.interfaces.PageFragmentKey;
+import io.sirix.page.PageFragments;
 import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
 
@@ -32,9 +32,9 @@ public final class PreparedValidTimeLookup {
   private static final IntervalDomain DOMAIN = new IntervalDomain();
   private static final long[] EMPTY = new long[0];
 
-  private record Root(long offset, List<PageFragmentKey> fragments) {
+  private record Root(long offset, PageFragments fragments) {
     Root(final PageReference reference) {
-      this(reference.getKey(), List.copyOf(reference.getPageFragments()));
+      this(reference.getKey(), reference.getPageFragments());
     }
 
     boolean matches(final PageReference reference) {

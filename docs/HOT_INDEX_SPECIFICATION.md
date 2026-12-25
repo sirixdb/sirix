@@ -163,7 +163,7 @@ RevisionRootPage (one per revision)
   (`docs/DISK_FORMAT.md#sirixdata-file_channel-the-default`). They are unrelated numbers.
 - **Page references and fragments.** A `PageReference` holds the disk key of the newest physical
   image of a page and, for versioned pages, an ordered list of older fragment keys
-  `(revision, key)` (`page/PageFragmentKeyImpl.java`). §3.5 specifies how a HOT leaf is rebuilt
+  `(revision, key)` (`page/PageFragments.java`). §3.5 specifies how a HOT leaf is rebuilt
   from them.
 - **Versioning types.** The resource's `VersioningType` (FULL, DIFFERENTIAL, INCREMENTAL,
   SLIDING_SNAPSHOT; default SLIDING_SNAPSHOT with `maxNumberOfRevisionsToRestore = 3`,
@@ -174,8 +174,9 @@ RevisionRootPage (one per revision)
   `PageContainer(complete, modified)` pair; commit serializes the modified pages bottom-up and gives
   them new disk keys (§4.9.2).
 - **Caches.** Leaves (combined images) and leaf fragments live in two global `ShardedPageCache`s;
-  indirect pages are retained only by being attached ("swizzled") to their parent's
-  `PageReference` (§4.1). Point-lookup answers are memoized in the JVM-global `HOTLookupCache`
+  indirect pages that read-only transactions load live in the global `PageCache`, under the heap bound of
+  [MEM-303](../spec/MEM-memory-pool.md#mem-303--heap-of-cached-parent-pages-is-bounded-in-bytes), and
+  are attached ("swizzled") to their parent's `PageReference` (§4.1). Point-lookup answers are memoized in the JVM-global `HOTLookupCache`
   (§4.2.3).
 
 ### 1.3 How this HOT differs from Binna's HOT
@@ -871,8 +872,8 @@ shared (`HOTLeafPage.copyInternal`).
 For a HOT leaf, `reference.getKey()` is the disk key of the newest physical image and
 `getPageFragments()` lists older images newest-first; reconstructing a leaf reads the window of
 `1 + fragments.size()` images (`trx/NodeStorageEngineReader.java#loadHOTPageFragments`, `#loadHOTLeafPageWithVersioning`). On disk a
-fragment is `(i32 revision, i64 key)`; database and resource ids are patched in after reading
-(`page/SerializationType.java#readPageFragments`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Database/resource ids on PageFragmentKeyImpl are placeholders")). Each chain image's header
+fragment is `(i32 revision, i64 key)`; the reader that loads a fragment supplies the database and
+resource ids (`page/PageFragments.java#read`). Each chain image's header
 revision must equal its fragment key's revision, otherwise `SirixIOException`
 (`trx/NodeStorageEngineReader.java#loadChainFragmentsGuarded` ("HOT fragment revision mismatch")).
 
@@ -988,7 +989,8 @@ Additional HOT details owned by this specification, beyond the scope of `docs/DI
 5. **Raw head or disk**: read-only transactions on non-shared backends first try a guarded raw head
    and take `copyForRead()`, preserving its completeness boundary without a CoW dependency on the
    cached source. Otherwise use `pageReader.read(reference, resourceConfig)`. An indirect page is
-   swizzled and returned without any cache. A leaf goes through `loadHOTLeafPageWithVersioning`:
+   swizzled and returned; a read-only transaction first looks for it in the page cache under the
+   canonical key and admits the one it reads (`#shareIndirectPage`), a write transaction keeps its own. A leaf goes through `loadHOTLeafPageWithVersioning`:
    FULL adopts the image; otherwise the chain is loaded (§4.1.1) and combined (§3.5.2);
    a packed result is first expanded into ordinary slots (`expandForCache`, FMT-210) and then
    adopted into the leaf cache with `getOrLoadAndGuard`; a losing duplicate is retired

@@ -40,6 +40,9 @@ public final class IndirectPage extends AbstractForwardingPage {
    */
   private Page delegate;
 
+  /** Set once and never cleared, so a reader that misses it only leaves the page to a full look. */
+  private boolean pointsAtRecordPagesOnly;
+
   /**
    * Create indirect page.
    */
@@ -63,6 +66,7 @@ public final class IndirectPage extends AbstractForwardingPage {
    * @throws IllegalStateException if the delegate type is unknown and cannot be copied
    */
   public IndirectPage(final IndirectPage page) {
+    pointsAtRecordPagesOnly = false; // a writer changes the copy, so a read has to find out again
     final Page pageDelegate = page.delegate();
 
     if (pageDelegate instanceof ReferencesPage4 ref) {
@@ -80,6 +84,22 @@ public final class IndirectPage extends AbstractForwardingPage {
   @Override
   protected Page delegate() {
     return delegate;
+  }
+
+  @Override
+  public boolean pointsAtRecordPagesOnly() {
+    return pointsAtRecordPagesOnly;
+  }
+
+  /**
+   * A read reached a record page through this page, which is therefore of the last level of its trie.
+   * A trie grows at its root, so the page stays on that level.
+   */
+  // spec: MEM-303
+  public void reachedRecordPage() {
+    if (!pointsAtRecordPagesOnly) { // readers share the page: write its cache line once
+      pointsAtRecordPagesOnly = true;
+    }
   }
 
   @Override

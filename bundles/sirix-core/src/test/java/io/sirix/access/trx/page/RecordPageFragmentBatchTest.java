@@ -14,9 +14,9 @@ import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageFragments;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.KeyValuePage;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -194,10 +194,10 @@ final class RecordPageFragmentBatchTest {
     return chains;
   }
 
-  private static long keyOf(final List<PageFragmentKey> fragments, final int revision) {
-    for (final PageFragmentKey fragment : fragments) {
-      if (fragment.revision() == revision) {
-        return fragment.key();
+  private static long keyOf(final PageFragments fragments, final int revision) {
+    for (int i = 0; i < fragments.size(); i++) {
+      if (fragments.revision(i) == revision) {
+        return fragments.key(i);
       }
     }
     throw new AssertionError("no fragment key for revision " + revision + " in " + fragments);

@@ -25,6 +25,7 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.page.DeserializedBitmapReferencesPageTuple;
 import io.sirix.page.PageReference;
+import io.sirix.page.RetainedHeap;
 import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
@@ -140,6 +141,13 @@ public final class BitmapReferencesPage implements Page {
   @Override
   public List<PageReference> getReferences() {
     return references;
+  }
+
+  @Override
+  public long retainedHeapBytes() {
+    // The page with its bit set, then the words of the bit set and their lazily built copy.
+    return RetainedHeap.OBJECT_BYTES + 2L * RetainedHeap.ofArray(bitmap.size() / Long.SIZE, Long.BYTES)
+        + RetainedHeap.ofReferenceList(references) + RetainedHeap.ofReferences(references);
   }
 
   public BitSet getBitmap() {

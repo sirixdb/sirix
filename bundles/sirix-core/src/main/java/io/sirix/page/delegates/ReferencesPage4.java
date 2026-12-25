@@ -25,6 +25,7 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.page.DeserializedReferencesPage4Tuple;
 import io.sirix.page.PageReference;
+import io.sirix.page.RetainedHeap;
 import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
 import io.sirix.utils.ToStringHelper;
@@ -99,6 +100,13 @@ public final class ReferencesPage4 implements Page {
   @Override
   public List<PageReference> getReferences() {
     return references;
+  }
+
+  @Override
+  public long retainedHeapBytes() {
+    // The page, the list of offsets with its array, and the list of references.
+    return 3L * RetainedHeap.OBJECT_BYTES + RetainedHeap.ofReferenceList(references)
+        + RetainedHeap.ofReferences(references);
   }
 
   /** Serialize the retained compact lists through the trusted codec without intermediary views. */
