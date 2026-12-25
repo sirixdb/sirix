@@ -10,9 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * The subset search of a HOT node against a plain reference (CONV-310), for every number of entries
- * and one, two and four bytes per partial key. Three answers are compared with it: the engine's, in
- * the form this JVM's vector width selects, the 128-bit loop and the plain loop. The suite runs at
- * the machine's width and again with 16-byte vectors, so the engine's answer comes from each form.
+ * and one, two and four bytes per partial key. Two answers are compared with it: the engine's, in
+ * the form this JVM's vector width selects, and the form for narrower vectors. The suite runs at
+ * the machine's width and again with 16-byte vectors, so the engine's answer comes from both forms.
  */
 @Verifies("CONV-310")
 final class SubsetSearchPropertyTest {
@@ -62,19 +62,13 @@ final class SubsetSearchPropertyTest {
       final int byteSubsets = subsets(ints, entries, probe, 0xFF);
       assertEquals(byteSubsets, byteKeys.search(probe), "engine, one byte per key");
       assertEquals(byteSubsets, NarrowSubsetSearch.search(bytes, entries, byteProbe), "narrow, one byte per key");
-      assertEquals(byteSubsets, NarrowSubsetSearch.vectorSearch(bytes, entries, byteProbe), "128 bits, one byte");
-      assertEquals(byteSubsets, NarrowSubsetSearch.scalarSearch(bytes, entries, byteProbe), "plain, one byte");
       final short shortProbe = (short) probe;
       final int shortSubsets = subsets(ints, entries, probe, 0xFFFF);
       assertEquals(shortSubsets, shortKeys.search(probe), "engine, two bytes per key");
       assertEquals(shortSubsets, NarrowSubsetSearch.search(shorts, entries, shortProbe), "narrow, two bytes per key");
-      assertEquals(shortSubsets, NarrowSubsetSearch.vectorSearch(shorts, entries, shortProbe), "128 bits, two bytes");
-      assertEquals(shortSubsets, NarrowSubsetSearch.scalarSearch(shorts, entries, shortProbe), "plain, two bytes");
       final int intSubsets = subsets(ints, entries, probe, -1);
       assertEquals(intSubsets, intKeys.search(probe), "engine, four bytes per key");
       assertEquals(intSubsets, NarrowSubsetSearch.search(ints, entries, probe), "narrow, four bytes per key");
-      assertEquals(intSubsets, NarrowSubsetSearch.vectorSearch(ints, entries, probe), "128 bits, four bytes");
-      assertEquals(intSubsets, NarrowSubsetSearch.scalarSearch(ints, entries, probe), "plain, four bytes");
     }
   }
 

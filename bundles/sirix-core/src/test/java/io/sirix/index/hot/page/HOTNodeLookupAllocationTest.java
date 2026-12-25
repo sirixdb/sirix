@@ -17,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * and on narrower ones (CONV-310), and it takes the child the reference takes. The budget is exact
  * zero on {@link ZeroAllocationBudget} in its drained top-tier lane (CONV-306): the vectors of the
  * search, and so its zero, exist only in top-tier code. The suite runs in the lane of normal width
- * and again in JVMs with 16-byte and with 8-byte vectors, where a kernel that ignores the width
- * allocates in the Vector API's Java code whichever tier compiled it.
+ * and again in a JVM with 16-byte vectors, where a kernel that ignores the width allocates in the
+ * Vector API's Java code whichever tier compiled it.
  */
 @Verifies("CONV-310")
 final class HOTNodeLookupAllocationTest {

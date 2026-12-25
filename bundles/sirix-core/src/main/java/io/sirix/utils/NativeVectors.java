@@ -16,9 +16,6 @@ public final class NativeVectors {
   /** Whether vectors of 256 bits are native; a constant for the JIT, so the other form is no code. */
   public static final boolean WIDTH_256 = covers(ByteVector.SPECIES_PREFERRED.vectorBitSize(), 256);
 
-  /** Whether vectors of 128 bits are native. */
-  public static final boolean WIDTH_128 = covers(ByteVector.SPECIES_PREFERRED.vectorBitSize(), 128);
-
   private NativeVectors() {}
 
   /**

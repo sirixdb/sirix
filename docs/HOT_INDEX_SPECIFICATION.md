@@ -484,9 +484,9 @@ from the node's root to child `i` are set, all other bits of `D` are 0
    `ByteLaneSearch.subset`. On a processor with 256-bit vectors, byte-key nodes with more entries use
    one `ByteVector.SPECIES_256` compare, short keys up to two, int keys up to four
    (`hot/SparsePartialKeys.java#MAX_ENTRIES`, `#BYTE_SPECIES`, `#SHORT_SPECIES`, `#INT_SPECIES`, `#search`, `#searchBytes`, `#searchShorts`, `#searchInts`). With
-   128-bit vectors (AArch64 NEON) the search is a loop over blocks of 16 bytes, with narrower ones
-   the plain loop (`hot/NarrowSubsetSearch.java#search`). The choice is one constant per process taken
-   from the width the processor prefers (`utils/NativeVectors.java#WIDTH_256`), and every form returns
+   narrower vectors (AArch64 NEON) the search compares byte keys eight at a time in a machine word and
+   wider keys one by one without branches (`hot/NarrowSubsetSearch.java#search`). The choice is one
+   constant per process taken from the width the processor prefers (`utils/NativeVectors.java#WIDTH_256`), and every form returns
    the same mask ([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
 4. `matchMask == 0` → `NOT_FOUND` (−1), which callers treat as structural corruption.
 5. Prefer a match whose partial key equals `dense`; otherwise take the highest set bit of `matchMask`.

@@ -808,8 +808,7 @@ params. The recorder refuses a set that breaks any of these before it measures.
 - **Code:** [ZeroAllocationBudget.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudget.java)
   `assertAllocatesNothing`, `assertZeroInBothWindows`, `checkLane`, `drainTopTier`, `hasTopTierCompiler`, `plant`,
   `counter`; the lanes [sirix-core/build.gradle](../bundles/sirix-core/build.gradle)
-  `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest`,
-  `hotScalarAllocationTest` and
+  `zeroAllocationBudgetTest`, `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest` and
   [sirix-query/build.gradle](../bundles/sirix-query/build.gradle) `zeroAllocationBudgetTest`,
   `bitemporalLoaderAllocationTest`
 - **Verified by:** [ZeroAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ZeroAllocationBudgetTest.java):
@@ -903,6 +902,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
+| `sirix-core` `NarrowSubsetSearchAllocationTest` (CONV-310) | the search over the partial keys of an indirect HOT page on a processor without 256-bit vectors | no top tier |
 | `sirix-core` `FrameReuseAllocationBudgetTest` | an optimistic read | drained top tier: the class's reuse budgets are bounded by handles the top tier scalar-replaces |
 | `sirix-core` `HOTCommitAllocationBudgetTest` | session workspace acquisition, clean-root and resident-dirty normalization, spine metadata propagation, a refused fold | drained top tier: the class's fold and publication budgets hold only in top-tier code |
 | `sirix-core` `HOTLeafLookupAllocationTest` | prepared cached lookups | drained top tier: the lookup's vectors exist only in top-tier code |
@@ -1086,7 +1086,7 @@ anything else exits 2 naming the option and the value, before git runs.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NativeVectors.java](../bundles/sirix-core/src/main/java/io/sirix/utils/NativeVectors.java) `WIDTH_256`, `WIDTH_128`;
+- **Code:** [NativeVectors.java](../bundles/sirix-core/src/main/java/io/sirix/utils/NativeVectors.java) `WIDTH_256`;
   [SparsePartialKeys.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java)
   `searchBytes`, `searchShorts`, `searchInts`;
   [NarrowSubsetSearch.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java) `search`;
@@ -1096,8 +1096,9 @@ anything else exits 2 naming the option and the value, before git runs.
   [pinned_vectors.py](../.github/scripts/pinned_vectors.py)
 - **Verified by:** [HOTNodeLookupAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTNodeLookupAllocationTest.java)
   and [HOTLeafLookupAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafLookupAllocationTest.java)
-  (clause 3, in the lanes `topTierAllocationBudgetTest`, `hotLeafNarrowVectorAllocationTest` and
-  `hotScalarAllocationTest`);
+  (clause 3, in the lanes `topTierAllocationBudgetTest` and `hotLeafNarrowVectorAllocationTest`);
+  [NarrowSubsetSearchAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/NarrowSubsetSearchAllocationTest.java)
+  (clause 3, in the lane `zeroAllocationBudgetTest`);
   [HOTGatherPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTGatherPublicationTest.java)
   (clause 1 for the gather);
   [SubsetSearchPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/SubsetSearchPropertyTest.java)
@@ -1123,8 +1124,9 @@ runs it in Java code that allocates several objects per operation.
    size of a pinned species MUST NOT take part in it, because it is a constant.
 2. **One answer.** Every form of a kernel MUST return the same result for every input.
 3. **No allocation on either side.** A warmed-up HOT lookup MUST allocate nothing in its kernels, at the
-   processor's normal width, with 16-byte vectors and with 8-byte vectors. It is measured as an
-   exact-zero budget (CONV-306) in a JVM of each width.
+   processor's normal width and with 16-byte vectors. It is measured as an exact-zero budget (CONV-306)
+   in a JVM of each width. The search that a processor without the pinned width runs MUST allocate
+   nothing in any compiler tier, the first call included, so it uses no vector objects.
 4. **The sources are checked.** The repository checks MUST refuse a main source that pins a species
    without naming the shared decision, and a comparison of a pinned species' size with a constant.
    `pinned_vectors.py` states the check as VEC-101 to VEC-105.
@@ -1415,7 +1417,7 @@ remain required follow-up work.
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |
 | CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |
-| CONV-310 | `HOTNodeLookupAllocationTest` and `HOTLeafLookupAllocationTest` at three vector widths; `SubsetSearchPropertyTest` and `HOTNodeRoutingPropertyTest` against a plain reference; `NativeVectorsTest`; [test_pinned_vectors.py](../.github/scripts/tests/test_pinned_vectors.py): sources, decision, guards, result, fail-closed input and the sources of this repository. | partial |
+| CONV-310 | `HOTNodeLookupAllocationTest` and `HOTLeafLookupAllocationTest` at both vector widths; `NarrowSubsetSearchAllocationTest` without a top tier; `SubsetSearchPropertyTest` and `HOTNodeRoutingPropertyTest` against a plain reference; `NativeVectorsTest`; [test_pinned_vectors.py](../.github/scripts/tests/test_pinned_vectors.py): sources, decision, guards, result, fail-closed input and the sources of this repository. | partial |
 | CONV-401 | [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`. | partial |
 | CONV-402 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest` (the fixture repository's three gaps), `ChapterTest`, `FindingTest`, `TouchedTest`, `FailClosedTest`, `CommandLineTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ChapterPropertyTest`. | partial |
 | CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`. | partial |

@@ -158,10 +158,11 @@ final class HotPartialKeyKernels {
   }
 
   static int subsetBranchless(final int[] entries, final int count, final int key) {
-    final long absent = ~key & 0xFFFFFFFFL;
+    final int absent = ~key;
     int result = 0;
     for (int i = 0; i < count; i++) {
-      result |= (int) ((entries[i] & absent) - 1 >>> 63) << i;
+      final int missing = entries[i] & absent;
+      result |= (~(missing | -missing) >>> 31) << i;
     }
     return result;
   }

@@ -21,9 +21,8 @@ final class NativeVectorsTest {
 
   /** Runs at the machine's width and with 16-byte vectors, so both answers are seen. */
   @Test
-  void theConstantsFollowThisProcessor() {
+  void theConstantFollowsThisProcessor() {
     final int nativeBytes = ByteVector.SPECIES_PREFERRED.length();
     assertEquals(nativeBytes >= 32, NativeVectors.WIDTH_256, nativeBytes + " bytes per vector");
-    assertEquals(nativeBytes >= 16, NativeVectors.WIDTH_128, nativeBytes + " bytes per vector");
   }
 }

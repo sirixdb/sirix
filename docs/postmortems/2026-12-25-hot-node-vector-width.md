@@ -24,10 +24,14 @@
 - Regression test: `HOTNodeLookupAllocationTest`, an exact-zero budget for one, two and four bytes per
   partial key, 2, 8, 9, 16, 17 and 32 children, with and without a gather. It runs in
   `:sirix-core:hotLeafNarrowVectorAllocationTest` (16-byte vectors), where 34 of its 36 cases failed
-  before the change, in `:sirix-core:topTierAllocationBudgetTest` (normal width), where all cases
-  passed before and after, and in `:sirix-core:hotScalarAllocationTest` (8-byte vectors). `HOTNodeRoutingPropertyTest` holds each form to a plain reference at both
+  before the change, and in `:sirix-core:topTierAllocationBudgetTest` (normal width), where all cases
+  passed before and after. `HOTNodeRoutingPropertyTest` holds each form to a plain reference at both
   widths. `pinned_vectors.py` refuses the constant guard in the sources: it reported the three guards and
   the three undecided files before the change.
+- Choice of the other form: a loop over 128-bit vectors is the fastest form once the top compiler tier has
+  compiled it, but before that it allocates in Java code, for an int node of 32 children more than the
+  old form did (1,480 bytes against 920). The form taken uses no vectors, so it allocates nothing in any
+  tier. `NarrowSubsetSearchAllocationTest` holds that in a JVM without the top tier.
 - Lesson: when a guard turns out to be a constant, search the whole source tree for the same expression
   before closing the bug, and let a check keep searching. See the
   [lesson fragment](../lessons.d/hot-node-vector-width.md).
