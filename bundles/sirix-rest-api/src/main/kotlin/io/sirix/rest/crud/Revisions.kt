@@ -168,10 +168,8 @@ class Revisions {
             // and not by whoever opens the revision, because HEAD opens none.
             val start = requireIntParam("start-revision", startRevision)
             val end = requireIntParam("end-revision", endRevision)
-            if (start < 1 || end < start || end > mostRecent) {
-                throw IllegalArgumentException(
-                    "invalid revision range [$start, $end]: must ascend within [1, $mostRecent]"
-                )
+            require(start in 1..end && end <= mostRecent) {
+                "invalid revision range [$start, $end]: must ascend within [1, $mostRecent]"
             }
             if (end - start > 1_000_000) {
                 throw IllegalArgumentException("revision range too large: ${end - start + 1} revisions")

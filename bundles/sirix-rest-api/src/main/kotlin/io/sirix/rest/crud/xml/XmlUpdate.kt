@@ -99,18 +99,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         // precondition is evaluated first, so a node that no longer exists answers
                         // 412; without one the absent node keeps its 404.
                         checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, mode.name))
-                        if (nodeId != null) {
-                            wtx.moveToOrNotFound(nodeId)
-                        }
-
-                        // The subtree inserts leave such a target unchanged without an error, which
-                        // would publish a revision that contains no change.
-                        require(!wtx.isAttribute && !wtx.isNamespace) {
-                            "nodeId $nodeId is an attribute or a namespace: nothing can be inserted at it or replace it"
-                        }
-
-                        if (wtx.isDocumentRoot && wtx.hasFirstChild())
-                            wtx.moveToFirstChild()
+                        moveToTarget(wtx, nodeId)
 
                         val xmlReader = XmlShredder.createStringReader(resFileToStore)
 
@@ -139,5 +128,23 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                 ctx.response().end()
             }
         }.coAwait()
+    }
+
+    /**
+     * Moves to the node to update: the addressed one, or the first child of the document root.
+     *
+     * @throws IllegalArgumentException (400) for an attribute or a namespace. The subtree inserts leave
+     *   such a target unchanged without an error, which would publish a revision that contains no change.
+     */
+    private fun moveToTarget(wtx: XmlNodeTrx, nodeId: Long?) {
+        if (nodeId != null) {
+            wtx.moveToOrNotFound(nodeId)
+        }
+        require(!wtx.isAttribute && !wtx.isNamespace) {
+            "nodeId $nodeId is an attribute or a namespace: nothing can be inserted at it or replace it"
+        }
+        if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
+            wtx.moveToFirstChild()
+        }
     }
 }

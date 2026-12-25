@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.HashType
 import io.sirix.io.IOStorage
@@ -315,7 +316,10 @@ class ReadAnswerParityTest {
         )
     }
 
-    /** Sends every row with both methods and compares the whole table with what the rows state. */
+    /**
+     * Sends every row with both methods, compares the whole table with what the rows state and checks
+     * that no request left a database open.
+     */
     private fun assertAnswers(rows: List<Row>) = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             val expected = StringBuilder()
@@ -329,6 +333,9 @@ class ReadAnswerParityTest {
                 }
             }
             assertEquals(expected.toString(), actual.toString())
+            // A served and a refused read alike have closed what they opened when they answer.
+            val held = DatabasesInternals.getOpenDatabases().filter { (path, open) -> path.startsWith(directory.toRealPath()) && open.isNotEmpty() }
+            assertEquals(emptyMap<Path, Any>(), held)
         }
     }
 
