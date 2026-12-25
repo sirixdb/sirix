@@ -68,10 +68,13 @@ public final class ValidTimeSupport {
    * Compares a point with a bound stored as text, without decoding the fixed UTC layout.
    *
    * @param point the point
-   * @param utf8 the stored text
-   * @return the comparison, or {@link #UNBOUNDED} if the text is not an instant
+   * @param utf8 the stored text, empty for a bound the record does not carry
+   * @return the comparison, or {@link #UNBOUNDED} if the text is empty or no instant
    */
   public static int compare(final Instant point, final byte[] utf8) {
+    if (utf8.length == 0) {
+      return UNBOUNDED;
+    }
     final long millis = StoredDateTimeParser.epochMillis(utf8, 0, utf8.length);
     return millis == StoredDateTimeParser.NOT_FIXED_UTC
         ? compare(point, new String(utf8, StandardCharsets.UTF_8))
@@ -82,8 +85,8 @@ public final class ValidTimeSupport {
    * Compares a point with a bound given as text.
    *
    * @param point the point
-   * @param text the text of the bound
-   * @return the comparison, or {@link #UNBOUNDED} if the text is not an instant
+   * @param text the text of the bound, empty for a bound the record does not carry
+   * @return the comparison, or {@link #UNBOUNDED} if the text is empty or no instant
    */
   public static int compare(final Instant point, final String text) {
     final Instant bound = parse(text);
@@ -109,9 +112,9 @@ public final class ValidTimeSupport {
   /**
    * The value {@code sdb:valid-from} and {@code sdb:valid-to} answer for a bound given as text.
    *
-   * @param text the text of the bound
-   * @return the bound in UTC, or {@code null} if the text is not an instant an {@code xs:dateTime}
-   *         can hold
+   * @param text the text of the bound, empty for a bound the record does not carry
+   * @return the bound in UTC, or {@code null} if the text is empty or no instant an
+   *         {@code xs:dateTime} can hold
    */
   public static @Nullable DateTime toDateTime(final String text) {
     final Instant bound = parse(text);
@@ -125,7 +128,11 @@ public final class ValidTimeSupport {
     }
   }
 
+  /** An empty text is the bound a record does not carry, and no spelling of an instant. */
   private static @Nullable Instant parse(final String text) {
+    if (text.isEmpty()) {
+      return null;
+    }
     try {
       return Instant.parse(text);
     } catch (final DateTimeException unparseable) {

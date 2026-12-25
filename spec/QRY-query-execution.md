@@ -798,9 +798,9 @@ MUST close every transaction it opened before it returns or fails, and MUST NOT 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XMLFun.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/XMLFun.java); [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/OpenBitemporal.java); [XmlTemporalSource.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlTemporalSource.java); [XmlValidTimeScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeScan.java); [GetValidFrom.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetValidFrom.java); [GetValidTo.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetValidTo.java); [ReadOnlyQuery.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ReadOnlyQuery.java)
-- **Verified by:** [XmlTemporalFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlTemporalFunctionsTest.java); [XmlTemporalReadOnlyQueryTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/XmlTemporalReadOnlyQueryTest.java); [ReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipTest.java); [XmlValidTimeBoundReaderAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlValidTimeBoundReaderAllocationBudgetTest.java); [XmlCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlCollectionQueryRegressionTest.java); **Planned:** XmlValidTimeIndexDifferentialProperty; XmlValidTimeWorkBudgetTest
+- **Verified by:** [XmlTemporalFunctionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlTemporalFunctionsTest.java); [XmlTemporalReadOnlyQueryTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/XmlTemporalReadOnlyQueryTest.java); [ReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipTest.java); [XmlValidTimeBoundReaderAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlValidTimeBoundReaderAllocationBudgetTest.java); [XmlAbsentValidTimeBoundAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlAbsentValidTimeBoundAllocationBudgetTest.java); [XmlCollectionQueryRegressionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlCollectionQueryRegressionTest.java); **Planned:** XmlValidTimeIndexDifferentialProperty; XmlValidTimeWorkBudgetTest
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Implemented: `xn:valid-at`, `xn:open-bitemporal`, `sdb:valid-from` and `sdb:valid-to`, on the exact scan. Not implemented, and not registered: `xn:create-valid-time-index`, `xn:drop-valid-time-index`, `xn:scan-valid-time-index` and the index route (VER-403). No optimizer rewrite is specified for XML: a FLWOR that compares the bounds itself is evaluated as written. Covers NATIVE-204 for XML once the native library calls the same code.
+- **Gap/note:** Implemented: `xn:valid-at`, `xn:open-bitemporal`, `sdb:valid-from` and `sdb:valid-to`, on the exact scan. Not implemented, and not registered: `xn:create-valid-time-index`, `xn:drop-valid-time-index`, `xn:scan-valid-time-index` and the index route (VER-403). No optimizer rewrite is specified for XML: a FLWOR that compares the bounds itself is evaluated as written. Covers NATIVE-204 for XML once the native library calls the same code. The wording `Resource not found` is misleading for a resource that exists but held no document at the requested transaction time; both models say it and it is not changed here.
 
 These functions MUST exist and mean for XML records what the `jn:` function of the same name means
 for JSON records:
@@ -820,10 +820,21 @@ orders can differ once a record was inserted before an older one, so a caller th
 asks for it. A resource without valid-time paths MUST raise the error that JSON raises. A refused call
 MUST open no reader (QRY-804).
 
+Where a call finds no document it MUST raise what the `jn:` function of the same name raises. Three
+cases reach that: a transaction time before the resource's first commit, a resource whose only
+revision is the internal empty one, and a resource that does not exist. The first two MUST be the
+query error `Resource not found: <res>`, the third the engine's refusal to open the resource, naming
+its path.
+
 `sdb:valid-from` and `sdb:valid-to` MUST return the parsed bound of an XML element, by the same
 configured path, and the empty sequence where the JSON form does. They run once per row, so the
 configured paths MUST be parsed with the resource's configuration and MUST NOT be parsed, or raise,
 per row.
+
+A bound a record does not carry is the open-ended record of VER-402, not an error: the configured
+attribute or child element is absent, or it is there and holds no text. Answering such a bound MUST
+NOT raise, and MUST NOT cost more per row than reading, parsing and answering a bound that is there -
+neither in the scan nor in the two bound readers.
 
 A point in time names a revision and nothing else (VER-202). A lookup by a point MUST therefore read
 through the document the same revision number reads through, and MUST NOT retain a reader of its own:

@@ -311,7 +311,7 @@ verification flags.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XmlValidTimePaths.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePaths.java); [XmlValidTimeBounds.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeBounds.java); [XmlValidTimeScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeScan.java); [ValidTimeSupport.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ValidTimeSupport.java)
-- **Verified by:** [XmlValidTimeRecordTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeRecordTest.java); [XmlValidTimeOracleProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeOracleProperty.java)
+- **Verified by:** [XmlValidTimeRecordTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeRecordTest.java); [XmlValidTimeOracleProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeOracleProperty.java); [XmlAbsentValidTimeBoundAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlAbsentValidTimeBoundAllocationBudgetTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Implemented by the exact scan. The index that has to agree with it is VER-403, which is not implemented. Bounds follow the JSON rules on purpose, including the permissive reading of malformed values.
 

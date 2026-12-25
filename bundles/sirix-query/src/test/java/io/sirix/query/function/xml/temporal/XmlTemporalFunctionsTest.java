@@ -9,9 +9,11 @@ import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Iter;
 import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.XmlValidTimePaths;
+import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -43,6 +45,18 @@ final class XmlTemporalFunctionsTest {
           + "<price id='3' validFrom='soon' validTo='2026-03-01T00:00:00Z'>90</price><price id='4'>80</price></prices>";
   private static final String FEBRUARY = "2026-02-01T00:00:00Z";
   private static final String JULY = "2026-07-01T00:00:00Z";
+  /** Every case in which a temporal function finds no document, for either prefix. */
+  private static final List<String> ABSENT_DOCUMENT_CALLS = List.of(
+      // A transaction time before the first commit of a resource that has one.
+      "%s:open-bitemporal('db','prices',xs:dateTime('2020-01-01T00:00:00Z'),xs:dateTime('" + FEBRUARY + "'))",
+      // A resource whose only revision is the internal empty one.
+      "%s:open-bitemporal('db','empty',xs:dateTime('" + XmlValidTimeFixture.LATEST + "'),xs:dateTime('" + FEBRUARY
+          + "'))",
+      "%s:valid-at('db','empty',xs:dateTime('" + FEBRUARY + "'))",
+      // A resource that does not exist.
+      "%s:open-bitemporal('db','absent',xs:dateTime('" + XmlValidTimeFixture.LATEST + "'),xs:dateTime('" + FEBRUARY
+          + "'))",
+      "%s:valid-at('db','absent',xs:dateTime('" + FEBRUARY + "'))");
 
   @TempDir
   Path directory;
@@ -247,6 +261,50 @@ final class XmlTemporalFunctionsTest {
     assertEquals(json, assertThrows(QueryException.class, () -> fixture.validAt(FEBRUARY)).getMessage());
     assertEquals(json, assertThrows(QueryException.class, () -> fixture.openBitemporal(FEBRUARY)).getMessage());
     assertEquals("0", fixture.query("count(for $r in xn:doc('db','prices')/prices/price return sdb:valid-from($r))"));
+  }
+
+  /**
+   * QRY-910: where a temporal function finds no document it raises what the {@code jn:} function of
+   * the same name raises, in every case that reaches it.
+   */
+  @Test
+  @Verifies("QRY-910")
+  void anAbsentDocumentRaisesTheErrorOfJson() {
+    storePrices();
+    try (final var database = Databases.openXmlDatabase(fixture.location().resolve(XmlValidTimeFixture.DATABASE))) {
+      createEmptyResource(database, "@validFrom", "@validTo");
+    }
+    final Path jsonLocation = directory.resolve("json");
+    final List<RuntimeException> expected = new ArrayList<>();
+    try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(jsonLocation).build();
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      XmlValidTimeFixture.evaluate(chain, context, "jn:store('db','prices','[{\"id\":\"1\"}]',"
+          + "{'validFromPath':'validFrom','validToPath':'validTo','autoCreateValidTimeIndex':false()})");
+      createEmptyResource(store.lookup("db").getDatabase(), "validFrom", "validTo");
+      for (final String call : ABSENT_DOCUMENT_CALLS) {
+        expected.add(assertThrows(RuntimeException.class,
+            () -> XmlValidTimeFixture.evaluate(chain, context, call.formatted("jn"))));
+      }
+    }
+    for (int i = 0; i < ABSENT_DOCUMENT_CALLS.size(); i++) {
+      final String call = ABSENT_DOCUMENT_CALLS.get(i);
+      final RuntimeException raised = assertThrows(RuntimeException.class, () -> fixture.query(call.formatted("xn")));
+      final RuntimeException json = expected.get(i);
+      assertEquals(json.getClass(), raised.getClass(), call);
+      assertEquals(withoutStoreLocation(json.getMessage(), jsonLocation),
+          withoutStoreLocation(raised.getMessage(), fixture.location()), call);
+    }
+  }
+
+  /** A resource whose only revision is the internal empty one: created and never written. */
+  private static void createEmptyResource(final Database<?> database, final String from, final String to) {
+    assertTrue(database.createResource(ResourceConfiguration.newBuilder("empty").validTimePaths(from, to).build()));
+  }
+
+  /** The refusal to open an unknown resource names its path, which differs between the two stores. */
+  private static String withoutStoreLocation(final String message, final Path location) {
+    return message.replace(location.toString(), "");
   }
 
   /**
