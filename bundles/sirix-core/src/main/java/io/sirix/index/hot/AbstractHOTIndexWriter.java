@@ -8574,7 +8574,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         // never retires their overflow pages. The path reference is the sole publication boundary.
         reattachSegmentRefs(miniRoot, segmentRefs);
         if (miniRoot instanceof HOTIndirectPage rebuilt) {
-          keepStoredLeaves(rebuilt, orphanedLeafRefs);
+          keepStoredLeaves(rebuilt, orphanedLeafRefs, additionalKey);
         }
         publicationRef = publishAt(navResult, nodeDepth, candidatePage);
         published = true;
@@ -9085,15 +9085,28 @@ public abstract class AbstractHOTIndexWriter<K> {
    * Put the stored leaves which a rebuilt frontier contains again entry for entry back in the place
    * of their copies, so that the commit does not store them a second time (TXN-313).
    *
+   * <p>
+   * The rebuilt leaf that holds {@code additionalKey} is new and keeps its copy. That key may
+   * already be in a source, where {@code dedupMergeEntries} gives it the value of the operation
+   * while key count and both extremes stay the source's, so the match below cannot tell the two
+   * apart and would put the operation's own value back. Every other rebuilt leaf holds entries of
+   * the sources alone, for which the count and the extremes decide. That costs one search per
+   * rebuilt leaf and compares no value.
+   *
    * @param rebuilt the unpublished root over exactly the entries of {@code sources} and the new key
    * @param sources the leaves of the frontier, disjoint and resolved
+   * @param additionalKey the key the operation adds to the frontier, or {@code null} if it adds none
    */
-  static void keepStoredLeaves(final HOTIndirectPage rebuilt, final List<PageReference> sources) {
+  static void keepStoredLeaves(final HOTIndirectPage rebuilt, final List<PageReference> sources,
+      final byte @Nullable [] additionalKey) {
     for (int slot = 0; slot < rebuilt.getNumChildren(); slot++) {
       final Page child = rebuilt.getChildReference(slot).getPage();
       if (child instanceof HOTIndirectPage indirect) {
-        keepStoredLeaves(indirect, sources);
+        keepStoredLeaves(indirect, sources, additionalKey);
       } else if (child instanceof HOTLeafPage copy) {
+        if (additionalKey != null && copy.findEntry(additionalKey) >= 0) {
+          continue;
+        }
         final int count = copy.getEntryCount();
         for (int i = 0; i < sources.size(); i++) {
           final PageReference sourceRef = sources.get(i);

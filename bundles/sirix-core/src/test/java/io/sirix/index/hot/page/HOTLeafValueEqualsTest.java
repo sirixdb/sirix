@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,6 +51,23 @@ final class HOTLeafValueEqualsTest {
     leaf.close();
   }
 
+  /**
+   * {@link HOTLeafPage}{@code .valueEquals}, called by name: the test sources of this change have to
+   * compile without it as well, or its fail-before proof (CONV-308) could not run.
+   */
+  private boolean valueEquals(final int index, final byte[] value) {
+    try {
+      return (boolean) HOTLeafPage.class.getMethod("valueEquals", int.class, byte[].class).invoke(leaf, index, value);
+    } catch (final InvocationTargetException failure) {
+      if (failure.getCause() instanceof RuntimeException cause) {
+        throw cause;
+      }
+      throw new AssertionError(failure.getCause());
+    } catch (final ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
+  }
+
   /** A value of {@code length} bytes, none of them equal, so a shifted comparison cannot match. */
   private static byte[] value(final int length) {
     final byte[] value = new byte[length];
@@ -78,8 +96,8 @@ final class HOTLeafValueEqualsTest {
   void aValueEqualsAnEqualArray(final int length) {
     final byte[] stored = value(length);
     final int index = store(stored);
-    assertTrue(leaf.valueEquals(index, stored), "the array the entry was stored from");
-    assertTrue(leaf.valueEquals(index, value(length)), "an equal array of the same bytes");
+    assertTrue(valueEquals(index, stored), "the array the entry was stored from");
+    assertTrue(valueEquals(index, value(length)), "an equal array of the same bytes");
   }
 
   @ParameterizedTest(name = "a value of {0} bytes differs in each of its positions")
@@ -89,7 +107,7 @@ final class HOTLeafValueEqualsTest {
     for (int position = 0; position < length; position++) {
       final byte[] probe = value(length);
       probe[position] ^= (byte) 0x80;
-      assertFalse(leaf.valueEquals(index, probe), "position " + position + " of " + length);
+      assertFalse(valueEquals(index, probe), "position " + position + " of " + length);
       assertFalse(Arrays.equals(probe, leaf.copyStoredValue(index)), "the oracle disagrees at position " + position);
     }
   }
@@ -98,10 +116,10 @@ final class HOTLeafValueEqualsTest {
   @ValueSource(ints = {0, 1, 8, 9, 16})
   void aValueOfAnotherLengthIsNotEqual(final int length) {
     final int index = store(value(length));
-    assertFalse(leaf.valueEquals(index, value(length + 1)), "one byte longer");
-    assertFalse(leaf.valueEquals(index, value(length + 8)), "one stride longer");
+    assertFalse(valueEquals(index, value(length + 1)), "one byte longer");
+    assertFalse(valueEquals(index, value(length + 8)), "one stride longer");
     if (length > 0) {
-      assertFalse(leaf.valueEquals(index, value(length - 1)), "one byte shorter");
+      assertFalse(valueEquals(index, value(length - 1)), "one byte shorter");
     }
   }
 
@@ -109,16 +127,16 @@ final class HOTLeafValueEqualsTest {
   @DisplayName("an empty value equals only an empty array")
   void anEmptyValueEqualsOnlyAnEmptyArray() {
     final int index = store(new byte[0]);
-    assertTrue(leaf.valueEquals(index, new byte[0]), "the tombstone of an opaque slot");
-    assertFalse(leaf.valueEquals(index, new byte[] {0}), "a single zero byte is not the empty value");
+    assertTrue(valueEquals(index, new byte[0]), "the tombstone of an opaque slot");
+    assertFalse(valueEquals(index, new byte[] {0}), "a single zero byte is not the empty value");
   }
 
   @Test
   @DisplayName("the comparison checks its arguments")
   void theComparisonChecksItsArguments() {
     final int index = store(value(8));
-    assertThrows(NullPointerException.class, () -> leaf.valueEquals(index, null));
-    assertThrows(IndexOutOfBoundsException.class, () -> leaf.valueEquals(leaf.getEntryCount(), value(8)));
-    assertThrows(IndexOutOfBoundsException.class, () -> leaf.valueEquals(-1, value(8)));
+    assertThrows(NullPointerException.class, () -> valueEquals(index, null));
+    assertThrows(IndexOutOfBoundsException.class, () -> valueEquals(leaf.getEntryCount(), value(8)));
+    assertThrows(IndexOutOfBoundsException.class, () -> valueEquals(-1, value(8)));
   }
 }

@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -40,6 +41,9 @@ final class HOTStoredLeafReuseTest {
   /** More leaves than one node holds, so the structure has a second level. */
   private static final int LEAVES = 2 * HOTIndirectPage.MAX_NODE_ENTRIES;
 
+  /** The value of the one entry an operation changes; as long as the stored one, so slots match. */
+  private static final byte[] NEW_VALUE = {2};
+
   /** One leaf of the rebuilt structure: its slot and the page that was in it. */
   private record Slot(HOTIndirectPage parent, int index, HOTLeafPage leaf) {
     PageReference reference() {
@@ -64,7 +68,7 @@ final class HOTStoredLeafReuseTest {
     assertTrue(rebuilt.getHeight() > 1, "the new structure has inner nodes below its root");
     final List<Slot> slots = leaves(rebuilt);
     assertEquals(stored.size(), slots.size());
-    call(AbstractHOTIndexWriter.class, "keepStoredLeaves", rebuilt, sources);
+    call(AbstractHOTIndexWriter.class, "keepStoredLeaves", rebuilt, sources, (byte[]) null);
 
     for (int i = 0; i < slots.size(); i++) {
       final Slot slot = slots.get(i);
@@ -80,6 +84,62 @@ final class HOTStoredLeafReuseTest {
         assertTrue(slot.leaf().isClosed(), "the copy of leaf " + i);
       }
       source.close();
+    }
+  }
+
+  /**
+   * A frontier splice folds a key the operation adds into the entry a source already has for it, so
+   * the rebuilt leaf has the key count and both extremes of that source and only another value. The
+   * added key, not a comparison of all values, tells the two apart; without it the commit would put
+   * the stored leaf back and lose the operation.
+   */
+  @ParameterizedTest(name = "the added key is the {0} entry of its leaf")
+  @ValueSource(strings = {"first", "middle", "last"})
+  void theLeafThatHoldsTheAddedKeyStaysTheRebuiltOne(final String where) {
+    final AtomicLong pageKeys = new AtomicLong();
+    final List<Slot> stored = leaves(build(pageKeys, -1));
+    final List<PageReference> sources = new ArrayList<>();
+    for (int i = 0; i < stored.size(); i++) {
+      final PageReference reference = stored.get(i).reference();
+      reference.setKey(1_000L + i);
+      sources.add(reference);
+    }
+
+    final int changedLeaf = LEAVES / 2 + 3;
+    final HOTLeafPage source = stored.get(changedLeaf).leaf();
+    final int position = switch (where) {
+      case "first" -> 0;
+      case "last" -> source.getEntryCount() - 1;
+      default -> source.getEntryCount() / 2;
+    };
+    final byte[] addedKey = source.getKey(position);
+
+    final HOTIndirectPage rebuilt = buildWithValue(pageKeys, addedKey);
+    final List<Slot> slots = leaves(rebuilt);
+    assertEquals(stored.size(), slots.size());
+    call(AbstractHOTIndexWriter.class, "keepStoredLeaves", rebuilt, sources, addedKey);
+
+    for (int i = 0; i < slots.size(); i++) {
+      final Slot slot = slots.get(i);
+      final HOTLeafPage storedLeaf = stored.get(i).leaf();
+      if (i == changedLeaf) {
+        final HOTLeafPage kept = assertInstanceOf(HOTLeafPage.class, slot.reference().getPage());
+        assertSame(slot.leaf(), kept, "the leaf that holds the added key is new");
+        assertTrue(slot.reference().getKey() < 0, "and has no place in the file yet");
+        assertArrayEquals(NEW_VALUE, kept.copyStoredValue(kept.findEntry(addedKey)), "with the operation's value");
+        // What the match alone sees of this leaf is exactly what it sees of its source.
+        assertEquals(storedLeaf.getEntryCount(), kept.getEntryCount(), "the same number of entries as its source");
+        assertArrayEquals(storedLeaf.getKey(0), kept.getKey(0), "the same first key as its source");
+        assertArrayEquals(storedLeaf.getKey(storedLeaf.getEntryCount() - 1), kept.getKey(kept.getEntryCount() - 1),
+            "the same last key as its source");
+        assertFalse(kept.isClosed());
+        kept.close();
+      } else {
+        assertSame(storedLeaf, slot.reference().getPage(), "the stored leaf " + i);
+        assertEquals(1_000L + i, slot.reference().getKey(), "the place of leaf " + i + " in the file");
+        assertTrue(slot.leaf().isClosed(), "the copy of leaf " + i);
+      }
+      storedLeaf.close();
     }
   }
 
@@ -140,12 +200,34 @@ final class HOTStoredLeafReuseTest {
           ? HOTLeafPage.MAX_ENTRIES - 1
           : HOTLeafPage.MAX_ENTRIES;
       for (int i = 0; i < count; i++) {
-        final byte[] key = ByteBuffer.allocate(Long.BYTES).putLong((long) leaf * HOTLeafPage.MAX_ENTRIES + i).array();
-        entries.add(new HOTBulkBuilder.Entry(key, new byte[] {1}));
+        entries.add(new HOTBulkBuilder.Entry(key((long) leaf * HOTLeafPage.MAX_ENTRIES + i), new byte[] {1}));
       }
     }
+    return assembled(entries, pageKeys);
+  }
+
+  /**
+   * The same full leaves, with {@link #NEW_VALUE} under {@code changedKey}. Every value keeps its
+   * length, so the leaves hold the same keys as {@link #build} does.
+   */
+  private static HOTIndirectPage buildWithValue(final AtomicLong pageKeys, final byte[] changedKey) {
+    final List<HOTBulkBuilder.Entry> entries = new ArrayList<>(LEAVES * HOTLeafPage.MAX_ENTRIES);
+    for (long ordinal = 0; ordinal < (long) LEAVES * HOTLeafPage.MAX_ENTRIES; ordinal++) {
+      final byte[] key = key(ordinal);
+      entries.add(new HOTBulkBuilder.Entry(key, Arrays.equals(key, changedKey)
+          ? NEW_VALUE
+          : new byte[] {1}));
+    }
+    return assembled(entries, pageKeys);
+  }
+
+  private static HOTIndirectPage assembled(final List<HOTBulkBuilder.Entry> entries, final AtomicLong pageKeys) {
     final Page root = HOTBulkBuilder.build(entries, 1, IndexType.PROJECTION, pageKeys::incrementAndGet).rootPage();
     return assertInstanceOf(HOTIndirectPage.class, root);
+  }
+
+  private static byte[] key(final long ordinal) {
+    return ByteBuffer.allocate(Long.BYTES).putLong(ordinal).array();
   }
 
   private static List<Slot> leaves(final HOTIndirectPage root) {

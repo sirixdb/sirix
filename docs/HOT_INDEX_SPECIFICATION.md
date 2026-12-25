@@ -1964,7 +1964,9 @@ a page in the TIL is stored at the commit, so only pages the operation changes g
    A merge into a leaf the operation holds already takes the copy first and the log entry after the
    merge succeeded (`#mergeIntoStoredLeaf`, `#tryLogLeafCopy`). A stored leaf that a branch puts under
    a new parent keeps its page through a second reference (`#referenceToStoredPage`), and so does a
-   leaf that a canonical frontier rebuild reproduces entry for entry (`#keepStoredLeaves`).
+   leaf that a canonical frontier rebuild reproduces entry for entry (`#keepStoredLeaves`): the one
+   with the same number of entries and the same first and last key as a source, and without the key
+   the operation adds, which the rebuild may have folded into an entry a source already had.
 4. Fresh structural pages get keys from the container's persistent counter and are registered
    post-order, stopping at references that already have a disk or log key (shared subtrees); fresh leaves
    are marked `completeDump` (`#registerFreshSubtree`, `#registerFreshPage` ("freshLeaf.setCompleteDump(true)")).
