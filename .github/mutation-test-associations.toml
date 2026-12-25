@@ -225,7 +225,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest"]
+tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.RestValidTimeSplitTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -1259,3 +1259,11 @@ tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
 tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.ValidTimeSplitHandler"
+tests = ["io.sirix.rest.crud.RestValidTimeSplitTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.ValidTimeSplitRequest"
+tests = ["io.sirix.rest.crud.RestValidTimeSplitTest"]

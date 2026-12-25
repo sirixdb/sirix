@@ -19,6 +19,7 @@ internal class ValidTimeSplitRequest private constructor(
     val commitMessage: String?
 ) {
     companion object {
+        /** Its parsers read a string, so that there is nothing to close. */
         private val JSON = JsonFactory()
 
         /**
@@ -31,7 +32,7 @@ internal class ValidTimeSplitRequest private constructor(
             require(!body.isNullOrBlank()) { OBJECT_REQUIRED }
             val members = HashMap<String, Any?>()
             try {
-                JSON.createParser(body).use { parser -> readMembers(parser, body, members) }
+                readMembers(JSON.createParser(body), body, members)
             } catch (e: JacksonException) {
                 throw IllegalArgumentException("The body is not JSON: ${e.originalMessage}", e)
             }
@@ -52,28 +53,26 @@ internal class ValidTimeSplitRequest private constructor(
         }
 
         /** Whether the body asks for a delete, which needs another role; `false` if it cannot be read. */
-        fun isDelete(body: String?): Boolean {
-            if (body.isNullOrBlank()) {
-                return false
-            }
+        fun isDelete(body: String?): Boolean =
             try {
-                JSON.createParser(body).use { parser ->
-                    if (parser.nextToken() != JsonToken.START_OBJECT) {
-                        return false
-                    }
-                    while (parser.nextToken() == JsonToken.FIELD_NAME) {
-                        val isOperation = parser.currentName() == "operation"
-                        parser.nextToken()
-                        if (isOperation) {
-                            return parser.currentToken() == JsonToken.VALUE_STRING && parser.text == "delete"
-                        }
-                        parser.skipChildren()
-                    }
-                }
+                operation(JSON.createParser(body.orEmpty())) == "delete"
             } catch (_: JacksonException) {
                 // The handler reports it, after the role.
+                false
             }
-            return false
+
+        /** The text of the member `operation`, or `null` if there is none or the body is no object. */
+        private fun operation(parser: JsonParser): String? {
+            parser.nextToken()
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                val isOperation = parser.currentName() == "operation"
+                parser.nextToken()
+                if (isOperation) {
+                    return parser.text
+                }
+                parser.skipChildren()
+            }
+            return null
         }
 
         private fun readMembers(parser: JsonParser, body: String, members: MutableMap<String, Any?>) {

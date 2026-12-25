@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.json.JsonResourceSession
@@ -151,6 +152,7 @@ class RestValidTimeSplitTest {
             "400 | {'operation':'delete','nodeKeys':[2],'from':'Mar','to':'Jun','patch':[]} | patch",
             "400 | {'operation':'update','nodeKeys':[2],'from':'Mar','to':'Jun'} | patch is required",
             "400 | {'operation':'update','nodeKeys':[2],'from':'Mar','to':'Jun','patch':null} | VTP0006",
+            "400 | {'operation':'update','nodeKeys':[2],'from':'Mar','to':'Jun','patch':'[]'} | the patch is not an array",
             "400 | {'operation':'delete','nodeKeys':[2],'from':'Mar','to':'Jun','commitMessage':1} | commitMessage",
             "400 | {'operation':'delete','nodeKeys':[2],'from':'Mar','to':'Jun','message':'m'} | message",
             "400 | {'operation':'delete','nodeKeys':[2],'nodeKeys':[7],'from':'Mar','to':'Jun'} | more than once",
@@ -225,19 +227,69 @@ class RestValidTimeSplitTest {
         }
     }
 
+    @Test
+    @Verifies("VTP-602")
+    fun oneCallCanNameManyRecords() = runBlocking {
+        val records = List(40) { row("n$it", "Jan", "Jul", "Berlin") }
+        Databases.openJsonDatabase(location.resolve(DB)).use { it.removeResource(RESOURCE) }
+        create(RESOURCE, true, records = records)
+        val keys = records.indices.joinToString(",") { "${2 + 5 * it}" }
+        serve { client, port ->
+            val response = split(client, port, "{'operation':'delete','nodeKeys':[$keys],'from':'Mar','to':null}")
+            assertEquals(40, response.bodyAsJsonObject()!!.getInteger("affected"))
+        }
+        assertStored(2, records.joinToString(",") { it.replace("'Jul'", "'Mar'") })
+    }
+
+    @ParameterizedTest
+    @CsvSource("$DB/x..y,resource", "x..y/$RESOURCE,database")
+    @Verifies("VTP-602")
+    fun aNameThatCouldLeaveTheStoreIsRefused(path: String, parameter: String) = runBlocking {
+        serve { client, port -> assertRefused(post(client, port, path, UPDATE), 400, "'$parameter'") }
+        assertUnchanged()
+    }
+
+    /** What stays open would keep the database from being replaced or removed. */
+    @Test
+    @Verifies("VTP-602")
+    fun neitherASplitNorARefusalLeavesTheDatabaseOpen() = runBlocking {
+        val path = location.resolve(DB).toRealPath()
+        serve { client, port ->
+            assertEquals(200, split(client, port, UPDATE).statusCode())
+            assertTrue(DatabasesInternals.getOpenDatabases()[path].isNullOrEmpty())
+            assertRefused(split(client, port, UPDATE.replace("/city", "/zip")), 422, "VTP0007")
+            assertTrue(DatabasesInternals.getOpenDatabases()[path].isNullOrEmpty())
+        }
+    }
+
     /** An update needs the role of a node update, a delete that of a node delete, whatever else the body says. */
     @ParameterizedTest
     @CsvSource("modify,200,403", "delete,403,200", "view,403,403", "split-modify,200,403", "split-delete,403,200")
     @Verifies("VTP-602")
     fun theOperationDecidesTheRole(role: String, update: Int, delete: Int) = runBlocking {
-        val accessToken = JsonObject().put("sub", UUID(0, 1).toString()).put("preferred_username", "clerk")
-        val user = User.create(JsonObject(), JsonObject().put("accessToken", accessToken))
-        user.authorizations().put("test", RoleBasedAuthorization.create(role))
-        serveAs(user) { client, port ->
+        serveAs(userWith(role)) { client, port ->
             assertEquals(update, split(client, port, UPDATE).statusCode())
             val removal = "{'nodeKeys':[7],'from':null,'to':null,'operation':'delete'}"
             assertEquals(delete, split(client, port, removal).statusCode())
         }
+    }
+
+    /** Whoever may not update learns nothing about a body that is no delete, not even that it is broken. */
+    @ParameterizedTest
+    @ValueSource(strings = ["", "7", "[{'operation':'delete'}]", "{'operation':['delete']}", "{'operation'", "{'nodeKeys':[2]}"])
+    @Verifies("VTP-602")
+    fun aBodyThatAsksForNoDeleteNeedsTheRoleOfAnUpdate(body: String) = runBlocking {
+        for ((role, status) in listOf("modify" to 400, "delete" to 403)) {
+            serveAs(userWith(role)) { client, port -> assertEquals(status, split(client, port, body).statusCode()) }
+        }
+        assertUnchanged()
+    }
+
+    private fun userWith(role: String): User {
+        val accessToken = JsonObject().put("sub", UUID(0, 1).toString()).put("preferred_username", "clerk")
+        val user = User.create(JsonObject(), JsonObject().put("accessToken", accessToken))
+        user.authorizations().put("test", RoleBasedAuthorization.create(role))
+        return user
     }
 
     @Test
@@ -245,9 +297,7 @@ class RestValidTimeSplitTest {
     fun anXmlResourceHasNoValidTimeYet() = runBlocking {
         Databases.createXmlDatabase(DatabaseConfiguration(location.resolve("xml")))
         serve { client, port ->
-            val response = client.post(port, HOST, "/xml/doc/valid-time/split")
-                .putHeader("Content-Type", "application/json").sendBuffer(Buffer.buffer(text(UPDATE))).coAwait()
-            assertRefused(response, 422, "VTP0005")
+            assertRefused(post(client, port, "xml/doc", UPDATE), 422, "VTP0005")
         }
     }
 
@@ -260,8 +310,12 @@ class RestValidTimeSplitTest {
 
     private suspend fun split(
         client: WebClient, port: Int, body: String, ifMatch: String? = null, resource: String = RESOURCE
+    ): HttpResponse<Buffer> = post(client, port, "$DB/$resource", body, ifMatch)
+
+    private suspend fun post(
+        client: WebClient, port: Int, path: String, body: String, ifMatch: String? = null
     ): HttpResponse<Buffer> {
-        val request = client.post(port, HOST, "/$DB/$resource/valid-time/split").putHeader("Content-Type", "application/json")
+        val request = client.post(port, HOST, "/$path/valid-time/split").putHeader("Content-Type", "application/json")
         if (ifMatch != null) request.putHeader("If-Match", ifMatch)
         return request.sendBuffer(Buffer.buffer(text(body))).coAwait()
     }
@@ -286,14 +340,14 @@ class RestValidTimeSplitTest {
         }
     }
 
-    private fun create(resource: String, validTime: Boolean, strict: Boolean = false) =
+    private fun create(resource: String, validTime: Boolean, strict: Boolean = false, records: List<String> = listOf(R1, R2)) =
         Databases.openJsonDatabase(location.resolve(DB)).use { database ->
             val configuration = ResourceConfiguration.newBuilder(resource).requirePreconditions(strict)
             if (validTime) configuration.validTimePaths("validFrom", "validTo")
             database.createResource(configuration.build())
             database.beginResourceSession(resource).use { session ->
                 session.beginNodeTrx().use {
-                    it.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text("[$R1,$R2]")))
+                    it.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text(records.joinToString(",", "[", "]"))))
                 }
             }
         }
