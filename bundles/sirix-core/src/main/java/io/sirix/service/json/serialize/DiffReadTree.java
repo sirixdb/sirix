@@ -25,6 +25,11 @@ final class DiffReadTree {
       AGGREGATED_CHILDREN = 15, INHERITED = 16, OLD_DESCENDANTS = 17, GHOST = 18, RETAINED = 19, RUN_LENGTH = 20,
       RUN_LAST = 21, STRIDE = 22;
 
+  /** REST-307, naming the first bound as each of the two request forms does (REST-313). */
+  static final String INVALID_RANGE =
+      "Invalid child range: startNodeKey/startNodeSide (firstChildKey/firstChildSide with format=tree) and "
+          + "lastChildKey/lastChildSide must name children of the scope root in order and must not split a replacement";
+
   private static final NodeKind[] KINDS = NodeKind.values();
 
   private final JsonNodeReadOnlyTrx oldReader;
@@ -267,7 +272,7 @@ final class DiffReadTree {
           }
         }
         if (first < 0 || last < first || children.type(first) == REPLACED_NEW || children.type(last) == REPLACED_OLD) {
-          throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+          throw new IllegalArgumentException(INVALID_RANGE);
         }
       }
       for (int i = first; i <= last; i++) {
@@ -301,7 +306,7 @@ final class DiffReadTree {
         used = row + 1;
       }
     } else if (root && childRange) {
-      throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+      throw new IllegalArgumentException(INVALID_RANGE);
     }
     if (retained && withCounts && !(root && childRange)) {
       set(row, DESCS, get(row, SIZE) - 1 + get(row, OLD_DESCENDANTS));

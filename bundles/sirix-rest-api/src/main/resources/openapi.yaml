@@ -1168,8 +1168,9 @@ paths:
         records of the diff-annotated read of the same two revisions
         (`GET /{database}/{resource}` with `diffAgainst`), changed paths
         expanded and unchanged subtrees collapsed, inside one object with the
-        totals. In this form `maxDepth` and `include-data` are refused, and so
-        are the scope and budget parameters of the diff-annotated read.
+        totals. In this form `maxDepth` and `include-data` are refused.
+        `startSide`, `firstChildKey`, `firstChildSide`, `lastChildKey`,
+        `lastChildSide`, `changeBudget` and `runMin` belong to this form only.
       operationId: getDiff
       parameters:
         - name: format
@@ -1188,8 +1189,36 @@ paths:
           schema: { type: integer, format: int32, minimum: 2 }
         - name: startNodeKey
           in: query
-          description: Restrict the diff to the subtree rooted at this node key.
+          description: Restrict the diff to the subtree rooted at this node key. With `format=tree` 0 or absence selects the document's root value.
           schema: { type: integer, format: int64 }
+        - name: startSide
+          in: query
+          description: With `format=tree` only, the revision in which `startNodeKey` is resolved; `old` reaches a deleted node. Requires `startNodeKey`.
+          schema: { type: string, enum: [old, new], default: new }
+        - name: firstChildKey
+          in: query
+          description: With `format=tree` only, the first child of an inclusive child range below `startNodeKey`; requires its side and both last bounds.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: firstChildSide
+          in: query
+          description: Side of the first child, `old` for a deleted node and `new` otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: lastChildKey
+          in: query
+          description: With `format=tree` only, the last child of the range.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: lastChildSide
+          in: query
+          description: Side of the last child, `old` for a deleted node and `new` otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: changeBudget
+          in: query
+          description: With `format=tree` only, the maximum number of change records in the response; hidden changes are counted in groups.
+          schema: { type: integer, format: int32, minimum: 4, default: 5000 }
+        - name: runMin
+          in: query
+          description: With `format=tree` only, more than this many consecutive unchanged siblings become one run.
+          schema: { type: integer, format: int32, minimum: 0, default: 8 }
         - name: maxDepth
           in: query
           description: Restrict the diff to nodes at most this deep below the start node.
@@ -1898,7 +1927,7 @@ components:
 
     DiffTree:
       type: object
-      description: The diff tree of two revisions. `root` is the record of the document's root value.
+      description: The diff tree of two revisions. `root` is the record of the scope root, by default the document's root value.
       required: [format, version, database, resource, old-revision, new-revision, root, totalChanges, totalChangeCounts, grouped]
       additionalProperties: false
       properties:

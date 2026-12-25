@@ -62,27 +62,63 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         }
         val maxLevel = ctx.queryParam("maxLevel").firstOrNull()?.let { requireLongParam("maxLevel", it) }
             ?: Long.MAX_VALUE
-        val budget = ctx.queryParam("changeBudget").firstOrNull()?.let { requireIntParam("changeBudget", it) }
-            ?: CHANGE_BUDGET
-        val runMin = ctx.queryParam("runMin").firstOrNull()?.let { requireIntParam("runMin", it) } ?: RUN_MIN
         require(maxLevel >= 1) { "maxLevel must be at least 1" }
-        require(budget >= 4) { "changeBudget must be at least 4" }
-        require(runMin >= 0) { "runMin must be non-negative" }
         respond(ctx, observer, Request(
             database, resource, oldRevision, ctx.queryParam("revision").firstOrNull(),
             ctx.queryParam("revision-timestamp").firstOrNull(), nodeId, rootSide == "old",
-            first ?: -1L, firstSide == "old", last ?: -1L, lastSide == "old", maxLevel, budget, runMin,
+            first ?: -1L, firstSide == "old", last ?: -1L, lastSide == "old", maxLevel, changeBudget(ctx), runMin(ctx),
             ctx.queryParam("prettyPrint").isNotEmpty()
         ))
     }
 
-    /** REST-312: `GET /{database}/{resource}/diff?format=tree`. */
+    /** REST-312 and REST-313: `GET /{database}/{resource}/diff?format=tree`. */
     suspend fun handleTree(ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?) {
         for (parameter in REFUSED_ON_TREE) {
             require(ctx.queryParam(parameter).isEmpty()) { "$parameter is not supported with format=tree" }
         }
         val pair = requireRevisionPair(ctx)
-        respond(ctx, observer, Request(database, resource, pair.first, pair.second.toString(), tree = true))
+        val scope = nodeKey(ctx, "startNodeKey", 0)
+        val scopeSide = side(ctx, "startSide")
+        require(scope != null || scopeSide == null) { "startSide requires startNodeKey" }
+        val hasRange = RANGE_ON_TREE.any { ctx.queryParam(it).isNotEmpty() }
+        if (hasRange) {
+            require(scope != null) { "a child range requires startNodeKey" }
+            for (parameter in RANGE_ON_TREE) {
+                require(ctx.queryParam(parameter).isNotEmpty()) { "a child range requires $parameter" }
+            }
+        }
+        respond(ctx, observer, Request(
+            database, resource, pair.first, pair.second.toString(), nodeId = scope ?: 0L, oldSide = scopeSide == "old",
+            // The document node is never a child, so a bound of key 0 is malformed (REST-307).
+            first = nodeKey(ctx, "firstChildKey", 1) ?: -1L, firstOld = side(ctx, "firstChildSide") == "old",
+            last = nodeKey(ctx, "lastChildKey", 1) ?: -1L, lastOld = side(ctx, "lastChildSide") == "old",
+            budget = changeBudget(ctx), runMin = runMin(ctx), tree = true
+        ))
+    }
+
+    private fun changeBudget(ctx: RoutingContext): Int {
+        val budget = ctx.queryParam("changeBudget").firstOrNull()?.let { requireIntParam("changeBudget", it) }
+            ?: CHANGE_BUDGET
+        require(budget >= 4) { "changeBudget must be at least 4" }
+        return budget
+    }
+
+    private fun runMin(ctx: RoutingContext): Int {
+        val runMin = ctx.queryParam("runMin").firstOrNull()?.let { requireIntParam("runMin", it) } ?: RUN_MIN
+        require(runMin >= 0) { "runMin must be non-negative" }
+        return runMin
+    }
+
+    private fun nodeKey(ctx: RoutingContext, name: String, minimum: Long): Long? {
+        val key = ctx.queryParam(name).firstOrNull()?.let { requireLongParam(name, it) }
+        require(key == null || key >= minimum) { "$name must be at least $minimum" }
+        return key
+    }
+
+    private fun side(ctx: RoutingContext, name: String): String? {
+        val side = ctx.queryParam(name).firstOrNull()
+        require(side == null || side == "old" || side == "new") { "$name must be old or new" }
+        return side
     }
 
     private suspend fun respond(ctx: RoutingContext, observer: DiffReadWork.Observer?, request: Request) {
@@ -193,16 +229,16 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
 
         /**
-         * REST-312: parameters whose silent loss would change the question: those of the flat diff, the
-         * selections the tree does not offer yet, and those of the resource read.
+         * REST-312: parameters whose silent loss would change the question: those of the flat diff and
+         * those of the resource read.
          */
         private val REFUSED_ON_TREE = arrayOf(
-            "maxDepth", "include-data",
-            "startNodeKey", "startSide", "firstChildKey", "firstChildSide", "lastChildKey", "lastChildSide",
-            "changeBudget", "runMin",
-            "diffAgainst", "withMetaData", "revision", "revision-timestamp", "nodeId", "rootSide",
+            "maxDepth", "include-data", "diffAgainst", "withMetaData", "revision", "revision-timestamp", "nodeId", "rootSide",
             "startNodeSide", "maxLevel"
         )
+
+        /** REST-313: the four members of a child range; one never comes without the others. */
+        private val RANGE_ON_TREE = arrayOf("firstChildKey", "firstChildSide", "lastChildKey", "lastChildSide")
 
         /**
          * REST-310: a flag that turns true once the client of [ctx] is gone. The notification runs on the

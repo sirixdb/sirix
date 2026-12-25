@@ -74,7 +74,7 @@ public final class DiffReadSerializer {
     if (first == 0 || last == 0) {
       // The document node is never a child, so this bound is malformed without reading a record
       // (REST-301).
-      throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+      throw new IllegalArgumentException(DiffReadTree.INVALID_RANGE);
     }
     this.first = first;
     this.last = last;

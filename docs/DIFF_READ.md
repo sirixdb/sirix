@@ -1,6 +1,6 @@
 # Diff-annotated JSON reads
 
-[REST-301 through REST-312](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope)
+[REST-301 through REST-313](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope)
 define the wire contract, cost bounds and acceptance tests. The diff tree is an
 opt-in extension to the resource read, not a replacement for the flat diff.
 
@@ -30,8 +30,19 @@ GET /database/resource/diff?first-revision=6&second-revision=7&format=tree
 
 Its `root` is the body of the diff-annotated read of the same pair without the
 `diff` member, byte for byte, and the totals stand beside it. Both forms run the
-same comparison and cost the same. The tree form always answers the whole
-document with the default budget and run threshold.
+same comparison and cost the same.
+
+The tree form selects a scope, a child range and its limits like the
+diff-annotated read, under the names of
+[REST-313](../spec/REST-api.md#rest-313--scope-child-range-budget-and-runs-of-the-diff-tree):
+
+```http
+GET /database/resource/diff?first-revision=6&second-revision=7&format=tree&changeBudget=5000&runMin=8
+GET /database/resource/diff?first-revision=6&second-revision=7&format=tree&startNodeKey=42&startSide=old
+GET /database/resource/diff?first-revision=6&second-revision=7&format=tree&startNodeKey=42&firstChildKey=44&firstChildSide=new&lastChildKey=50&lastChildSide=old
+```
+
+Here `startNodeKey` is the scope root, not the first child of a range.
 
 For per-node history fields and their snapshot selection, see
 [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).

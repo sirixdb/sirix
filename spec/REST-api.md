@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), its diff-tree form (REST-312), query result windows, revision-pinned query result paging (REST-401 to REST-404), typed path summaries (REST-501 to REST-504), cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
+P0 REST semantics beyond the OpenAPI schema: compatibility, auth, resource/revision selection, preconditions, revert, history, diff, the diff-annotated read (REST-301 to REST-311), its diff-tree form (REST-312, REST-313), query result windows, revision-pinned query result paging (REST-401 to REST-404), typed path summaries (REST-501 to REST-504), cross-origin response headers and error mapping. OpenAPI remains the machine schema; this chapter lists known conflicts rather than duplicating its schemas.
 
 ## Requirements
 
@@ -1136,10 +1136,8 @@ offending parameter and before any diff is computed, when
 - `first-revision` or `second-revision` is missing, malformed or out of order;
 - `maxDepth` is present: the tree groups changes and never drops them (REST-306);
 - `include-data` is present: it selects content of the flat response only;
-- `startNodeKey`, `startSide`, `firstChildKey`, `firstChildSide`, `lastChildKey`, `lastChildSide`,
-  `changeBudget` or `runMin` is present: the scope, the budget and the runs of the tree are not
-  selectable yet, and a request that names one would otherwise be answered for the whole document
-  or under other limits;
+- a parameter of [REST-313](#rest-313--scope-child-range-budget-and-runs-of-the-diff-tree) is
+  malformed or incomplete, as that requirement states;
 - `diffAgainst`, `withMetaData`, `revision`, `revision-timestamp`, `nodeId`, `rootSide`,
   `startNodeSide` or `maxLevel` is present: these belong to the resource read, and ignoring one
   would answer another question than the one asked;
@@ -1164,12 +1162,44 @@ in this order:
 | `grouped` | as in REST-301 |
 
 **Equality.** For every pair of revisions, `root` MUST equal, byte for byte, the body of the
-diff-annotated read of the same pair without its `diff` member, and every member the two envelopes
+diff-annotated read of the same pair, scope and limits without its `diff` member, and every member the two envelopes
 share MUST have the same value.
 
 **Work.** The tree MUST be computed with exactly the record reads, page loads and update-operations files of the
-diff-annotated read of the same pair. The bounds of REST-309 therefore hold for it, and its work
+diff-annotated read of the same pair, scope and limits. The bounds of REST-309 therefore hold for it, and its work
 does not depend on the size of unchanged subtrees that clause 1 of REST-309 covers.
+
+### REST-313 — Scope, child range, budget and runs of the diff tree
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [DiffReadHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/DiffReadHandler.kt):`handleTree`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`getDiff`
+- **Verified by:** [DiffTreeSelectionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/DiffTreeSelectionTest.kt); [DiffTreePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/DiffTreePropertyTest.java); [DiffTreeWorkBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/DiffTreeWorkBudgetTest.kt)
+- **Evidence class:** code+test (deterministic; the timed acceptance is REST-311's)
+- **Gap/note:** Server requirements SRV-4, SRV-5 and SRV-6 ([#1519](https://github.com/sirixdb/sirix/issues/1519), [#1520](https://github.com/sirixdb/sirix/issues/1520), [#1521](https://github.com/sirixdb/sirix/issues/1521)). The rules are those REST-305 to REST-307 already state; this requirement gives them the parameter names of SRV-5 and SRV-6. **Needs the maintainer's decision:** SRV-6 names the bounds of a child range by key alone. REST-307 requires the side of each bound since 2026-12-04, because a moved key names two records; the tree follows REST-307 and refuses a bound without a side.
+
+A request with `format=tree` (REST-312) MUST accept these parameters. Each has the meaning of the
+parameter of the diff-annotated read beside it, and every rule of REST-305 to REST-307 holds for the
+diff tree under these names.
+
+| Parameter | Diff-annotated read | Value |
+|---|---|---|
+| `startNodeKey` | `nodeId` | a node key, at least 0; 0 or absent selects the document's root value |
+| `startSide` | `rootSide` | `old` or `new`, default `new`; `old` reaches a deleted node |
+| `firstChildKey`, `firstChildSide` | `startNodeKey`, `startNodeSide` | the inclusive first bound of a child range: a node key, at least 1, and `old` or `new` |
+| `lastChildKey`, `lastChildSide` | `lastChildKey`, `lastChildSide` | the inclusive last bound, likewise |
+| `changeBudget` | `changeBudget` | an integer of at least 4, default 5,000 |
+| `runMin` | `runMin` | an integer of at least 0, default 8 |
+
+The request MUST be answered 400, with a message naming the parameter and before any diff is
+computed, when a value is not of the stated form, when `startSide` is present without
+`startNodeKey`, or when one of the four bound parameters is present without the other three or
+without `startNodeKey`. A range that REST-307 calls invalid MUST be answered 400, and a
+`startNodeKey` that names no node of its side 404.
+
+The tree has no depth parameter: `maxDepth` and `maxLevel` stay refused (REST-312), and changes that
+do not fit the budget are grouped, never dropped.
 
 ### REST-401 — Query result window and continuation signal
 
@@ -1705,6 +1735,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-310 | See [REST-310 verification](#rest-310--diff-concurrency-and-cancellation). | partial |
 | REST-311 | See [REST-311 verification](#rest-311--timed-acceptance-of-the-diff-read). | proposed |
 | REST-312 | See [REST-312 verification](#rest-312--diff-tree-form-of-the-diff-route). | partial |
+| REST-313 | See [REST-313 verification](#rest-313--scope-child-range-budget-and-runs-of-the-diff-tree). | partial |
 | REST-401 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySerializerLifecycleTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySerializerLifecycleTest.kt) | partial |
 | REST-402 | [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt); [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt) | partial |
 | REST-403 | [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt); [QuerySnapshotTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QuerySnapshotTest.kt) | partial |

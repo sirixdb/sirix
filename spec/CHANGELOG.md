@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [REST-313](REST-api.md#rest-313--scope-child-range-budget-and-runs-of-the-diff-tree): the
+  diff tree takes a scope (`startNodeKey`, `startSide`), an inclusive child range with the side of each
+  bound, `changeBudget` and `runMin`, with the rules REST-305 to REST-307 give the diff-annotated
+  read. [REST-312](REST-api.md#rest-312--diff-tree-form-of-the-diff-route) no longer refuses them.
+
 - Add [REST-312](REST-api.md#rest-312--diff-tree-form-of-the-diff-route): `format=tree` on the diff
   route answers the tree of the diff-annotated read in an envelope of its own, from the same
   comparison and at the same cost. [REST-208](REST-api.md) covers the flat response only, and an

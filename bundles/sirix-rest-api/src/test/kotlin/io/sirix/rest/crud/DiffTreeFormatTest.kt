@@ -119,9 +119,7 @@ internal class DiffTreeFormatTest : DiffReadFixture() {
         http {
             val cases = buildList {
                 for (value in listOf("", "TREE", "flat", "json")) add("$pair&format=$value" to "format")
-                for ((name, value) in mapOf("maxDepth" to "2", "include-data" to "true", "startNodeKey" to "1",
-                    "startSide" to "old", "firstChildKey" to "2", "firstChildSide" to "new", "lastChildKey" to "2",
-                    "lastChildSide" to "new", "changeBudget" to "10", "runMin" to "0", "diffAgainst" to "1",
+                for ((name, value) in mapOf("maxDepth" to "2", "include-data" to "true", "diffAgainst" to "1",
                     "withMetaData" to "all", "revision" to "2", "revision-timestamp" to "2020-01-01", "nodeId" to "1",
                     "rootSide" to "old", "startNodeSide" to "new", "maxLevel" to "1"))
                     add("$pair&format=tree&$name=$value" to name)
