@@ -1333,7 +1333,8 @@ The thresholds and stored layout are owned by
       (`HOTStructuralPropertyTest`) built the shape on a projection store with 770 ordinary writes;
       `HOTOrderingGuardTest` pins it with three leaves and one node;
    3. structural changes are validated after publication (§4.8);
-4. every `CONSOLIDATION_INTERVAL = 4096` inserts that changed the index (a test may shorten the cadence of the writers it
+4. every `CONSOLIDATION_INTERVAL = 4096` inserts, not counting one that found its value in a leaf
+   the transaction had not touched (a test may shorten the cadence of the writers it
    creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
    parent of the route: merge
    adjacent leaf pairs under a BiNode up to `CONSOLIDATION_TARGET = 384` entries, never leaves with
@@ -1825,7 +1826,7 @@ Cases, in order:
 | branch cases | O(32) node re-encoding + guards O(children · h); exact scans ≤ 63 pages |
 | merge after an overflow split | the same O(children · h) cascade pre-check as the branch arms, once per overflow; the merge fast path (no split) still pays the spine-order proof above, and a key that would extend its leaf past a spine neighbour enters the complete-frontier splice without any overflow (`MERGE_SPINE_ORDER_DELEGATED`, §4.5.1) |
 | complete-frontier splice | O(h · 32) child tables + at most one leaf copy for `K`'s boundary and one per side the block's bits cut through (≤ 32 parts), plus one more per child a recanonicalized boundary slice has to split (§4.5.4 case 9) |
-| consolidation | O(32) every 4096 inserts that changed the index, plus one O(h) route re-validation when it publishes a changed parent (§4.8) |
+| consolidation | O(32) every 4096 inserts, plus one O(h) route re-validation when it publishes a changed parent (§4.8) |
 
 ### 4.6 Delete
 

@@ -610,6 +610,31 @@ final class HOTUnchangedPageEdgeCaseTest {
     return history;
   }
 
+  /** Consolidation follows every so many puts. One that finds its value in a stored leaf is none. */
+  @Test
+  void consolidationCountsThePutsThatChangedSomething() {
+    try (HOTIndexHistory history = twoFullLevels(VersioningType.SLIDING_SNAPSHOT)) {
+      history.commit();
+      final int leaves = leaves(history.pages()).size();
+      AbstractHOTIndexWriter.setConsolidationIntervalForTesting(3);
+      try {
+        // The node of this leaf has nothing but leaves that fit into one another.
+        final long id = belowInnerNode(5);
+        for (final int payload : new int[] {1, 1, 1, 1, 2, 3}) {
+          history.put(id, payload);
+          assertEquals(leaves, history.uncommittedLeaves(), "before the third put with a change");
+        }
+        history.put(id, 4);
+        assertTrue(history.uncommittedLeaves() < leaves, "the third put with a change");
+      } finally {
+        AbstractHOTIndexWriter.setConsolidationIntervalForTesting(0);
+      }
+      history.commit();
+      history.reopen();
+      history.verifyAllRevisions();
+    }
+  }
+
   /** The first id of a leaf below the inner node of {@link #twoFullLevels}. */
   private static long belowInnerNode(final long leaf) {
     return TWO_LEVELS_START + (leaf << 13);

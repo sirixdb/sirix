@@ -68,6 +68,7 @@ final class HOTCommittedPages {
 
   private final Set<String> uncommitted = new HashSet<>();
   private int pending;
+  private int leaves;
 
   private HOTCommittedPages() {}
 
@@ -95,6 +96,13 @@ final class HOTCommittedPages {
       pages.collect(transaction, root);
     }
     return pages.uncommitted;
+  }
+
+  /** The number of leaves of the trie which an open transaction sees. */
+  static int uncommittedLeaves(final StorageEngineReader transaction, final PageReference root) {
+    final HOTCommittedPages pages = new HOTCommittedPages();
+    pages.collect(transaction, root);
+    return pages.leaves;
   }
 
   /** The digest of the leaf that an open transaction finds for {@code key}. */
@@ -145,6 +153,9 @@ final class HOTCommittedPages {
   private String put(final long offset, final boolean leaf, final String digest, final List<String> keys,
       final int chainLength) {
     uncommitted.add(digest);
+    if (leaf) {
+      leaves++;
+    }
     if (offset < 0) {
       pending++;
     } else if (byOffset.put(offset, new StoredPage(offset, leaf, digest, keys, chainLength)) != null) {

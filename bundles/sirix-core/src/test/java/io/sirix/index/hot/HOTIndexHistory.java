@@ -198,6 +198,12 @@ final class HOTIndexHistory implements AutoCloseable {
     }
   }
 
+  /** The number of leaves the open transaction sees. */
+  int uncommittedLeaves() {
+    final StorageEngineReader open = transaction().getStorageEngineWriter();
+    return HOTCommittedPages.uncommittedLeaves(open, kind.root(open));
+  }
+
   /** Insert document nodes, which is what an automatic commit counts. */
   void insertNodes(final int count) {
     final JsonNodeTrx open = transaction();

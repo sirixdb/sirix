@@ -2707,7 +2707,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     // A put that changed nothing is no reason to restructure anything (TXN-313): its route is not in
     // the log, unless an earlier put brought it there.
     final boolean changed = structuralValidationScope != null || navResult.leafLogged;
-    if (changed && navResult.pathDepth() > 0 && ++insertsSinceConsolidation >= consolidationInterval) {
+    if (changed && ++insertsSinceConsolidation >= consolidationInterval) {
       insertsSinceConsolidation = 0;
       // A split/fold may have replaced the pre-dispatch parent, so re-descend only after a
       // structural splice. A plain value merge leaves navResult current and avoids a second walk.

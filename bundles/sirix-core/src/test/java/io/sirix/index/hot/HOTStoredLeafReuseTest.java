@@ -9,25 +9,33 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A frontier that is built anew takes the stored leaves over that it contains again entry for entry
- * (TXN-313), on every level of the new structure, and gives the frames of their copies back.
+ * A structure that is built anew takes over the stored leaves that it contains again entry for
+ * entry (TXN-313).
  */
 @Verifies("TXN-313")
-final class HOTFrontierRebuildKeepsStoredLeavesTest {
+final class HOTStoredLeafReuseTest {
 
   /** More leaves than one node holds, so the structure has a second level. */
   private static final int LEAVES = 2 * HOTIndirectPage.MAX_NODE_ENTRIES;
@@ -39,6 +47,7 @@ final class HOTFrontierRebuildKeepsStoredLeavesTest {
     }
   }
 
+  /** A rebuilt frontier does so on each of its levels, and gives the frames of the copies back. */
   @Test
   void onlyALeafWithOtherEntriesIsNew() {
     final AtomicLong pageKeys = new AtomicLong();
@@ -55,7 +64,7 @@ final class HOTFrontierRebuildKeepsStoredLeavesTest {
     assertTrue(rebuilt.getHeight() > 1, "the new structure has inner nodes below its root");
     final List<Slot> slots = leaves(rebuilt);
     assertEquals(stored.size(), slots.size());
-    AbstractHOTIndexWriter.keepStoredLeaves(rebuilt, sources);
+    call(AbstractHOTIndexWriter.class, "keepStoredLeaves", rebuilt, sources);
 
     for (int i = 0; i < slots.size(); i++) {
       final Slot slot = slots.get(i);
@@ -71,6 +80,55 @@ final class HOTFrontierRebuildKeepsStoredLeavesTest {
         assertTrue(slot.leaf().isClosed(), "the copy of leaf " + i);
       }
       source.close();
+    }
+  }
+
+  /** A leaf that splits stays whole if the split parts the new key alone from all its entries. */
+  @ParameterizedTest
+  @CsvSource({"10 20 30, 5, false", "16 17 18, 5, true", "16 17 18, 64, true", "16 17 18, 17, false",
+      "16 17 18, 16, false", "16 17 18, 18, false", "16, 16, false", "16, 17, true", "16 64, 65, false"})
+  void aLeafStaysWholeWhenTheNewKeyAlonePartsFromIt(final String keys, final int newKey, final boolean whole) {
+    final AtomicLong pageKeys = new AtomicLong(10);
+    try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.PROJECTION)) {
+      for (final String key : keys.split(" ")) {
+        assertTrue(leaf.put(new byte[] {Byte.parseByte(key)}, new byte[] {1}));
+      }
+      final PageReference leafReference = new PageReference();
+      leafReference.setPage(leaf);
+      final byte[] key = {(byte) newKey};
+      final LongSupplier allocator = pageKeys::incrementAndGet;
+      final HOTIncrementalInsert.BiNode node = (HOTIncrementalInsert.BiNode) call(HOTIncrementalInsert.class,
+          "splitOffNewKey", leaf, leafReference, key, new byte[] {2}, 2, IndexType.PROJECTION, allocator);
+      if (!whole) {
+        assertNull(node, "the key is present, or the split cuts through the leaf");
+        return;
+      }
+      final boolean below = newKey < leaf.getFirstKey()[0];
+      assertSame(leafReference, below
+          ? node.right()
+          : node.left());
+      try (HOTLeafPage added = assertInstanceOf(HOTLeafPage.class, (below
+          ? node.left()
+          : node.right()).getPage())) {
+        assertEquals(1, added.getEntryCount());
+        assertArrayEquals(key, added.getFirstKey());
+      }
+    }
+  }
+
+  /**
+   * Call a static method by name: the test sources of this change have to compile without the method
+   * as well, or its fail-before proof (CONV-308) could not run.
+   */
+  private static @Nullable Object call(final Class<?> owner, final String name, final Object... arguments) {
+    final Method method = Arrays.stream(owner.getDeclaredMethods())
+                                .filter(candidate -> candidate.getName().equals(name))
+                                .findFirst()
+                                .orElseThrow();
+    try {
+      return method.invoke(null, arguments);
+    } catch (final ReflectiveOperationException e) {
+      throw new AssertionError(e);
     }
   }
 

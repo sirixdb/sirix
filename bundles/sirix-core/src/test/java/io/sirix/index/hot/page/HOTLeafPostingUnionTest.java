@@ -8,17 +8,21 @@ import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -32,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class HOTLeafPostingUnionTest {
 
   private static final byte[] KEY = {1, 2, 3};
+  private static final byte[] UNCHANGED = unchanged();
 
   @BeforeAll
   static void allocator() {
@@ -62,6 +67,33 @@ final class HOTLeafPostingUnionTest {
     return leaf;
   }
 
+  /**
+   * {@link HOTLeafPage}{@code .postingUnion}, called by name: the test sources of this change have to
+   * compile without it as well, or its fail-before proof (CONV-308) could not run.
+   */
+  private static byte @Nullable [] postingUnion(final HOTLeafPage leaf, final int index, final byte[] value,
+      final int valueLen) {
+    try {
+      return (byte[]) HOTLeafPage.class.getMethod("postingUnion", int.class, byte[].class, int.class)
+                                       .invoke(leaf, index, value, valueLen);
+    } catch (final InvocationTargetException failure) {
+      if (failure.getCause() instanceof RuntimeException cause) {
+        throw cause;
+      }
+      throw new AssertionError(failure.getCause());
+    } catch (final ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static byte[] unchanged() {
+    try {
+      return (byte[]) HOTLeafPage.class.getField("POSTING_UNION_UNCHANGED").get(null);
+    } catch (final ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
+  }
+
   private static byte[] merged(final HOTLeafPage leaf, final byte[] value, final int valueLen) {
     try (HOTLeafPage copy = leaf.copyForRevision(2)) {
       assertTrue(copy.mergeWithNodeRefs(KEY, KEY.length, value, valueLen));
@@ -81,14 +113,14 @@ final class HOTLeafPostingUnionTest {
           final byte[] buffer = Arrays.copyOf(value, value.length + 9);
           Arrays.fill(buffer, value.length, buffer.length, (byte) 7);
           for (final byte[] argument : List.of(value, buffer)) {
-            final byte[] union = leaf.postingUnion(index, argument, value.length);
+            final byte[] union = postingUnion(leaf, index, argument, value.length);
             final byte[] merged = merged(leaf, argument, value.length);
             final String what = "postings " + from + ".." + (from + added - 1) + " into " + count;
             final NodeReferences expected = NodeReferencesSerializer.deserialize(stored);
             NodeReferencesSerializer.merge(expected, NodeReferencesSerializer.deserialize(value));
             assertEquals(expected.getNodeKeys(), NodeReferencesSerializer.deserialize(merged).getNodeKeys(), what);
             if (from + added <= count) {
-              assertSame(HOTLeafPage.POSTING_UNION_UNCHANGED, union, what);
+              assertSame(UNCHANGED, union, what);
               assertArrayEquals(stored, merged, what);
             } else if (union != null) {
               assertArrayEquals(merged, union, what);
@@ -107,13 +139,32 @@ final class HOTLeafPostingUnionTest {
   void aTombstoneIsAChangeOfAChunkWithPostingsOnly(final int count) {
     final byte[] tombstone = postings(0, 0);
     try (HOTLeafPage leaf = leafWith(postings(0, count))) {
-      final byte[] union = leaf.postingUnion(leaf.findEntry(KEY), tombstone, tombstone.length);
+      final byte[] union = postingUnion(leaf, leaf.findEntry(KEY), tombstone, tombstone.length);
       if (count == 0) {
-        assertSame(HOTLeafPage.POSTING_UNION_UNCHANGED, union);
+        assertSame(UNCHANGED, union);
       } else {
         assertArrayEquals(tombstone, union);
       }
       assertArrayEquals(tombstone, merged(leaf, tombstone, tombstone.length));
+    }
+  }
+
+  /** A writer splits the leaf when a merge reports that the union does not fit. */
+  @Test
+  void aUnionThatDoesNotFitIsReportedAndLeavesTheLeafAsItIs() {
+    final byte[] stored = postings(0, 65);
+    try (HOTLeafPage leaf = leafWith(stored)) {
+      final byte[] filler = new byte[1_000];
+      for (byte next = 0; leaf.put(new byte[] {2, next}, filler); next++) {
+        assertTrue(next < Byte.MAX_VALUE, "the leaf never got full");
+      }
+      final Roaring64Bitmap scattered = new Roaring64Bitmap();
+      for (long nodeKey = 0; nodeKey < 2_000; nodeKey++) {
+        scattered.addLong(nodeKey * 31);
+      }
+      final byte[] value = NodeReferencesSerializer.serialize(new NodeReferences(scattered));
+      assertFalse(leaf.mergeWithNodeRefs(KEY, KEY.length, value, value.length));
+      assertArrayEquals(stored, leaf.copyStoredValue(leaf.findEntry(KEY)));
     }
   }
 
@@ -124,7 +175,7 @@ final class HOTLeafPostingUnionTest {
     final byte[] unordered = {0, 2, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 3};
     try (HOTLeafPage leaf = leafWith(postings(0, count))) {
       final int index = leaf.findEntry(KEY);
-      assertThrows(IllegalArgumentException.class, () -> leaf.postingUnion(index, unordered, unordered.length));
+      assertThrows(IllegalArgumentException.class, () -> postingUnion(leaf, index, unordered, unordered.length));
       assertThrows(IllegalArgumentException.class, () -> merged(leaf, unordered, unordered.length));
     }
   }
