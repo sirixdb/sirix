@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
 import org.mockito.MockedStatic;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -603,6 +604,52 @@ final class NodeTransactionAbortLifecycleTest {
         assertEquals(2, fixture.second.getMostRecentRevisionNumber());
         setCursor(next);
         assertEquals(1, value(next));
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"json,true", "xml,true", "json,false", "xml,false"})
+  @Verifies("TXN-307")
+  @Verifies("TXN-706")
+  void closingAWriterThatAPipelinedCleanupFailureEndedReleasesItAndSaysThatItsWorkIsLost(final String format,
+      final boolean refusedBefore) throws Exception {
+    try (Fixture fixture = new Fixture(format, directory)) {
+      final NodeTrx transaction = fixture.first.beginNodeTrx(1, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+      final Path marker = ((InternalResourceSession<?, ?>) fixture.first).getCommitFile();
+      final CountDownLatch release = new CountDownLatch(1);
+      final CountDownLatch entered = new CountDownLatch(1);
+      AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
+        if (stage.equals("before-harden")) {
+          entered.countDown();
+          await(release);
+        }
+      };
+      try {
+        setValue(transaction, 1);
+        setValue(transaction, 2);
+        entered.await();
+        Files.delete(marker);
+        Files.createDirectory(marker);
+        Files.createFile(marker.resolve("blocker"));
+      } finally {
+        release.countDown();
+      }
+      transaction.awaitPendingAsyncCommit();
+      Files.delete(marker.resolve("blocker"));
+      Files.delete(marker);
+
+      if (refusedBefore) {
+        assertThrows(IllegalStateException.class, transaction::rollback);
+      }
+      final SirixUsageException lost = assertThrows(SirixUsageException.class, transaction::close);
+      assertTrue(lost.getMessage().contains("lost"), lost::getMessage);
+      assertTrue(transaction.isClosed());
+      assertFalse(fixture.first.hasRunningNodeWriteTrx());
+      try (NodeTrx next = fixture.first.beginNodeTrx()) {
+        assertEquals(2, fixture.first.getMostRecentRevisionNumber());
+        setCursor(next);
+        assertEquals(1, value(next), "revision 2 is kept and the work after it is lost");
       }
     }
   }

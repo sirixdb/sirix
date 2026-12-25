@@ -10,6 +10,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.AbstractShredder;
+import io.sirix.query.DocumentFailures;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -161,7 +162,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       }
       subtreeProcessor.notifyComment(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -171,7 +172,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       processPI(content.asStr().stringValue(), target.getLocalName());
       subtreeProcessor.notifyProcessingInstruction(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -191,7 +192,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       parents.push(node);
       subtreeProcessor.notifyStartElement(node);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -208,7 +209,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       processText(content.stringValue());
       subtreeProcessor.notifyText(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -219,7 +220,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       wtx.moveToParent();
       subtreeProcessor.notifyAttribute(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 

@@ -1,5 +1,6 @@
 package io.sirix.index.aggregate;
 
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.StorageEngineReader;
@@ -559,8 +560,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       progress.signalAll();
       if (writer != null) {
         try {
-          writer.rollback();
-          writer.close();
+          ((InternalNodeTrx<?>) writer).abort();
         } catch (final RuntimeException cleanup) {
           exception.addSuppressed(cleanup);
         }
@@ -839,8 +839,8 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
         progress.signalAll();
         ((InternalResourceSession<?, ?>) source).removeRevisionListener(this);
         if (writer != null) {
-          writer.rollback();
-          writer.close();
+          // spec: TXN-706 clause 7 -- a writer that a failed cleanup or barrier ended refuses a rollback.
+          ((InternalNodeTrx<?>) writer).abort();
           writer = null;
         }
       } finally {

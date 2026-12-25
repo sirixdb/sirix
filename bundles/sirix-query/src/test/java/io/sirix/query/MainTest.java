@@ -7,6 +7,8 @@ import io.brackit.query.ErrorCode;
 import io.brackit.query.Query;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.QNm;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.query.shell.ShellHighlighter;
 import io.sirix.query.shell.ShellPalette;
 import org.jline.reader.LineReader;
@@ -20,10 +22,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.Console;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -333,6 +337,26 @@ final class MainTest {
       assertEquals("bit:BIDY0300: " + failure[1], reported.getMessage());
       assertSame(cause, reported.getCause());
       assertEquals(failure[0], cause.getMessage());
+    }
+  }
+
+  /**
+   * TXN-705: a store function wraps what the engine throws in a query error named after it. The shell
+   * still reports an unknown commit outcome in its own words, with the revision, and keeps the whole
+   * failure as the cause.
+   */
+  @Test
+  void anUnknownCommitOutcomeIsReportedInItsOwnWordsUnderAnyWrapper() {
+    final CommitOutcomeUnknownException unknown = new CommitOutcomeUnknownException("shop", "orders", 7,
+        Instant.parse("2026-12-24T08:00:00.123456Z"), false, new IOException("fsync failed"));
+    final QueryException wrapped = new QueryException(unknown, new QNm("store failed"));
+    for (final RuntimeException failure : new RuntimeException[] {unknown, wrapped,
+        new IllegalStateException("apply failed", wrapped)}) {
+      final QueryException reported = Main.asQueryException(failure);
+      assertEquals(ErrorCode.BIT_DYN_INT_ERROR, reported.getCode());
+      assertEquals("bit:BIDY0300: " + unknown.getMessage(), reported.getMessage());
+      assertTrue(reported.getMessage().contains("revision 7"), reported.getMessage());
+      assertSame(failure, reported.getCause());
     }
   }
 

@@ -32,6 +32,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.UnsupportedStoreFeatureException;
 import io.sirix.io.AbstractReader;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.RevisionFileData;
@@ -793,7 +794,8 @@ public final class FileChannelReader extends AbstractReader {
   private int readAheadFd() {
     int fd = readAheadFd;
     if (fd == UNRESOLVED_READ_AHEAD_FD) {
-      fd = PosixFadvise.extractFd(dataFileChannel);
+      // A writer's reader reads through the guard of TXN-705, which hides the JDK channel.
+      fd = PosixFadvise.extractFd(DurabilityFence.readAdviceTarget(dataFileChannel));
       readAheadFd = fd;
     }
     return fd;

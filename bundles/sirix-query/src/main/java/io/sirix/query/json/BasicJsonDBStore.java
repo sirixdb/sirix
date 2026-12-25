@@ -14,6 +14,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
@@ -26,6 +27,7 @@ import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.index.IndexDef;
@@ -584,7 +586,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         addDatabase(collection, database);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       }
     }
     return null;
@@ -882,7 +884,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       }
       return collection;
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -1035,7 +1037,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       addDatabase(collection, database);
       return collection;
     } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause() != null
           ? e.getCause()
@@ -1142,7 +1144,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       }
       return collection;
     } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -1193,7 +1195,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       addDatabase(collection, database);
       return collection;
     } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause() != null
           ? e.getCause()
@@ -1282,7 +1284,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     try {
       Files.createDirectory(Paths.get(path));
     } catch (final IOException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -1299,6 +1301,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public void close() {
+    // spec: TXN-705 -- the close commits what the queries left open. A commit whose outcome is
+    // unknown is not a failure to log and forget: everything is still released, and then the caller
+    // learns it.
+    final CommitOutcomeUnknownException[] unknown = new CommitOutcomeUnknownException[1];
     try {
       // First, commit and close any open write transactions on tracked sessions
       // These are sessions where getReadWriteTrx() was called
@@ -1310,7 +1316,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
                 wtx.commit();
               } catch (Exception e) {
                 LOGGER.warn("Failed to commit write transaction during store close", e);
+                if (unknown[0] == null) {
+                  unknown[0] = CommitOutcomeUnknownException.findIn(e);
+                }
                 try {
+                  // After an unknown outcome the engine refuses the rollback: nothing is written.
                   wtx.rollback();
                 } catch (Exception rollbackEx) {
                   LOGGER.warn("Failed to rollback write transaction during store close", rollbackEx);
@@ -1341,9 +1351,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
         }
       }
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     } finally {
       discardClosedDatabases();
+    }
+    if (unknown[0] != null) {
+      throw unknown[0];
     }
   }
 }

@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.failedwriteconformancetest",
+      "kind": "fail-before",
+      "commit": "d90bb48deb9f940fd57d62c6ef35cf66261f1d31",
+      "base": "e1dd4214c45f60c332bf2d2f60a30eb1dfcc1720",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.FailedWriteConformanceTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 41,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 41,
+      "base_failed": 8
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.unfinishedcommitlogtest",
+      "kind": "fail-before",
+      "commit": "d90bb48deb9f940fd57d62c6ef35cf66261f1d31",
+      "base": "e1dd4214c45f60c332bf2d2f60a30eb1dfcc1720",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.UnfinishedCommitLogTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 4,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 4,
+      "base_failed": 2
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.nodetransactionabortlifecycletest",
+      "kind": "fail-before",
+      "commit": "d90bb48deb9f940fd57d62c6ef35cf66261f1d31",
+      "base": "e1dd4214c45f60c332bf2d2f60a30eb1dfcc1720",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.NodeTransactionAbortLifecycleTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 151,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 151,
+      "base_failed": 4
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.fulldisktest",
+      "kind": "fail-before",
+      "commit": "d90bb48deb9f940fd57d62c6ef35cf66261f1d31",
+      "base": "e1dd4214c45f60c332bf2d2f60a30eb1dfcc1720",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.FullDiskTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 4,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 4,
+      "base_failed": 1
+    }
+  ]
+}

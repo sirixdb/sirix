@@ -9,12 +9,14 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionFileData;
 import io.sirix.io.RevisionIndexHolder;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.Writer;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
@@ -506,6 +508,11 @@ public final class FileChannelStorage implements IOStorage {
       final FileChannel beaconDurableChannel;
       synchronized (writerChannelLock) {
         cancelWriterLingerClose();
+        if (borrowingWriters == 0 && isWriterPoolBroken()) {
+          // spec: TXN-705 clause 1 -- the interrupt of an earlier writer closed a channel. That was a known
+          // failure of that writer: the next one gets channels of its own instead of the dead one.
+          closeSharedWriterChannels();
+        }
         if (sharedWriterDataChannel == null) {
           // The profile flags decide the revisions channel's open mode, so a pool opened under one
           // profile must never be handed to a writer running the other. They are derived from
@@ -517,9 +524,14 @@ public final class FileChannelStorage implements IOStorage {
                   StandardOpenOption.SYNC);
           sharedWriterBeaconChannel =
               FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC);
+          // spec: TXN-705 -- a writer only ever gets channels guarded by the fence of its resource.
+          sharedWriterRevisionsChannel = StorageChannels.writerChannel(revisionsOffsetFilePath,
+              sharedWriterRevisionsChannel, !lazyRevisionRecords);
+          sharedWriterBeaconChannel = StorageChannels.writerChannel(dataFilePath, sharedWriterBeaconChannel, true);
           // Opened LAST: if either open above threw, nothing has been published and the next
           // borrow retries from scratch rather than inheriting a half-built triple.
-          sharedWriterDataChannel = createDataFileChannel(dataFilePath);
+          sharedWriterDataChannel =
+              StorageChannels.writerChannel(dataFilePath, createDataFileChannel(dataFilePath), false);
         }
         revisionsOffsetFileChannel = sharedWriterRevisionsChannel;
         dataFileChannel = sharedWriterDataChannel;
@@ -604,6 +616,15 @@ public final class FileChannelStorage implements IOStorage {
     }
   }
 
+  /**
+   * Whether a pooled writer channel was closed under its writer. Call under
+   * {@link #writerChannelLock}.
+   */
+  private boolean isWriterPoolBroken() {
+    return sharedWriterDataChannel != null && !(sharedWriterDataChannel.isOpen()
+        && sharedWriterRevisionsChannel.isOpen() && sharedWriterBeaconChannel.isOpen());
+  }
+
   /** Drop any pending writer linger close. Must be called under {@link #writerChannelLock}. */
   private void cancelWriterLingerClose() {
     if (writerLingerTask != null) {
@@ -633,13 +654,14 @@ public final class FileChannelStorage implements IOStorage {
       }
       try {
         if (index == 0) {
-          // A failed writer-close force leaves the storage-scoped marker armed. Upgrade this pool
-          // shutdown to force(true); clear only after success so a later pool generation inherits
-          // the requirement when this force also fails.
+          // Allocation metadata that never reached a barrier upgrades this force to force(true).
           sharedWriterDataAllocationDurability.force(channel, false);
         } else {
           channel.force(false);
         }
+      } catch (final DurabilityFence.BarrierRefusedException _) {
+        // spec: TXN-705 -- a barrier of this resource failed before: the pool shutdown forces
+        // nothing more, and a failed force is not issued again as if it had not failed.
       } catch (final IOException e) {
         LOGGER.warn("Could not force a pooled writer channel before closing it", e);
       }

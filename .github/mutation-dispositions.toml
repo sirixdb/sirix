@@ -1,7 +1,9 @@
 # Reviewed mutation dispositions for the PR mutation lane (spec/CONV-conventions.md, CONV-201 to
 # CONV-203; workflow in docs/VERIFICATION.md#pr-mutation-testing). Entries are rare exceptions:
 # behaviour, budget and latency tests detect most mutants, and tests are never written to cover
-# lines or kill mutants for their own sake. NO_COVERAGE mutants are never dispositioned.
+# lines or kill mutants for their own sake. NO_COVERAGE mutants are never dispositioned, with one
+# exception (CONV-202): a removed call that ends the JVM (System.exit, Runtime.exit, Runtime.halt)
+# may have a "killed-out-of-lane" entry whose test runs the program in its own process.
 #
 # One [[mutant]] table per mutant. The six identity fields are copied exactly from PIT's
 # mutations.xml (no patterns, no line numbers):
@@ -1614,3 +1616,53 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# TXN-705 clause 7: the one process-ending call of the command line (CONV-202's exception).
+[[mutant]]
+class = "io.sirix.cli.MainKt$main$1"
+method = "invoke"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [4]
+description = "removed call to java/lang/System::exit"
+kind = "killed-out-of-lane"
+checked_at = "53d572e0385aca6d04712d813397a230961d1b9b"
+test = "io.sirix.cli.UnknownCommitOutcomeCliTest#theProcessEndsWithTheUnknownOutcomeStatus"
+justification = """TXN-705 clause 7: a command whose commit has an unknown outcome ends the
+process with exit status 3. The mutant removes the System.exit call of the function reference
+that main passes as the way to end the process; the program then ends with an uncaught
+RuntimeException and status 1. The only effect is the exit status of the process. No test
+inside the JVM under analysis can observe it, because executing the call ends that JVM, and
+the lane reports the mutant as NO_COVERAGE. The named test runs the program in its own process
+with a failing durability barrier and asserts status 3; the lane runs that test, but its child
+process holds the unmutated classes. That main calls the function it was given, and only for a
+status other than 0, is covered in the lane with a recording function."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt
++++ b/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt
+@@ -17,7 +17,7 @@ import kotlin.system.exitProcess
+  */
+ const val EXIT_COMMIT_OUTCOME_UNKNOWN = 3
+ 
+-fun main(args: Array<String>) = main(args, System.err, ::exitProcess)
++fun main(args: Array<String>) = main(args, System.err) { _: Int -> throw RuntimeException("System.exit returned normally, while it was supposed to halt JVM.") }
+ 
+ /**
+  * The program, with the stream it reports on and the way it ends the process passed in: [exit] is
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-kotlin-cli:test", "--tests", "io.sirix.cli.UnknownCommitOutcomeCliTest.theProcessEndsWithTheUnknownOutcomeStatus"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+io.sirix.cli.UnknownCommitOutcomeCliTest > theProcessEndsWithTheUnknownOutcomeStatus(): org.opentest4j.AssertionFailedError: [the output of the program, of which the last lines are]
+Cause: io.sirix.exception.SirixIOException: io.sirix.io.fault.ForceFaults$InjectedBarrierFailure: injected failure of durability barrier 1 (force sirix.data)
+Exception in thread "main" java.lang.RuntimeException: System.exit returned normally, while it was supposed to halt JVM.
+ ==> expected: <3> but was: <1>
+
+1 test completed, 1 failed'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt"
+sha256 = "f2ea33c234200b01513d1fb88c5a2a0ec60081ce8afae4eb6ce4404ccfc6eb6e"

@@ -570,7 +570,9 @@ For a reviewed disposition, edit
 example entry. [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record)
 owns the schema, equivalence standard and counterfactual evidence requirements;
 [CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)
-owns the acceptance and re-confirmation rules. Review each added claim in the job summary under
+owns the acceptance and re-confirmation rules, and the one case in which an uncovered mutant may
+have an entry: a removed call that ends the JVM, proven by a named test that runs the program in
+its own process. Review each added claim in the job summary under
 [CONV-203](../spec/CONV-conventions.md#conv-203--disposition-review-abuse-limits-and-refactoring).
 
 After compiling the selected modules and generating PIT reports, use the local helpers below.

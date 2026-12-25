@@ -13,6 +13,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -232,7 +233,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     try {
       return openDocument(resourceSession, version);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -472,7 +473,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
         try {
           item = openDocument(resource, version);
         } catch (final SirixException e) {
-          throw new DocumentException(e.getCause());
+          throw DocumentFailures.of(e);
         }
         if (item != null) {
           documents.add(item);

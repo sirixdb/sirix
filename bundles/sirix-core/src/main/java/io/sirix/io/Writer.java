@@ -84,6 +84,17 @@ public interface Writer extends Reader {
    */
   Writer truncateTo(int revision);
 
+  /**
+   * Writes both copies of the durable root of {@code revision} again and forces each, the second only
+   * after the first is durable. Recovery calls it after {@link #truncateTo} for a frontier that an
+   * earlier instance left behind: its root may be readable from the operating system's cache although
+   * the device does not hold it, and a force alone does not cover bytes that an earlier failed force
+   * marked clean. A backend without durable bytes does nothing. {@code spec: TXN-705} clause 5
+   *
+   * @param revision the committed frontier, which both copies already name
+   */
+  default void rewriteBeacons(final int revision) {}
+
   default void requireCompatibleRevisionRoots(final int lastRevision) {
     throw new UnsupportedOperationException("Storage cannot validate revision-root format compatibility");
   }

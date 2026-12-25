@@ -8,6 +8,7 @@ import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.index.Indexes;
 import io.sirix.index.hot.HOTCommitNormalizer;
 import io.sirix.io.Reader;
@@ -76,6 +77,43 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   /** Require marker-driven recovery for durable storage; a no-op for {@code IN_MEMORY}. */
   void requireCommitRecovery();
+
+  /**
+   * Fences this resource after a commit whose durability cannot be determined. The first call decides
+   * the report; later calls return that first report. {@code spec: TXN-705}
+   *
+   * @param revision the candidate revision
+   * @param commitTimestampMicros the candidate's commit timestamp in epoch microseconds
+   * @param cause the failure that made the outcome unknown
+   * @return the report to throw, or {@code null} for {@code IN_MEMORY}, which has no durability
+   */
+  @Nullable
+  CommitOutcomeUnknownException commitOutcomeUnknown(int revision, long commitTimestampMicros, Throwable cause);
+
+  /**
+   * The report of the unknown commit outcome that fences this resource, for the transaction whose
+   * commit it is. A writer admission is refused with another exception. {@code spec: TXN-705}
+   *
+   * @return a new exception naming the fenced candidate, or {@code null} if the resource is not
+   *         fenced
+   */
+  @Nullable
+  CommitOutcomeUnknownException unknownCommitOutcome();
+
+  /**
+   * Whether an unknown commit outcome fences this resource. {@code spec: TXN-705}
+   *
+   * @return {@code true} while the resource refuses writes because of an unknown outcome
+   */
+  boolean isCommitOutcomeUnknown();
+
+  /**
+   * Whether a durability barrier of this resource failed in this open database instance.
+   * {@code spec: TXN-705}
+   *
+   * @return {@code true} once a force or a write-through write of the resource's files failed
+   */
+  boolean durabilityBarrierFailed();
 
   void assertNotInCommitCallback();
 
