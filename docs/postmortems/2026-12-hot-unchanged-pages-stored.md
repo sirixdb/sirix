@@ -36,7 +36,7 @@
   to the file within the same transaction, a later descent logs a copy of that page under the slot of
   the merged-away leaf. That slot has no older fragments of the page. A changed posting therefore
   stored only its own entry, and the other entries of the leaf were gone from the new revision; the
-  code before the fix had this defect too. An equal posting made the new check refuse the commit. The
+  code before the fix had this defect too. An equal posting then stopped the new check. The
   copy now stores all its entries (`AbstractHOTIndexWriter.takeLeafIntoSlot`). The random
   histories of the property test and of the review never reached this state; the test builds it by hand.
 - Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
@@ -56,9 +56,13 @@
     --tests 'io.sirix.index.hot.HOTStoredNodeSpliceTest'
   ```
 
-- Prevention: the serializer refuses a copied leaf without a changed entry unless the versioning type
-  asked for a full image or a segment reference changed, so a caller that copies too early fails its
-  first commit instead of growing the store. `HOTLeafUnchangedImageTest` covers the check.
+- Prevention: the serializer asserts that a copied leaf has a changed entry, unless the versioning
+  type asked for a full image or a segment reference changed, so a caller that copies too early stops
+  the first test run that stores such a leaf. It is a Java assertion: in a user's JVM, which runs with
+  assertions off, the leaf is stored as an image of all its entries, as before the fix, and no commit
+  fails because a page is written for nothing. `HOTLeafUnchangedImageTest` covers the check with
+  assertions on, `HOTLeafUnchangedImageWithoutAssertionsTest` what a chain of such a stored image
+  reads back with it off.
 - Not fixed here: a projection value that lives on a segment page and is put again with equal bytes
   is stored again, since comparing it would cost a page read. A leaf that is changed and changed back
   within one transaction is stored.

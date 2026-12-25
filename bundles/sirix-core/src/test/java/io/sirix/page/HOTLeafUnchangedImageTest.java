@@ -21,8 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** TXN-313, the check at the serializer: which leaves without a changed entry may be stored. */
+/**
+ * TXN-313, the check at the serializer: which leaves without a changed entry may be stored, and what
+ * a leaf without one stops with while Java assertions are on. What a user's JVM, which runs with
+ * them off, stores instead is in {@link HOTLeafUnchangedImageWithoutAssertionsTest}.
+ */
 @Verifies("TXN-313")
 final class HOTLeafUnchangedImageTest {
 
@@ -65,21 +70,23 @@ final class HOTLeafUnchangedImageTest {
 
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = "FULL", mode = EnumSource.Mode.EXCLUDE)
-  void aCopyInWhichNothingChangedIsRefusedByName(final VersioningType versioning) {
+  void aCopyInWhichNothingChangedStopsTheSerializerByName(final VersioningType versioning) {
+    assumeTrue(PageKind.class.desiredAssertionStatus(), "the check is a Java assertion");
     try (HOTLeafPage copy = stored.copyForRevision(2); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
-      final IllegalStateException refusal =
-          assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
-      assertTrue(refusal.getMessage().contains("HOT leaf " + PAGE_KEY), refusal::getMessage);
-      assertEquals(0, sink.position(), "nothing of the refused leaf is written");
+      final AssertionError stop =
+          assertThrows(AssertionError.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
+      assertTrue(stop.getMessage().contains("HOT leaf " + PAGE_KEY), stop::getMessage);
+      assertEquals(0, sink.position(), "nothing of the leaf is written before the serializer stops");
     }
   }
 
   @ParameterizedTest
   @EnumSource(value = VersioningType.class, names = "FULL", mode = EnumSource.Mode.EXCLUDE)
   void theRemovalOfAnAbsentSegmentReferenceIsNoChange(final VersioningType versioning) {
+    assumeTrue(PageKind.class.desiredAssertionStatus(), "the check is a Java assertion");
     try (HOTLeafPage copy = stored.copyForRevision(2); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
       assertNull(copy.removePageReference(8));
-      assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
+      assertThrows(AssertionError.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
     }
   }
 

@@ -790,9 +790,11 @@ emits every leaf in mode zero.
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
 - **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
   (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
-  copied from its previous image. A copy without such an entry is stored as a full image if the
-  versioning type asked for one or a segment reference changed; otherwise the serializer refuses it
-  with an `IllegalStateException`, because an unchanged leaf must not reach the commit
+  copied from its previous image. A copy without such an entry is stored as a full image: the
+  versioning type asked for one, a segment reference changed, or — a defect of the writer, since an
+  unchanged leaf must not reach the commit — nothing in it changed at all. While Java assertions are
+  on, that last case stops serialization with an error naming the leaf before a byte is written; with
+  them off, as in a user's JVM, the leaf is stored as an image of all its entries and no commit fails
   ([TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change)).
   Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).

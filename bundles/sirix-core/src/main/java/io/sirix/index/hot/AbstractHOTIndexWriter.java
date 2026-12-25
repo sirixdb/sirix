@@ -3187,8 +3187,8 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * As above; {@code subtreeRef} is a child reference of the {@code outerDepth}-th private outer
-   * node.
+   * As above; {@code subtreeRef} is a child reference of the node at depth {@code outerDepth - 1},
+   * and the first {@code outerDepth} nodes of the route are private.
    */
   private boolean subInsertAt(final @Nullable LeafNavigationResult outer, final int outerDepth,
       final PageReference subtreeRef, final byte[] keyBuf, final int keyLen, final byte[] valueBuf,

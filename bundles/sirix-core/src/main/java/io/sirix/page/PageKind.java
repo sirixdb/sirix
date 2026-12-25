@@ -6492,16 +6492,16 @@ public enum PageKind {
     }
     final VersioningType versioningType = resourceConfig.versioningType;
     // A sparse fragment carries the dirty entries below the entry count. With none, the leaf writes a
-    // full image: it is new, or only its segment references changed.
+    // full image: it is new, only its segment references changed, or -- a writer defect the assertion
+    // below names with assertions on -- nothing in it changed at all (TXN-313).
     final boolean copyOfStoredLeaf = versioningType != VersioningType.FULL && hotLeaf.getCompletePageRef() != null;
     final int dirtyEntryCount = copyOfStoredLeaf
         ? hotLeaf.getDirtyEntryCount()
         : 0;
     final boolean sparseEmit = dirtyEntryCount > 0;
-    if (copyOfStoredLeaf && !sparseEmit && !hotLeaf.isCompleteDump() && !hotLeaf.hasChangedSegmentReferences()) {
-      throw new IllegalStateException("HOT leaf " + hotLeaf.getPageKey() + " of " + hotLeaf.getIndexType()
-          + " index would be stored in revision " + hotLeaf.getRevision() + " without a change (TXN-313)");
-    }
+    assert !copyOfStoredLeaf || sparseEmit || hotLeaf.isCompleteDump() || hotLeaf.hasChangedSegmentReferences()
+        : "HOT leaf " + hotLeaf.getPageKey() + " of " + hotLeaf.getIndexType() + " index would be stored in revision "
+            + hotLeaf.getRevision() + " without a change (TXN-313)";
 
     // Segment-reference side map (projection segment pages, see
     // docs/PROJECTION_INDEX_STORAGE_REDESIGN.md §2.3/§2.4). EVERY fragment —

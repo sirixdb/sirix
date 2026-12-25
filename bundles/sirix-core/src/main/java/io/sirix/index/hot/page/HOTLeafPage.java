@@ -3444,6 +3444,12 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * Whether the opaque value at {@code index} is byte for byte {@code value}. Allocation-free.
    * Postings are compared as sets, by {@link #postingUnion}.
    *
+   * <p>
+   * Reads the slot in place, eight bytes per iteration and then the tail, exactly as
+   * {@link #compareKeyWithBound(int, byte[])} reads a key: a {@code MemorySegment} view over
+   * {@code value} would be the one allocation this comparison makes, on a path a put into a stored
+   * leaf takes per call.
+   *
    * @param index an existing entry
    * @param value the value to compare with
    */
@@ -3451,9 +3457,23 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     Objects.requireNonNull(value);
     Objects.checkIndex(index, entryCount);
     final long ref = valueRef(index);
-    final int start = (int) (ref >>> Integer.SIZE);
-    return refLength(ref) == value.length && MemorySegment.mismatch(slotMemory, start, (long) start + value.length,
-        MemorySegment.ofArray(value), 0, value.length) < 0;
+    final int length = value.length;
+    if (refLength(ref) != length) {
+      return false;
+    }
+    int offset = 0;
+    for (final int wordEnd = length - Long.BYTES; offset <= wordEnd; offset += Long.BYTES) {
+      if (refLongBEAt(ref, offset) != (long) BYTE_ARRAY_LONG_BE.get(value, offset)) {
+        return false;
+      }
+    }
+    while (offset < length) {
+      if (refByteAt(ref, offset) != value[offset]) {
+        return false;
+      }
+      offset++;
+    }
+    return true;
   }
 
   private boolean mergeWithNodeRefsImpl(byte[] keySlice, int keyLen, byte[] value, int valueLen) {
