@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Every case runs twice: with the vector loop allowed from the first call, and with the scalar loop
  * alone, which is what a cold process runs.
  */
-@Verifies("QRY-901")
+@Verifies("QRY-906")
 @Verifies("QRY-903")
 final class NumberRegionFilteredAggregateTest {
 
@@ -278,9 +278,9 @@ final class NumberRegionFilteredAggregateTest {
     });
   }
 
-  /** QRY-902: a delta column is not read by position, so the page's records answer. */
+  /** QRY-907: a delta column is not read by position, so the page's records answer. */
   @Test
-  @Verifies("QRY-902")
+  @Verifies("QRY-907")
   void deltaColumnIsDeclinedUnlessItsBoundsDecide() {
     final long[] values = new long[600];
     for (int i = 0; i < values.length; i++) {

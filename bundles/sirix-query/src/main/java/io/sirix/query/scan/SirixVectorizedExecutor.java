@@ -5989,7 +5989,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * An aggregate over one field that the same field's integer interval filters (QRY-901).
+   * An aggregate over one field that the same field's integer interval filters (QRY-906).
    *
    * @param lo smallest matching long, inclusive; above {@code hi} when no integer matches
    * @param hi largest matching long, inclusive
@@ -5999,7 +5999,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private record NumberAggregatePlan(long lo, long hi, boolean needsSum) {
   }
 
-  /** The plan of QRY-901, or {@code null} for every other shape. */
+  /** The plan of QRY-906, or {@code null} for every other shape. */
   private static @Nullable NumberAggregatePlan planNumberAggregate(final CompiledPredicate cp, final String func,
       final int aggFieldIdx) {
     if (cp.fieldNames.length != 1 || aggFieldIdx != 0) {
@@ -26004,7 +26004,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static final LongAdder REGION_ONLY_UNAVAILABLE = new LongAdder();
 
-  /** Pages of a filtered aggregate (QRY-901) answered without their records. */
+  /** Pages of a filtered aggregate (QRY-906) answered without their records. */
   private static final LongAdder FILTERED_AGGREGATE_SERVED = new LongAdder();
 
   /** The served pages whose bounds settled them, so that the number column stayed compressed. */

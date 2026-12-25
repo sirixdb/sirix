@@ -6,8 +6,9 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
-QRY-802, which is `partial` since the failed-query release, and QRY-901 to QRY-905, which are
-`partial` since the number-column aggregates.
+QRY-802, which is `partial` since the failed-query release, QRY-901 and QRY-902, which are
+`partial` since the update script of `xn:diff`, and QRY-903 to QRY-907, which are `partial` since
+the number-column aggregates.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
@@ -42,13 +43,14 @@ The chapter also covers the two query-side readers of stored descendant counts: 
 maintenance belong to FMT-501, CONF-110 and TXN-901 to TXN-908.
 
 It also covers how every read path resolves a revision that a query does not name (QRY-801), the
-engine side of the REST snapshot (REST-403).
+engine side of the REST snapshot (REST-403), and what the diff functions promise: the update script of
+`xn:diff` and the session both diff functions borrow (QRY-901, QRY-902).
 
 It covers what a failed query releases in a session that outlives it, and what survives the
 failure for the next query (QRY-802).
 
 Last, it covers the aggregates over one number field filtered by that same field, which a page's
-number column answers without a projection index (QRY-901 to QRY-905), and how any filter that a
+number column answers without a projection index (QRY-903 to QRY-907), and how any filter that a
 column decides compares numbers (QRY-904).
 
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
@@ -94,7 +96,7 @@ Code reading of the baseline gives four reasons, and each one shapes a requireme
    (`countPageFromRegions`: number, string, boolean, fused and tree plans) and for the
    *unpredicated* integral sum (`aggregateIntegralPageFromRegions`). At the code baseline a
    predicated sum always takes `parallelGenericPredicateAggregate`, which rebuilds every record.
-   QRY-901 closes this for one shape, an aggregate over the very field its filter compares; the
+   QRY-906 closes this for one shape, an aggregate over the very field its filter compares; the
    shape of QRY-101 still takes the record path.
 3. **Record alignment with nested objects.** The fused kernels pair columns by record through
    `RecordOrdinalRegion.alignedLead`. It requires a field's slots to map to ordinals `0..m-1` in
@@ -672,6 +674,58 @@ A query that succeeds is outside this requirement: the release MUST NOT run for 
 
 The prompt MUST return after a failure without waiting for a store, database or session to close.
 
+## Requirements — diff functions
+
+### QRY-901 — An `xn:diff` script applied to the first revision yields the second
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java)
+- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Partial, because two cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted element is dropped (#1686).
+
+`xn:diff($db, $resource, $rev1, $rev2)` MUST answer an XQuery update script that names the document
+of `$rev1`. Run on the unchanged resource, the script MUST produce a revision whose document equals
+the document of `$rev2`. This MUST hold for every pair of retained revisions, adjacent or not and in
+either order. When the documents are equal, the answer MUST be the empty sequence.
+
+Two documents are *equal* when they have the same nodes in document order, each with the same depth,
+kind, name with prefix and namespace URI, value and set of attributes, and each element with the same
+namespace bindings in scope. Node keys are not part of it, because an inserted node is a new node;
+neither is the order of attributes, nor whether a binding is declared on an element or inherited.
+
+A node *stays* when both revisions hold it under the same parent and in the same order among the
+nodes that stay. From the definition above it follows that:
+
+- every node an operation addresses MUST exist in `$rev1`. An insertion MUST be placed by a sibling
+  that stays or is replaced, or by the parent, and never by a node that `$rev1` does not hold;
+- inserted siblings that stand next to each other MUST keep their order;
+- an attribute MUST be addressed by the node that holds its name in `$rev1`, because insertions are
+  applied before renames and deletions. An attribute removed and set again is a new value;
+- an element whose own namespace declarations changed MUST be replaced as a whole, since the XQuery
+  Update Facility has no expression that changes them, and no other operation may address a node
+  inside it;
+- names in a namespace MUST carry their URI, because the script declares no prefix;
+- values and names MUST be written so that the query parser reads back exactly the same characters,
+  including quotes, backslashes, ampersands, braces, carriage returns and other line ends, characters
+  outside the Basic Multilingual Plane, and text of white space only.
+
+A revision the resource does not have MUST fail the call.
+
+### QRY-902 — A diff borrows the session of the resource
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java of `jn:diff`](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
+- **Verified by:** [XmlDiffSessionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffSessionTest.java); the property of QRY-901 checks the open transactions around every diff
+- **Evidence class:** code+test
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `jn:diff` never closed the session. It keeps the transaction of its document lookup open until the session closes, as every `jn:doc` does; that is not covered here.
+
+A database hands out one session per resource and owns its lifetime (QRY-801). `xn:diff` and
+`jn:diff` MUST NOT close it, whether they answer or fail. A document that the query context read
+before the call, from the collection's cache as well, MUST stay readable after it, a second diff
+MUST answer the same, and a writer that was open during the call MUST be able to commit. `xn:diff`
+MUST close every transaction it opened before it returns or fails, and MUST NOT close another one.
+
 ## Requirements — aggregates over one filtered number field
 
 These requirements cover a query that filters and aggregates the same number field and has no
@@ -685,54 +739,6 @@ sum(for $r in SRC where $r.f ge 10 and $r.f le 90 return $r.f)
 integers of one page, stored per path (FMT). *Column route*: a page's contribution is computed from
 its number column. *Record route*: it is computed from the page's records.
 
-### QRY-901 — Aggregates the number column answers
-
-- **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** `parallelGenericPredicateAggregate`, `planNumberAggregate` and `parallelNumberAggregate` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); `aggregateMatching` of [NumberRegionSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java)
-- **Verified by:** [FilteredNumberAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateTest.java); [NumberRegionFilteredAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateTest.java)
-- **Evidence class:** code+test (local execution)
-- **Gap/note:** The planner hands `sum`, `min`, `max` and `avg` queries to the executor. It leaves `count(for $r in SRC where … return $r.f)` to the generic pipeline, so that `count` over the field is served only to a caller of the executor; `count(… return $r)` keeps the filtered count's route. A disjunction that covers one interval, and an aggregate over another field than the filtered one, are not served. Delta-encoded columns fall back (QRY-902).
-
-The executor MUST answer `sum`, `count`, `min`, `max` and `avg` over `$r.f` from the number columns
-of the pages, when all of the following hold:
-
-- the filter is one comparison, or a conjunction of comparisons, of `$r.f` with numeric literals
-  (`gt`, `ge`, `lt`, `le`, `eq` and their general forms), and it selects one closed interval of
-  integers;
-- the aggregated field is that same `$r.f`;
-- no projection index answers the query;
-- the query reads a committed revision, and the path summary resolves SRC and `f` to one path;
-- the column route is switched on (QRY-905).
-
-A query of any other shape MUST take the route it takes without this requirement.
-
-### QRY-902 — When a page falls back to its records
-
-- **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** `aggregatePageFromNumberColumn` and `aggregateFragmentedPageFromNumberColumn` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
-- **Verified by:** [FilteredNumberAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateTest.java); [FilteredNumberAggregateVersioningTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateVersioningTest.java)
-- **Evidence class:** code+test (local execution)
-- **Gap/note:** The decision is taken per page. A page of decimals or doubles always falls back; its typed columns are not aggregated. A fragment that stores no field name at all, as the deletion of whole records leaves behind, proves nothing and sends its page to the records.
-
-A page MUST be answered from its number column only when that column holds every occurrence the page
-stores: the number of values the column holds for the path of `f` equals the number of slots of the
-page that carry the name `f`. The page falls back to its records when
-
-- one occurrence is a decimal, a double, an integer outside the range of a long, the smallest long
-  (the column does not store it), a string, a boolean, null, an object or an array;
-- the name `f` also occurs on the page under another path;
-- the page has no number column, or one the kernel does not read (a delta-encoded column);
-- the page keeps no list of its field names, as is the case with more than 255 distinct ones.
-
-A record that lacks `f` stores no slot and contributes nothing on either route.
-
-A page stored in several versioned fragments MUST take each slot from the newest fragment that
-stores it. A value that a newer fragment replaces or deletes MUST NOT contribute. When one fragment
-cannot prove its column complete, the whole page falls back.
-
-A page whose stored bounds prove that no value, or every value, lies in the interval MUST give the
-same answer as reading the values.
-
 ### QRY-903 — Both routes give the same answer
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
@@ -741,7 +747,7 @@ same answer as reading the values.
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Three differences from the interpreter predate this requirement and remain on both routes. An object that stores the name `f` more than once: the interpreter reads the first occurrence only, the executor aggregates every occurrence, as the filtered count does. A string, a boolean or an object in a filtered field: the interpreter raises an error, the executor skips the value. `min` and `max` over matching integers and decimals together: the executor returns an integer extreme as `xs:decimal`, the interpreter as `xs:integer`.
 
-For every query of QRY-901 the column route and the record route MUST give the same value of the
+For every query of QRY-906 the column route and the record route MUST give the same value of the
 same type, whichever pages take which route, at every thread count and in every revision:
 
 - both routes aggregate the same occurrences, each with its own value, exactly once;
@@ -758,7 +764,7 @@ same type, whichever pages take which route, at every thread count and in every 
 - **Code:** `longIntervalOf`, `foldNumericInterval`, `foldBranchInterval` and `selectDouble` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [SignedZeroBounds.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/SignedZeroBounds.java) `undecided`
 - **Verified by:** [ColumnFilterDoubleLiteralTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ColumnFilterDoubleLiteralTest.java); [SignedZeroBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/SignedZeroBoundsTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** The rule holds for every filter a page's columns decide: counts, disjunctions, negations, several fields, grouped counts and the aggregates of QRY-901.
+- **Gap/note:** The rule holds for every filter a page's columns decide: counts, disjunctions, negations, several fields, grouped counts and the aggregates of QRY-906.
 
 A comparison with an `xs:double` literal compares two doubles: the stored number is converted to a
 double first. Several integers above 2^53, and several decimals, share one double. Negative zero
@@ -789,6 +795,54 @@ selects:
   interval and gives count, exact sum, minimum and maximum, or declines. It MUST NOT read the
   encoding itself.
 
+### QRY-906 — Aggregates the number column answers
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `parallelGenericPredicateAggregate`, `planNumberAggregate` and `parallelNumberAggregate` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); `aggregateMatching` of [NumberRegionSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java)
+- **Verified by:** [FilteredNumberAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateTest.java); [NumberRegionFilteredAggregateTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The planner hands `sum`, `min`, `max` and `avg` queries to the executor. It leaves `count(for $r in SRC where … return $r.f)` to the generic pipeline, so that `count` over the field is served only to a caller of the executor; `count(… return $r)` keeps the filtered count's route. A disjunction that covers one interval, and an aggregate over another field than the filtered one, are not served. Delta-encoded columns fall back (QRY-907).
+
+The executor MUST answer `sum`, `count`, `min`, `max` and `avg` over `$r.f` from the number columns
+of the pages, when all of the following hold:
+
+- the filter is one comparison, or a conjunction of comparisons, of `$r.f` with numeric literals
+  (`gt`, `ge`, `lt`, `le`, `eq` and their general forms), and it selects one closed interval of
+  integers;
+- the aggregated field is that same `$r.f`;
+- no projection index answers the query;
+- the query reads a committed revision, and the path summary resolves SRC and `f` to one path;
+- the column route is switched on (QRY-905).
+
+A query of any other shape MUST take the route it takes without this requirement.
+
+### QRY-907 — When a page falls back to its records
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `aggregatePageFromNumberColumn` and `aggregateFragmentedPageFromNumberColumn` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
+- **Verified by:** [FilteredNumberAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateTest.java); [FilteredNumberAggregateVersioningTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateVersioningTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The decision is taken per page. A page of decimals or doubles always falls back; its typed columns are not aggregated. A fragment that stores no field name at all, as the deletion of whole records leaves behind, proves nothing and sends its page to the records.
+
+A page MUST be answered from its number column only when that column holds every occurrence the page
+stores: the number of values the column holds for the path of `f` equals the number of slots of the
+page that carry the name `f`. The page falls back to its records when
+
+- one occurrence is a decimal, a double, an integer outside the range of a long, the smallest long
+  (the column does not store it), a string, a boolean, null, an object or an array;
+- the name `f` also occurs on the page under another path;
+- the page has no number column, or one the kernel does not read (a delta-encoded column);
+- the page keeps no list of its field names, as is the case with more than 255 distinct ones.
+
+A record that lacks `f` stores no slot and contributes nothing on either route.
+
+A page stored in several versioned fragments MUST take each slot from the newest fragment that
+stores it. A value that a newer fragment replaces or deletes MUST NOT contribute. When one fragment
+cannot prove its column complete, the whole page falls back.
+
+A page whose stored bounds prove that no value, or every value, lies in the interval MUST give the
+same answer as reading the values.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -805,7 +859,7 @@ numeric and boolean literals in membership tests, nested `N` (`$r.user.score`), 
 this filter keep their current route. Serving `avg`, `min` and `max` under a membership filter is a
 later extension. None of them is claimed by QRY-101.
 
-QRY-901 serves one field that is both filtered and aggregated. Filtering one field and aggregating
+QRY-906 serves one field that is both filtered and aggregated. Filtering one field and aggregating
 another needs the record linkage of QRY-302 and stays on the record path, as do disjunctions,
 filters over a decimal or double column, and a page whose number column is delta-encoded.
 
@@ -840,11 +894,13 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-702 | See [QRY-702 verification](#qry-702--planner-estimates-never-depend-on-the-refusing-getter). | partial |
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
-| QRY-901 | `FilteredNumberAggregateTest`; `NumberRegionFilteredAggregateTest` | partial |
-| QRY-902 | `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest` | partial |
-| QRY-903 | jqwik `FilteredNumberAggregateProperty` and `NumberRegionFilteredAggregateProperty`; the two tests above | partial |
+| QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
+| QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
+| QRY-903 | jqwik `FilteredNumberAggregateProperty` and `NumberRegionFilteredAggregateProperty`; `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest` | partial |
 | QRY-904 | `ColumnFilterDoubleLiteralTest`; `SignedZeroBoundsTest` | partial |
 | QRY-905 | `FilteredNumberAggregateWorkBudgetTest`; `FilteredNumberAggregateReadsTest`; `NumberRegionFilteredAggregateAllocationTest` | partial |
+| QRY-906 | `FilteredNumberAggregateTest`; `NumberRegionFilteredAggregateTest` | partial |
+| QRY-907 | `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

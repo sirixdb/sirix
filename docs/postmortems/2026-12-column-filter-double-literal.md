@@ -1,7 +1,7 @@
 # Bug: column filters compared double literals exactly
 
 - Fix / issue: no issue; found while specifying the filtered aggregates of
-  [QRY-901](../../spec/QRY-query-execution.md#qry-901--aggregates-the-number-column-answers), fixed by
+  [QRY-906](../../spec/QRY-query-execution.md#qry-906--aggregates-the-number-column-answers), fixed by
   the pull request that adds this file.
 - Symptom: a filtered count answered from the page columns could differ from the interpreter. For
   integers around 2^53, `$r.x gt 9007199254740992e0` counted 160 records where the interpreter counts

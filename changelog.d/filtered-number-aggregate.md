@@ -8,5 +8,5 @@ section: Added
   range of a long or a second field of the same name under another path is answered from its records,
   as before. The results do not change. `-Dsirix.scan.regionsOnly=false` switches the route off
   together with the filtered count's
-  ([QRY-901](spec/QRY-query-execution.md#qry-901--aggregates-the-number-column-answers) to
-  [QRY-905](spec/QRY-query-execution.md#qry-905--cost-switch-and-kernel-boundary)).
+  ([QRY-903](spec/QRY-query-execution.md#qry-903--both-routes-give-the-same-answer) to
+  [QRY-907](spec/QRY-query-execution.md#qry-907--when-a-page-falls-back-to-its-records)).

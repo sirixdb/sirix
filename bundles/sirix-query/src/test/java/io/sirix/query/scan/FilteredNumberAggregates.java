@@ -9,7 +9,7 @@ import io.sirix.query.scan.QryFixture.Outcome;
 import java.util.List;
 
 /**
- * The queries of QRY-901 and the two ways an executor answers them, with the pages each one took.
+ * The queries of QRY-906 and the two ways an executor answers them, with the pages each one took.
  */
 public final class FilteredNumberAggregates {
 

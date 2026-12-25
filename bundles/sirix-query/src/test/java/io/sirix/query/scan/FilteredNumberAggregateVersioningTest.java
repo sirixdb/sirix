@@ -27,7 +27,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  * more, and still to the older ones.
  */
 @Isolated
-@Verifies("QRY-902")
+@Verifies("QRY-907")
 @Verifies("QRY-903")
 final class FilteredNumberAggregateVersioningTest {
 

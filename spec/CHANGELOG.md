@@ -2,14 +2,23 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [QRY-901](QRY-query-execution.md#qry-901--aggregates-the-number-column-answers) to
-  [QRY-905](QRY-query-execution.md#qry-905--cost-switch-and-kernel-boundary). `sum`, `count`, `min`,
+- Add [QRY-903](QRY-query-execution.md#qry-903--both-routes-give-the-same-answer) to
+  [QRY-907](QRY-query-execution.md#qry-907--when-a-page-falls-back-to-its-records). `sum`, `count`, `min`,
   `max` and `avg` over a number field that the same query filters are answered from the page's
   number column. They state when a page falls back to its records, that both routes give the same
   exact answer, and what a page that falls back may cost.
   [QRY-904](QRY-query-execution.md#qry-904--a-filter-decided-by-columns-compares-as-the-language-does)
   states for every filter decided by columns that a comparison with an `xs:double` literal compares
   doubles.
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
+  A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
+  mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
+  spelling Gradle accepts for a project directory. A built bundle the lane's module table does not
+  name, and a `settings.gradle` that cannot be read, still fail selection.
+  [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection) says the same for
+  requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
+  bundle is outside the build or its changes are only comments and white space, selects no test.
+
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
@@ -28,6 +37,10 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
+  and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
+  script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
+  the resource open and holds no transaction afterwards.
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.

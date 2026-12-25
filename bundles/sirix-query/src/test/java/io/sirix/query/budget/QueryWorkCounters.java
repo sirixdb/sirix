@@ -83,7 +83,7 @@ public final class QueryWorkCounters {
       WorkCounter.alwaysOn("served.valueEmissions", "one predicate scan whose projected field came from column slices",
           SirixVectorizedExecutor::predicateValueEmissionsServedCount);
 
-  /** A page a filtered aggregate (QRY-901) answered from its number column, without its records. */
+  /** A page a filtered aggregate (QRY-906) answered from its number column, without its records. */
   public static final WorkCounter FILTERED_AGGREGATE_PAGES = WorkCounter.alwaysOn("served.filteredAggregatePages",
       "one page of a filtered aggregate answered from its number column",
       SirixVectorizedExecutor::filteredAggregatePagesServed);

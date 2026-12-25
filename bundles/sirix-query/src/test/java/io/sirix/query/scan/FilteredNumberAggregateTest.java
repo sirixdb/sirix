@@ -39,8 +39,8 @@ import org.junit.jupiter.params.provider.ValueSource;
  * the result is the record route's, and the interpreter's, either way.
  */
 @Isolated
-@Verifies("QRY-901")
-@Verifies("QRY-902")
+@Verifies("QRY-906")
+@Verifies("QRY-907")
 @Verifies("QRY-903")
 final class FilteredNumberAggregateTest {
 
