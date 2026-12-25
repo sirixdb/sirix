@@ -6,6 +6,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -13,12 +14,14 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
 import io.sirix.index.vector.json.JsonVectorIndexImpl;
+import io.sirix.page.VectorPage;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.Mockito;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -27,6 +30,12 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.when;
 
 /** Vectors of every commit are stored, and an older revision keeps finding its own only. */
 final class VectorIndexLaterCommitTest {
@@ -100,6 +109,68 @@ final class VectorIndexLaterCommitTest {
     }
   }
 
+  /** The numbers of the indexes are the caller's choice: neither gapless nor created in order. */
+  @Test
+  void indexesWhoseNumbersHaveGapsKeepTheVectorsOfLaterCommits() {
+    final IndexDef[] gapped = {definition(9), definition(2), definition(70)};
+    try (Database<JsonResourceSession> database = databaseWithResource(VersioningType.SLIDING_SNAPSHOT);
+        JsonResourceSession session = database.beginResourceSession("r");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      for (int commit = 1; commit <= 3; commit++) {
+        for (int index = 0; index < gapped.length; index++) {
+          if (commit == 1) {
+            vectors.createIndex(writer.getStorageEngineWriter(), gapped[index], DatabaseType.JSON);
+          }
+          vectors.insertVector(writer.getStorageEngineWriter(), gapped[index], document(commit, index), vector(commit));
+        }
+        writer.commit();
+      }
+      for (int revision = 1; revision <= 3; revision++) {
+        for (int index = 0; index < gapped.length; index++) {
+          final int number = index;
+          assertEquals(
+              IntStream.rangeClosed(1, revision)
+                       .mapToObj(commit -> document(commit, number))
+                       .collect(Collectors.toSet()),
+              documents(session, revision, gapped[index]), "revision " + revision + ", index " + gapped[index].getID());
+        }
+      }
+    }
+  }
+
+  /** The first commit already gives the index two levels, which the page has to keep as well. */
+  @Test
+  void anIndexWithAHighNumberKeepsItsLevels() {
+    final int stored = Constants.NDP_NODE_COUNT * 3 / 2;
+    final IndexDef high = definition(7);
+    try (Database<JsonResourceSession> database = databaseWithResource(VersioningType.SLIDING_SNAPSHOT);
+        JsonResourceSession session = database.beginResourceSession("r");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      vectors.createIndex(writer.getStorageEngineWriter(), high, DatabaseType.JSON);
+      for (int position = 1; position <= stored; position++) {
+        vectors.insertVector(writer.getStorageEngineWriter(), high, position, vector(position));
+      }
+      writer.commit();
+      try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(1)) {
+        for (int position = 1; position <= stored; position++) {
+          final VectorNode vector = reader.getStorageEngineReader().getRecord(position + 1, IndexType.VECTOR, 7);
+          assertEquals(position, vector.getDocumentNodeKey());
+        }
+      }
+    }
+  }
+
+  /** Such an index was stored before the repair. A new vector must not replace its description. */
+  @Test
+  void anIndexStoredWithoutItsHighestKeyRefusesAVector() {
+    final StorageEngineWriter writer = mock(StorageEngineWriter.class);
+    when(writer.getRecord(1L, IndexType.VECTOR, 0)).thenReturn(new VectorIndexMetadataNode(1L, DIMENSION, "L2", 1));
+    when(writer.getVectorPage(any())).thenReturn(new VectorPage());
+
+    assertThrows(IllegalStateException.class, () -> vectors.insertVector(writer, definitions[0], 1, vector(1)));
+    Mockito.verify(writer, never()).createRecord(any(), any(), anyInt());
+  }
+
   @Test
   void aVectorThatALaterCommitDeletesIsGoneFromThenOn() {
     try (Database<JsonResourceSession> database = databaseWithResource(VersioningType.SLIDING_SNAPSHOT);
@@ -157,9 +228,12 @@ final class VectorIndexLaterCommitTest {
   }
 
   private Set<Long> documents(final JsonResourceSession session, final int revision) {
+    return documents(session, revision, definitions[0]);
+  }
+
+  private Set<Long> documents(final JsonResourceSession session, final int revision, final IndexDef index) {
     try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
-      final VectorSearchResult found =
-          vectors.searchKnn(reader.getStorageEngineReader(), definitions[0], vector(0), COMMITS);
+      final VectorSearchResult found = vectors.searchKnn(reader.getStorageEngineReader(), index, vector(0), COMMITS);
       return IntStream.range(0, found.count()).mapToObj(found::nodeKeyAt).collect(Collectors.toSet());
     }
   }
