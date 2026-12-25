@@ -2,6 +2,14 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-405](FMT-disk-format.md#fmt-405--inventory-of-the-frozen-corpus) to
+  [FMT-408](FMT-disk-format.md#fmt-408--the-freeze-and-the-frozen-files) and amend
+  [FMT-208](FMT-disk-format.md#fmt-208--composite-formats-and-codecs): the
+  [inventory](FMT-corpus-inventory.md) of what the frozen corpus has to contain, a generator whose
+  output is the same on every platform apart from a closed list of differences, the answers a reader
+  has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
+  byte changes its form.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

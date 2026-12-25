@@ -1,0 +1,125 @@
+package io.sirix.format.corpus;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * FMT-408: the freeze writes complete archives once, and nothing at all when something is wrong.
+ */
+@DisplayName("Freeze of the corpus")
+final class CorpusFreezeTest {
+
+  /** Small members, one of them with a path in its settings that a reader follows. */
+  private static final Set<String> SMALL = Set.of("json-empty-array", "json-encrypted", "xml-reverted");
+
+  @TempDir
+  Path temporary;
+
+  private static List<CorpusMember> small() {
+    return CorpusMembers.all().stream().filter(member -> SMALL.contains(member.name())).toList();
+  }
+
+  private static CorpusInventory inventoryWith(final String replaced, final String by) throws IOException {
+    return CorpusInventory.parse(Files.readAllLines(CorpusInventory.repository().resolve(CorpusInventory.FILE))
+                                      .stream()
+                                      .map(line -> line.replace(replaced, by))
+                                      .toList());
+  }
+
+  private static CorpusInventory inventoryWithoutOpenRows() throws IOException {
+    return inventoryWith("| open: ", "| left out: ");
+  }
+
+  private void assertNothingWritten() throws IOException {
+    try (Stream<Path> files = Files.list(temporary)) {
+      assertEquals(List.of(), files.toList());
+    }
+  }
+
+  @Test
+  void theArchivesAreCompleteReadableAndSayNothingAboutTheMachine() throws Exception {
+    final Path release = temporary.resolve("1.0");
+    CorpusFreeze.freeze(release, inventoryWithoutOpenRows(), small());
+
+    assertEquals(List.of("SHA256SUMS", "json-empty-array.zip", "json-encrypted.zip", "xml-reverted.zip"),
+        CorpusFiles.files(release));
+    final Map<String, String> sums = CorpusFiles.sums(release);
+    assertEquals(3, sums.size());
+    assertEquals(sums, CorpusFiles.actualSums(release));
+    final List<Path> archives = CorpusFreeze.archives(temporary);
+    assertEquals(3, archives.size());
+    for (final Path archive : archives) {
+      final Path store = temporary.resolve(CorpusFreeze.memberOf(archive));
+      CorpusFiles.unpack(archive, store);
+      for (final String file : CorpusFiles.files(store)) {
+        final String content = new String(Files.readAllBytes(store.resolve(file)), StandardCharsets.ISO_8859_1);
+        assertFalse(content.contains("sirix-corpus-freeze"), file);
+      }
+      CorpusFiles.relocate(store, store.toString());
+      assertEquals(List.of(), CorpusReader.check(store));
+    }
+
+    final Path archive = archives.getFirst();
+    Files.write(archive, new byte[] {0}, StandardOpenOption.APPEND);
+    assertNotEquals(sums, CorpusFiles.actualSums(release));
+
+    assertThrows(FileAlreadyExistsException.class,
+        () -> CorpusFreeze.freeze(release, inventoryWithoutOpenRows(), small()));
+  }
+
+  @Test
+  void anOpenRowStopsTheFreeze() throws IOException {
+    final CorpusInventory inventory = inventoryWith("| left out: ", "| open: ");
+    final IllegalStateException refused = assertThrows(IllegalStateException.class,
+        () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory, small()));
+    assertTrue(refused.getMessage().contains("NodeKind.VALUE_DICTIONARY_COLLISION"), refused::getMessage);
+    assertNothingWritten();
+  }
+
+  @Test
+  void aMemberThatDoesNotFitTheInventoryStopsTheFreeze() throws IOException {
+    final CorpusInventory inventory = CorpusInventory.parse(
+        Files.readAllLines(CorpusInventory.repository().resolve(CorpusInventory.FILE))
+             .stream()
+             .filter(line -> !line.contains("| open: ") && !line.startsWith("| `extreme:empty-document`"))
+             .toList());
+    final IllegalStateException refused =
+        assertThrows(IllegalStateException.class, () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory,
+            small().stream().filter(member -> member.name().equals("json-empty-array")).toList()));
+    assertTrue(refused.getMessage().contains("json-empty-array holds extreme:empty-document"), refused::getMessage);
+    assertNothingWritten();
+  }
+
+  @Test
+  void thereIsNothingToFreezeWhenEveryMemberIsFrozen() throws IOException {
+    final CorpusInventory inventory = inventoryWithoutOpenRows();
+    assertThrows(IllegalStateException.class,
+        () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory, List.of()));
+    assertNothingWritten();
+  }
+
+  @Test
+  void theCommandWantsTheNumberOfARelease() {
+    for (final String[] arguments : new String[][] {{}, {"1"}, {"../1.0"}, {"1.0", "1.1"}, {"1.0.0"}}) {
+      assertThrows(IllegalArgumentException.class, () -> CorpusFreeze.main(arguments));
+    }
+  }
+}

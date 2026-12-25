@@ -230,6 +230,27 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/changelog_fragments.py check --base-sha "$BASE_SHA"
 
+  FrozenCorpus:
+    name: Frozen format corpus
+    # The stores a release froze are never changed, added to or removed: FMT-408 in
+    # spec/FMT-disk-format.md. A new release directory is allowed.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout PR merge revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so the merge base of the pull request is resolvable.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Refuse a change of a frozen file
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/frozen_corpus.py check --base-sha "$BASE_SHA"
+
   PrivateText:
     name: Private text gate
     # Refuse private text - absolute user directories, pooled worktree paths, new top-level
