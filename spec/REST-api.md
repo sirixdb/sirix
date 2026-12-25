@@ -895,8 +895,9 @@ subtree establishes such evidence. Identity of just the root record or its conta
 unchanged root revision stamp, or the same root key, parent and ROLLING hash in both revisions
 does not establish it. The two revisions may store their records in page tries of different height:
 a document that outgrows its trie gets a new level above the old root. The storage of a record that
-both tries cover is then still comparable, and the pair MUST NOT be treated as one without evidence. Pruning does not excuse comparing the root's placement in its parent's
-child order under REST-302 clause 1. Where sufficient evidence is absent the computed source MUST
+both tries cover is then still comparable, and the pair MUST NOT be treated as one without
+evidence. Pruning does not excuse comparing the root's placement in its parent's child order
+under REST-302 clause 1. Where sufficient evidence is absent the computed source MUST
 compare the subtree even when the ROLLING hashes agree. A ROLLING hash alone MUST NOT be used as
 evidence of equality.
 
