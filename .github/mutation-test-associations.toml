@@ -284,7 +284,7 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.b
 # TXN-614: the start snapshot, its pins and its file copy are observed through whole backups.
 [[association]]
 class = "io.sirix.backup.BackupSnapshot"
-tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.backup.BackupDerivedResourceTest"]
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest"]
 
 [[association]]
 class = "io.sirix.access.BackupPins"
