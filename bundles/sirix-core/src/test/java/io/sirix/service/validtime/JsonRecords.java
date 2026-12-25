@@ -21,7 +21,7 @@ final class JsonRecords implements AutoCloseable {
   final Path path;
   final Database<JsonResourceSession> database;
   final JsonResourceSession session;
-  final JsonNodeTrx wtx;
+  JsonNodeTrx wtx;
 
   /** Stores {@code json} as revision 1. */
   JsonRecords(final Path path, final String json) {
@@ -37,6 +37,11 @@ final class JsonRecords implements AutoCloseable {
     session = database.beginResourceSession(RESOURCE);
     wtx = session.beginNodeTrx();
     wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
+  }
+
+  /** Replaces a writer that a test has closed. */
+  void reopenWriter() {
+    wtx = session.beginNodeTrx();
   }
 
   /** Gives up what the writer has not committed. */

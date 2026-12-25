@@ -1221,6 +1221,18 @@ class = "io.sirix.service.validtime.JsonPatchOperation"
 tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.ValidTimeSplitPatchProperty"]
 
 [[association]]
+class = "io.sirix.service.validtime.ValidTimeSplit"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.JsonValidTimeRecords"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeSplitResult"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest"]
+
+[[association]]
 class = "io.sirix.service.validtime.MemberName"
 tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest"]
 

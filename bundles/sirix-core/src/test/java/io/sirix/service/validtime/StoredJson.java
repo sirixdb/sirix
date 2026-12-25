@@ -8,8 +8,11 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.axis.DescendantAxis;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -82,5 +85,34 @@ final class StoredJson {
     final Map<String, Long> keys = new HashMap<>();
     read(rtx, nodeKey, "", keys);
     return keys.get(pointer);
+  }
+
+  /** The node keys of the children of {@code nodeKey}, in order. */
+  static List<Long> childKeys(final JsonNodeReadOnlyTrx rtx, final long nodeKey) {
+    final List<Long> keys = new ArrayList<>();
+    rtx.moveTo(nodeKey);
+    for (long child = rtx.getFirstChildKey(); rtx.moveTo(child); child = rtx.getRightSiblingKey()) {
+      keys.add(child);
+    }
+    return keys;
+  }
+
+  /** Every node of the document with its key, kind, name and value, repeated names included. */
+  static String readLoosely(final JsonNodeReadOnlyTrx rtx) {
+    final StringBuilder nodes = new StringBuilder();
+    final long cursor = rtx.getNodeKey();
+    rtx.moveToDocumentRoot();
+    for (final DescendantAxis axis = new DescendantAxis(rtx); axis.hasNext();) {
+      nodes.append(axis.nextLong())
+           .append(' ')
+           .append(rtx.getKind())
+           .append(' ')
+           .append(rtx.getName())
+           .append(' ')
+           .append(rtx.getValue())
+           .append('\n');
+    }
+    rtx.moveTo(cursor);
+    return nodes.toString();
   }
 }
