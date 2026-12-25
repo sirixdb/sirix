@@ -8,6 +8,15 @@
   `maxChildren` and `numberOfNodes` say exactly which nodes the answer holds. Drop the
   serializer notes from the gap of
   [REST-101](REST-api.md#rest-101--one-rest-schema-baseline).
+- Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
+  A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
+  mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
+  spelling Gradle accepts for a project directory. A built bundle the lane's module table does not
+  name, and a `settings.gradle` that cannot be read, still fail selection.
+  [CONV-406](CONV-conventions.md#conv-406--requirement-derived-test-selection) says the same for
+  requirement-derived tests: a changed main source that CONV-205 keeps out of mutation, whether its
+  bundle is outside the build or its changes are only comments and white space, selects no test.
+
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
@@ -26,6 +35,10 @@
   summary, and any doubt counts as changed code. Its dispositions entries are judged as before and
   are never told to remap or delete a mutant the lane did not measure. The scheduled full-scope
   report (CONV-206) is unchanged and still mutates every source its window changed.
+- Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
+  and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
+  script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
+  the resource open and holds no transaction afterwards.
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
