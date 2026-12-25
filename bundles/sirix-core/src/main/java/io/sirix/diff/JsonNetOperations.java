@@ -172,7 +172,8 @@ final class JsonNetOperations {
       }
       if (oldKey != NO_KEY && before.kept.contains(oldKey)) {
         // The delete of a node that kept its place. It may still have a new name or value.
-        if (hasOtherName(oldKey) || hasOtherValue(oldKey)) {
+        moveBothTo(oldKey);
+        if (!hasSameValue() || !Objects.equals(before.revision.getName(), after.revision.getName())) {
           net.addAll(writer.apply(new DiffTuple(DiffType.UPDATED, oldKey, oldKey, null)));
         }
         asRecorded = false;
@@ -342,22 +343,22 @@ final class JsonNetOperations {
    * got another notation (JAPI-307); such a value is removed from the update.
    */
   private boolean changes(final JsonObject update, final long key) {
-    if (update.has("type") && !hasOtherValue(key)) {
-      update.remove("type");
-      update.remove("value");
+    if (update.has("type")) {
+      moveBothTo(key);
+      if (hasSameValue()) {
+        update.remove("type");
+        update.remove("value");
+      }
     }
     return update.has("name") || update.has("type");
   }
 
-  private boolean hasOtherName(final long key) {
+  private void moveBothTo(final long key) {
     before.moveTo(key);
     after.moveTo(key);
-    return !Objects.equals(before.revision.getName(), after.revision.getName());
   }
 
-  private boolean hasOtherValue(final long key) {
-    before.moveTo(key);
-    after.moveTo(key);
-    return !JsonDiffSerializer.sameValue(before.revision, after.revision);
+  private boolean hasSameValue() {
+    return JsonDiffSerializer.sameValue(before.revision, after.revision);
   }
 }

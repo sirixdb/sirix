@@ -261,6 +261,20 @@ class JsonNetOperationsTest {
   }
 
   @Test
+  void ofTwoMovedSiblingsThatChangedPlacesOneIsReported() throws IOException {
+    afterCommit("[1,2,3,4]", writer -> {
+      writer.moveTo(4);
+      writer.moveSubtreeToRightSibling(3);
+      writer.moveTo(5);
+      writer.moveSubtreeToRightSibling(2);
+      for (final long child : new long[] {2, 3}) {
+        writer.moveTo(1);
+        writer.moveSubtreeToFirstChild(child);
+      }
+    }, (session, recorded) -> assertEquals(2, net(session, recorded).size()));
+  }
+
+  @Test
   void aSelectionHoldsTheOperationsOfItsSubtreeInDocumentOrder() throws IOException {
     afterCommit(ARRAYS, writer -> {
       writer.moveTo(7);

@@ -16,6 +16,7 @@ import io.sirix.service.json.serialize.DiffReadSerializer;
 import io.sirix.service.json.serialize.DiffReadWork;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -60,28 +61,30 @@ final class DiffReadTrieHeightWorkBudgetTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void aPairOfDifferentTrieHeightsReadsInProportionToTheChange(final StorageType storage) {
-    assertReadsFollowTheChange(storage);
+    assertReadsFollowTheChange(storage, VersioningType.SLIDING_SNAPSHOT);
   }
 
   /**
    * The same under the opt-in chunk-framed body, where a removed record is known only once its part
-   * of the page is expanded.
+   * of the page is expanded. Only a page of one full image is expanded in part.
    */
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void aPairOfDifferentTrieHeightsReadsTheSameUnderTheChunkFramedBody(final StorageType storage) {
     final boolean previous = ChunkedBodyConfig.setEnabledForTesting(true);
+    final int previousTarget = ChunkedBodyConfig.setTargetChunkBytesForTesting(256);
     try {
       final long written = PageKind.chunkedBodiesWritten();
-      assertReadsFollowTheChange(storage);
+      assertReadsFollowTheChange(storage, VersioningType.FULL);
       assertTrue(PageKind.chunkedBodiesWritten() > written,
           "no record page was written chunk-framed, so this case would prove nothing");
     } finally {
+      ChunkedBodyConfig.setTargetChunkBytesForTesting(previousTarget);
       ChunkedBodyConfig.setEnabledForTesting(previous);
     }
   }
 
-  private void assertReadsFollowTheChange(final StorageType storage) {
+  private void assertReadsFollowTheChange(final StorageType storage, final VersioningType versioning) {
     final Path path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (var database = Databases.openJsonDatabase(path)) {
@@ -93,6 +96,7 @@ final class DiffReadTrieHeightWorkBudgetTest {
                                                        .hashType(settings.hashKind)
                                                        .descendantCounts(settings.counts)
                                                        .storageType(storage)
+                                                       .versioningApproach(versioning)
                                                        .storeDiffs(false)
                                                        .build());
           try (var session = database.beginResourceSession(resource)) {
@@ -187,8 +191,11 @@ final class DiffReadTrieHeightWorkBudgetTest {
       }
     };
     final var output = new ByteArrayOutputStream();
+    // The pages come from the file and not from the writer's cache, first for the lookup of one node.
+    Databases.getGlobalBufferManager().clearAllCaches();
     try (var before = session.beginNodeReadOnlyTrx(oldRevision);
         var after = session.beginNodeReadOnlyTrx(newRevision)) {
+      assertTrue(before.moveTo(keys.tail) && after.moveTo(keys.tail));
       new DiffReadSerializer(before, after, "db", session.getResourceConfig().getName(), 0, false, -1, false, -1, false,
           3, 5000, 8, false, output, new DiffReadWork(() -> {
             reads[2]++;
