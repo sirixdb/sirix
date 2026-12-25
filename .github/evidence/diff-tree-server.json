@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-rest-api-offlinetest-io.sirix.rest.crud.diffearlydisconnecttest",
+      "kind": "fail-before",
+      "commit": "fad776c8adb2b5d7ced811977a219c22c1fddbcc",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-rest-api:offlineTest",
+      "filter": "io.sirix.rest.crud.DiffEarlyDisconnectTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.diff.concurrentxmldifftest",
+      "kind": "fail-before",
+      "commit": "fad776c8adb2b5d7ced811977a219c22c1fddbcc",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.diff.ConcurrentXmlDiffTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 1,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 1,
+      "base_failed": 1
+    }
+  ]
+}
