@@ -149,13 +149,18 @@ changes instead of 256 or 4,096.
 **Not counted.** Instructions and times. A paired timing of cold and warm aggregate queries on a quiet
 machine must follow before a merge.
 
-## Choices the maintainer may decide differently
+## Decided choices
 
-The specification of the narrow form is
-[FMT-601 to FMT-605](../spec/FMT-disk-format.md#temporal-aggregate-slots-fmt-601-to-fmt-605). Each
-choice below is made there as recommended. The last column says what the other choice costs.
+**The maintainer accepted the 12 choices below on 2026-12-25.** They can be changed until the 1.0
+format is frozen. The specification,
+[FMT-601 to FMT-605](../spec/FMT-disk-format.md#temporal-aggregate-slots-fmt-601-to-fmt-605), has them
+as accepted. The last column says what the other choice costs.
 
-| Choice | Recommended and specified | The other choice |
+The acceptance has a condition, set by the maintainer on the same day for every part of the 1.0 storage
+format: no measurable slowdown, for reads and for commits. A part that is measurably slower than main
+does not go in as it is, and smaller size is no excuse for it.
+
+| Choice | Accepted | The other choice |
 |---|---|---|
 | Width of a column | Bits, 0 to 64 | Whole bytes: a read saves a shift and a mask, the parts grow by 29 % and 17 % in the two stores above |
 | One width for a whole part | One base and width per column and part | One per block of rows: narrower in long parts, but a read needs the block header first, which can lie in another chunk |

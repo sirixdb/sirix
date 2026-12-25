@@ -1538,6 +1538,11 @@ part chunk, 4 revision mapping. FMT-601 to FMT-603 fix the bytes of the kinds th
 data. The header slot keeps its form, `[format:i32 BE = 6][next part id:i64 BE][unsupported rows:i64 BE]`,
 and so does the revision mapping ([DISK_FORMAT.md](../docs/DISK_FORMAT.md#2-pages)).
 
+The maintainer accepted the layout choices of FMT-601 to FMT-605 on 2026-12-25; they are listed in
+[TEMPORAL_AGGREGATE_BYTES.md](../docs/TEMPORAL_AGGREGATE_BYTES.md#decided-choices). They can be changed
+until the 1.0 format is frozen, and they hold on one condition: no measurable slowdown against the
+eight-byte form, for reads and for commits.
+
 These notations are used below.
 
 - `bits(v)` is the smallest `w` with `v < 2^w`, taking `v` as unsigned. `bits(0)` is 0.
