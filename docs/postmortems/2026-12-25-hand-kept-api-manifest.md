@@ -12,7 +12,8 @@
   9d82482c, e5513c0a, 2a269da8, 9e171e76, 34aa4088, c317f6c6, 295c5cf2 and 25cb3ddf each did.
 - Root cause: the list was a copy of the sources, made by hand, with nothing that compared the two. The
   checksums could show that a file had changed but no job read them, and they could not say which
-  member. Signatures were copied from source text, so members inherited from an unlisted supertype were
+  member. For six types, `ResourceConfiguration` among them, the checksum had been refreshed and the
+  missing members had not been added. Signatures were copied from source text, so members inherited from an unlisted supertype were
   invisible: `concat(String...)`, which four stable exceptions inherit from `SirixRuntimeException`, was
   never listed.
 - Why tests missed it: two tests read the manifest, each for the members of its own feature. The
