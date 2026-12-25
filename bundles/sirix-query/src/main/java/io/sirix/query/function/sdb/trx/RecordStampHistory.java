@@ -95,10 +95,11 @@ final class RecordStampHistory {
           return changeOf(at.getLastModifiedRevisionNumber());
         }
         if (notYetAllocated(at, nodeKey)) {
-          return NONE;
+          break;
         }
       }
     }
+    return NONE;
   }
 
   private boolean holds(final NodeReadOnlyTrx at) {

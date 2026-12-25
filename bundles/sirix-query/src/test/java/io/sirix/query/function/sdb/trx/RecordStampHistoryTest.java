@@ -13,6 +13,8 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.service.InsertPosition;
+import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.spec.Verifies;
 import io.brackit.query.util.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -105,6 +107,33 @@ final class RecordStampHistoryTest {
     });
     assertEquals("1 2 3", history("reverted"));
     assertEquals(1, opened("reverted") - opened("plain"), "the revision before the revert is opened once more");
+  }
+
+  /**
+   * The member is gone in source revision 2, where the copy starts, and back in 3: in the copy only
+   * revision 2 ever held it.
+   */
+  @Test
+  void aNodeThatARevertBroughtIntoACopyHasNoOlderRevision() {
+    resource("source", writer -> {
+      assertTrue(writer.moveTo(MEMBER));
+      writer.remove();
+      writer.commit(); // 2
+      writer.revertTo(1);
+      writer.commit(); // 3
+    });
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("copy").storeNodeHistory(false).build()));
+      try (final JsonResourceSession source = database.beginResourceSession("source");
+          final JsonResourceSession copy = database.beginResourceSession("copy");
+          final JsonNodeReadOnlyTrx from = source.beginNodeReadOnlyTrx(2);
+          final JsonNodeTrx writer = copy.beginNodeTrx()) {
+        new JsonResourceCopy.Builder(writer, from, InsertPosition.AS_FIRST_CHILD).copyAllRevisionsUpToMostRecent()
+                                                                                 .build()
+                                                                                 .call();
+      }
+    }
+    assertEquals("2", history("copy"));
   }
 
   /** Revision 1 holds the member; {@code later} commits the others. */
