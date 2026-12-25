@@ -3,12 +3,12 @@ package io.sirix.rest.crud.xml
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
-import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.rest.crud.WriteTurns
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
@@ -71,11 +71,10 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
         resFileToStore: String, ctx: RoutingContext
     ) {
-        val vertxContext = ctx.vertx().orCreateContext
+        val dbFile = location.resolve(databaseName)
 
-        vertxContext.executeBlocking {
+        WriteTurns.inTurn(dbFile.resolve(resPathName)) {
             val sirixDBUser = SirixDBUser.create(ctx)
-            val dbFile = location.resolve(databaseName)
 
             var body: Buffer? = null
 
@@ -137,6 +136,6 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
             } else {
                 ctx.response().end()
             }
-        }.coAwait()
+        }
     }
 }

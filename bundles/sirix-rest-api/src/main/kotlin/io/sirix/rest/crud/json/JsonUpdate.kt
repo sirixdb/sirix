@@ -4,12 +4,12 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.RoutingContext
-import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.json.objectvalue.*
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.rest.crud.WriteTurns
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.rest.crud.json.JsonInsertionMode.Companion.getInsertionModeByName
 import io.sirix.service.json.JsonNumber
@@ -300,11 +300,10 @@ class JsonUpdate(location: Path) :
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
         resFileToStore: String, ctx: RoutingContext
     ) {
-        val vertxContext = ctx.vertx().orCreateContext
+        val dbFile = location.resolve(databaseName)
 
-        vertxContext.executeBlocking {
+        WriteTurns.inTurn(dbFile.resolve(resPathName)) {
             val sirixDBUser = SirixDBUser.create(ctx)
-            val dbFile = location.resolve(databaseName)
 
             var body: Buffer? = null
             val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
@@ -372,7 +371,7 @@ class JsonUpdate(location: Path) :
             } else {
                 ctx.response().end()
             }
-        }.coAwait()
+        }
     }
 
     /** Inserts a single scalar payload (string/number/boolean/null/object record) at the cursor. */

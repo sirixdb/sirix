@@ -517,9 +517,9 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | Page cache hit rate < 50 % | compare the working set with the frame budget (§ 4); raise `sirix.allocator.maxSize`. |
 | Long GC pauses | confirm ZGC is engaged (`-Xlog:gc*=info`); avoid G1 on heaps > 8 GB. |
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |
-| `No read-write transaction available` (5s timeout) | another writer is open on this resource session — close it first (§ 10.1). |
+| `No read-write transaction available` (5s timeout) | another writer of this resource, of any session of this JVM, stayed open for the whole wait: close it first (§ 10.1). Waiting writers get their turn in the order in which they began to wait ([TXN-105](../spec/TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit)). |
 | Process-level slowdown after writer churn | check whether a writer was orphaned without `close()`; the deprecated `finalize`-based detector was replaced by Cleaner — leak warnings now appear at WARN with `NodeStorageEngineWriter FINALIZED WITHOUT CLOSE`. |
-| Concurrent reader-open contention | `beginNodeReadOnlyTrx` builds its reader outside any lock but takes the session monitor to register it, so it queues behind `beginNodeTrx` and `close()` on the same session ([Inv 4c](formal-verification.md#4-abstractresourcesessionbeginnodereadonlytrx--registration-under-the-session-monitor)); if you see throughput plateau, profile with `jfr`. |
+| Concurrent reader-open contention | `beginNodeReadOnlyTrx` builds its reader outside any lock but takes the session monitor to register it, so it queues behind the registration of a writer and `close()` on the same session, but not behind a writer that waits for its turn ([Inv 4c](formal-verification.md#4-abstractresourcesessionbeginnodereadonlytrx--registration-under-the-session-monitor)); if you see throughput plateau, profile with `jfr`. |
 
 ---
 

@@ -478,6 +478,24 @@ Deleted keys retain REST-203's missing-node response, and a replacement under a 
 A pruned target remains subject to ordinary revision availability rules.
 Emit the stored fields without further history reads or per-node temporary objects.
 
+### REST-225 — A request that waits for a writer blocks nobody else
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RequestDispatchers.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/RequestDispatchers.kt); [WriteTurns.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/WriteTurns.kt); [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt), [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt), JsonCreate, XmlCreate, JsonUpdate, XmlUpdate, RevertHandler, [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt) `xquery`; [KotlinJsonStreamingShredder.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/KotlinJsonStreamingShredder.kt)
+- **Verified by:** [WaitingWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WaitingWriteRequestTest.kt) (clauses 1 to 4); [WriteTurnsTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriteTurnsTest.kt) (clause 5).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Whether a query writes is known only while it runs, so queries share one pool: as many waiting updating queries as that pool has threads delay the next query, but no other request. HEAD and the path summary still run on the server's ordered queue; no request that waits for a writer uses that queue any more.
+
+A request *waits for a writer* while it waits for a resource's writer permit (TXN-105) or for a hold on a resource or database that a create, replace or delete keeps until it has finished.
+
+1. A request that waits for a writer MUST NOT do so on an event loop, on the server's ordered queue of blocking tasks, or on a thread that reads are served from.
+2. While requests wait for a writer, however many they are, a read of any resource, a write to a resource nobody holds, and the request that holds what they wait for MUST proceed. Neither may need a thread that waiting requests can use up; a write to another resource is bounded by the number of write requests served at once.
+3. A delete of a database or resource that waits for a running create or replace MUST take effect after it, and both MUST be answered.
+4. The answers of the operations do not change: a refused wait is answered as before.
+5. Updates and deletes that name the same resource MUST run one after the other, in the order in which the server began to serve them, and those of different resources MUST NOT wait for each other. A request that waits for such a turn MUST NOT occupy a thread. A request that fails or is cancelled MUST pass its turn on.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1617,6 +1635,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-220 | [CorsExposedHeadersTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/CorsExposedHeadersTest.kt) | partial |
 | REST-221 | See [REST-221 verification](#rest-221--name-indexes-built-by-the-creating-commit). | partial |
 | REST-222 | See [REST-222 verification](#rest-222--node-revision-metadata). | partial |
+| REST-225 | See [REST-225 verification](#rest-225--a-request-that-waits-for-a-writer-blocks-nobody-else). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

@@ -35,6 +35,8 @@ Only one operating-system process MUST own a database at a time. A second proces
 
 At most one node-bound or independent page writer MUST hold the resource writer permit. Admission MUST be bounded and fail explicitly with `SirixUsageException` if the permit cannot be acquired. Failure during admission MUST leave the permit reusable.
 
+What a call that waits for the permit may hold, the order of turns and the ways a wait ends are TXN-105.
+
 ### TXN-103 — Recovery before writer construction
 
 - **Level:** MUST
@@ -58,6 +60,24 @@ Required recovery MUST finish before constructing a new writer or reading resour
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
 KEEP_OPEN_ASYNC_COMMIT MUST be accepted only for FILE_CHANNEL; KEEP_OPEN_ASYNC_FLUSH only for FILE_CHANNEL or MEMORY_MAPPED. Either async mode with timed auto-commit MUST fail with `IllegalArgumentException` before acquiring ownership or mutating data.
+
+### TXN-105 — Waiting for the writer permit
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [WriteLocksRegistry.java](../bundles/sirix-core/src/main/java/io/sirix/access/WriteLocksRegistry.java):`getWriteLock`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`beginNodeTrx`, `beginStorageEngineWriter`, `awaitWriterPermit`, `hasRunningNodeWriteTrx`; [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`copyResource`
+- **Verified by:** [WriterPermitOrderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/WriterPermitOrderPropertyTest.java) (clauses 2 and 3 against a plain queue); [WriterAdmissionWaitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriterAdmissionWaitTest.java) (clauses 1 to 5); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`queuedWriterAdmissionDoesNotHoldTheSessionMonitor` (clauses 1 and 4)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The bounds stay 5 s for node writers and 20 s for independent page writers (TXN-102). A close does not wake a waiter whose permit another session holds: the waiter learns of the close when its turn comes or its bound ends (clause 4). The hidden derived resource has one writer, its maintainer, so nobody waits for its permit.
+
+A *waiting writer* is a call to `beginNodeTrx` or `beginStorageEngineWriter` that has passed its argument, authorization and lifecycle checks and does not yet own the resource's writer permit.
+
+1. **What it holds.** A waiting writer MUST NOT hold the session's or the database's lifecycle monitor, the commit lock, a storage lock or any lock another call on the resource needs. While it waits, these calls MUST proceed as if it did not exist: every operation of the permit's owner, including commit, rollback, index creation, truncate and close; opening, using and closing read transactions and sessions through every handle; closing its own session; the maintenance of derived indexes; and writers of other resources. A caller that itself holds a lock when it asks for the permit keeps that lock for at most the bound of TXN-102.
+2. **Order of turns.** The permit MUST pass to waiting writers in the order in which they began to wait, across all sessions and handles of the resource. A call that arrives while others wait MUST queue behind them, also when it comes from the thread that just released the permit. A writer that repeats its call after a refusal takes a new place at the end. Every writer therefore gets its turn once those ahead of it have finished or given up, provided that happens within its bound.
+3. **What a wait that fails leaves behind.** A waiting writer that times out or is interrupted MUST leave no permit, no place in the queue, no transaction and no registration, and MUST NOT change the order of the others. A timeout is reported as `SirixUsageException`. An interruption is reported as `SirixThreadedException` whose cause is the `InterruptedException`. As with a method that throws `InterruptedException`, the exception is the report and the thread's interrupt status is clear afterwards, so the thread can still close its session, which refuses an interrupted thread. A backup that is interrupted while it waits for a writer MUST restore the interrupt status at its outer boundary, after its cleanup, as TXN-613 states for derived quiescence.
+4. **Close while waiting.** Closing a session MUST NOT wait for its waiting writers and MUST NOT admit them afterwards. A writer waiting on a session that closes MUST fail with `IllegalStateException` when its turn comes, passing the permit on at once, or when its bound ends, whichever is first; it MUST NOT report that a transaction has to be closed.
+5. **Asking is not taking.** `hasRunningNodeWriteTrx` MUST NOT take the permit. It MUST answer `false` while no writer is admitted, however many threads ask at once, and MUST NOT delay or refuse a writer.
 
 ### TXN-201 — Snapshot reads
 
@@ -1701,6 +1721,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-102 | [ResourceSessionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/ResourceSessionTest.java); [AbstractResourceSessionWriteFailureCleanupTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AbstractResourceSessionWriteFailureCleanupTest.java) **Planned:** WriterAdmissionConformance: same resource through two handles, independent resource progress, timeout and interruption on both admission paths. | partial |
 | TXN-103 | [CrashRecoveryOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryOrderingTest.java):`recoveryTruncatesBeforeTheRecoveringTransactionReadsAnything` | partial |
 | TXN-104 | [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java) **Planned:** AsyncAdmissionConformance: every storage/mode/timer combination, assert unchanged head and reusable permit on rejection. | partial |
+| TXN-105 | See [requirement mapping](#txn-105--waiting-for-the-writer-permit). | partial |
 | TXN-201 | [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java):`testSnapshotIsolation`; [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java):`testWriterModifiesReaderUnaffected`; [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`concurrentReader_survivesWriterCrashAndRecovery` | partial |
 | TXN-202 | [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java):`testReadOnlyDuringWrite`; [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java):`testReadBeforeCommit`; [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java):`testReadAfterCommit` | partial |
 | TXN-203 | [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java):`asyncCommit_createsQueryableRevisions`; [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java) **Planned:** PublicationBarrierConformance: pause before record durability, repeatedly open readers, cross the commit point, inject cleanup failure and verify exactly the old then new committed view. | designed |

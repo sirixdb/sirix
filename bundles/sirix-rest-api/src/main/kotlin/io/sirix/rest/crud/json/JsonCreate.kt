@@ -9,7 +9,6 @@ import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
@@ -28,6 +27,7 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCou
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
+import io.sirix.rest.crud.RequestDispatchers
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
@@ -78,7 +78,7 @@ class JsonCreate(
         // #endregion
         // Request is already paused by AbstractCreateHandler.shredder
 
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)

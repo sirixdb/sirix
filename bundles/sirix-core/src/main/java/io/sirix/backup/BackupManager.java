@@ -16,6 +16,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.BufferManagerImpl;
 import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixThreadedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.io.DurableFiles;
@@ -341,7 +342,7 @@ public final class BackupManager {
         // leftover-.commit crash recovery before we copy. Fails fast (~5s) if another transaction is
         // writing.
         // This session owns the empty writer and aborts/closes it on every exit.
-        final NodeTrx lockHolder = session.beginNodeTrx();
+        final NodeTrx lockHolder = admitWriter(session, interrupted);
         lockHolder.getStorageEngineWriter().getUberPage().getFeatures().requireToolCompatible();
         final int mostRecentRevision = session.getMostRecentRevisionNumber();
         // The hidden derived sibling is quiesced before the source copy starts, so both halves of
@@ -360,6 +361,20 @@ public final class BackupManager {
       } finally {
         interrupted[0] |= Thread.interrupted();
       }
+    }
+  }
+
+  /**
+   * Begin the writer that holds {@code session}'s resource still. An interruption of the wait for it
+   * is noted in {@code interrupted}: the refused admission cleared it, so that the session can close,
+   * and {@link #finishBackup} restores it (TXN-105).
+   */
+  private static NodeTrx admitWriter(final ResourceSession<?, ?> session, final boolean[] interrupted) {
+    try {
+      return session.beginNodeTrx();
+    } catch (final SirixThreadedException refusal) {
+      interrupted[0] |= refusal.getCause() instanceof InterruptedException;
+      throw refusal;
     }
   }
 

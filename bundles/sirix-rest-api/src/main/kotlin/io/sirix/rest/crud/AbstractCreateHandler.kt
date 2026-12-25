@@ -1,14 +1,11 @@
 package io.sirix.rest.crud
 
-import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
-import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import io.netty.handler.codec.http.HttpResponseStatus
@@ -246,8 +243,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             // REST-212: it names no resource a token could be about, so a supplied one is refused.
             requireNoPreconditionHeader(ctx.request(), "a creation of a whole database")
             val dbFile = location.resolve(databaseName)
-            val vertxContext = ctx.vertx().orCreateContext
-            createDatabaseIfNotExists(dbFile, vertxContext)
+            createDatabaseIfNotExists(dbFile)
             ctx.response().setStatusCode(201).end()
             return ctx.currentRoute()!!
         }
@@ -307,10 +303,10 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         for (index in resourceNames.indices) {
             requireNoStrictReplacement(dbFile, resourceNames[index])
         }
-        createDatabaseIfNotExists(dbFile, ctx.vertx().orCreateContext)
+        createDatabaseIfNotExists(dbFile)
 
         val user = ctx.get<VertxUser>("user")!!
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             openDatabase(dbFile, SirixDBUser.create(ctx)).use { database ->
                 for (index in uploads.indices) {
                     val upload = uploads[index]
@@ -334,26 +330,13 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         return ctx.currentRoute()!!
     }
 
-    suspend fun prepareDatabasePath(dbFile: Path, context: Context): DatabaseConfiguration? {
-
-        return context.executeBlocking {
-            val dbExists = Files.exists(dbFile)
-
-            if (!dbExists) {
-                Files.createDirectories(dbFile.parent)
-            }
-
-            DatabaseConfiguration(dbFile)
-        }.coAwait()
-    }
-
     private suspend fun shredder(
         databaseName: String, resPathName: String = databaseName,
         ctx: RoutingContext
     ) {
         val dbFile = location.resolve(databaseName)
         ctx.request().pause()
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             if (!Databases.existsDatabase(dbFile)) {
                 MutationGate.acquireDatabase(dbFile).use {
                     if (!Databases.existsDatabase(dbFile)) {
@@ -367,17 +350,16 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         insertResource(dbFile, resPathName, ctx)
     }
 
-    private suspend fun createDatabaseIfNotExists(
-        dbFile: Path,
-        context: Context
-    ): DatabaseConfiguration? {
-        val dbConfig = prepareDatabasePath(dbFile, context)
-        return context.executeBlocking {
-            if (dbConfig != null && !Databases.existsDatabase(dbFile)) {
-                createDatabase(dbConfig)
+    /** Creating a database waits for every request that holds it (REST-225), and finds it created or not. */
+    private suspend fun createDatabaseIfNotExists(dbFile: Path) {
+        withContext(RequestDispatchers.writes) {
+            if (!Files.exists(dbFile)) {
+                Files.createDirectories(dbFile.parent)
             }
-            dbConfig
-        }.coAwait()
+            if (!Databases.existsDatabase(dbFile)) {
+                createDatabase(DatabaseConfiguration(dbFile))
+            }
+        }
     }
 
     /**

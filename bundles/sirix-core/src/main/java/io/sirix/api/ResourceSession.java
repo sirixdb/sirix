@@ -340,6 +340,11 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   /**
    * Begin exclusive read/write transaction without auto commit.
    *
+   * <p>
+   * While another writer of the resource is open, the call waits for its turn: five seconds at most,
+   * and in the order in which the waiting calls came, whichever session they came through. It holds
+   * up no other call meanwhile, in particular not the commit of the open writer.
+   *
    * @return instance of a class, which implements the {@link XmlNodeTrx} interface
    * @throws SirixThreadedException if the thread is interrupted
    * @throws SirixUsageException if the number of write-transactions is exceeded for a defined time
@@ -503,7 +508,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   Optional<R> getNodeReadTrxByTrxId(Integer ID);
 
   /**
-   * Determines if this resource session has a running read-write transaction.
+   * Determines if this resource has a running read-write transaction, of this or another session.
+   * Asking does not take the writer's turn from anybody.
    *
    * @return {@code true}, if a running read-write transaction is found, {code false} otherwise
    */

@@ -38,14 +38,16 @@ public class WriteLocksRegistry {
    * Fetches the write lock for the provider resource, identified by its {@code resourcePath}.
    *
    * <p>
-   * This method will create a new write lock if no lock exists for the provided resource.
+   * This method will create a new write lock if no lock exists for the provided resource. The lock is
+   * fair: writers that wait for it with a time limit get it in the order in which they began to wait
+   * (TXN-105). {@link Semaphore#tryAcquire()} without a limit would overtake them.
    *
    * @param resourcePath The path that identifies the resource.
    * @return The lock to be used to perform write operations to the given resource.
    */
   public Semaphore getWriteLock(final Path resourcePath) {
     logger.trace("Getting lock for resource with path {}", resourcePath);
-    return this.locks.computeIfAbsent(resourcePath, res -> new Semaphore(1));
+    return this.locks.computeIfAbsent(resourcePath, res -> new Semaphore(1, true));
   }
 
   /**

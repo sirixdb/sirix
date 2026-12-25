@@ -5,7 +5,6 @@ import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import io.sirix.access.DatabaseConfiguration
@@ -20,6 +19,7 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCou
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
+import io.sirix.rest.crud.RequestDispatchers
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -40,7 +40,7 @@ class XmlCreate(
     ) {
         ctx.request().pause()
         val requestContext = currentCoroutineContext()
-        withContext(Dispatchers.IO) {
+        withContext(RequestDispatchers.writes) {
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
@@ -66,15 +66,15 @@ class XmlCreate(
                         withContext(requestContext) {
                             val file = ctx.vertx().fileSystem().open(tempFilePath.toString(), OpenOptions()).coAwait()
                             ctx.request().pipeTo(file).coAwait()
-                            withContext(Dispatchers.IO) {
-                                database.beginResourceSession(target).use { manager ->
-                                    val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
-                                    if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
-                                        body = serializeResource(manager, imported.revision, ctx)
-                                    }
-                                    putPublishedToken(ctx, manager.resourceConfig, imported.revision)
-                                }
+                        }
+                        // Back on this request's own thread, which holds the resource: the import
+                        // needs no thread that requests waiting for the resource can use up.
+                        database.beginResourceSession(target).use { manager ->
+                            val imported = insertResourceSubtreeAsFirstChild(manager, tempFilePath, ctx)
+                            if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
+                                body = serializeResource(manager, imported.revision, ctx)
                             }
+                            putPublishedToken(ctx, manager.resourceConfig, imported.revision)
                         }
                     } finally {
                         Files.deleteIfExists(tempFilePath)
