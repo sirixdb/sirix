@@ -47,6 +47,8 @@ final class ImportLines {
   private long nextOffset;
   private long checkedLine;
   private long checkedOffset;
+  private long placeLine;
+  private long placeOffset;
   private boolean afterCheck;
   private String place = "";
 
@@ -54,8 +56,10 @@ final class ImportLines {
     this.in = requireNonNull(in);
   }
 
-  /** Name what the following lines belong to in every refusal. */
+  /** Name what the current line and the following ones belong to in every refusal. */
   void place(final String resource, final int revision) {
+    placeLine = lineNumber;
+    placeOffset = lineOffset;
     place = revision < 0
         ? ", resource " + resource
         : ", resource " + resource + ", revision " + revision;
@@ -64,6 +68,14 @@ final class ImportLines {
   /** The first member name of the current line. */
   String kind() {
     return kind;
+  }
+
+  /** Whether the current line belongs to no revision that began before it. */
+  boolean isBehindRevision() {
+    return switch (kind) {
+      case "revision", "resource", "end" -> true;
+      default -> false;
+    };
   }
 
   /** Whether a check line stands directly before the current line. */
@@ -107,7 +119,7 @@ final class ImportLines {
       if (chunkPosition == chunkEnd && !fill()) {
         // The line that is missing or incomplete is the one the export stops in.
         lineNumber++;
-        throw range("The export is cut off: it stops at byte " + nextOffset + " without its end line", null);
+        throw range("The export is cut off: it stops at byte " + nextOffset + " without its end line");
       }
       int end = chunkPosition;
       while (end < chunkEnd && chunk[end] != '\n') {
@@ -160,7 +172,7 @@ final class ImportLines {
     final String found = string();
     endLine();
     if (lines != lineNumber - 1 || !expected.equals(found)) {
-      throw range("The export is damaged: the check does not match", null);
+      throw range("The export is damaged: the check does not match");
     }
     digest.update(line, 0, lineLength);
     checkedLine = lineNumber;
@@ -455,9 +467,21 @@ final class ImportLines {
   }
 
   /** A refusal of everything behind the last check that matched. */
-  ExportRefusedException range(final String reason, final @Nullable Throwable cause) {
-    return new ExportRefusedException(reason + " (lines " + (checkedLine + 1) + " to " + lineNumber + ", bytes "
-        + checkedOffset + " to " + Math.max(checkedOffset, nextOffset - 1) + place + ")", checkedLine + 1, lineNumber,
-        cause);
+  private ExportRefusedException range(final String reason) {
+    return lines(reason, checkedLine + 1, lineNumber, checkedOffset, Math.max(checkedOffset, nextOffset - 1), null);
+  }
+
+  /** A refusal of the revision that was named last, as far as it was read. */
+  ExportRefusedException refuseRevision(final String reason, final @Nullable Throwable cause) {
+    return isBehindRevision()
+        ? lines(reason, placeLine, lineNumber - 1, placeOffset, lineOffset - 1, cause)
+        : lines(reason, placeLine, lineNumber, placeOffset, nextOffset - 1, cause);
+  }
+
+  private ExportRefusedException lines(final String reason, final long firstLine, final long lastLine,
+      final long firstByte, final long lastByte, final @Nullable Throwable cause) {
+    return new ExportRefusedException(
+        reason + " (lines " + firstLine + " to " + lastLine + ", bytes " + firstByte + " to " + lastByte + place + ")",
+        firstLine, lastLine, cause);
   }
 }

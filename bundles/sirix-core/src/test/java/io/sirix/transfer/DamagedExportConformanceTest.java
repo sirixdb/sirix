@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -359,6 +360,56 @@ class DamagedExportConformanceTest {
         message(refuse(sealed(first))));
   }
 
+  /**
+   * The fault is known only after the last line of the revision was read, whatever stands behind it.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aRevisionThatCannotBeImportedIsNamedFromItsFirstLineToTheLastOneRead(final boolean history) throws IOException {
+    final Path source =
+        write(directory.resolve("kinds"), settings().storeNodeHistory(history), insert("[null,1]"), (writer, _) -> {
+          writer.moveTo(2);
+          writer.insertNumberValueAsRightSibling(3);
+        }, (writer, _) -> {
+          writer.moveTo(2);
+          writer.insertNumberValueAsRightSibling(4);
+        });
+    final List<String> plain = lines(export(source));
+    for (final int revision : new int[] {2, 3}) {
+      final int first = line(plain, "{\"revision\":" + revision);
+      int last = revision == 2
+          ? line(plain, "{\"revision\":3") - 1
+          : plain.size() - 2;
+      if (history) {
+        // The histories are read after the nodes were compared.
+        last = first;
+        while (!plain.get(last).startsWith("{\"history\"")) {
+          last++;
+        }
+      }
+      final List<String> changed = new ArrayList<>(plain);
+      for (int line = first; line < last; line++) {
+        if (plain.get(line).startsWith("{\"node\":2,")) {
+          changed.set(line,
+              plain.get(line)
+                   .replace("\"kind\":\"null\"", "\"kind\":\"boolean\"")
+                   .replaceFirst("}$", ",\"value\":true}"));
+        }
+      }
+      final byte[] damaged = sealed(changed);
+      final List<String> bytes = lines(damaged);
+
+      final ExportRefusedException refusal = refuse(damaged);
+
+      assertEquals("Revision " + revision + " cannot be imported: Node 2 is of another kind than before (lines "
+          + (first + 1) + " to " + (last + 1) + ", bytes " + offset(bytes, first) + " to "
+          + (offset(bytes, last + 1) - 1) + ", resource " + RESOURCE + ", revision " + revision + ")",
+          message(refusal));
+      assertEquals(first + 1, refusal.firstLine());
+      assertEquals(last + 1, refusal.lastLine());
+    }
+  }
+
   @Test
   void aRefusalOfARevisionNamesTheLinesAndBytesBehindTheLastCheck() throws IOException {
     final int second = line("{\"revision\":2");
@@ -552,6 +603,10 @@ class DamagedExportConformanceTest {
 
   /** The number of bytes before a line, from 0. */
   private int offset(final int line) {
+    return offset(lines, line);
+  }
+
+  private static int offset(final List<String> lines, final int line) {
     int offset = 0;
     for (int i = 0; i < line; i++) {
       offset += lines.get(i).getBytes(StandardCharsets.UTF_8).length + 1;

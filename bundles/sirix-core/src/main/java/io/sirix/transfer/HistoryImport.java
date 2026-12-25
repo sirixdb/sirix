@@ -215,20 +215,18 @@ public final class HistoryImport {
   }
 
   private void requireEndOfRevision() {
-    switch (lines.kind()) {
-      case "revision", "resource", "end" -> {
-        if (!lines.isAfterCheck()) {
-          throw lines.refuse("The revision before this line does not end with a check", null);
-        }
-      }
-      default -> throw lines.refuse("A line of kind \"" + lines.kind() + "\" is not allowed here", null);
+    if (!lines.isBehindRevision()) {
+      throw lines.refuse("A line of kind \"" + lines.kind() + "\" is not allowed here", null);
+    }
+    if (!lines.isAfterCheck()) {
+      throw lines.refuse("The revision before this line does not end with a check", null);
     }
   }
 
   private Instant requireLater(final RevisionLines revision, final Instant before) {
     final Instant committed = revision.commit().committed();
     if (!committed.isAfter(before)) {
-      throw lines.range("Revision " + revision.revision() + " was committed at " + committed
+      throw lines.refuseRevision("Revision " + revision.revision() + " was committed at " + committed
           + ", which is not later than the revision before it at " + before, null);
     }
     return committed;
@@ -238,7 +236,7 @@ public final class HistoryImport {
     try {
       transaction.importRevision(revision);
     } catch (final IllegalStateException | IllegalArgumentException | ArithmeticException e) {
-      throw lines.range("Revision " + revision.revision() + " cannot be imported: " + e.getMessage(), e);
+      throw lines.refuseRevision("Revision " + revision.revision() + " cannot be imported: " + e.getMessage(), e);
     }
     requireEndOfRevision();
   }
