@@ -1,13 +1,11 @@
 package io.sirix.rest.crud.json
 
-import io.sirix.rest.crud.moveToOrNotFound
+import io.sirix.rest.crud.ConditionalToken
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.RoutingContext
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.json.JsonResourceSession
 import java.io.ByteArrayOutputStream
-import java.io.StringWriter
 import java.util.concurrent.Callable
 
 class JsonSerializeHelper {
@@ -21,65 +19,21 @@ class JsonSerializeHelper {
         ctx: RoutingContext,
         manager: JsonResourceSession,
         revisions: IntArray,
-        nodeId: Long?,
     ): Buffer {
         serializer.call()
-        writeResponseHeaders(ctx, manager, revisions, nodeId)
+        writeResponseHeaders(ctx, manager, revisions)
         return Buffer.buffer(out.toByteArray())
     }
 
-    /** Char pipeline — kept for serializers without a byte-output mode (no main caller left). */
-    fun serialize(
-        serializer: Callable<*>,
-        out: StringWriter,
-        ctx: RoutingContext,
-        manager: JsonResourceSession,
-        revisions: IntArray,
-        nodeId: Long?,
-    ): Buffer {
-        serializer.call()
-        writeResponseHeaders(ctx, manager, revisions, nodeId)
-        return Buffer.buffer(out.toString())
-    }
-
-    private fun writeResponseHeaders(
-        ctx: RoutingContext,
-        manager: JsonResourceSession,
-        revisions: IntArray,
-        nodeId: Long?
-    ) {
-        if (manager.resourceConfig.hashType == HashType.NONE) {
-            writeResponseWithoutHashValue(ctx)
-        } else {
-            writeResponseWithHashValue(manager, revisions[0], ctx, nodeId)
-        }
-    }
-
-    private fun writeResponseWithoutHashValue(ctx: RoutingContext) {
-        ctx.response().setStatusCode(200)
-            .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-    }
-
-    private fun writeResponseWithHashValue(
-        manager: JsonResourceSession,
-        revision: Int,
-        ctx: RoutingContext,
-        nodeId: Long?
-    ) {
-        val rtx = manager.beginNodeReadOnlyTrx(revision)
-
-        rtx.use {
-            val hash = if (nodeId == null) {
-                rtx.moveToFirstChild()
-                rtx.hash
-            } else {
-                rtx.moveToOrNotFound(nodeId)
-                rtx.hash
-            }
-
-            ctx.response().setStatusCode(200)
-                .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
-                .putHeader(HttpHeaders.ETAG, hash.toString())
+    /**
+     * REST-205: a response serializing exactly one revision carries that revision's token, whatever
+     * the resource's hash configuration; one serializing several carries none, because no single
+     * revision identifies it. The node, if one is addressed, was resolved before serialization.
+     */
+    private fun writeResponseHeaders(ctx: RoutingContext, manager: JsonResourceSession, revisions: IntArray) {
+        val response = ctx.response().setStatusCode(200).putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
+        if (revisions.size == 1) {
+            response.putHeader(HttpHeaders.ETAG, ConditionalToken.entityTag(manager.resourceConfig, revisions[0]))
         }
     }
 }

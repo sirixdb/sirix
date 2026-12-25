@@ -5,7 +5,6 @@ import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.NodeCursor
-import io.sirix.api.NodeReadOnlyTrx
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.NoneAuth
@@ -157,7 +156,7 @@ class ReadNodeKindMatrixTest {
         }
         serve { client, port ->
             val delete = client.delete(port, "localhost", "/json/db/res?nodeId=$topKey")
-            expectedHash(false, hash, topKey)?.let { delete.putHeader("If-Match", it) }
+            delete.putHeader("If-Match", tokenOf(1))
             val deleted = delete.send().coAwait()
             assertEquals(204, deleted.statusCode(), deleted.bodyAsString())
             Databases.openJsonDatabase(location.resolve("db")).use { db ->
@@ -171,7 +170,9 @@ class ReadNodeKindMatrixTest {
                     }
                 }
             }
-            val emptyHash = expectedHash(false, hash, 0, 2)
+            // REST-205: a single-revision read carries the token of the revision served; a
+            // multi-revision envelope and a query response carry none.
+            val emptyToken = tokenOf(2)
             val options = listOf("", "&maxLevel=2", "&maxChildren=1", "&numberOfNodes=10",
                 "&nextTopLevelNodes=2", "&nextTopLevelNodes=2&startNodeKey=0", "&nextTopLevelNodes=2&maxLevel=2")
             val checks = mutableListOf<Executable>()
@@ -180,7 +181,7 @@ class ReadNodeKindMatrixTest {
                     for (metadata in listOf("", "&withMetaData=nodeKey", "&withMetaData=nodeKeyAndChildCount", "&withMetaData=all")) {
                         val response = client.get(port, "localhost", "/json/db/res?revision=2$selection$option$metadata").send().coAwait()
                         checks.add {
-                            assertSuccess(response, emptyHash, "empty document $selection$option$metadata")
+                            assertSuccess(response, emptyToken, "empty document $selection$option$metadata")
                             assertEquals("null", response.bodyAsString()!!.trim())
                         }
                     }
@@ -189,7 +190,7 @@ class ReadNodeKindMatrixTest {
             for (option in options) {
                 val history = client.get(port, "localhost", "/json/db/res?nodeId=0&start-revision=1&end-revision=2$option").send().coAwait()
                 checks.add {
-                    assertSuccess(history, expectedHash(false, hash, 0), "history $option")
+                    assertSuccess(history, null, "history $option")
                     assertEquals(Json.decodeValue("""{"sirix":[{"revisionNumber":1,"revision":{"a":1}},{"revisionNumber":2,"revision":null}]}"""),
                         Json.decodeValue(history.bodyAsString()))
                 }
@@ -198,7 +199,7 @@ class ReadNodeKindMatrixTest {
                 for (window in listOf("", "&startResultSeqIndex=0&endResultSeqIndex=0")) {
                     val response = client.get(port, "localhost", "/json/db/res?nodeId=0&revision=$revision&query=%24%24$window").send().coAwait()
                     checks.add {
-                        assertSuccess(response, expectedHash(false, hash, 0, revision), "identity query revision $revision$window")
+                        assertSuccess(response, null, "identity query revision $revision$window")
                         val items = response.bodyAsJsonObject()!!.getJsonArray("rest")!!
                         assertEquals(1, items.size())
                         val item = items.getJsonObject(0)
@@ -211,11 +212,11 @@ class ReadNodeKindMatrixTest {
             }
             val emptyWindow = client.get(port, "localhost", "/json/db/res?nodeId=0&query=%24%24&startResultSeqIndex=1&endResultSeqIndex=1").send().coAwait()
             checks.add {
-                assertSuccess(emptyWindow, emptyHash, "excluded document query item")
+                assertSuccess(emptyWindow, null, "excluded document query item")
                 assertEquals(Json.decodeValue("""{"rest":[]}"""), Json.decodeValue(emptyWindow.bodyAsString()))
             }
             val head = client.head(port, "localhost", "/json/db/res?nodeId=0").send().coAwait()
-            checks.add { assertSuccess(head, emptyHash, "empty document HEAD") }
+            checks.add { assertSuccess(head, emptyToken, "empty document HEAD") }
             for (option in listOf("", "&query=%24%24", "&query=%24%24&startResultSeqIndex=0", "&nextTopLevelNodes=2")) {
                 val missing = client.get(port, "localhost", "/json/db/res?nodeId=$topKey$option").send().coAwait()
                 checks.add {
@@ -229,7 +230,7 @@ class ReadNodeKindMatrixTest {
 
     @ParameterizedTest
     @EnumSource(value = HashType::class, names = ["NONE", "ROLLING"])
-    fun everyJsonNodeKindKeepsItsScopeAndHashInEveryReadBranch(hash: HashType) = runBlocking {
+    fun everyJsonNodeKindKeepsItsScopeAndRevisionTokenInEveryReadBranch(hash: HashType) = runBlocking {
         val obj = """{"obj":{"x":"inside"},"arr":[3,4],"str":"first","num":7,"bool":true,"nil":null}"""
         val array = """[true,6,"raw",null,2147483648,1.5,123456789012345678901234567890]"""
         val document = "[$obj,$array]"
@@ -269,12 +270,12 @@ class ReadNodeKindMatrixTest {
         val checks = mutableListOf<Executable>()
         serve { client, port ->
             for (target in targets) {
-                val expectedHash = expectedHash(false, hash, target.key)
+                val expectedToken = tokenOf(1)
                 val base = "/json/db/res?nodeId=${target.key}"
                 for (page in listOf(false, true)) {
                     val response = client.get(port, "localhost", base + if (page) "&nextTopLevelNodes=2" else "").send().coAwait()
                     checks.add {
-                        assertSuccess(response, expectedHash, "JSON ${target.key}, record page $page")
+                        assertSuccess(response, expectedToken, "JSON ${target.key}, record page $page")
                         assertEquals(Json.decodeValue(if (page) target.page else target.expected), Json.decodeValue(response.bodyAsString()),
                             "JSON ${target.key}, record page $page: ${response.bodyAsString()}")
                     }
@@ -283,7 +284,7 @@ class ReadNodeKindMatrixTest {
                     for (query in listOf("%24%24", "1", "sdb:nodekey(%24%24)")) {
                         val response = client.get(port, "localhost", "$base&query=$query$window").send().coAwait()
                         checks.add {
-                            assertSuccess(response, expectedHash, "JSON ${target.key}, query $query$window")
+                            assertSuccess(response, null, "JSON ${target.key}, query $query$window")
                             val results = response.bodyAsJsonObject()!!.getJsonArray("rest")!!
                             val emptyWindow = window.startsWith("&startResultSeqIndex=1")
                             assertEquals(if (emptyWindow) 0 else 1, results.size())
@@ -297,7 +298,7 @@ class ReadNodeKindMatrixTest {
                 }
                 val head = client.head(port, "localhost", base).send().coAwait()
                 checks.add {
-                    assertSuccess(head, expectedHash, "JSON HEAD ${target.key}")
+                    assertSuccess(head, expectedToken, "JSON HEAD ${target.key}")
                     assertEquals(0, head.body()?.length() ?: 0)
                 }
             }
@@ -307,7 +308,7 @@ class ReadNodeKindMatrixTest {
 
     @ParameterizedTest
     @EnumSource(value = HashType::class, names = ["NONE", "ROLLING"])
-    fun everyXmlNodeKindKeepsItsScopeAndHashInEveryReadBranch(hash: HashType) = runBlocking {
+    fun everyXmlNodeKindKeepsItsScopeAndRevisionTokenInEveryReadBranch(hash: HashType) = runBlocking {
         val document = """<r xmlns="urn:root" xmlns:p="urn:test" a="v&amp;&quot;" p:n="prefixed"><p:e>first</p:e><!--note--><?target data?><b>second</b></r>"""
         Databases.createXmlDatabase(DatabaseConfiguration(location.resolve("db")))
         val targets = mutableListOf<Target>()
@@ -356,18 +357,18 @@ class ReadNodeKindMatrixTest {
         val checks = mutableListOf<Executable>()
         serve { client, port ->
             for (target in targets) {
-                val expectedHash = expectedHash(true, hash, target.key)
+                val expectedToken = tokenOf(1)
                 val base = "/xml/db/res?nodeId=${target.key}"
                 val plain = client.get(port, "localhost", base).send().coAwait()
                 checks.add {
-                    assertSuccess(plain, expectedHash, "XML ${target.key}")
+                    assertSuccess(plain, expectedToken, "XML ${target.key}")
                     assertXmlSubtree(target.expected, plain.bodyAsString()!!)
                 }
                 for (window in listOf("", "&startResultSeqIndex=0&endResultSeqIndex=0", "&startResultSeqIndex=1&endResultSeqIndex=1")) {
                     for (query in listOf("%24%24", "1", "sdb:nodekey(%24%24)")) {
                         val response = client.get(port, "localhost", "$base&query=$query$window").send().coAwait()
                         checks.add {
-                            assertSuccess(response, expectedHash, "XML ${target.key}, query $query$window")
+                            assertSuccess(response, null, "XML ${target.key}, query $query$window")
                             if (window.startsWith("&startResultSeqIndex=1")) {
                                 val envelope = parseXml(response.bodyAsString()!!)
                                 assertEquals(0, envelope.getElementsByTagName("*").length)
@@ -383,7 +384,7 @@ class ReadNodeKindMatrixTest {
                 }
                 val head = client.head(port, "localhost", base).send().coAwait()
                 checks.add {
-                    assertSuccess(head, expectedHash, "XML HEAD ${target.key}")
+                    assertSuccess(head, expectedToken, "XML HEAD ${target.key}")
                     assertEquals(0, head.body()?.length() ?: 0)
                 }
             }
@@ -425,22 +426,16 @@ class ReadNodeKindMatrixTest {
         return factory.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
     }
 
-    private fun expectedHash(xml: Boolean, hash: HashType, key: Long, revision: Int = 1): String? {
-        if (hash == HashType.NONE) return null
-        val db = if (xml) Databases.openXmlDatabase(location.resolve("db")) else Databases.openJsonDatabase(location.resolve("db"))
-        return db.use {
-            it.beginResourceSession("res").use { session ->
-                session.beginNodeReadOnlyTrx(revision).use { trx ->
-                    assertTrue((trx as NodeCursor).moveTo(key))
-                    (trx as NodeReadOnlyTrx).hash.toString()
-                }
-            }
-        }
+    /** The REST-204 token of [revision]: 16 lowercase hex digits of the incarnation id, a dot, the revision. */
+    private fun tokenOf(revision: Int): String {
+        val incarnationId = ResourceConfiguration
+            .deserialize(location.resolve("db").resolve("resources").resolve("res")).incarnationId
+        return "\"${ResourceConfiguration.formatIncarnationId(incarnationId)}.$revision\""
     }
 
-    private fun assertSuccess(response: HttpResponse<Buffer>, hash: String?, what: String) {
+    private fun assertSuccess(response: HttpResponse<Buffer>, entityTag: String?, what: String) {
         assertEquals(200, response.statusCode(), "$what: ${response.bodyAsString()}")
-        assertEquals(hash, response.getHeader(HttpHeaders.ETAG.toString()), what)
+        assertEquals(entityTag, response.getHeader(HttpHeaders.ETAG.toString()), what)
     }
 
     private suspend fun serve(block: suspend (WebClient, Int) -> Unit) {
@@ -463,7 +458,7 @@ class ReadNodeKindMatrixTest {
             }
             router.delete("/json/:database/:resource")
                 .handler { ctx -> ctx.put("user", NoneAuth.createUser()); ctx.next() }
-                .coroutineHandler(scope) { DeleteHandler(location, NoneAuth).handle(it) }
+                .coroutineHandler(scope) { DeleteHandler(location).handle(it) }
             router.route().failureHandler(routerFailureHandler())
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
             try { block(client, server.actualPort()) } finally { server.close().coAwait() }

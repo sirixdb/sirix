@@ -2,7 +2,6 @@ package io.sirix.rest.crud
 
 import io.sirix.api.NodeCursor
 import io.netty.handler.codec.http.HttpResponseStatus
-import io.vertx.core.http.HttpHeaders
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import io.vertx.ext.web.RoutingContext
@@ -10,7 +9,7 @@ import io.vertx.ext.web.handler.HttpException
 
 /**
  * Shared parse-and-precondition helpers for the REST handlers. Error status mapping belongs
- * to RequestFailureHandling; REST-218 owns the node-hash precondition error contract.
+ * to RequestFailureHandling; the conditional-write token and its check live in ConditionalWrite.
  */
 
 /** Parse-or-400 for integer params. */
@@ -84,48 +83,6 @@ fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
         "nodeId addresses a node of a resource and requires a resource in the path."
     }
     return nodeId
-}
-
-/**
- * A request omitted the precondition header its target requires (REST-218). A dedicated type so
- * the failure mapping can answer 400 for exactly this client error and leave every other
- * IllegalStateException a 500.
- */
-class MissingPreconditionException(message: String) : RuntimeException(message)
-
-/**
- * Ends every refusal of [checkNodeHashPrecondition] (REST-218). A stale hash needs it too: a
- * `metadata.hash` whose hexadecimal digits hold no letter reads as another, valid decimal hash.
- */
-private const val ACCEPTED_NODE_HASH_FORM =
-    "If-Match takes the node hash as the ETag response header carries it: a signed decimal 64-bit " +
-        "integer, bare or in double quotes. The hexadecimal metadata.hash is not accepted."
-
-/**
- * Optimistic-concurrency precondition shared by the update and delete paths: the standard
- * "If-Match" header (preferred) or the legacy request-"ETag" header must carry the node hash
- * (RFC 7232 quotes are stripped). Callers gate on hashType/document-root themselves — see the
- * design-gap note on AbstractUpdateHandler.checkHashCode.
- */
-fun checkNodeHashPrecondition(ctx: RoutingContext, actualHash: Long) {
-    val rawHash = ctx.request().getHeader("If-Match")
-        ?: ctx.request().getHeader(HttpHeaders.ETAG)
-        ?: throw MissingPreconditionException(
-            "Hash code is missing in If-Match (or legacy ETag) HTTP-Header. $ACCEPTED_NODE_HASH_FORM"
-        )
-    val hashCode = rawHash.trim().removeSurrounding("\"")
-
-    if (actualHash != (hashCode.toLongOrNull()
-            ?: throw IllegalArgumentException(
-                "If-Match (or legacy ETag) is not a decimal node hash: '$rawHash'. $ACCEPTED_NODE_HASH_FORM"
-            ))
-    ) {
-        throw HttpException(
-            HttpResponseStatus.BAD_REQUEST.code(),
-            "If-Match (or legacy ETag) does not match the current node hash. " +
-                "Someone might have changed the resource in the meantime. $ACCEPTED_NODE_HASH_FORM"
-        )
-    }
 }
 
 /**
