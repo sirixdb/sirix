@@ -176,7 +176,9 @@ public enum PageKind {
       out[4] = 0L;
       out[0] = Utils.getVarLong(source); // recordPageKey
       out[1] = source.readInt(); // revision
-      IndexType.getType(source.readByte());
+      if (IndexType.getType(source.readByte()) != IndexType.DOCUMENT) {
+        return -1L;
+      }
       // Read the header even when the caller does not need its bitmap: its positive completeness
       // certificate says whether bounded column reads may trust that no value lives in overflow.
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
@@ -246,8 +248,11 @@ public enum PageKind {
       final boolean hasOverflowSlotSidecar = (flags & FLAG_OVERFLOW_SLOT_SIDECAR) != 0;
       final long recordPageKey = Utils.getVarLong(source);
       final int revision = source.readInt();
-      // indexType: read (not skipped) so the byte is consumed exactly like the full parse does.
-      IndexType.getType(source.readByte());
+      // Column reads are asked of document pages. A page of another index at this key was reached by
+      // damage; without columns the caller reads its records, and that read refuses it (FMT-227).
+      if (IndexType.getType(source.readByte()) != IndexType.DOCUMENT) {
+        return null;
+      }
 
       // The regions carry their own slot ids, so a single-fragment read needs nothing from here —
       // but a FRAGMENT's populated-slot bitmap decides which fragment owns a slot during versioned
@@ -9663,7 +9668,8 @@ public enum PageKind {
    * @param regionKindMask bitmask of the region kinds to read; see {@link RegionTable#maskOf(byte)}
    * @param regionDeferMask subset of {@code regionKindMask} to leave compressed until the caller
    *        actually asks for it
-   * @return the decoded regions, or {@code null} when this page kind has none
+   * @return the decoded regions, or {@code null} when this page kind has none or the page belongs to
+   *         an index other than the document
    */
   public RegionsOnlyPage deserializeRegionsOnlyPage(final ResourceConfiguration resourceConfiguration,
       final BytesIn<?> source, final int regionKindMask, final int regionDeferMask) {
@@ -9687,7 +9693,8 @@ public enum PageKind {
    *        {@code null} to skip the bitmap. A caller that may have to merge page fragments MUST pass
    *        one: the bitmap is what says which slots a fragment defines, and a fragment without it is
    *        refused by the merge, silently sending the whole page back to the record path.
-   * @return byte offset of the region table, relative to the same origin as {@code source}
+   * @return byte offset of the region table, relative to the same origin as {@code source}, or
+   *         {@code -1} for a page of an index other than the document
    */
   public long probeRegionTableOffset(final BytesIn<?> source, final long[] out, final long @Nullable [] bitmapOut) {
     throw new UnsupportedOperationException("no region table on " + this);

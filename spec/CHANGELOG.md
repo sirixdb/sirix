@@ -3,13 +3,15 @@
 ## 1.0.0 (unreleased)
 
 - Add [FMT-227](FMT-disk-format.md#fmt-227--a-record-page-fragment-is-the-page-of-the-revision-its-chain-entry-names).
-  A reader compares the revision a record-page fragment holds with the revision its chain entry
-  names and refuses a page of another revision with the corruption error. The comparison no longer
-  depends on Java assertions and costs one integer comparison per fragment.
+  Every path that follows a fragment chain compares the revision a record-page fragment holds with
+  the one its chain entry names, and its record page key and index type with those of the newest
+  fragment, and refuses another page with the corruption error. The comparisons no longer depend on
+  Java assertions and cost three integer comparisons per fragment.
 - Add [TXN-312](TXN-transactions-durability.md#txn-312--a-commit-writes-no-unchanged-page).
   A commit writes no page whose image is byte-identical to the image of the same page in the
   revision the transaction is derived from; the new revision root references the existing image.
-  The rule decides the container pages of a revision root on the image the commit would write. A
+  The rule decides the container pages of a revision root on the image the commit would write,
+  and the decision reads no page. A
   changed container is still written, and every revision reads the same after reopen, revert and
   truncate.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).

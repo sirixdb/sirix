@@ -2489,7 +2489,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           closeRegionFragments(fragments);
           return null;
         }
+        // Handed over first: the failure path below closes every fragment of the array.
         fragments[i] = fragment;
+        requireColumnsOfChain(fragmentKeys.get(i - 1), fragments[0], fragment);
       }
       return fragments;
     } catch (final RuntimeException | Error failure) {
@@ -2501,6 +2503,20 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
       throw failure;
+    }
+  }
+
+  /**
+   * FMT-227 for a fragment read without its records. Columns are decoded from document pages alone
+   * ({@code PageKind.deserializeRegionsOnlyPage}), so the index type needs no comparison here.
+   *
+   * @throws SirixCorruptionException if the columns belong to another page
+   */
+  private static void requireColumnsOfChain(final PageFragmentKey chainEntry, final RegionsOnlyPage newestFragment,
+      final RegionsOnlyPage fragment) {
+    if (chainEntry.revision() != fragment.getRevision() || newestFragment.getPageKey() != fragment.getPageKey()) {
+      throw foreignFragment(chainEntry, IndexType.DOCUMENT, newestFragment.getPageKey(), IndexType.DOCUMENT,
+          fragment.getPageKey(), fragment.getRevision());
     }
   }
 
@@ -2975,13 +2991,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /**
-   * The older fragments of an owned page, appended to {@code pages} (the caller sorts them). Every
-   * key is known up front, so the chain is hinted as one batch and then read either in ONE coalesced
-   * batch (the eager route, exactly the per-fragment {@code pageReader.read} it replaces) or, on the
-   * trie lane, one by one through the lazy route — lazy expansion is load-bearing there (see
-   * {@link #readOwnedRecordPage}), and the batch API has no lazy form, so that route keeps its reads
-   * and gains only the overlap from the hint. Pages the batch read but this method could not hand
-   * over are closed here; pages already in {@code pages} are the caller's to close on failure.
+   * The older fragments of an owned page, appended to {@code pages}, which holds the newest one (the
+   * caller sorts them). Every key is known up front, so the chain is hinted as one batch and then
+   * read either in ONE coalesced batch (the eager route, exactly the per-fragment
+   * {@code pageReader.read} it replaces) or, on the trie lane, one by one through the lazy route —
+   * lazy expansion is load-bearing there (see {@link #readOwnedRecordPage}), and the batch API has no
+   * lazy form, so that route keeps its reads and gains only the overlap from the hint. Pages the
+   * batch read but this method could not hand over are closed here; pages already in {@code pages}
+   * are the caller's to close on failure.
    */
   private void readOwnedFragmentChain(final List<PageFragmentKey> fragments,
       final List<KeyValuePage<DataRecord>> pages) {
@@ -2989,6 +3006,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (count == 0) {
       return;
     }
+    final KeyValuePage<DataRecord> newestFragment = pages.getFirst();
     final PageReference[] references = new PageReference[count];
     for (int i = 0; i < count; i++) {
       references[i] =
@@ -2997,7 +3015,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     hintDurableReferences(references, count);
     if (documentPagesUseTheTrieLane()) {
       for (int i = 0; i < count; i++) {
-        pages.add(readOwnedRecordPage(references[i], false));
+        final KeyValueLeafPage fragment = readOwnedRecordPage(references[i], false);
+        // Handed over first: the caller closes every page of the list when the check refuses.
+        pages.add(fragment);
+        requireFragmentOfChain(fragments.get(i), newestFragment, fragment);
       }
       return;
     }
@@ -3009,6 +3030,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           throw new SirixIOException(
               "Durable key " + references[handed].getKey() + " does not reference a record page");
         }
+        // Before the hand-over: a refused page is still this method's to close.
+        requireFragmentOfChain(fragments.get(handed), newestFragment, recordPage);
         pages.add(recordPage);
       }
     } catch (final RuntimeException | Error failure) {
@@ -3259,7 +3282,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
 
       // Load additional fragments for versioning reconstruction: one batch for every miss.
-      pages.addAll(getPreviousPageFragments(originalPageFragments));
+      pages.addAll(getPreviousPageFragments(page, originalPageFragments));
       materializeFragments(pages);
       return new PageFragmentsResult(pages, originalPageFragments, originalStorageKey);
     } catch (final RuntimeException | Error failure) {
@@ -3339,7 +3362,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * On failure every guard this call took is released and every page the batch read but nobody
    * adopted is closed; the caller never sees a partial list.
    */
-  private List<KeyValuePage<DataRecord>> getPreviousPageFragments(final List<PageFragmentKey> pageFragments) {
+  private List<KeyValuePage<DataRecord>> getPreviousPageFragments(final KeyValueLeafPage newestFragment,
+      final List<PageFragmentKey> pageFragments) {
     final int count = pageFragments.size();
     final Cache<PageReference, KeyValueLeafPage> fragmentCache = resourceBufferManager.getRecordPageFragmentCache();
     final List<KeyValuePage<DataRecord>> result = new ArrayList<>(count);
@@ -3357,7 +3381,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (cached != null) {
           // Handed to the result first: the failure path below releases the guard just taken.
           result.add(cached);
-          requireFragmentOfRevision(fragment, cached);
+          requireFragmentOfChain(fragment, newestFragment, cached);
           continue;
         }
         if (misses == null) {
@@ -3369,7 +3393,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         missKeys[missCount++] = fragment;
       }
       if (missCount > 0) {
-        adoptFragmentBatch(fragmentCache, misses, missKeys, missCount, result);
+        adoptFragmentBatch(fragmentCache, newestFragment, misses, missKeys, missCount, result);
       }
     } catch (final RuntimeException | Error failure) {
       for (int i = 0, size = result.size(); i < size; i++) {
@@ -3386,23 +3410,30 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /**
-   * FMT-227: a fragment loaded through a chain entry must hold the revision the entry names. The
+   * FMT-227: a fragment loaded through a chain entry must be the page the entry stands for: written
+   * by the revision the entry names, for the record page and index type of the newest fragment. The
    * entry carries no checksum, so this is the only identity check an older fragment gets; it must not
-   * depend on assertions. One integer comparison per fragment.
+   * depend on assertions. Three integer comparisons per fragment.
    *
-   * @throws SirixCorruptionException if the page holds another revision
+   * @throws SirixCorruptionException if the page is another one
    */
-  private static void requireFragmentOfRevision(final PageFragmentKey chainEntry, final KeyValueLeafPage fragment) {
-    if (chainEntry.revision() != fragment.getRevision()) {
-      throw fragmentOfAnotherRevision(chainEntry, fragment.getRevision());
+  private static void requireFragmentOfChain(final PageFragmentKey chainEntry,
+      final KeyValuePage<DataRecord> newestFragment, final KeyValueLeafPage fragment) {
+    if (chainEntry.revision() != fragment.getRevision() || newestFragment.getPageKey() != fragment.getPageKey()
+        || newestFragment.getIndexType() != fragment.getIndexType()) {
+      throw foreignFragment(chainEntry, newestFragment.getIndexType(), newestFragment.getPageKey(),
+          fragment.getIndexType(), fragment.getPageKey(), fragment.getRevision());
     }
   }
 
-  /** Kept out of line: the refusal builds a message, the check above stays one comparison. */
-  private static SirixCorruptionException fragmentOfAnotherRevision(final PageFragmentKey chainEntry,
+  /** Kept out of line: the refusal builds a message, the check above stays three comparisons. */
+  private static SirixCorruptionException foreignFragment(final PageFragmentKey chainEntry,
+      final IndexType expectedType, final long expectedPageKey, final IndexType storedType, final long storedPageKey,
       final int storedRevision) {
-    return new SirixCorruptionException(chainEntry.key(), "Record-page fragment at key " + chainEntry.key()
-        + " holds revision " + storedRevision + ", but its chain entry names revision " + chainEntry.revision());
+    return new SirixCorruptionException(chainEntry.key(),
+        "Record-page fragment at key " + chainEntry.key() + " holds " + storedType + " record page " + storedPageKey
+            + " of revision " + storedRevision + ", but its chain entry names " + expectedType + " record page "
+            + expectedPageKey + " of revision " + chainEntry.revision());
   }
 
   /**
@@ -3410,8 +3441,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * but this method did not adopt (a failure part way) are closed here, so nothing leaks a slot.
    */
   private void adoptFragmentBatch(final Cache<PageReference, KeyValueLeafPage> fragmentCache,
-      final PageReference[] misses, final PageFragmentKey[] missKeys, final int missCount,
-      final List<KeyValuePage<DataRecord>> result) {
+      final KeyValueLeafPage newestFragment, final PageReference[] misses, final PageFragmentKey[] missKeys,
+      final int missCount, final List<KeyValuePage<DataRecord>> result) {
     final PageReference[] batch = missCount == misses.length
         ? misses
         : Arrays.copyOf(misses, missCount);
@@ -3424,7 +3455,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           throw new SirixIOException("Fragment key " + misses[adopted].getKey() + " does not reference a record page");
         }
         // Before the cache sees the page: a refused fragment is closed below, never published.
-        requireFragmentOfRevision(missKeys[adopted], fragment);
+        requireFragmentOfChain(missKeys[adopted], newestFragment, fragment);
         // Atomic cache-or-store with guard (handles the race with other threads). If another thread
         // won, its instance is cached and guarded for us. When the cache answered from its up-front
         // probe the loader never ran, so the cache never saw ours and the close below is the only
