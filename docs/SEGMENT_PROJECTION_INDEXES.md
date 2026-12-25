@@ -457,8 +457,10 @@ estimates about 1 % false positives (`:124-126`).
 
 `ProjectionStructuralOrderDirectory` mints the projection's own document-order labels (ORDPATH/`SirixDeweyID`
 style), so the projection does not depend on the resource storing DeweyIDs: one slot per projected record and
-per node on a record's root path, value `[u8 1][label bytes ≤ 1 << 14]`, lazy minting, bounded rebalance when a
-label exceeds 8 divisions (`proj/ProjectionStructuralOrderDirectory.java:18-66`, `:767-851`).
+per node on a record's root path, value `[u8 1][label bytes ≤ 1 << 14]`, lazy minting. Siblings placed at one end
+take labels a fixed step apart; when a label exceeds 8 divisions, the siblings placed around it are relabelled
+at the end of the maintenance pass (`relabelCluster`,
+[FMT-310](../spec/FMT-disk-format.md#fmt-310--order-labels-of-projection-rows)).
 
 ### 3.8 The in-memory row-group form
 

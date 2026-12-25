@@ -1346,6 +1346,42 @@ Let a transaction add `n` values to a dictionary.
    discard them, and what they leave behind MUST satisfy FMT-307. A failed pass MUST make the
    transaction rollback-only.
 
+### FMT-310 — Order labels of projection rows
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`
+- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java)
+- **Evidence class:** code+test (counted relabelled rows)
+- **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused. A projection that an earlier build published with two rows under one label is not repaired; drop it and create it again.
+
+A projection keeps its rows in document order without the document's DeweyIDs. It gives each record,
+and each node on the way from the document root to a record (a **container**), a **local label**
+among its siblings. A local label is a sequence of divisions: a leading 1, which counts as one, then
+even ones, and an odd one at the end. The label of a row is the local labels from the root down to its
+record. FMT-404 applies: this requirement changes which labels are chosen and not how one is stored.
+
+1. **Order.** In every revision the rows of a projection MUST be in document order, no two rows MUST
+   share a label, and the label stored with a row MUST be the one its record and containers have.
+2. **No limit on edits.** Maintenance MUST NOT fail, and MUST NOT publish another order, because of
+   how many commits came before, how many records one commit or one transaction inserts, moves or
+   deletes, or where among their siblings they are placed. This holds for records and for containers,
+   as in `/orders/[]/lines/[]`, for inserts, moves and target-state imports, in JSON and XML.
+3. **Length.** At the end of a commit a local label that the transaction assigned MUST have at most 8
+   divisions. `n` new siblings between two whose labels first differ in a division by at least
+   `2 * (n + 1)` MUST get labels that end in that division.
+4. **Cost.** Maintenance MUST NOT change the label of a row it neither inserted nor moved, unless a
+   new local label exceeds 8 divisions. It then relabels one **cluster**: the siblings whose local
+   labels start with the same `k` divisions, `2 <= k <= 7`, and which therefore have all been placed
+   there since that prefix came into use. `k` is the largest value for which the cluster holds at
+   most `32 * 8^(7-k)` rows (a container without rows counts as one), with no bound for `k = 2`. A
+   row that a load labelled is never in a cluster of another row. While fewer than 1,048,576 rows were placed under
+   one two-division prefix, a history relabels at most 48 rows for each row it places.
+5. **Usual patterns.** Placing single records or batches one after the other before the first sibling,
+   before one fixed sibling or after one fixed sibling MUST NOT relabel any row while fewer than
+   100,000 siblings are placed there.
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -1614,6 +1650,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-304 | See [HOT mutation leaf lifetime](#fmt-304--hot-mutation-leaf-lifetime) for verification and remaining gaps. | partial |
 | FMT-305 | [Current evidence and planned conformance](#fmt-305--hot-routable-key-bound) | partial |
 | FMT-306 | [HOTSubInsertSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertSpineTest.java); [HOTOuterHeightMaintenanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTOuterHeightMaintenanceTest.java); [HOTConstructedShapeIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTConstructedShapeIntegrationTest.java); [HOTStoredHeightSpineTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredHeightSpineTest.java); [HOTLookupShapeWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/HOTLookupShapeWorkBudgetTest.java); injected off-by-one height rejected by the invariant validator in `aWrongStoredHeightMisroutesNothingAndIsStillRejected`. **Planned:** HOTStoredHeightConformance: exact stored heights and ancestor continuity after every subtree-replacing mutation shape, growing and shrinking, on every versioning strategy, live and after cold reopen. | partial |
+| FMT-310 | [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java) | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |
