@@ -35,8 +35,8 @@ final class HOTLargeValueInsertTest {
   }
 
   /**
-   * Inserts in their order, each as a key and the size of its value. No insert can be left out
-   * without losing what the sequence is about.
+   * Inserts in their order, each as a key and the size of its value, none for a deletion; C is a
+   * commit. No operation can be left out without losing what the sequence is about.
    */
   enum Inserts {
     /** Seed 100000178 of the search, shrunk to 17 inserts. */
@@ -106,15 +106,27 @@ final class HOTLargeValueInsertTest {
         16992565/1 161f47/1 169901/1 169938/1 169902/1 169968/1 16997a/1 169910/1 16993b/1 169909/1
         16993f/1
         """),
+    /**
+     * The last but one of 48 operations splits a leaf at a bit above the branch which leads to it. The
+     * last key parts from the upper half and must not be taken for one of its keys.
+     */
+    BRANCH_OFF_AN_UPPER_HALF("""
+        fdcb80/16000 fdcac0/16000 70eb00/16000 edcb82/20000 eceac8/16000 ecfbc8/16000 ffcb82/16000
+        7fcac6/16000 fcead8/0 f8fad8/16000 6cebc8/0 70cb04/16000 708a04/16000 fdcb01/16000 efef80/0
+        fdeac8/0 e0eb00/0 ebcb82/0 fdaacc/16000 edeb8a/16000 72db04/16000 e5cb02/0 fddf01/16000
+        f8fa50/16000 f8ba58/16000 6debc0/0 f8eed8/16000 f9cec0/0 71cb09/16000 f5cb00/0 60ef00/0
+        25cb02/0 afca80/0 3ddbc0/0 71cb06/16000 fdda8a/16000 b5cb02/0 f8fad4/16000 7ceada/0 73db44/0
+        78fa40/0 C fbcb80/0 bbcb82/0 f9fac8/0 7c8a04/0 7ceaca/65520 7eee9a/0
+        """),
     /** The last insert splits a leaf of which one half needs two pages. */
     HALF_OF_TWO_PAGES("""
         2943d1/2513 29c5e9/51649 29c5f8/41 29c7e8/27738 29c5e3/20000
         """);
 
-    private final String[] puts;
+    private final String operations;
 
-    Inserts(final String puts) {
-      this.puts = puts.strip().split("\\s+");
+    Inserts(final String operations) {
+      this.operations = operations;
     }
   }
 
@@ -124,11 +136,7 @@ final class HOTLargeValueInsertTest {
   void everyInsertSucceedsAndLeavesAValidTrie(final Inserts inserts) {
     try (HOTRawTrie trie =
         new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, VersioningType.INCREMENTAL)) {
-      for (int i = 0; i < inserts.puts.length; i++) {
-        final String[] put = inserts.puts[i].split("/");
-        trie.put(key(put[0]), value(Integer.parseInt(put[1]), i + 1));
-        trie.check();
-      }
+      trie.play(inserts.operations);
       trie.commit();
       trie.reopen();
     }

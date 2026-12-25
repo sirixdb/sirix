@@ -109,6 +109,23 @@ final class HOTRawTrie implements AutoCloseable {
     }
   }
 
+  /**
+   * Operations in their order, separated by white space, with a check after each: a key and the size
+   * of its value, or C for a commit.
+   */
+  void play(final String operations) {
+    int fill = 0;
+    for (final String operation : operations.strip().split("\\s+")) {
+      if (operation.equals("C")) {
+        commit();
+        continue;
+      }
+      final String[] put = operation.split("/");
+      put(key(put[0]), value(Integer.parseInt(put[1]), ++fill));
+      check();
+    }
+  }
+
   /** The put has to fail and to leave the index as it was. */
   void refuse(final byte[] key, final byte[] value) {
     assertThrows(RuntimeException.class, () -> writer.put(key, value));
@@ -195,6 +212,7 @@ final class HOTRawTrie implements AutoCloseable {
       final NavigableMap<byte[], byte[]> stored) {
     final Page page = Objects.requireNonNull(reader.loadHOTPage(reference));
     if (page instanceof HOTIndirectPage node) {
+      assertOneBitsNameBranches(node);
       for (int slot = 0; slot < node.getNumChildren(); slot++) {
         collect(node.getChildReference(slot), reader, stored);
       }
@@ -207,6 +225,24 @@ final class HOTRawTrie implements AutoCloseable {
         stored.put(leaf.getKey(slot), kind.hasOpaqueValues()
             ? value
             : NodeReferencesSerializer.serialize(NodeReferencesSerializer.deserialize(value)));
+      }
+    }
+  }
+
+  /**
+   * FMT-309: a one in a partial key has a child in front, equal to it further up, with a zero there.
+   */
+  private static void assertOneBitsNameBranches(final HOTIndirectPage node) {
+    for (int slot = 0; slot < node.getNumChildren(); slot++) {
+      final int partial = node.getPartialKey(slot);
+      for (int bit = Integer.highestOneBit(partial); bit != 0; bit = Integer.highestOneBit(partial & bit - 1)) {
+        final int zeroSide = partial & -(bit << 1);
+        boolean named = false;
+        for (int front = 0; front < slot && !named; front++) {
+          named = (node.getPartialKey(front) & -bit) == zeroSide;
+        }
+        assertTrue(named, "child " + slot + " with partial key " + Integer.toBinaryString(partial)
+            + " has no branch at " + Integer.toBinaryString(bit));
       }
     }
   }

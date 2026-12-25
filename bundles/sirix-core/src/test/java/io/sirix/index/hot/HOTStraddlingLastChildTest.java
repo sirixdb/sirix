@@ -80,16 +80,7 @@ final class HOTStraddlingLastChildTest {
   @Test
   void ordinaryOperationsBuildAFullNodeWithSuchALastChild() {
     try (HOTRawTrie trie = trie()) {
-      int fill = 0;
-      for (final String operation : OPERATIONS.strip().split("\\s+")) {
-        if (operation.equals("C")) {
-          trie.commit();
-          continue;
-        }
-        final String[] put = operation.split("/");
-        trie.put(key(put[0]), value(Integer.parseInt(put[1]), ++fill));
-        trie.check();
-      }
+      trie.play(OPERATIONS);
       trie.commit();
       trie.reopen();
     }
@@ -142,23 +133,20 @@ final class HOTStraddlingLastChildTest {
     }
   }
 
-  /**
-   * The parent branches on the split bit already, but a sibling stands between the two halves, and
-   * the parent is too tall to take them in. A node for them would branch on the bit of its parent.
-   */
+  /** The parent is taller than the split leaf: the halves would get a node of their own below it. */
   @Test
-  void theSplitBitIsTheFirstBitOfATallerParent() {
+  void aTallerParentHasNoPlaceForTheSplitBit() {
     try (HOTRawTrie trie = trie()) {
       final PageReference[] leaves = new PageReference[31];
       final int[] partials = new int[31];
       for (int i = 0; i < 31; i++) {
-        leaves[i] = trie.leaf(0, "70%02x".formatted(i << 3 | 2));
+        leaves[i] = trie.leaf(0, "4680%02x".formatted(i << 3));
         partials[i] = i;
       }
-      final PageReference tall = trie.node(new int[] {8, 9, 10, 11, 12}, partials, leaves);
-      trie.install(trie.node(new int[] {3, 14, 15}, new int[] {0, 1, 6}, trie.leaf(20_000, "4700", "5f0000", "5f0001"),
-          trie.leaf(0, "6001"), tall));
-      trie.put(key("5f0002"), value(20_000, 2));
+      final PageReference tall = trie.node(new int[] {16, 17, 18, 19, 20}, partials, leaves);
+      trie.install(trie.node(new int[] {7, 8}, new int[] {0b00, 0b01, 0b10}, trie.leaf(0, "460000"), tall,
+          trie.leaf(20_000, "470000", "590000", "590001")));
+      trie.put(key("590002"), value(20_000, 2));
       trie.check();
       trie.commit();
       trie.reopen();
