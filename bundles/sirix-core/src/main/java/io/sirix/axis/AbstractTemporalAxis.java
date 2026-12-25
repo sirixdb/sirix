@@ -33,8 +33,7 @@ public abstract class AbstractTemporalAxis<R extends NodeReadOnlyTrx & NodeCurso
    * @param nodeKey the node to move to
    * @return whether the reader now reads that node and is still open
    */
-  public static <T extends NodeReadOnlyTrx & NodeCursor> boolean movedToOrClosed(final T reader,
-      final long nodeKey) {
+  public static <T extends NodeReadOnlyTrx & NodeCursor> boolean movedToOrClosed(final T reader, final long nodeKey) {
     if (movedTo(reader, nodeKey)) {
       return true;
     }
