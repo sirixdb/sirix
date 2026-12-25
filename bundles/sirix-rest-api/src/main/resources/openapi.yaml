@@ -1444,7 +1444,7 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: indent the output (any value, including empty, enables it).'
+      description: 'JSON only: indent the output by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:

@@ -25,6 +25,17 @@
   `42 of 19200 answers are wrong` for `[{},[],{"a":{}},1]`; after it none does. `JsonReadHttpTest`
   and `JsonReadCommandTest` repeat a smaller table through the REST route and the CLI. Run with
   `./gradlew :sirix-core:test --tests '*JsonReadTableTest' --tests '*JsonReadPropertyTest'`.
+- Found on the way, in the same reads and repaired with it:
+  - `maxLevel` and `maxChildren` were cast to `int`, so `maxLevel=4294967297` answered as
+    `maxLevel=1`. The tests used small limits only. They are now clamped, and
+    `JsonReadTableTest.aLimitTheDocumentDoesNotReachLimitsNothing` reads with limits beyond 32 bits
+    and below 1.
+  - With `withMetaData` and `prettyPrint` the metadata object of a member was opened with an indent
+    and closed without one when the member had no children. Every later line moved two spaces to
+    the right, so the answer grew with the square of the number of empty members: 4,000 records
+    `{"a":{},"b":[]}` took 1.09 GB, now 3.4 MB. An answer that parses hid this too. The start of a
+    read at a member and the entries of a revision envelope had the same imbalance. `JsonReadModel`
+    now checks the indentation of every pretty-printed answer against its depth.
 - Lesson: decide whether a child follows before writing the opening bracket, and compare a
-  serializer's answers with the stored document over the product of its parameters; that an answer
-  parses is not enough ([LESSONS](../LESSONS.md)).
+  serializer's answers with the stored document over the product of its parameters, limits beyond 32
+  bits and white space included; that an answer parses is not enough ([LESSONS](../LESSONS.md)).

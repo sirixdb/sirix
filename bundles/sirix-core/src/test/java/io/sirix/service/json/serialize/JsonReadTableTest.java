@@ -20,6 +20,8 @@ final class JsonReadTableTest {
   private static final Long[] LEVELS = {null, 0L, 1L, 2L, 3L};
   private static final Long[] CHILDREN = {null, 1L, 2L};
   private static final Long[] NODES = {null, 0L, 1L, 2L, 3L, 4L, 5L, 6L};
+  private static final List<Long> UNREACHED = List.of(Long.MIN_VALUE, -(1L << 32) + 1, -(1L << 31) - 1, -1L, 0L, 100L,
+      (1L << 31) - 1, 1L << 31, 1L << 32, (1L << 32) + 1, (1L << 32) + 2, Long.MAX_VALUE - 1, Long.MAX_VALUE);
 
   @TempDir
   Path directory;
@@ -65,6 +67,52 @@ final class JsonReadTableTest {
             assertEquals(first, answer.substring(0, first.length()));
             model.check(read, answer.substring(first.length(), split));
             model.check(read, answer.substring(split + second.length(), answer.length() - "}]}".length()));
+          }
+        }
+      }
+    }
+  }
+
+  /** A limit no document reaches limits nothing, however many bits it needs; nor does one below 1. */
+  @ParameterizedTest
+  @FieldSource("UNREACHED")
+  void aLimitTheDocumentDoesNotReachLimitsNothing(final long limit) {
+    final String document = "{\"a\":{\"b\":[1,2,{}]},\"c\":3}";
+    final var model = new JsonReadModel(document);
+    try (final var stored = new JsonReadFixture(directory.resolve("db"), document)) {
+      for (final Metadata metadata : Metadata.values()) {
+        for (final Read whole : List.of(Read.of(metadata, 0, limit, null, null, false),
+            Read.of(metadata, 0, null, limit, null, false), Read.of(metadata, 0, null, null, limit, false),
+            Read.of(metadata, 0, limit, limit, limit, false))) {
+          for (final Read read : List.of(whole, whole.page(2, null))) {
+            final String answer = stored.answer(read, true, 1);
+            model.check(read, answer);
+            assertEquals(stored.answer(withoutLimits(read), true, 1), answer);
+          }
+        }
+      }
+    }
+  }
+
+  private static Read withoutLimits(final Read read) {
+    return new Read(read.withMetaData(), read.nodeId(), null, null, null, read.prettyPrint(), read.nextTopLevelNodes(),
+        read.startNodeKey());
+  }
+
+  /** The envelope is indented like the rest of the answer, revision for revision. */
+  @ParameterizedTest
+  @FieldSource("DOCUMENTS")
+  void anEnvelopeIsIndentedByItsDepth(final String document) {
+    final var model = new JsonReadModel(document);
+    try (final var stored = new JsonReadFixture(directory.resolve("db"), document)) {
+      for (final Metadata metadata : Metadata.values()) {
+        for (final Long level : LEVELS) {
+          for (final long nodeId : model.keys()) {
+            final Read read = Read.of(metadata, nodeId, level, null, null, true);
+            // Revision 0 is empty and holds the document node only.
+            JsonReadModel.checkIndentation(nodeId == 0
+                ? stored.answer(read, true, 0, 1, 2)
+                : stored.answer(read, true, 1, 2));
           }
         }
       }

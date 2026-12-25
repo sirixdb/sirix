@@ -482,7 +482,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
         if (startNodeKey != Fixed.NULL_NODE_KEY.getStandardProperty() && rtx.getNodeKey() == startNodeKey
             && serializeStartNodeWithBrackets) {
-          appendObjectStart(innerHasChildren);
+          appendObjectStart(withMetaDataField() || willVisitChildren);
           hadToAddBracket = true;
         }
 
@@ -531,7 +531,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
             }
             appendObjectKeyValue(JsonLiterals.QUOTED_CHILD_COUNT, String.valueOf(ChildCounts.get(rtx)));
           }
-          appendObjectEnd(innerHasChildren).appendSeparator();
+          appendObjectEnd(true).appendSeparator();
           appendObjectKey(JsonLiterals.QUOTED_VALUE);
         } else {
           appendObjectKey(quote(StringValue.escape(rtx.getName().stringValue())));
@@ -741,7 +741,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
         } else {
           appendObjectEnd(rtx.hasFirstChild());
           if (hadToAddBracket && isStartNode) {
-            appendObjectEnd(false);
+            appendObjectEnd(true);
           }
         }
       }
@@ -758,7 +758,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
         } else {
           appendArrayEnd(rtx.hasFirstChild());
           if (hadToAddBracket && isStartNode) {
-            appendObjectEnd(false);
+            appendObjectEnd(true);
           }
         }
       }
@@ -851,10 +851,10 @@ public final class JsonLimitedSerializer implements Callable<Void> {
     // combination. To support it, port the wrap from JsonSerializer#emitRevisionStartNode
     // (+ its start-node bracket suppression) and drop the guard.
     if (emitXQueryResultSequence || revisions.length > 1) {
-      appendObjectStart(rtx.hasChildren())
-                                          .appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_NUMBER,
-                                              Integer.toString(rtx.getRevisionNumber()))
-                                          .appendSeparator();
+      appendObjectStart(true)
+                             .appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_NUMBER,
+                                 Integer.toString(rtx.getRevisionNumber()))
+                             .appendSeparator();
 
       if (serializeTimestamp) {
         appendObjectKeyValue(JsonLiterals.QUOTED_REVISION_TIMESTAMP, quote(DateTimeFormatter.ISO_INSTANT.withZone(
@@ -867,7 +867,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
   private void emitRevisionEndNode(JsonNodeReadOnlyTrx rtx) throws IOException {
     if (emitXQueryResultSequence || revisions.length > 1) {
-      appendObjectEnd(rtx.hasChildren());
+      appendObjectEnd(true);
 
       // Check if there are more revisions
       if (hasMoreRevisionsToSerialize(rtx)) {
@@ -906,34 +906,32 @@ public final class JsonLimitedSerializer implements Callable<Void> {
   // Output Formatting
   // ═══════════════════════════════════════════════════════════════════
 
-  private void indent() throws IOException {
+  private void newLine() throws IOException {
     if (indent) {
-      for (int i = 0; i < currentIndent; i++) {
-        out.append(" ");
-      }
+      startLine();
     }
   }
 
-  private void newLine() throws IOException {
-    if (indent) {
-      out.append("\n");
-      indent();
+  private void startLine() throws IOException {
+    out.append("\n");
+    for (int i = 0; i < currentIndent; i++) {
+      out.append(" ");
     }
   }
 
   private JsonLimitedSerializer appendObjectStart(boolean hasChildren) throws IOException {
     out.append('{');
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent += indentSpaces;
-      newLine();
+      startLine();
     }
     return this;
   }
 
   private JsonLimitedSerializer appendObjectEnd(boolean hasChildren) throws IOException {
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent -= indentSpaces;
-      newLine();
+      startLine();
     }
     out.append('}');
     return this;
@@ -941,17 +939,17 @@ public final class JsonLimitedSerializer implements Callable<Void> {
 
   private JsonLimitedSerializer appendArrayStart(boolean hasChildren) throws IOException {
     out.append('[');
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent += indentSpaces;
-      newLine();
+      startLine();
     }
     return this;
   }
 
   private JsonLimitedSerializer appendArrayEnd(boolean hasChildren) throws IOException {
-    if (hasChildren) {
+    if (hasChildren && indent) {
       currentIndent -= indentSpaces;
-      newLine();
+      startLine();
     }
     out.append(']');
     return this;

@@ -21,6 +21,11 @@ import java.nio.file.Path
 @Verifies("REST-224")
 internal class JsonReadCommandTest {
 
+    private companion object {
+        /** Without a limit, two that cut, and one beyond 32 bits that limits nothing. */
+        val LEVELS = listOf(null, 1L, 2L, (1L shl 32) + 1)
+    }
+
     @TempDir
     lateinit var directory: Path
 
@@ -49,7 +54,7 @@ internal class JsonReadCommandTest {
     }
 
     private fun reads(model: JsonReadModel): List<Read> = buildList {
-        for (metadata in Metadata.entries) for (pretty in listOf(false, true)) for (level in listOf(null, 1L, 2L)) {
+        for (metadata in Metadata.entries) for (pretty in listOf(false, true)) for (level in LEVELS) {
             for (nodeId in 0L..model.size()) add(Read.of(metadata, nodeId, level, null, null, pretty))
             add(Read.of(metadata, 0, level, null, null, pretty).page(1, null))
         }

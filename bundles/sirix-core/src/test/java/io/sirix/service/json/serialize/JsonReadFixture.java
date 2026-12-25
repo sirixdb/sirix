@@ -37,6 +37,13 @@ public final class JsonReadFixture implements AutoCloseable {
     }
   }
 
+  /** Opens the resource {@code res} an earlier session left in the database. */
+  JsonReadFixture(final Path path) {
+    this.path = path;
+    database = Databases.openJsonDatabase(path);
+    session = database.beginResourceSession("res");
+  }
+
   /**
    * Makes the document, a container or a scalar, the content of an empty resource without a commit.
    */

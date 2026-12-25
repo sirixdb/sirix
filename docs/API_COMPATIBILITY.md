@@ -229,6 +229,10 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
   write the empty object of an object member as `[{}]`, unless a limit such as
   `maxLevel` was set too. It is now `{}` in every read — see
   [REST-224](../spec/REST-api.md#rest-224--value-and-extent-of-a-json-resource-read).
+* **Limits and indentation of a JSON read.** `maxLevel` and `maxChildren` apply at their whole
+  64-bit value; a value above 32 bits used to be cut to its low half. With `prettyPrint`, a line of a
+  metadata read or of a revision envelope is indented by its depth; it used to move to the right
+  after each empty member. Only white space differs.
 * **Multi-revision envelope.** Range reads (`start-revision`/`end-revision`
   and timestamp forms) wrap results in `{"sirix": […]}` (JSON) /
   `<sdb:sirix>` (XML); single-revision reads stay unwrapped.

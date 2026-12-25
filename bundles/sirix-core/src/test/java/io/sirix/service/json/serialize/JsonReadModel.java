@@ -11,8 +11,12 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.StringJoiner;
+import java.util.stream.LongStream;
 
 /**
  * The answer REST-224 gives a read of a stored JSON document, derived from the text of the document
@@ -20,8 +24,9 @@ import java.util.StringJoiner;
  * against it.
  *
  * <p>
- * A freshly imported document numbers its nodes in document order from 1; a member is one node. Of
- * the metadata only {@code nodeKey} is compared; REST-215 and REST-222 own the other fields.
+ * A freshly imported document numbers its nodes in document order from 1; a member is one node. An
+ * edited one is modelled by its text and the keys its nodes have, in document order. Of the
+ * metadata only {@code nodeKey} is compared; REST-215 and REST-222 own the other fields.
  */
 public final class JsonReadModel {
 
@@ -120,28 +125,43 @@ public final class JsonReadModel {
     }
   }
 
-  /** Every node by its key; 0 is the document itself. */
-  private final List<Node> nodes = new ArrayList<>();
+  /** Every node by its key, in document order; 0 is the document itself. */
+  private final Map<Long, Node> nodes = new LinkedHashMap<>();
 
   /** @param document the JSON text that was imported as the first revision of a resource */
   public JsonReadModel(final String document) {
-    final Node root = new Node(0, null, JSON.arrayNode(), null);
-    nodes.add(root);
-    add(null, parse(document), root);
+    this(document, LongStream.iterate(1, key -> key + 1).iterator());
   }
 
-  private void add(final String name, final JsonNode stored, final Node parent) {
-    final Node node = new Node(nodes.size(), name, stored, parent);
-    nodes.add(node);
+  /**
+   * @param document the JSON text a revision holds
+   * @param keys the keys its nodes have, in document order
+   */
+  public JsonReadModel(final String document, final Iterator<Long> keys) {
+    final Node root = new Node(0, null, JSON.arrayNode(), null);
+    nodes.put(0L, root);
+    add(null, parse(document), root, keys);
+  }
+
+  private void add(final String name, final JsonNode stored, final Node parent, final Iterator<Long> keys) {
+    final Node node = new Node(keys.next(), name, stored, parent);
+    nodes.put(node.key, node);
     parent.children.add(node);
     if (stored.isObject()) {
-      stored.properties().forEach(member -> add(member.getKey(), member.getValue(), node));
+      stored.properties().forEach(member -> add(member.getKey(), member.getValue(), node, keys));
     } else {
-      stored.forEach(element -> add(null, element, node));
+      stored.forEach(element -> add(null, element, node, keys));
     }
   }
 
-  /** The number of nodes below the document; they have the keys 1 to this number. */
+  /** The keys of all nodes, the document's 0 included, in document order. */
+  public List<Long> keys() {
+    return List.copyOf(nodes.keySet());
+  }
+
+  /**
+   * The number of nodes below the document; in a fresh import they have the keys 1 to this number.
+   */
   public int size() {
     return nodes.size() - 1;
   }
@@ -166,18 +186,61 @@ public final class JsonReadModel {
     if (!expected.equals(actual)) {
       throw new AssertionError(describe(read) + "\n  expected " + expected + "\n  but was  " + actual);
     }
+    if (read.prettyPrint && read.nextTopLevelNodes == null) {
+      checkIndentation(answer);
+    }
+  }
+
+  /**
+   * @throws AssertionError if a line is not indented by two spaces for each object and array around
+   *         it
+   */
+  public static void checkIndentation(final String answer) {
+    int depth = 0;
+    boolean inString = false;
+    for (int i = 0; i < answer.length(); i++) {
+      final char character = answer.charAt(i);
+      if (inString) {
+        if (character == '\\') {
+          i++;
+        } else if (character == '"') {
+          inString = false;
+        }
+      } else if (character == '"') {
+        inString = true;
+      } else if (character == '{' || character == '[') {
+        depth++;
+      } else if (character == '}' || character == ']') {
+        depth--;
+      } else if (character == '\n') {
+        int text = i + 1;
+        while (answer.charAt(text) == ' ') {
+          text++;
+        }
+        final boolean closes = answer.charAt(text) == '}' || answer.charAt(text) == ']';
+        final int expected = 2 * (closes
+            ? depth - 1
+            : depth);
+        if (text - i - 1 != expected) {
+          throw new AssertionError(
+              "indented by " + (text - i - 1) + " instead of " + expected + " at " + text + ": " + answer);
+        }
+      }
+    }
   }
 
   private String describe(final Read read) {
-    return nodes.get(1).stored + " read with [" + read.queryString() + "]";
+    return nodes.get(0L).children.getFirst().stored + " read with [" + read.queryString() + "]";
   }
 
   private Node node(final long nodeKey) {
-    return nodes.get(Math.toIntExact(nodeKey));
+    return nodes.get(nodeKey);
   }
 
   private JsonNode answer(final Read read) {
-    final Node addressed = node(Math.max(read.nodeId, 1));
+    final Node addressed = read.nodeId == 0
+        ? node(0).children.getFirst()
+        : node(read.nodeId);
     if (read.nextTopLevelNodes == null) {
       return new Extent(read).write(addressed);
     }

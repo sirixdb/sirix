@@ -47,9 +47,14 @@ public final class JsonReadArbitraries {
     });
   }
 
-  /** A limit, sometimes absent and sometimes below 1, which limits nothing. */
+  /**
+   * A limit, sometimes absent, below 1 or beyond every document, which limits nothing. Some of the
+   * unreached ones end in the bits of a small limit.
+   */
   private static Arbitrary<Long> limit(final long greatest) {
-    return Arbitraries.longs().between(-1, greatest).injectNull(0.4);
+    final Arbitrary<Long> small = Arbitraries.longs().between(-1, greatest);
+    return Arbitraries.frequencyOf(Tuple.of(9, small), Tuple.of(1, small.map(limit -> limit + (1L << 32))))
+                      .injectNull(0.4);
   }
 
   private static Arbitrary<JsonNode> value(final int depth) {

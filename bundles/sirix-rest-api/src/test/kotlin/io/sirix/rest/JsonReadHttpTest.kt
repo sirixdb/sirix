@@ -44,6 +44,9 @@ class JsonReadHttpTest {
 
     private fun reads(model: JsonReadModel): List<Read> = buildList {
         for (metadata in Metadata.entries) for (pretty in listOf(false, true)) {
+            // A limit beyond 32 bits limits nothing.
+            add(Read.of(metadata, 0, (1L shl 32) + 1, null, null, pretty))
+            add(Read.of(metadata, 0, null, (1L shl 32) + 1, null, pretty))
             for (level in listOf(null, 2L)) for (children in listOf(null, 1L)) for (nodes in listOf(null, 1L, 2L, 3L, 4L)) {
                 val whole = Read.of(metadata, 0, level, children, nodes, pretty)
                 add(whole)
