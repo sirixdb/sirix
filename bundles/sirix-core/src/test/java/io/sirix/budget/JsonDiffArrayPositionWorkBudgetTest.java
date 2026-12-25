@@ -16,8 +16,10 @@ import io.sirix.diff.DiffFactory;
 import io.sirix.diff.DiffTuple;
 import io.sirix.diff.ArrayPositionCacheProbe;
 import io.sirix.diff.JsonDiffSerializer;
+import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -294,6 +296,50 @@ final class JsonDiffArrayPositionWorkBudgetTest {
              .assertExactly(allocation.entries(), LARGE_ARRAY_LENGTH, "caching more than the touched prefix")
              .assertBetween(allocation.backingBytes(), 1, 32L * LARGE_ARRAY_LENGTH,
                  "cache backing storage exceeding a linear bound on the touched prefix");
+    }
+  }
+
+  /**
+   * An array whose first element is missing, as a resource damaged by an earlier build can hold one.
+   * No position can be counted, and finding that out costs one walk over the array, not one per tuple.
+   */
+  @ParameterizedTest
+  @EnumSource(TupleOrder.class)
+  @Verifies("VER-301")
+  void elementsBehindAMissingOneCostOneWalkTogether(final TupleOrder order) throws Exception {
+    try (final var database = openDatabase();
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx wtx = session.beginNodeTrx()) {
+      final long[] elementKeys = shredLargeArray(wtx);
+      wtx.getStorageEngineWriter().removeRecord(elementKeys[0], IndexType.DOCUMENT, -1);
+      wtx.commit();
+
+      final List<DiffTuple> diffs = new ArrayList<>(LARGE_ARRAY_LENGTH - 1);
+      for (int index = 1; index < LARGE_ARRAY_LENGTH; index++) {
+        diffs.add(inserted(elementKeys[index]));
+      }
+      switch (order) {
+        case REVERSE -> Collections.reverse(diffs);
+        case SHUFFLED -> Collections.shuffle(diffs, new Random(731));
+        case FORWARD -> {
+        }
+      }
+
+      final SiblingMoves moves = new SiblingMoves();
+      final JsonResourceSession countedSession = countingSession(session, moves);
+      final WorkCapture.Captured<String> sidecar =
+          WorkCapture.of(moves.counters())
+                     .call(
+                         () -> new JsonDiffSerializer(database.getName(), countedSession, 2, 2, diffs).serializeSidecar());
+
+      final JsonObject document = JsonParser.parseString(sidecar.result()).getAsJsonObject();
+      assertEquals(LARGE_ARRAY_LENGTH - 1, document.getAsJsonArray("diffs").size());
+      for (int index = 0; index < LARGE_ARRAY_LENGTH - 1; index++) {
+        assertEquals("/[]", pathOf(document, index));
+      }
+      sidecar.work()
+             .assertBetween(moves.siblingMoves(), MOVE_FLOOR, AMORTIZED_MOVE_CEILING,
+                 "walking to the missing element again for each tuple, which is quadratic in the array's length");
     }
   }
 
