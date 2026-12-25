@@ -1615,3 +1615,22 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# JAPI-306: the one undetected mutant of the net effect of recorded operations.
+[[mutant]]
+class = "io.sirix.diff.JsonNetOperations"
+method = "keepLongestRuns"
+descriptor = "([I[J[J[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [209]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ade3f93e4355e49b8948c930f20ed8ce7ad80839"
+justification = """JAPI-306 clause 2: the search places a node's old rank among the ranks of
+the runs found so far, all from one group. The members of a group are different named nodes
+with one parent and one nearest unnamed left sibling in the old revision, and locate() counts
+the named siblings between that sibling and the node, so no two members have the same rank.
+No node is a candidate twice: a node is gone once it is replaced, so one replacement names it,
+and of its deletes only the one index() kept is a candidate. The comparison therefore never meets equal values, and < and <= take the same branch at each step:
+same result, same number of steps, no other effect. JsonNetOperationsTest and
+JsonDiffReplayPropertyTest run the search over several groups and orders."""
