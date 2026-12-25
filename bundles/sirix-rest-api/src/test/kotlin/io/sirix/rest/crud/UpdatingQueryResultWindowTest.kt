@@ -88,7 +88,8 @@ class UpdatingQueryResultWindowTest {
     @ParameterizedTest
     @ValueSource(
         strings = ["store", "load", "replace-resource", "commit", "rollback",
-            "create-cas-index", "create-path-index", "create-name-index"]
+            "create-cas-index", "create-path-index", "create-name-index",
+            "update-valid-time-portion", "delete-valid-time-portion"]
     )
     fun aResultWindowOnAMutatingFunctionCallIsRefusedWithoutAnyEffect(function: String) = runBlocking {
         withResource { client, port ->
@@ -318,6 +319,8 @@ class UpdatingQueryResultWindowTest {
             "replace-resource" -> "jn:replace-resource('$DB','$RESOURCE','{\"replaced\":true}')"
             "commit" -> "sdb:commit($document)"
             "rollback" -> "sdb:rollback($document)"
+            "update-valid-time-portion" -> "jn:$function($document.items,(),(),[])"
+            "delete-valid-time-portion" -> "jn:$function($document.items,(),())"
             // The index definition itself is not JSON-serializable, and an uncommitted index leaves
             // nothing on disk to assert: publish it with sdb:commit, as the query integration tests do.
             else -> "let \$doc := $document " +

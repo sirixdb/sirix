@@ -92,8 +92,8 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.exception.SirixRevisionPrunedException` | stable | [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java) | `6c9334f9a82dde5bebc7659aa616465558342316594a0a6b66a6b941ff494265` |
 | `io.sirix.exception.SirixPreconditionFailedException` | stable | [SirixPreconditionFailedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixPreconditionFailedException.java) | `e581df415028e2e421496fb50ac67eeb9201d98906ae16443147afdbb56784ad` |
 | `io.sirix.exception.UnsupportedStoreFeatureException` | stable | [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java) | `72e71d48acd6eb597490cee052fb1ee5097cb57e8b186cc1bc7791315ddb1ccb` |
-| `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `00781b3879734a6ec48eccbba7703803343534b7f91a55b03a5ae7ed047d6c1c` |
-| `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `28d22cfc64ca5f00e9d51e743960034bfdc28629ff739e0ea81e038ccaf887bf` |
+| `io.sirix.query.SirixQueryContext` | stable | [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java) | `5b3c16d57c85971435e7f456c11b5201e7b221fb1f6e24e7d9662052864811e7` |
+| `io.sirix.query.SirixCompileChain` | stable | [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java) | `a192a035c9e02afd7a99a838ca061e12ac1bb1d4b05fbf153cd463aecf87237d` |
 | `io.sirix.query.ImplicitRevisionResolver` | internal | [ImplicitRevisionResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/ImplicitRevisionResolver.java) | `d57c4f2eb923bb8e69ae86f84c009774372868e90a487cc0b84748bfcab87d3b` |
 | `io.sirix.query.json.JsonDBStore` | stable | [JsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBStore.java) | `ecc4ecc8c8962467f476e1138ab703a3dd2bbbf167174adee4d0d48b8fa2e876` |
 | `io.sirix.query.node.XmlDBStore` | stable | [XmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBStore.java) | `e790314355737032a341ebb907486641fdf53a64a00dcbc1480a97bdb347e95d` |
@@ -102,9 +102,12 @@ individual members below may be weaker. This is not a compiled API artifact.
 | `io.sirix.query.json.JsonDBCollection` | stable | [JsonDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollection.java) | `2a9e90c550a2db649caa7dd7d2ab5e8c6381f5e93565872397d12a992d86cfbc` |
 | `io.sirix.query.node.XmlDBCollection` | stable | [XmlDBCollection.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollection.java) | `60353dfdea1ca914aa94abd487c6df49f1a52258abf59cba0f8e6e4401d36f1c` |
 | `io.sirix.service.json.BasicJsonDiff` | stable | [BasicJsonDiff.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/BasicJsonDiff.java) | `fd4b95eb523d61f4cf5ad8de1a0ea6eb45c395d07045a51f42ed2495dc9bfc98` |
-| `io.sirix.service.validtime.ValidTimeRange` | stable | [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java) | `c3cfd9f2b8084d8521742d5585848c7b352632d9314b7647953dd2f1e97f9513` |
+| `io.sirix.service.validtime.ValidTimeRange` | stable | [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeRange.java) | `d373438a3688beeaf601e16ff1aad1d1872a0ef42c93ec7ab01eb328c07568c9` |
 | `io.sirix.service.validtime.ValidTimeSplitError` | stable | [ValidTimeSplitError.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitError.java) | `febb7a1bcaf3aca247da2ba8300c357e17e9acb163cc6072f0f12acb969cd2b4` |
 | `io.sirix.service.validtime.ValidTimeSplitException` | stable | [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitException.java) | `138e5a605b06fca1de86750d4ac6f5bb19ff7e1cd1defbfecaa87a19fc644164` |
+| `io.sirix.service.validtime.ValidTimeSplitPatch` | stable | [ValidTimeSplitPatch.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPatch.java) | `ef2a523830ac87c88d3d8b376f8e2752884f635e18984912b98d0c3e1dc9e6c9` |
+| `io.sirix.service.validtime.ValidTimeSplit` | stable | [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java) | `6f8fa9269e4a0701a251f5488429b24c158384c36c18e209e87695348281cd7c` |
+| `io.sirix.service.validtime.ValidTimeSplitResult` | stable | [ValidTimeSplitResult.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitResult.java) | `66192a931146062605d2d936ea75871498eb1f4f1a6240493749af60d1670a04` |
 | `io.sirix.diff.DiffFactory` | stable | [DiffFactory.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffFactory.java) | `173fc5d09e19ee62bd252d478e1de518a08c24abc9df0b09504e389a44df35a7` |
 | `io.sirix.diff.DiffObserver` | stable | [DiffObserver.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffObserver.java) | `2bf91270d9b62a6d48bec6da12f8e3099ea1492e68fc2ef757a36cfe1f961375` |
 | `io.sirix.diff.DiffDepth` | stable | [DiffDepth.java](../bundles/sirix-core/src/main/java/io/sirix/diff/DiffDepth.java) | `8759ee1718d634721faabf4673c9547af3471f8979a818468936bf03e54279fe` |
@@ -1843,7 +1846,19 @@ Source: [ValidTimeRange.java](../bundles/sirix-core/src/main/java/io/sirix/servi
 [stable] public static ValidTimeRange until(final Instant end);
 [stable] public static ValidTimeRange unbounded();
 [stable] public static ValidTimeRange parse(final @Nullable String start, final @Nullable String end);
+[stable] public @Nullable Instant getStart();
+[stable] public @Nullable Instant getEnd();
 [stable] public String toString();
+```
+
+### io.sirix.service.validtime.ValidTimeSplit
+
+Source: [ValidTimeSplit.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplit.java).
+
+```text
+[stable] public final class ValidTimeSplit
+[stable] public static ValidTimeSplitResult update(final JsonNodeTrx wtx, final long[] nodeKeys, final int offset, final int length, final ValidTimeRange portion, final ValidTimeSplitPatch patch);
+[stable] public static ValidTimeSplitResult delete(final JsonNodeTrx wtx, final long[] nodeKeys, final int offset, final int length, final ValidTimeRange portion);
 ```
 
 ### io.sirix.service.validtime.ValidTimeSplitError
@@ -1871,6 +1886,50 @@ Source: [ValidTimeSplitException.java](../bundles/sirix-core/src/main/java/io/si
 [stable] public ValidTimeSplitError getCode();
 ```
 
+### io.sirix.service.validtime.ValidTimeSplitPatch
+
+Source: [ValidTimeSplitPatch.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitPatch.java).
+
+```text
+[stable] public final class ValidTimeSplitPatch
+[stable] public static ValidTimeSplitPatch forJson(final String patch);
+```
+
+### io.sirix.service.validtime.ValidTimeSplitResult
+
+Source: [ValidTimeSplitResult.java](../bundles/sirix-core/src/main/java/io/sirix/service/validtime/ValidTimeSplitResult.java).
+
+```text
+[stable] public final class ValidTimeSplitResult
+[stable] public Operation getOperation();
+[stable] public int getBaseRevision();
+[stable] public int getRevision();
+[stable] public boolean isCommitted();
+[stable] public int getSelected();
+[stable] public int getCreated();
+[stable] public int getDeleted();
+[stable] public List<AffectedRecord> getRecords();
+[stable] public ValidTimeSplitResult asCommitted();
+[stable] public String toJson();
+[stable] public String toString();
+[stable] public enum ValidTimeSplitResult.Operation
+[stable] enum UPDATE
+[stable] enum DELETE
+[stable] public enum ValidTimeSplitResult.Role
+[stable] enum LEADING
+[stable] enum CHANGED
+[stable] enum TRAILING
+[stable] public static final class ValidTimeSplitResult.AffectedRecord
+[stable] public long getNodeKey();
+[stable] public ValidTimeRange getValidity();
+[stable] public ValidTimeRange getPortion();
+[stable] public List<Piece> getPieces();
+[stable] public static final class ValidTimeSplitResult.Piece
+[stable] public Role getRole();
+[stable] public long getNodeKey();
+[stable] public ValidTimeRange getValidity();
+```
+
 ## Required API additions not present at this baseline
 
 JAPI-106 requires a normal revision-N success receipt, CommitOutcomeUnknownException
@@ -1885,7 +1944,7 @@ JAPI-111/TXN-311's conditional-write check is recorded above: `NodeTrx.checkPrec
 value type `WritePrecondition` with its target kinds and insertion sides, and
 `SirixPreconditionFailedException` with its failing kind. All three belong to the stable transaction core.
 VTP-601 requires one stable service that splits records of a caller's writer, its compiled patch and its
-result type. Only the range, the error codes and the exception of that interface exist at this baseline.
+result type. All of them exist at this baseline for JSON records; the methods for XML records do not.
 The new commit-outcome API belongs to the stable transaction core; listener registration
 and callback signatures belong to the labelled expert extension tier.
 
