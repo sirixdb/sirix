@@ -28,7 +28,7 @@ examples had to be written again, and can be taken out alone. "Work" compares th
 | S1 | done, although it was not on the list of repairs: without it a page refused because of M1 would again be answered as "no record" | FMT-248 | 0 | none on a page that can be read | |
 | S2 | done | CONF-114 | 30 per file | one hash when a file is opened or written | the sidecar files of update operations and the publish record; a settings file changed by hand is refused |
 | S3 | done | CONF-115 | 12 per catalogue | none in a read or commit | |
-| S4 | done | FMT-245 | 0 | two int comparisons per page read from the file | the page key of HOT pages and older fragments (FMT-227 of pull request 1672) |
+| S4 | done | FMT-245 | 0 | two int comparisons per page read from the file | the page key of HOT pages and older fragments (pull request 1672 adds that requirement) |
 | S5 | done | FMT-246 | 0 | one comparison per stored length | the counts inside a RoaringBitmap of live keys; without a checksum a bitmap longer by one is not refused |
 | S6 | done | FMT-503 | 4 plus the name, only for a freed entry that another name follows in its probe chain | the work of the probe, only for colliding names | pull request 1711 repairs the same fault in memory only; one of the two is needed |
 | S7 | done | FMT-224 | −27 per revision root, −4 per name page, and one record page per store | one page less at creation | index type 2 and slot 1 stay retired; a test in pull request 1682 names the removed constant |
