@@ -141,15 +141,15 @@ classes the JVM loads for it, a few calls more or less.
 | Point read of a number | 15,244 → 15,314 (+0.5 %) | 15,319 → 15,513 (+1.3 %) | 4,419 → 4,419 | 15.6 / 21,624 → 15.6 / 11,565 |
 | Point read of a text | 19,093 → 20,179 (+5.7 %) | 19,598 → 20,006 (+2.1 %) | 4,789 → 4,796 | 17.7 / 25,410 → 17.7 / 17,537 |
 | Range of 1,000 records | 3.630 → 3.562 million (−1.9 %) | 3.604 → 3.694 million (+2.5 %) | 405,054 → 405,054 | 20.0 / 47,346 → 19.8 / 16,450 |
-| Scan of a value index | 277.593 → 261.715 million (-5.7 %) | 298.337 → 259.619 million (-13.0 %) | 34,323,560 → 34,323,560 | 964 / 3,649,653 → 964 / 1,866,780 |
-| Range over valid times | 74.285 → 48.148 million (-35.2 %) | 74.235 → 48.885 million (-34.1 %) | 712,886 → 711,284 | 263 / 894,516 → 265 / 268,235 |
-| Grouping over a projection | 15.073 → 15.129 million (+0.4 %) | 16.510 → 16.509 million (-0.0 %) | 88,877 → 88,954 | 165 / 472,366 → 155 / 449,571 |
+| Scan of a value index | 277.593 → 261.715 million (−5.7 %) | 298.337 → 259.619 million (−13.0 %) | 34,323,560 → 34,323,560 | 964 / 3,649,653 → 964 / 1,866,780 |
+| Range over valid times | 74.285 → 48.148 million (−35.2 %) | 74.235 → 48.885 million (−34.1 %) | 712,886 → 711,284 | 263 / 894,516 → 265 / 268,235 |
+| Grouping over a projection | 15.073 → 15.129 million (+0.4 %) | 16.510 → 16.509 million (0.0 %) | 88,877 → 88,954 | 165 / 472,366 → 155 / 449,571 |
 | All revisions of one record (query) | not counted | 19.70 → 19.85 million (+0.7 %) | 134,734 → 134,527 | 161 / 557,308 → 155 / 425,928 |
-| Commit of 1 record | | 35.12 → 34.71 million (-1.2 %) | 3,913,966 → 3,807,711 | |
-| Commit of 200 records | | 844.2 → 841.5 million (-0.3 %) | 78,594,747 → 75,787,118 | |
+| Commit of 1 record | | 35.12 → 34.71 million (−1.2 %) | 3,913,966 → 3,807,711 | |
+| Commit of 200 records | | 844.2 → 841.5 million (−0.3 %) | 78,594,747 → 75,787,118 | |
 
-Alone, part 6 made a commit 1.3 to 1.6 % more expensive. In the joined format that is gone, because part 1 leaves out
-the leaves that did not change, and part 6 has fewer to encode. One process per figure: a point read has compiled forms
+Alone, part 6 made a commit 1.3 to 1.6 % more expensive. In the joined format that is gone, probably because part 1
+leaves part 6 fewer leaves to encode; the shares were not counted apart. One process per figure: a point read has compiled forms
 that differ by some percent, in both arms.
 
 ## What costs more than on main
@@ -170,6 +170,7 @@ operations:
 | Point read of a number, last revision, instructions | 15,319 | 15,513 | Part 6 |
 | Extrema of all groups, empty cache, last revision, bytes read | 13,866,275 | 14,892,242 | Part 4: fuller leaves. 18 % fewer read calls, 61 % fewer bytes allocated |
 | Publication of one record, 1,500 rows, commits 201 to 400, bytes | 16,653 | 22,713 | [below](#small-aggregate-trees) |
+| The same in the change-log kit's store of 2,000 records, bytes | 4,784 | 16,953 | [below](#small-aggregate-trees) |
 | Commit to nodes with common irregular changes, 200 changes, bytes | 17,215 | 42,012 | [below](#nodes-that-change-together) |
 | Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
 | Pages written by a commit of 5,000 records to 10,000 orders | 669 | 674 | 11 more valid-time leaves, in fewer bytes |
@@ -275,3 +276,6 @@ and the variables. Start with `count`, which needs no quiet machine.
 * The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
 * One new line has no test: the copy of a vector page in its largest form (`VectorPage`), which a resource reaches with
   more than 1,023 vector indexes.
+* Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
+  `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
+  which then finds nothing to measure. Both pass with 2 GB.
