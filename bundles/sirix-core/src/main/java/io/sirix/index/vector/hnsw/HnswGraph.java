@@ -643,7 +643,7 @@ public final class HnswGraph {
    */
   private void preferDiverse(final int count, final int max) {
     int selected = 0;
-    for (int i = 0; i < count && selected < max; i++) {
+    for (int i = 0; i < count; i++) {
       final long key = candidateKeys[i];
       final float distance = candidateDistances[i];
       final float[] vector = candidateVectors[i];
@@ -655,6 +655,9 @@ public final class HnswGraph {
         System.arraycopy(candidateKeys, selected, candidateKeys, selected + 1, i - selected);
         candidateKeys[selected] = key;
         candidateVectors[selected++] = vector;
+        if (selected == max) {
+          return;
+        }
       }
     }
   }
