@@ -75,7 +75,7 @@ final class TemporalAggregateCommitRegressionTest {
       }
       assertFalse(original.isClosed(), "The context owns the snapshot beyond an individual source cursor");
       try (JsonNodeTrx writer = session.beginNodeTrx()) {
-        TemporalAggregateTestSupport.truncateAfterClosingQueryReaders(session, writer, 1);
+        writer.truncateTo(1);
       }
       try (JsonNodeTrx writer = session.beginNodeTrx()) {
         number(writer, first, 99);
