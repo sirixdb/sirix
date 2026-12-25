@@ -30,7 +30,7 @@
   literal, or with a field of mixed number types, or had a literal whose double is another number.
 - Regression test: `DecimalLiteralFilterTest` compares each shape with the interpreter through a fixed
   and an automatically installed executor. `DecimalBoundsProperty` compares the bounds with the
-  comparison they replace. With only the tests and their fixture taken from the fix, 24 of the 32 cases
+  comparison they replace. With only the tests and their fixture taken from the fix, 24 of the 36 cases
   of the first fail on the base; the second tests a class that does not exist there.
 
   ```sh

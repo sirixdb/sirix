@@ -108,10 +108,10 @@ final class DecimalLiteralFilterTest {
 
   /** Each comparison of a tree has its own literal, over one field and over several. */
   @ParameterizedTest
-  @ValueSource(strings = {"", "e0"})
-  void aTreeComparesEachLeafWithItsOwnLiteral(final String type) throws Exception {
+  @CsvSource({"'', 60", "e0, 60", "'', 400", "e0, 400"})
+  void aTreeComparesEachLeafWithItsOwnLiteral(final String type, final int records) throws Exception {
     final StringBuilder json = new StringBuilder("[");
-    for (int i = 0; i < 400; i++) {
+    for (int i = 0; i < records; i++) {
       json.append(i == 0
           ? ""
           : ",")
@@ -123,6 +123,8 @@ final class DecimalLiteralFilterTest {
           .append(i % 7)
           .append(".5")
           .append(type)
+          .append(",\"z\":")
+          .append(i)
           .append('}');
     }
     fixture.store(RESOURCE, json.append(']').toString());
@@ -130,7 +132,9 @@ final class DecimalLiteralFilterTest {
     final String high = "$r.x ge 17.25" + type;
     final String other = "$r.y gt 4.5" + type;
     assertAgrees(low + " or " + high, high + " or " + low, low + " or " + other, other + " or " + high,
-        "not(" + low + ") and (" + high + " or " + other + ")", "not(" + other + " or " + low + ")");
+        "not(" + low + ") and (" + high + " or " + other + ")", "not(" + other + " or " + low + ")",
+        low + " and " + other, other + " and " + high,
+        other + " and $r.x ge 3.25" + type + " and $r.x lt 17.25" + type);
   }
 
   /** Nothing lies between bounds that contradict each other. */

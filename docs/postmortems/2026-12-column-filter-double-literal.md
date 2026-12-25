@@ -27,7 +27,7 @@
   random integers. All of them have exact doubles, so an exact comparison and an image comparison
   agree. No corpus held a negative zero.
 - Regression test: `ColumnFilterDoubleLiteralTest` compares every operator and filter shape with the
-  interpreter; 19 of its 90 cases fail without the fix. `SignedZeroBoundsTest` covers
+  interpreter; 19 of its 94 cases fail without the fix. `SignedZeroBoundsTest` covers
   the rule for the zeros.
 
   ```sh
