@@ -1460,9 +1460,13 @@ a 1 at β, so a sub-insert that keeps the order puts it there. A later insert ca
 in front of it, so it can also stand in the middle; 11 puts of 32,000 bytes build that:
 `33c7 39c1 3bc7 39c3 39c5 33d7 3b47 3185 3981 3945 3145` leaves `{3185, 33c7}`, which spans bit 6, as
 the second child of a node on bits 8 and 11. The fold into a full parent throws only for a *last*
-child, because `freshBitLandsBesideSlot` declines the others. No insert sequence is known that builds
-it: the search of the write-up looked for it after every operation. `HOTStraddlingLastChildTest`
-assembles it by hand.
+child, because `freshBitLandsBesideSlot` declines the others. Ordinary operations build that too: the
+complete-frontier splice cuts a node at any child, and a cut right behind the straddling leaf makes it
+the last one. Later inserts put children in front of it until the node is full.
+`HOTStraddlingLastChildTest` has a sequence of 72 puts, deletes and commits which ends with a node of
+32 children below the root, on bits 16 to 21, whose last child `{169987, 169fc7}` spans bit 13. The
+last put has an empty value. It needs six values of 65,532 bytes at the start, which the writer
+refused before; with values it took, a search did not reach the shape.
 
 **Placement of a β ∈ D fold.** Both β ∈ D folds keep the slot's partial for the β = 0 half and insert
 the β = 1 half at `partial | βbit`, at that partial's ascending position. The two halves are one key
@@ -1738,7 +1742,14 @@ Cases, in order:
 3. β ∉ D, d* full, all children affected: wrap the node and the new leaf under a BiNode and integrate
    (`#tryBranchIncremental` ("The affected subtree is the whole node")).
 4. β ∉ D, d* full, some children affected: `branchSplitFullNode` — `splitIndirectWithEntry`
-   partitions the node at its MSB and folds `K`'s new leaf into the affected half. After the cascade
+   partitions the node at its MSB and folds `K`'s new leaf into the affected half. The affected
+   children go on the other side of β than `K`. As in cases 3, 7 and 8, the writer first asks whether
+   one of them has a key on `K`'s side of β (`affectedKeyWithBitVerdict`): such a key would route to
+   `K`'s leaf without being in it (I6). In a published HOT no child has one, since β is the mismatch
+   bit of `K` with a single key and the affected children agree with that key up to it; a leaf page
+   can have keys on both sides of a bit no node above it names. The two outer keys of the affected
+   children decide it in the ordinary case. A key on `K`'s side, or a question the traversal budget
+   leaves open, goes to case 9. After the cascade
    and inter-half boundary pre-checks, both unpublished halves are checked with
    `freshStructuralPagesMalformed` before `integrate`. Sparse partials order subtree paths, not all
    keys in retained multi-entry leaves: `K` can overlap a leaf's range inside its half (I8/I12), and

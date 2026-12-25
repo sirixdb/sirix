@@ -1351,10 +1351,10 @@ Let a transaction add `n` values to a dictionary.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`splitLeafAndDischargeOverflow`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`leafSplitKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`subInsertKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshHeightsAboveTouched`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`dropCutAwayBranches`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`updateValue`
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`splitLeafAndDischargeOverflow`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`leafSplitKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`subInsertKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`affectedKeyWithBitVerdict`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshHeightsAboveTouched`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`dropCutAwayBranches`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`updateValue`
 - **Verified by:** [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. The bounded property test runs in the default lane; the search over 20 million operations which accompanied the change is recorded in its write-up and is not repeated in CI. No sequence of inserts is known that builds the shape of `HOTStraddlingLastChildTest`; it is assembled by hand.
+- **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. The bounded property test runs in the default lane; the search over 20 million operations which accompanied the change is recorded in its write-up and is not repeated in CI.
 
 A leaf page has 65,536 bytes and stores two length fields of two bytes with each entry. A value of
 at most 65,532 bytes therefore fits a page of its own, and is called *storable* here.
@@ -1370,7 +1370,7 @@ at most 65,532 bytes therefore fits a page of its own, and is called *storable* 
    index or by skipping a check. A split which has no place in its parent MUST be discharged by
    splitting the smallest part of the path which has one.
 
-Three rules follow for the writer. A published HOT keeps one key in a leaf, so it needs none of them;
+Four rules follow for the writer. A published HOT keeps one key in a leaf, so it needs none of them;
 a leaf page with many keys does.
 
 - **Where a leaf split may go.** The keys of one leaf page can differ at a bit which is *more*
@@ -1380,6 +1380,10 @@ a leaf page with many keys does.
   less significant than the bit of the node above.
   This holds as well for an insert which starts below a node and does not
   see it: the node MUST be asked before anything is published.
+- **What a new branch may stand beside.** A new key gets a leaf of its own on one side of a new bit,
+  and the children it parts from go on the other side. When one of them holds a key on the side of the
+  new key, a lookup of that key would go to the new leaf and miss it. The branch MUST NOT be
+  published then, whether or not the node has to be split for it.
 - **What a cut leaves behind.** When a node is cut between two children, a branch whose zero-side
   lies in front of the cut is no branch of the rear part any more. The rear part MUST NOT carry the
   bit of such a branch in the partial keys of the children behind it. Its first partial key is then
