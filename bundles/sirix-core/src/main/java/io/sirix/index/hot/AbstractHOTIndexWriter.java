@@ -5323,16 +5323,18 @@ public abstract class AbstractHOTIndexWriter<K> {
       markTransactionRollbackOnly(failure);
       throw failure;
     }
+    final boolean fits;
     boolean logged = false;
     try {
-      if (!storeEntry(copy, keyBuf, keyLen, valueBuf, valueLen, replacement)) {
-        return false;
-      }
-      logged = tryLogRouteAndCopy(route, stored, copy);
+      fits = storeEntry(copy, keyBuf, keyLen, valueBuf, valueLen, replacement);
+      logged = fits && tryLogRouteAndCopy(route, stored, copy);
     } finally {
       if (!logged) {
         dropLeafCopy(leafRef, storedChain, copy);
       }
+    }
+    if (!fits) {
+      return false;
     }
     if (logged) {
       route.leaf = copy;

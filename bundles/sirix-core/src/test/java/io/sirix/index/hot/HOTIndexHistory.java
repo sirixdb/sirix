@@ -70,6 +70,7 @@ final class HOTIndexHistory implements AutoCloseable {
   private HOTCommittedPages base = HOTCommittedPages.none();
   private int head;
   private boolean evicting;
+  private boolean smallPostingPages;
   private int autoCommitNodes;
   private AfterCommitState afterCommit = AfterCommitState.KEEP_OPEN;
   /** Leaves the adversary evicted while an operation ran. */
@@ -114,6 +115,12 @@ final class HOTIndexHistory implements AutoCloseable {
     evicting = evict;
     closeWriter();
     return this;
+  }
+
+  /** Whether a few postings get a page of their own from now on. */
+  void smallPostingPages(final boolean small) {
+    smallPostingPages = small;
+    closeWriter();
   }
 
   /**
@@ -357,9 +364,12 @@ final class HOTIndexHistory implements AutoCloseable {
       adversary = evicting
           ? new HOTLeafEvictionAdversary(storedNodes.engine())
           : null;
-      writer = kind.open(evicting
+      final StorageEngineWriter observed = evicting
           ? adversary.engine()
-          : storedNodes.engine());
+          : storedNodes.engine();
+      writer = smallPostingPages
+          ? kind.openWithSmallPostingPages(observed)
+          : kind.open(observed);
     }
     return writer;
   }
@@ -370,9 +380,15 @@ final class HOTIndexHistory implements AutoCloseable {
       writer = null;
       adversary = null;
       storedNodes.verifyUntouched();
-      for (final HOTLeafPage leaf : engine.getBufferManager().getHOTLeafPageCache().asMap().values()) {
-        assertEquals(0, leaf.getGuardCount(), () -> "a writer that is closed still holds leaf " + leaf.getPageKey());
-      }
+      verifyNoLeafIsHeld();
+    }
+  }
+
+  /** No operation holds a leaf of the page cache beyond its end. */
+  void verifyNoLeafIsHeld() {
+    final StorageEngineWriter open = transaction().getStorageEngineWriter();
+    for (final HOTLeafPage leaf : open.getBufferManager().getHOTLeafPageCache().asMap().values()) {
+      assertEquals(0, leaf.getGuardCount(), () -> "leaf " + leaf.getPageKey() + " is still held");
     }
   }
 

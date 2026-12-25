@@ -309,10 +309,29 @@ enum HOTIndexKind {
     return new ValidTimeKey((byte) (id & 1), id >>> 12, id >>> 1 & 0x7FF);
   }
 
+  /**
+   * A writer which keeps a few postings on a page of their own already, where others wait for more of
+   * them: such a page may be found smaller than a writer would make it.
+   */
+  Writer openWithSmallPostingPages(final StorageEngineWriter engine) {
+    return switch (this) {
+      case CAS -> postings(HOTIndexWriter.create(engine, CASKeySerializer.INSTANCE, IndexType.CAS, 0, 16, 2),
+          HOTIndexKind::casKey);
+      case VALID_TIME ->
+        postings(HOTIndexWriter.create(engine, ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0, 16, 2),
+            HOTIndexKind::validTimeKey);
+      default -> throw new IllegalStateException(this + " keeps no postings on a page of their own");
+    };
+  }
+
   private static <K extends Comparable<? super K>> Writer postings(final StorageEngineWriter engine,
       final IndexType indexType, final int indexNumber, final HOTKeySerializer<K> serializer,
       final LongFunction<K> key) {
-    final HOTIndexWriter<K> writer = HOTIndexWriter.create(engine, serializer, indexType, indexNumber);
+    return postings(HOTIndexWriter.create(engine, serializer, indexType, indexNumber), key);
+  }
+
+  private static <K extends Comparable<? super K>> Writer postings(final HOTIndexWriter<K> writer,
+      final LongFunction<K> key) {
     return new Writer(writer) {
       @Override
       void put(final long id, final int payload) {

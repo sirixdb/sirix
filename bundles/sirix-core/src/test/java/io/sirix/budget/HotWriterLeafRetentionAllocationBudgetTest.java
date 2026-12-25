@@ -64,6 +64,9 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
   private static final int PASSES = 5;
   private static final int PUTS_PER_PASS = 32;
 
+  /** Passes over a whole group with puts that change nothing; the last one counts. */
+  private static final int POSTING_PASSES = 40;
+
   @TempDir
   Path temporaryDirectory;
 
@@ -83,24 +86,7 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
       bean.setThreadAllocatedMemoryEnabled(true);
     }
     final Path path = temporaryDirectory.resolve("database");
-    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
-    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
-      assertTrue(database.createResource(
-          ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(VersioningType.FULL).build()));
-      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
-          JsonNodeTrx load = session.beginNodeTrx()) {
-        final HOTLongBulkIndexLoader loader =
-            HOTLongIndexWriter.create(load.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER).createBulkLoader();
-        for (int group = 0; group < GROUPS; group++) {
-          for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
-            loader.add(key(group, ordinal), 1L);
-          }
-        }
-        loader.flush();
-        load.commit();
-      }
-    }
-    Databases.clearGlobalCaches();
+    storeGroups(path);
 
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession(RESOURCE);
@@ -149,11 +135,72 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
     }
   }
 
+  /**
+   * TXN-313: a put decides on the stored leaf. One that finds its posting there holds that leaf for
+   * the decision and copies nothing, so it allocates what the same put allocates on a leaf the
+   * transaction owns, whose postings it finds without holding anything.
+   */
+  @Test
+  @DisplayName("a put that finds its posting in a stored leaf allocates what it allocates on a logged leaf")
+  void findingAPostingInAStoredLeafAllocatesNothing() {
+    final var platformBean = ManagementFactory.getThreadMXBean();
+    assumeTrue(platformBean instanceof ThreadMXBean);
+    final ThreadMXBean bean = (ThreadMXBean) platformBean;
+    assumeTrue(bean.isThreadAllocatedMemorySupported());
+    if (!bean.isThreadAllocatedMemoryEnabled()) {
+      bean.setThreadAllocatedMemoryEnabled(true);
+    }
+    final Path path = temporaryDirectory.resolve("database");
+    storeGroups(path);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeTrx transaction = session.beginNodeTrx()) {
+      final HOTLongIndexWriter writer =
+          HOTLongIndexWriter.create(transaction.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER);
+      writer.indexNodeKey(key(3, 0) + 1L, 1L);
+      final long thread = Thread.currentThread().threadId();
+      long stored = 0;
+      long logged = 0;
+      for (int pass = 0; pass < POSTING_PASSES; pass++) {
+        stored = 0;
+        logged = 0;
+        for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+          stored += putAllocatedBytes(writer, key(1, ordinal), bean, thread);
+          logged += putAllocatedBytes(writer, key(3, ordinal), bean, thread);
+        }
+      }
+      assertEquals(logged, stored, "bytes over " + GROUP_KEYS + " puts of a posting that is there");
+      transaction.rollback();
+    }
+  }
+
   private static long putAllocatedBytes(final HOTLongIndexWriter writer, final long key, final ThreadMXBean bean,
       final long thread) {
     final long before = bean.getThreadAllocatedBytes(thread);
     writer.indexNodeKey(key, 1L);
     return bean.getThreadAllocatedBytes(thread) - before;
+  }
+
+  /** Commit the {@link #GROUPS} groups, one leaf each, and drop the caches. */
+  private static void storeGroups(final Path path) {
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(
+          ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(VersioningType.FULL).build()));
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx load = session.beginNodeTrx()) {
+        final HOTLongBulkIndexLoader loader =
+            HOTLongIndexWriter.create(load.getStorageEngineWriter(), IndexType.PATH, INDEX_NUMBER).createBulkLoader();
+        for (int group = 0; group < GROUPS; group++) {
+          for (int ordinal = 0; ordinal < GROUP_KEYS; ordinal++) {
+            loader.add(key(group, ordinal), 1L);
+          }
+        }
+        loader.flush();
+        load.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
   }
 
   private static @Nullable HOTLeafPage cachedLeafStartingAt(final ShardedPageCache<HOTLeafPage> cache, final long key) {

@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -269,6 +271,37 @@ final class HOTTraversalResolutionTest {
       assertEquals(ALLOCATED_PAGE_KEY, navigation.leaf().getPageKey(),
           "a fresh leaf must carry an allocator-issued page key");
       assertNotEquals(DURABLE_OFFSET, navigation.leaf().getPageKey(), "a durable byte offset is not a page key");
+    } finally {
+      log.close();
+    }
+  }
+
+  /**
+   * A leaf in an empty slot gives its parent's child reference a new key, so the parent takes part in
+   * the commit as well (TXN-313); without it no reader would ever find the leaf.
+   */
+  @Test
+  void aLeafCreatedForAnEmptySlotBringsTheNodeAboveItIntoTheLog() {
+    final TransactionIntentLog log = newLog();
+    try {
+      final StorageEngineWriter storageEngineWriter = mock(StorageEngineWriter.class, RETURNS_DEEP_STUBS);
+      when(storageEngineWriter.getLog()).thenReturn(log);
+      when(storageEngineWriter.getRevisionNumber()).thenReturn(2);
+      when(storageEngineWriter.getActualRevisionRootPage()).thenReturn(mock(RevisionRootPage.class));
+      stubPathPageKeyAllocator(storageEngineWriter);
+
+      final PageReference sibling = new PageReference().setKey(DURABLE_OFFSET + 1);
+      final HOTIndirectPage stored = HOTIndirectPage.createBiNode(1, 1, 0, new PageReference(), sibling, 1);
+      final PageReference root = new PageReference().setKey(DURABLE_OFFSET);
+      root.setPage(stored);
+
+      final AbstractHOTIndexWriter.LeafNavigationResult navigation =
+          new TestIndexWriter(storageEngineWriter).prepareLeafOfTreeForTest(root, new byte[Long.BYTES], Long.BYTES);
+
+      final HOTIndirectPage logged = assertInstanceOf(HOTIndirectPage.class, log.get(root).getModified());
+      assertNotSame(stored, logged, "the stored node belongs to the older revision");
+      assertSame(navigation.leaf(), log.get(logged.getChildReference(0)).getModified());
+      assertEquals(DURABLE_OFFSET + 1, logged.getChildReference(1).getKey(), "the other child keeps its place");
     } finally {
       log.close();
     }

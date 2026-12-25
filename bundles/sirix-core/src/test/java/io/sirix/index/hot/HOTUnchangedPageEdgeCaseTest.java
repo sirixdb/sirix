@@ -15,6 +15,7 @@ import io.sirix.index.hot.HOTCommittedPages.StoredPage;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.io.IOStorage;
+import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -457,7 +458,8 @@ final class HOTUnchangedPageEdgeCaseTest {
         history.put(RUN[600], payload);
         assertTrue(evicted.get() > 0, "the held leaf was evicted");
         history.beforeEngineCall("getBufferManager", null);
-        history.commit();
+        final HOTCommittedPages before = history.pages();
+        assertEquals(1, history.commit().storedSince(before).stream().filter(StoredPage::leaf).count());
       }
       history.reopen();
       history.verifyAllRevisions();
@@ -490,6 +492,28 @@ final class HOTUnchangedPageEdgeCaseTest {
       final HOTCommittedPages before = history.pages();
       history.put(RUN[600], 2);
       assertEquals(1, history.commit().storedSince(before).stream().filter(StoredPage::leaf).count());
+      history.reopen();
+      history.verifyAllRevisions();
+    }
+  }
+
+  /** The leaf that a segment page is hung on cannot be copied: the operation lets go of it. */
+  @Test
+  void aFailureWhileASegmentPageIsPutHoldsNoLeaf() {
+    try (HOTIndexHistory history = loaded(HOTIndexKind.PROJECTION, VersioningType.SLIDING_SNAPSHOT, 3)) {
+      final HOTStoredNodeObserver engine = new HOTStoredNodeObserver(history.transaction().getStorageEngineWriter());
+      final ProjectionIndexHOTStorage storage = new ProjectionIndexHOTStorage(engine.engine(), 0);
+      final IllegalStateException fault = new IllegalStateException("fault");
+      engine.before("getResourceSession", ignored -> {
+        throw fault;
+      });
+      final long slot = (1L << 20) + (RUN[601] & 0xFFFFFFFL);
+      assertSame(fault,
+          assertThrows(IllegalStateException.class, () -> storage.putSegmentPage(slot, 7, new byte[] {1})));
+      history.verifyNoLeafIsHeld();
+      history.rollback();
+      history.put(RUN[601], 2);
+      history.commit();
       history.reopen();
       history.verifyAllRevisions();
     }
@@ -608,6 +632,43 @@ final class HOTUnchangedPageEdgeCaseTest {
     assertEquals(HOTIndirectPage.MAX_NODE_ENTRIES, node.getNumChildren());
     assertEquals(2, root.getHeight());
     return history;
+  }
+
+  static Stream<Arguments> kindsWithPostingPagesAndVersionings() {
+    return kindsAndVersionings().filter(
+        arguments -> arguments.get()[0] == HOTIndexKind.CAS || arguments.get()[0] == HOTIndexKind.VALID_TIME);
+  }
+
+  /**
+   * The postings of a key may live on a page of their own. A put that finds its posting there changes
+   * nothing, and another one replaces that page and thereby changes the leaf that refers to it.
+   */
+  @ParameterizedTest
+  @MethodSource("kindsWithPostingPagesAndVersionings")
+  void aPostingOnAPageOfItsOwnIsNewOnce(final HOTIndexKind kind, final VersioningType versioning) {
+    try (HOTIndexHistory history = loaded(kind, versioning, 3)) {
+      final long referenced = AbstractHOTIndexWriter.REFERENCED_CHUNK_WRITES.get();
+      history.smallPostingPages(true);
+      // An odd number of puts: this writer folds every second one into the page, and the last as well,
+      // so nothing waits beside the page when the other writer finds it.
+      for (int payload = 2; payload < 13; payload++) {
+        history.put(RUN[600], payload);
+      }
+      assertTrue(AbstractHOTIndexWriter.REFERENCED_CHUNK_WRITES.get() > referenced, "the postings got their page");
+      history.commit();
+      history.smallPostingPages(false);
+
+      for (int round = 0; round < 4; round++) {
+        final HOTCommittedPages before = history.pages();
+        history.put(RUN[600], 2 + round);
+        assertEquals(List.of(), history.commit().storedSince(before), "a posting that is there");
+        history.put(RUN[600], 20 + round);
+        assertEquals(1, history.commit().storedSince(before).stream().filter(StoredPage::leaf).count(),
+            "a new posting changes one leaf");
+      }
+      history.reopen();
+      history.verifyAllRevisions();
+    }
   }
 
   /** Consolidation follows every so many puts. One that finds its value in a stored leaf is none. */
