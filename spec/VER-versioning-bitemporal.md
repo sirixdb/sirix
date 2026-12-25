@@ -263,12 +263,18 @@ changes how pages are stored and how many of them a read needs. It MUST NOT chan
 holds: each revision reads the same for every n and every versioning type, in the session that wrote
 it and after reopening.
 
+A page reference stores the number of older fragments in one byte, so a page names at most 255 of
+them. A window above 256 MUST store pages as a window of 256 does. It MUST NOT make a commit or a read
+fail, and the memory a read needs MUST NOT grow with the value of the window.
+
 For n = 1 one stored page restores a page. Every changed page MUST then be stored in full and name no
 older fragment, under every versioning type.
 
 A record page that names more older fragments than its window admits cannot be trusted to be
 complete. Under INCREMENTAL and SLIDING_SNAPSHOT, reading it and writing to it MUST fail with an error
-that names the page and the window. The fragments MUST NOT be combined.
+that names the page and the window. The fragments MUST NOT be combined. The one exception is a page
+whose newest fragment holds a record in every one of its 1,024 slots: that fragment alone is the page,
+older ones are not needed, and it is read and written as usual.
 
 ### VER-401 — Transaction time and valid time are distinct
 

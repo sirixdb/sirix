@@ -34,6 +34,7 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
+import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.PageFragmentKey;
 import org.jspecify.annotations.Nullable;
@@ -488,11 +489,12 @@ public enum VersioningType {
       // Versioning/diff). The chain reset must be gated on the SAME predicate the serializer
       // uses to emit a full bitmap snapshot (shouldStoreBitmapFullSnapshot); aligning the two
       // is a storage-format-adjacent change to make deliberately, not a patch.
-      reference.setPageFragments(olderFragmentKeys(firstPage, revToRestore, storageEngineReader, reference));
+      final int olderFragments = maxOlderFragments(revToRestore);
+      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, storageEngineReader, reference));
 
       final T completePage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
       final T modifiedPage = firstPage.newInstance(recordPageKey, firstPage.getIndexType(), storageEngineReader);
-      final boolean isFullDump = pages.size() == revToRestore;
+      final boolean isFullDump = pages.size() == 1 + olderFragments;
 
       final KeyValueLeafPage completeKvp = (KeyValueLeafPage) completePage;
       final KeyValueLeafPage modifiedKvp = (KeyValueLeafPage) modifiedPage;
@@ -739,7 +741,8 @@ public enum VersioningType {
       final long recordPageKey = firstPage.getPageKey();
 
       // Update pageFragments on original reference
-      reference.setPageFragments(olderFragmentKeys(firstPage, revToRestore, storageEngineReader, reference));
+      final int olderFragments = maxOlderFragments(revToRestore);
+      reference.setPageFragments(olderFragmentKeys(firstPage, olderFragments, storageEngineReader, reference));
 
       // Only create TWO pages instead of THREE - use bitmap instead of temp page
       // This saves 64KB allocation per combine operation
@@ -756,7 +759,7 @@ public enum VersioningType {
       modifyingKvp.ensureSlottedPage();
       final long[] filledBitmap = completeKvp.getSlotBitmap();
 
-      final boolean hasOutOfWindowPage = (pages.size() == revToRestore);
+      final boolean hasOutOfWindowPage = pages.size() == 1 + olderFragments;
       final int lastInWindowIndex = hasOutOfWindowPage
           ? pages.size() - 2
           : pages.size() - 1;
@@ -982,19 +985,27 @@ public enum VersioningType {
   }
 
   /**
+   * How many older fragments a page may name under a restore window: one less than the window, and
+   * never more than a page reference can store. A window too large for a reference works like the
+   * largest one that fits (VER-307).
+   */
+  private static int maxOlderFragments(final int revToRestore) {
+    return Math.min(revToRestore - 1, SerializationType.MAX_OLDER_FRAGMENTS);
+  }
+
+  /**
    * The older fragments a record page written by this transaction names, newest first: the fragment
-   * it was read from, then as many of that fragment's own predecessors as the restore window has room
-   * for. A window of {@code n} admits {@code n - 1} of them.
+   * it was read from, then as many of that fragment's own predecessors as there is room for.
    *
    * <p>
-   * A window of one admits none. The combine then has a single fragment and
-   * {@code pages.size() == revToRestore}, so it carries every record into the page it hands out for
-   * writing, and what is stored is a full page (VER-307).
+   * A window of one admits none. The combine then has a single fragment, which is as many as the
+   * window admits, so it carries every record into the page it hands out for writing, and what is
+   * stored is a full page (VER-307).
    */
   private static <V extends DataRecord, T extends KeyValuePage<V>> List<PageFragmentKey> olderFragmentKeys(
-      final T newestFragment, final int revToRestore, final StorageEngineReader storageEngineReader,
+      final T newestFragment, final int maxOlderFragments, final StorageEngineReader storageEngineReader,
       final PageReference reference) {
-    if (revToRestore == 1) {
+    if (maxOlderFragments == 0) {
       return List.of();
     }
     final List<PageFragmentKey> predecessors = reference.getPageFragments();
@@ -1002,7 +1013,7 @@ public enum VersioningType {
     final var olderFragmentKeys = new ArrayList<PageFragmentKey>(predecessorCount + 1);
     olderFragmentKeys.add(new PageFragmentKeyImpl(newestFragment.getRevision(), reference.getKey(),
         (int) storageEngineReader.getDatabaseId(), (int) storageEngineReader.getResourceId()));
-    for (int i = 0; i < predecessorCount && olderFragmentKeys.size() < revToRestore - 1; i++) {
+    for (int i = 0; i < predecessorCount && olderFragmentKeys.size() < maxOlderFragments; i++) {
       olderFragmentKeys.add(predecessors.get(i));
     }
     return olderFragmentKeys;
@@ -1856,7 +1867,7 @@ public enum VersioningType {
       return false;
     }
 
-    final int chainCap = Math.max(0, revToRestore - 1);
+    final int chainCap = Math.max(0, maxOlderFragments(revToRestore));
 
     if (this == SLIDING_SNAPSHOT) {
       // True sliding snapshot: keep the newest `chainCap` fragments and let the OLDEST fall off the
@@ -1915,7 +1926,7 @@ public enum VersioningType {
     if (reference.getKey() < 0) {
       return false; // never persisted — no on-disk fragment to prepend, so nothing is evicted
     }
-    final int chainCap = Math.max(0, revToRestore - 1);
+    final int chainCap = Math.max(0, maxOlderFragments(revToRestore));
     return reference.getPageFragments().size() + 1 > chainCap;
   }
 

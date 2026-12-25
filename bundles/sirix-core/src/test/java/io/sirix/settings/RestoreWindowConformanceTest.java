@@ -71,6 +71,9 @@ final class RestoreWindowConformanceTest {
   /** Values far below the overflow threshold, on one page. */
   private static final int SMALL_VALUES = 100;
 
+  /** The newest fragment and the 255 older ones its reference can name. */
+  private static final int LONGEST_CHAIN = 256;
+
   @TempDir
   Path directory;
 
@@ -126,6 +129,56 @@ final class RestoreWindowConformanceTest {
         revisions.add(history.expected());
       }
       assertEveryRevision(session, history, revisions, "written after reopening");
+    }
+  }
+
+  static Stream<Arguments> windowsAroundTheLongestStoredChain() {
+    return Stream.of(PageKind.DOCUMENT, PageKind.HOT_NAME)
+                 .flatMap(kind -> Stream.of(VersioningType.values())
+                                        .flatMap(type -> Stream.of(LONGEST_CHAIN, LONGEST_CHAIN + 1, Integer.MAX_VALUE)
+                                                               .map(window -> Arguments.of(kind, type, window))));
+  }
+
+  /**
+   * A page names at most 255 older fragments, whatever the window: a larger one must neither stop the
+   * commit that would name one more nor lose the records of the fragments that no longer fit.
+   */
+  @ParameterizedTest(name = "{0}, {1}, window {2}: more commits than a page can name fragments")
+  @MethodSource("windowsAroundTheLongestStoredChain")
+  void aWindowAboveTheLongestStoredChainStaysUsable(final PageKind kind, final VersioningType type, final int window) {
+    final Path path = directory.resolve("long-history");
+    final History history = kind.newHistory();
+    final List<Map<String, String>> revisions = new ArrayList<>();
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      final var builder = configuration(type, window);
+      history.configure(builder);
+      database.createResource(builder.build());
+      try (final var session = database.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
+        history.create(session, writer);
+        writer.commit();
+        revisions.add(history.expected());
+        for (int commit = 2; commit <= LONGEST_CHAIN + 4; commit++) {
+          history.change(writer, commit);
+          writer.commit();
+          revisions.add(history.expected());
+        }
+      }
+    }
+
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      assertEquals(revisions.size(), session.getMostRecentRevisionNumber());
+      for (final int revision : new int[] {1, 2, LONGEST_CHAIN - 2, LONGEST_CHAIN - 1, LONGEST_CHAIN, LONGEST_CHAIN + 1,
+          LONGEST_CHAIN + 2, LONGEST_CHAIN + 4}) {
+        try (final var reader = session.beginNodeReadOnlyTrx(revision)) {
+          assertEquals(revisions.get(revision - 1), history.read(session, reader), "revision " + revision);
+        }
+      }
+    } catch (final OutOfMemoryError failure) {
+      // A failed test, not a lost test process: the arrays that do not fit were never allocated.
+      throw new AssertionError("the value of the window decides how much memory a read takes", failure);
     }
   }
 

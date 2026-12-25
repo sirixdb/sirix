@@ -3221,12 +3221,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     // Other versioning types: load fragments from RecordPageFragmentCache
-    final int revsToRestore = config.maxNumberOfRevisionsToRestore;
-    final int[] revisionsToRead = config.versioningType.getRevisionRoots(rootPage.getRevision(), revsToRestore);
-    final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(revisionsToRead.length);
-
     // Save original fragment keys before any mutations
     final var originalPageFragments = new ArrayList<>(pageReference.getPageFragments());
+    // Sized by the chain, never by the window: a window may be far larger than any chain (VER-307).
+    final List<KeyValuePage<DataRecord>> pages = new ArrayList<>(1 + originalPageFragments.size());
     final long originalStorageKey = pageReference.getKey();
     final var pageReferenceWithKey =
         new PageReference().setKey(originalStorageKey).setDatabaseId(databaseId).setResourceId(resourceId);
