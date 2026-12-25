@@ -464,7 +464,7 @@ class JudgePartsTest(unittest.TestCase):
             changed = {CORE: {source: [10, 11, 12]}}
             found = list(mutation.unmeasured_mutants(Path(temp), parts, changed))
             self.assertEqual([result is parts[0] for result, _ in found], [True])
-            self.assertTrue(found[0][1].startswith('a.b.Foo:12 '), found[0][1])
+            self.assertTrue(found[0][1].startswith(f'a.b.Foo:12 ({lost[0][3]}) '), found[0][1])
             parts[1]['state'] = 'timed out'
             self.assertEqual(list(mutation.unmeasured_mutants(Path(temp), parts, changed)), [])
 

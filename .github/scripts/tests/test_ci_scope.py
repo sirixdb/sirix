@@ -357,7 +357,7 @@ class CommandLineTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = self.repository(temp)
             base = self.git(root, 'rev-parse', 'HEAD')
-            for arguments in (('--base-sha', ''), ('--base-sha', 'main'), ('--base-sha', '0' * 40),
+            for arguments in ((), ('--base-sha', ''), ('--base-sha', 'main'), ('--base-sha', '0' * 40),
                               ('--base-sha', base, '--parts', '[')):
                 with self.subTest(arguments=arguments):
                     code, outputs, _, error = self.run_main(

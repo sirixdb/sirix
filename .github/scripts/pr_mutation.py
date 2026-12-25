@@ -2336,10 +2336,10 @@ def unmeasured_mutants(root, results, changed):
     index = global_changed_index(root, {result['module']: {
         source: changed[result['module']][source] for source in result['sources']}
         for result in results})
-    judged = {mutant['identity'] for result in results for mutant in result.get('_mutants', ())}
-    judged.update(identity for result in results for identity in result.get('_generated', ()))
+    judged = {mutant['identity'] for result in results for mutant in result['_mutants']}
+    judged.update(identity for result in results for identity in result['_generated'])
     for result in results:
-        for identity, record in result.get('_census', {}).items():
+        for identity, record in result['_census'].items():
             package = identity[0].rpartition('.')[0]
             if identity not in judged and record['line'] in index.get((package, record['source']), ()):
                 judged.add(identity)
