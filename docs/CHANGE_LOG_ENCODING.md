@@ -61,15 +61,17 @@ Stored bytes of change-log leaves:
 
 | Lane | SH1 100k | own `typed` | own `text` |
 |---|---:|---:|---:|
-| leaf headers, common prefixes, frame length | 305,120 | 123,157 | 17,370 | 5,888 | 17,370 | 6,155 |
-| flags: values | 9,010,521 | 981,729 | 345,420 | 73,274 | 345,420 | 73,274 |
-| flags: directory, keys, lengths | 16,713,962 | 128,511 | 639,628 | 28,928 | 639,628 | 28,928 |
-| slab chunks: values | 17,964,433 | 4,355,687 | 1,068,671 | 206,962 | 1,633,049 | 589,472 |
-| slab chunks: directory, keys, lengths | 61,513 | 14,984 | 3,802 | 1,261 | 5,748 | 3,085 |
-| slab extents, all lanes | 852 | 750 | 780 | 1,639 | 780 | 1,603 |
-| operand blocks and their headers, all lanes | 11,494,211 | 10,269,060 | 315,103 | 206,796 | 315,103 | 194,386 |
-| other | 712 | 674 | 563 | 646 | 563 | 619 |
-| **change-log leaves** | **55,551,324** | **15,874,552** | **2,391,337** | **525,394** | **2,957,661** | **897,522** |
+| leaf headers, common prefixes, frame length | 305,120 | 17,370 | 17,370 |
+| provenance: slot directory | 2,786,808 | 106,612 | 106,612 |
+| provenance: keys | 8,353,538 | 319,792 | 319,792 |
+| provenance: lengths | 5,573,616 | 213,224 | 213,224 |
+| provenance: values | 9,010,521 | 345,420 | 345,420 |
+| slab chunks: values | 17,964,433 | 1,068,671 | 1,633,049 |
+| slab chunks: directory, keys, lengths | 61,513 | 3,802 | 5,748 |
+| slab extents, all lanes | 852 | 780 | 780 |
+| operand blocks and their headers, all lanes | 11,494,211 | 315,103 | 315,103 |
+| other | 712 | 563 | 563 |
+| **change-log leaves** | **55,551,324** | **2,391,337** | **2,957,661** |
 | whole data file | 473,686,016 | 25,559,040 | 42,336,256 |
 
 SH1 25k: 15,005,882 bytes of change-log leaves in a store of 132,653,056.
@@ -134,15 +136,15 @@ The same programs over stores built again from the same inputs. Stored bytes of 
 
 | Lane | SH1 100k before | after | own `typed` before | after | own `text` before | after |
 |---|---:|---:|---:|---:|---:|---:|
-| leaf headers, common prefixes, frame length | 305,120 | 117,676 | 17,370 | 5,888 | 17,370 | 9,941 |
-| flags: values | 9,010,521 | 981,768 | 345,420 | 73,274 | 345,420 | 80,766 |
-| flags: directory, keys, lengths | 16,713,962 | 129,537 | 639,628 | 28,928 | 639,628 | 21,181 |
-| slab chunks: values | 17,964,433 | 4,306,535 | 1,068,671 | 206,962 | 1,633,049 | 558,072 |
-| slab chunks: directory, keys, lengths | 61,513 | 14,814 | 3,802 | 1,261 | 5,748 | 2,048 |
-| slab extents, all lanes | 852 | 750 | 780 | 1,639 | 780 | 857 |
-| operand blocks and their headers, all lanes | 11,494,211 | 10,282,346 | 315,103 | 206,796 | 315,103 | 194,386 |
-| other | 712 | 674 | 563 | 646 | 563 | 600 |
-| **change-log leaves** | **55,551,324** | **15,834,100** | **2,391,337** | **525,394** | **2,957,661** | **867,851** |
+| leaf headers, common prefixes, frame length | 305,120 | 123,157 | 17,370 | 5,888 | 17,370 | 6,155 |
+| flags: values | 9,010,521 | 981,729 | 345,420 | 73,274 | 345,420 | 73,274 |
+| flags: directory, keys, lengths | 16,713,962 | 128,511 | 639,628 | 28,928 | 639,628 | 28,928 |
+| slab chunks: values | 17,964,433 | 4,355,687 | 1,068,671 | 206,962 | 1,633,049 | 589,472 |
+| slab chunks: directory, keys, lengths | 61,513 | 14,984 | 3,802 | 1,261 | 5,748 | 3,085 |
+| slab extents, all lanes | 852 | 750 | 780 | 1,639 | 780 | 1,603 |
+| operand blocks and their headers, all lanes | 11,494,211 | 10,269,060 | 315,103 | 206,796 | 315,103 | 194,386 |
+| other | 712 | 674 | 563 | 646 | 563 | 619 |
+| **change-log leaves** | **55,551,324** | **15,874,552** | **2,391,337** | **525,394** | **2,957,661** | **897,522** |
 | whole data file | 473,686,016 | 431,742,976 | 25,559,040 | 25,559,040 | 42,336,256 | 42,336,256 |
 
 SH1 25k: 15,005,882 to 4,206,069 bytes of change-log leaves. No commit of the own stores or of SH1 100k
@@ -258,7 +260,8 @@ The limits are eight and sixteen full chunks with their keys and lengths.
 
 ## What costs more than before
 
-The list the condition of 2026-12-25 asks for. Every number is counted; none is a time. "Main" is
+The list the condition of 2026-12-25 asks for. Every number is counted; none is an elapsed time. Where
+user CPU time is given, it was measured on a busy container with the steps of the kit. "Main" is
 1ca9f8879, the merge base. Three sources:
 
 * the stage `count` of [`change-log-timing.sh`](../bundles/sirix-benchmarks/scripts/change-log-timing.sh),
@@ -277,6 +280,7 @@ The list the condition of 2026-12-25 asks for. Every number is counted; none is 
 | maintenance after a commit of one record, read calls | 53.0 | 12 more | 52.5 | the same |
 | one changed flag row in a block of many rows: slots written, bytes allocated | 2, 4,736 | whole block rewritten | 1, 4,742 (4,978 against 5,676 without escape analysis) | rows share parts of 256 bytes, and only the parts that change are read and written |
 | lookup of a row outside part 0, bytes allocated | 344 | 454 | 88 | read in place, without a key, a view or a copy of the part |
+| lookup of a row outside part 0, user CPU time | 0.60 to 0.64 µs | 0.78 to 1.04 µs | 0.54 to 0.55 µs | the packed cells are expanded eight at a time, not one by one |
 | lookup of a record without flags, bytes allocated | 32 | 40 | 0 | the same |
 | insert and removal of one record with flags in part 0, bytes allocated | 6,625 | more than main | 6,551 | arrays, key and work area are kept between maintenances |
 | slab of one record, bytes allocated to write it | 592 | 624 | 488 | a slab whose entries have one shape needs no map of shapes |
@@ -292,8 +296,8 @@ The list the condition of 2026-12-25 asks for. Every number is counted; none is 
 | 3 | insert of a record with flags | no lookup | one lookup of part 0 | The block has to be read to be changed. In exchange one slot is written, not two | Once per block and commit, not per record: SH1 100k inserts 7,830 records per commit and stores 585 flag slots |
 | 4 | stored bytes of one changed flag row | 2 slots, 37 bytes with keys and lengths | part 0 of its block, at most 2,048 bytes, 67 on average on SH1 100k, 41 in `typed` | It is what makes 1.4 million slots 14,636 | None of the 155,768 updates in the four stores changes flags; inserts and deletes do |
 | 5 | one value far from all others in a column of a slab, 200 inserts | 7,290 bytes, 24,000 allocated | 10,189 bytes, 41,936 allocated; reading it allocates less, 50,680 to 39,608 | A lane has one width, at most 64 bits a value. Exceptions would be a second form of every lane | None of the 594 lanes of the four stores is widened by 8 bits or more by one value. The worst case is 8 bytes a value |
-| 6 | writing and reading a slab of 200 records: first-level cache misses | write 3,285, read 2,111 | write 5,843, read 9,281 | The columns are passed one after the other over row objects. Last-level misses fall (835 to 238, 1,397 to 1,083) and so do instructions (1.06 to 0.24 and 1.00 to 0.28 million) | every slab |
-| 7 | lookup of a record without flags, 64 columns: instructions | 3,056, 15.8 last-level misses | 3,423, 12.9 misses | The header of the block is read and checked. Part 0 replaces two slots, the tree is smaller, and the misses fall. With 8 columns both arms are about equal | Lookups of records without flags in resources with some 64 columns |
+| 6 | writing and reading a slab of 200 records: first-level cache misses | write 3,285, read 2,111 | write 5,843, read 9,281 | The columns are passed one after the other over row objects. Last-level misses fall (835 to 238, 1,397 to 1,083) and so do instructions (1.06 to 0.24 and 1.00 to 0.28 million). User CPU time falls from 310 to 23 µs and from 312 to 29 µs | every slab |
+| 7 | lookup of a record without flags, 64 columns | 2,365 to 3,056 instructions between runs, 0.34 µs of user CPU time | 2,609 instructions, 0.22 µs | The header of the block is read and checked, but part 0 replaces two slots and the tree is smaller. No more expensive than on main as far as this can be counted | every record without flags that a maintenance asks for |
 | 8 | bytes read by a point query in an empty cache, first revision | 122,163 | 127,553 | Same leaves and read calls. The leaf with the slab's identity also holds chunks, up to 33,024 bytes in one leaf; on main up to 65,536 | First read of a revision after opening. In the last revision it is 408,442 against 374,423 |
 | 9 | new slot in the change log | | one scan of the slots of the leaf it passes, once per leaf and commit | It finds the slot that is stored instead of the whole leaf | A leaf of flag slots has at most 16,512 bytes, some 200 slots |
 | 10 | insert into any other HOT index | | one comparison of a field with null | The limit on leaf bytes belongs to the shared insert | every insert |
@@ -303,6 +307,7 @@ The list the condition of 2026-12-25 asks for. Every number is counted; none is 
 | 14 | commit of a slab of long texts that never repeat: read calls | 73.4 | 76.9 | After a split the HOT writer checks the path and loads its small child nodes, 1 kB each; how many there are swings (55 to 87 in windows of 300 commits, on both arms). Bytes read fall from 243,865 to 199,018, bytes stored from 169,782 to 131,228 | mean of 3,000 commits; only slabs that hardly pack split leaves in every commit |
 | 15 | aggregate query in an empty cache, last revision: read calls | 480 | 485 | Same 335 leaves and 27 older fragments. Not traced; probably as 13, because the pages lie elsewhere in the smaller file. Bytes read fall from 1,700,903 to 1,501,190 | as 13 |
 | 16 | reads of revisions the aggregates trail, in an empty cache: older fragments | 35 | 37 | Leaves fall from 35 to 31 and read calls from 119 to 106 | as 12 |
+| 17 | maintenance that changes the flags of one record: user CPU time per step, 200,000 steps | 3.8 to 4.0 µs insert and removal, 2.1 to 2.6 µs change | 4.8 µs insert and removal, 2.0 to 2.1 µs change; with rows outside part 0 18 to 21 and 6.3 to 7.4 µs | The whole index of the block, up to 1,024 records, is read, checked and packed again. A slot for each record would avoid that and is what main has. Unpacking in runs instead of value by value has taken off a microsecond | Once per block and commit. The same count gives a whole commit 8 ms and more, so rows in part 0 add 0.01 % and rows outside, which no real store has (see 1), 0.2 % |
 
 Page faults rise in some counts, such as the load of 20,000 flags. Less is allocated, so that no
 collection falls into the counted window and the heap is touched for the first time instead of again.
