@@ -202,6 +202,13 @@ discriminative bit equals the split node's MSB, and the parent already satisfied
 needs is the pre-insert I11. No bit is ever "extended" or "repaired"; the trie
 condition is *carried upward unchanged*.
 
+**Where the initial integration does not follow.** The cited result is about a `BiNode` whose bit is
+the mismatch bit of `K` with a one-key leaf. The split of a full leaf page is another initial
+integration: its bit is the MSDB of all keys of the page, which the `d*` choice says nothing about, and
+it can be more significant than `P.MSB`. For it the writer asks for `index(P.MSB) < index(B.discBit)`
+before publication ([specification §4.5.3](HOT_INDEX_SPECIFICATION.md#453-integrate-propagating-a-binode), "Trie condition
+of a leaf split"). The cascade above it is as proven here.
+
 ---
 
 ## 6. Theorem III — Split preserves I1/I5/I7/I8; Theorem IV — height
