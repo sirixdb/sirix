@@ -1,4 +1,4 @@
-"""NATIVE-508: contract of the shipped-executable check; fixtures imitate a binary and the CLI."""
+"""NATIVE-508: contract of the shipped-executable check; fixtures imitate a binary, the CLI and the server."""
 
 import contextlib
 import gzip
@@ -40,6 +40,39 @@ if content[4096] and content[8192]:
     {corrupt}
     sys.exit(1)
 {healthy}
+"""
+
+LOGGER = '[vert.x-eventloop-thread-1] {} io.sirix.rest.SirixVerticle - '
+DISABLED = '10:11:12.345 ' + LOGGER.format('WARN ') + '* AUTHENTICATION IS DISABLED (auth.mode=none). *'
+REFUSED = '10:11:13.345 ' + LOGGER.format('ERROR') + 'Request failed: GET /no/such/route/here (statusCode=404)'
+STOPPED = '10:11:14.345 ' + LOGGER.format('INFO ') + 'Graceful shutdown complete'
+
+# A stand-in for sirix-rest-api: it serves the configured port until it is terminated.
+FAKE_SERVER = """#!{python}
+import http.server, json, os, pathlib, signal, sys
+if 'HOME' in os.environ:
+    sys.exit('the environment of the builder is visible')
+home, verticle, option, file = sys.argv[1:]
+if home != '-Duser.home=' + os.getcwd() or [verticle, option] != ['io.sirix.rest.SirixVerticle', '-conf']:
+    sys.exit('usage: -Duser.home=DIRECTORY VERTICLE -conf FILE')
+settings = json.loads(pathlib.Path(file).read_text())
+if settings.pop('port') <= 0 or settings != {{'use.http': True, 'auth.mode': 'none'}}:
+    sys.exit('unexpected settings')
+port = json.loads(pathlib.Path(file).read_text())['port']
+def say(line, stream=sys.stderr):
+    print(line, file=stream, flush=True)
+def stop(*_):
+    say({stopped!r})
+    os._exit(143)
+signal.signal(signal.SIGTERM, stop)
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        {refuse}
+        self.send_response({status}); self.end_headers()
+    def log_message(self, *_): pass
+say('Dec 25, 2026 7:12:33 PM a note of the launcher')
+{start}
+http.server.HTTPServer(('127.0.0.1', port), Handler).serve_forever()
 """
 
 
@@ -188,6 +221,55 @@ class LoggingTest(unittest.TestCase):
             self.check(create='pass')
 
 
+class ServerLoggingTest(unittest.TestCase):
+    START, REFUSE = f'say({DISABLED!r})', f'say({REFUSED!r})'
+
+    def check(self, **fixture):
+        with tempfile.TemporaryDirectory() as directory:
+            return list(check_executable.check_server_logging(self.executable(directory, **fixture)))
+
+    @staticmethod
+    def executable(directory, start=START, refuse=REFUSE, status=404, stopped=STOPPED):
+        file = Path(directory, 'sirix-rest-api')
+        file.write_text(FAKE_SERVER.format(python=sys.executable, start=start, refuse=refuse, status=status,
+                                           stopped=stopped), encoding='utf-8')
+        file.chmod(0o755)
+        return file
+
+    def test_events_in_the_shipped_format_pass(self):
+        self.assertEqual([], self.check())
+
+    def test_a_missing_misplaced_or_changed_event_fails(self):
+        for name, fixture in (
+                ('no start event', {'start': 'pass'}),
+                ('a start event twice', {'start': f'{self.START}; {self.START}'}),
+                ('no request event', {'refuse': 'pass'}),
+                ('another request', {'refuse': f'say({REFUSED.replace("/no", "/yes")!r})'}),
+                ('another format at shutdown', {'stopped': STOPPED.replace('[vert.x-eventloop-thread-1] ', '')}),
+                ('set-up notes', {'start': f'say("10:11:12,345 |-INFO in ch.qos.logback"); {self.START}'}),
+                ('text on standard output', {'start': f'say("listening", sys.stdout); {self.START}'}),
+                ('another status', {'status': 200})):
+            with self.subTest(name):
+                self.assertEqual(1, len(self.check(**fixture)))
+
+    def test_an_event_on_standard_output_is_misplaced_and_missing(self):
+        self.assertEqual(2, len(self.check(start=f'say({DISABLED!r}, sys.stdout)')))
+
+    def test_a_server_that_exits_at_its_start_fails_with_its_error(self):
+        failures = self.check(start='sys.exit("no such verticle")')
+        self.assertIn('answered None', failures[0])
+        self.assertIn('no such verticle', failures[0])
+
+    def test_a_server_that_does_not_stop_is_killed_and_raises(self):
+        with mock.patch.object(check_executable, 'TIME_LIMIT_SECONDS', 1), \
+                self.assertRaises(subprocess.TimeoutExpired):
+            self.check(start=f'{self.START}; signal.signal(signal.SIGTERM, signal.SIG_IGN)')
+
+    def test_a_server_that_never_listens_is_given_up(self):
+        with mock.patch.object(check_executable, 'TIME_LIMIT_SECONDS', 0.5):
+            self.assertIn('answered None', self.check(start='import time; time.sleep(60)')[0])
+
+
 class CommandTest(unittest.TestCase):
     def run_check(self, content_after='', **fixture):
         with tempfile.TemporaryDirectory() as directory:
@@ -226,6 +308,15 @@ class CommandTest(unittest.TestCase):
                     env={'HOME': '/srv/user'}, capture_output=True, text=True, check=False)
                 self.assertEqual(status, result.returncode)
                 self.assertEqual(bool(status), 'reading a corrupt store logged' in result.stderr)
+
+    def test_the_server_is_checked_as_a_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = str(ServerLoggingTest.executable(directory))
+            for arguments, status in ((['--server', executable], 0), ([executable], 1)):
+                with self.subTest(arguments), contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()), \
+                        mock.patch.dict('os.environ', {'HOME': '/srv/user'}, clear=True):
+                    self.assertEqual(status, check_executable.main(arguments))
 
     def test_a_missing_executable_is_an_error(self):
         with self.assertRaises(FileNotFoundError):

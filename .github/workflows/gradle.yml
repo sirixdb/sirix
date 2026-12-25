@@ -867,6 +867,11 @@ jobs:
           python3 -m unittest discover -s tests/native -p test_check_executable.py
           ./gradlew :sirix-kotlin-cli:nativeCompile --quick-build-native --no-daemon
           python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli
+      - name: Shipped server names no build-host path (NATIVE-508)
+        if: ${{ matrix.module == 'sirix-rest-api' }}
+        run: |
+          ./gradlew :sirix-rest-api:nativeCompile --quick-build-native --no-daemon
+          python3 tests/native/check_executable.py --server bundles/sirix-rest-api/build/native/nativeCompile/sirix-rest-api
 
   Deploy:
     name: Deploy to OSSRH and Docker Hub

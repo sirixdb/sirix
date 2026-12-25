@@ -31,7 +31,6 @@
   logback and binds SLF4J's no-op provider.
 - Lesson: [A build-time initialized class keeps what it saw on the builder](../LESSONS.md#lessons-from-failures).
   Search a native artifact's bytes for the builder's own locations before publishing it.
-- Open: the REST and `sirix-query` executables keep build-time logback and therefore their
-  builder's paths.
+- Open: the `sirix-query` executable keeps build-time logback and therefore its builder's paths.
   [NATIVE-508](../../spec/NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path)
-  closed this for `sirix-cli`; changing the remaining two is outside the library target.
+  closed this for `sirix-cli` and `sirix-rest-api`; changing the remaining one is outside the library target.
