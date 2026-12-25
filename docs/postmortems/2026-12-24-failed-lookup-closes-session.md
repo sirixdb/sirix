@@ -49,7 +49,6 @@
   they fail, for example with `the borrowed session stays open: jn:doc('db','r',99).v ==> expected:
   <false> but was: <true>`.
 - Left as it is: a failed write into a resource closes its session. An interrupted read can still
-  fail other open readers that share its channel; they have to be opened again. `xn:diff` closes the
-  session it borrowed and is repaired under issue 1617.
+  fail other open readers that share its channel; they have to be opened again.
 - Lesson: when a cleanup rule is wider than its owner, find the resource it really protects and
   release that one; see [LESSONS.md](../LESSONS.md).

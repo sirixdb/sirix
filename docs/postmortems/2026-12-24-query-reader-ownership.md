@@ -50,8 +50,7 @@
   required. The maintainer changed that rule on 2026-12-24; see
   [the write-up](2026-12-24-failed-lookup-closes-session.md).
 - Siblings examined and left: a failed write closes the session of its resource; readers handed out by a
-  successful query stay open until the session closes (QRY-802). `xn:diff` closes the session it
-  borrowed; it is repaired under issue 1617 and not touched here. The callers in
+  successful query stay open until the session closes (QRY-802). The callers in
   the REST server, the MCP server and the command line close their store or session per request and
   leave no reader open.
 - Lesson: a session obtained from a database is borrowed; a reader has one owner; test both by
