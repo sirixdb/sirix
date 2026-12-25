@@ -159,6 +159,15 @@ final class RestoreWindowConformanceTest {
   @ParameterizedTest(name = "{0}, {1}, window {2}: more commits than a page can name fragments")
   @MethodSource("windowsAroundTheLongestStoredChain")
   void aWindowAboveTheLongestStoredChainStaysUsable(final PageKind kind, final VersioningType type, final int window) {
+    try {
+      assertLongHistoryReadsAsTheModel(kind, type, window);
+    } catch (final OutOfMemoryError failure) {
+      // A failed test, not a lost test process: the arrays that do not fit were never allocated.
+      throw new AssertionError("the value of the window decides how much memory a page takes", failure);
+    }
+  }
+
+  private void assertLongHistoryReadsAsTheModel(final PageKind kind, final VersioningType type, final int window) {
     final Path path = directory.resolve("long-history");
     final History history = kind.newHistory();
     final List<Map<String, String>> revisions = new ArrayList<>();
@@ -189,9 +198,6 @@ final class RestoreWindowConformanceTest {
           assertEquals(revisions.get(revision - 1), history.read(session, reader), "revision " + revision);
         }
       }
-    } catch (final OutOfMemoryError failure) {
-      // A failed test, not a lost test process: the arrays that do not fit were never allocated.
-      throw new AssertionError("the value of the window decides how much memory a read takes", failure);
     }
   }
 
