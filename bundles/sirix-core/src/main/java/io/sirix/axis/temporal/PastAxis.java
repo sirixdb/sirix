@@ -31,12 +31,6 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
   private final long nodeKey;
 
   /**
-   * Whether the revision above the next one to open published a revert. Only then can a revision
-   * without the node be a gap with older revisions that hold it (VER-208).
-   */
-  private boolean aboveIsRevert;
-
-  /**
    * Constructor.
    *
    * @param resourceSession the resource session
@@ -60,7 +54,6 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
     revision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() - 1;
-    aboveIsRevert = RevertRevisions.publishedBy(rtx);
   }
 
   @Override
@@ -69,18 +62,17 @@ public final class PastAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       revision--;
       if (rtx.moveTo(nodeKey)) {
-        aboveIsRevert = RevertRevisions.publishedBy(rtx);
         return rtx;
       }
       final boolean allocated = nodeKey <= rtx.getMaxNodeKey();
       rtx.close();
-      if (!aboveIsRevert || !allocated) {
-        // The node is in the revision above and not here, and that revision published no revert: it
-        // created the node. Or the key lies above the frontier of this revision (VER-104). Either
-        // way no older revision can hold it.
+      if (!allocated) {
+        // The key lies above the frontier of this revision (VER-104): a revision above created
+        // the node and no older one can hold it.
         break;
       }
-      // VER-208: a revert brought the node back above this gap, so older revisions may hold it.
+      // VER-208: the key was allocated already, so a revert brought the node back above this gap and
+      // older revisions may hold it.
     }
     return endOfData();
   }

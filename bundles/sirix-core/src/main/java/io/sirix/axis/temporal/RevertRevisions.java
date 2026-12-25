@@ -32,15 +32,6 @@ final class RevertRevisions {
   private int bound;
 
   /**
-   * Whether the revision {@code rtx} reads published a revert. Reads one field of the revision root
-   * the transaction already holds.
-   */
-  static boolean publishedBy(final NodeReadOnlyTrx rtx) {
-    final int lastRevert = rtx.getStorageEngineReader().getActualRevisionRootPage().getLastRevertRevision();
-    return lastRevert != 0 && lastRevert == rtx.getRevisionNumber();
-  }
-
-  /**
    * The first revision after {@code after} and at most {@code maxRevision} that published a revert,
    * or {@link #NONE} when there is none. Neither argument may decrease from one call to the next.
    *
@@ -76,10 +67,10 @@ final class RevertRevisions {
 
   private static IntArrayList between(final StorageEngineReader reader, final int after, final int maxRevision) {
     final IntArrayList found = new IntArrayList();
-    int revert = reader.loadRevRoot(maxRevision).getLastRevertRevision();
-    while (revert > after) {
+    int revert = Math.max(reader.loadRevRoot(maxRevision).getLastRevertRevision(), after);
+    while (revert != after) {
       found.add(revert);
-      revert = reader.loadRevRoot(revert - 1).getLastRevertRevision();
+      revert = Math.max(reader.loadRevRoot(revert - 1).getLastRevertRevision(), after);
     }
     return found;
   }

@@ -124,19 +124,16 @@ public final class PreparedLongReader {
     // VER-207: after a revert the stored entries are completed; one lineage serves every key of
     // the page. Without a revert there is none and nothing is allocated for it.
     final RevertLineage lineage = RevertLineage.of(pin);
-    int i = lowerBound(base);
+    boolean readable = true;
     try {
-      for (; i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
+      for (int i = lowerBound(base); i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
         if (changes[i] == null) {
-          bindHistory(i, lineage);
-        }
-      }
-    } catch (final SirixRevisionPrunedException _) {
-      // The revision before a revert is gone, for every key alike: the page's other nodes are read
-      // exactly.
-      for (; i < keys.length && keys[i] - base < Constants.NDP_NODE_COUNT; i++) {
-        if (changes[i] == null) {
-          changes[i] = UNAVAILABLE;
+          readable = readable && bindHistory(i, lineage);
+          if (!readable) {
+            // The revision before a revert is gone, for every key alike: this node and the page's
+            // later ones are read exactly.
+            changes[i] = UNAVAILABLE;
+          }
         }
       }
     } finally {
@@ -146,11 +143,17 @@ public final class PreparedLongReader {
     }
   }
 
-  private void bindHistory(final int i, final @Nullable RevertLineage lineage) {
-    final int[] history = RecordRevisionsLookup.revisionsFor(pin, lineage, keys[i]);
+  /** Bind the history of one key; {@code false} when a revision it needs was pruned. */
+  private boolean bindHistory(final int i, final @Nullable RevertLineage lineage) {
+    final int[] history;
+    try {
+      history = RecordRevisionsLookup.revisionsFor(pin, lineage, keys[i]);
+    } catch (final SirixRevisionPrunedException _) {
+      return false;
+    }
     if (history == null) {
       changes[i] = UNAVAILABLE;
-      return;
+      return true;
     }
     final int words = (history.length + 63) >>> 6;
     final long payload = (long) history.length * (Integer.BYTES + Long.BYTES) + (long) words * Long.BYTES;
@@ -162,6 +165,7 @@ public final class PreparedLongReader {
     } else {
       changes[i] = UNAVAILABLE;
     }
+    return true;
   }
 
   private int lowerBound(final long base) {

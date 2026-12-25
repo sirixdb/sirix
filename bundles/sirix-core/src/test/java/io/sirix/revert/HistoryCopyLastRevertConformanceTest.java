@@ -215,6 +215,67 @@ final class HistoryCopyLastRevertConformanceTest {
     }
   }
 
+  /**
+   * A commit that reverts and then writes or removes the nodes it brought back (TXN-406). The source:
+   *
+   * <pre>
+   * source  copy from 2  commit                                       a      y        z
+   * 1       -            insert a, y and z                            one    why      zed
+   * 2       1            write a, remove y and z                      two    -        -
+   * 3       2            revert to 1, write a and y, remove z         three  written  -
+   * 4       3            write a                                      four   written  -
+   * </pre>
+   *
+   * No copied revision shows the state of revision 1, and none holds z.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aCopyNamesTheWriteOfACommitThatAlsoBroughtTheNodeBack(final VersioningType versioning) {
+    final long a = 2;
+    final long y = 3;
+    final long z = 4;
+    final Path source = temporary.resolve("same-commit-source-" + versioning);
+    final Path copy = temporary.resolve("same-commit-copy-" + versioning);
+    try (final Database<JsonResourceSession> database = RevertScript.createJson(source, versioning);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":\"one\",\"y\":\"why\",\"z\":\"zed\"}"),
+            JsonNodeTrx.Commit.NO);
+        writer.commit(); // 1
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("two");
+        assertTrue(writer.moveTo(y));
+        writer.remove();
+        assertTrue(writer.moveTo(z));
+        writer.remove();
+        writer.commit(); // 2
+        writer.revertTo(1);
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("three");
+        assertTrue(writer.moveTo(y));
+        writer.setStringValue("written");
+        assertTrue(writer.moveTo(z));
+        writer.remove();
+        writer.commit(); // 3
+        assertTrue(writer.moveTo(a));
+        writer.setStringValue("four");
+        writer.commit(); // 4
+      }
+      final int open = openTransactions(session);
+      copyHistory(session, 2, copy, versioning);
+      assertEquals(open, openTransactions(session), "the copy closes every source revision it opened");
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(copy);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      assertHistories(session, a, new int[] {1, 2, 3}, 1);
+      assertHistories(session, y, new int[] {2}, 2);
+      assertHistories(session, z, new int[] {}, -1);
+      assertEquals(List.of(1, 2, 3), allTime(session, 3, a));
+      assertEquals(List.of(2, 3), allTime(session, 3, y));
+    }
+  }
+
   /** The history of {@code key} up to every revision is the prefix of {@code history}. */
   private static void assertHistories(final JsonResourceSession session, final long key, final int[] history,
       final int first) {
@@ -268,6 +329,10 @@ final class HistoryCopyLastRevertConformanceTest {
                                                                                  .build()
                                                                                  .call();
     }
+  }
+
+  private static int openTransactions(final JsonResourceSession session) {
+    return ((AbstractResourceSession<?, ?>) session).activeTrxCount();
   }
 
   private static int lastRevert(final JsonResourceSession session, final int revision) {

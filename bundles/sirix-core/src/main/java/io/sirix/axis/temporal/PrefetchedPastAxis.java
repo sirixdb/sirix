@@ -29,12 +29,6 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
   private final RevisionPrefetcher<R, W> prefetcher;
   private boolean drained;
 
-  /**
-   * Whether the revision above the next one to poll published a revert. Only then can a revision
-   * without the node be a gap with older revisions that hold it (VER-208).
-   */
-  private boolean aboveIsRevert;
-
   public PrefetchedPastAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
     this(resourceSession, rtx, IncludeSelf.NO);
   }
@@ -54,7 +48,6 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
       cursor[0] = next - 1;
       return next;
     }, RevisionPrefetcher.DEFAULT_DEPTH);
-    aboveIsRevert = RevertRevisions.publishedBy(rtx);
   }
 
   @Override
@@ -65,17 +58,17 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
         break;
       }
       if (result.nodeFound) {
-        aboveIsRevert = RevertRevisions.publishedBy(result.rtx);
         return result.rtx;
       }
       final boolean allocated = nodeKey <= result.rtx.getMaxNodeKey();
       result.rtx.close();
-      if (!aboveIsRevert || !allocated) {
-        // The revision above created the node, or the key lies above the frontier of this one
-        // (VER-104): no older revision can hold it.
+      if (!allocated) {
+        // The key lies above the frontier of this revision (VER-104): a revision above created
+        // the node and no older one can hold it.
         break;
       }
-      // VER-208: a revert brought the node back above this gap, so older revisions may hold it.
+      // VER-208: the key was allocated already, so a revert brought the node back above this gap and
+      // older revisions may hold it.
     }
     // The end: release what was fetched ahead and not consumed.
     drained = true;

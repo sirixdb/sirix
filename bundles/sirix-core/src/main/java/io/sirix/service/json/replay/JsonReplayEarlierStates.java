@@ -4,6 +4,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.index.IndexType;
 import io.sirix.node.RevisionReferencesNode;
+import io.sirix.page.RevisionRootPage;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jspecify.annotations.Nullable;
 
@@ -57,11 +58,11 @@ final class JsonReplayEarlierStates implements AutoCloseable {
    * @return the ascending revisions, or {@code null} when the copy has never held the node
    */
   int @Nullable [] map(final long key, final int[] revisions) {
-    int copied = 0;
-    while (copied < revisions.length && revisions[copied] < start) {
-      copied++;
-    }
-    final IntArrayList mapped = new IntArrayList(revisions.length - copied + 2);
+    final int position = Arrays.binarySearch(revisions, start);
+    final int copied = position < 0
+        ? ~position
+        : position;
+    final IntArrayList mapped = new IntArrayList(revisions.length);
     if (copied > 0 && !addEntrance(key, revisions[copied - 1], copied == revisions.length
         ? Integer.MAX_VALUE
         : revisions[copied], mapped)) {
@@ -78,47 +79,37 @@ final class JsonReplayEarlierStates implements AutoCloseable {
    * by {@code lastWrite}, as far as they lie before {@code end}, the first copied write on top of
    * that state; without such a write {@code end} is the greatest integer.
    *
-   * @return {@code false} when no copied revision up to {@code end} holds the node or the state is
-   *         that of a node removed before the copy held it
+   * @return {@code false} when no copied revision up to {@code end}, or up to the one that shows the
+   *         state, holds the node
    */
   private boolean addEntrance(final long key, final int lastWrite, final int end, final IntArrayList mapped) {
-    final JsonNodeReadOnlyTrx first = cursorAt(0);
-    int held = first.moveTo(key)
-        ? start
-        : 0;
-    if (lastRevert(source) <= start) {
-      // No revert follows the first copied revision: it shows every older state the copy can show.
-      if (held != 0 && start < end) {
-        mapped.add(1);
-      }
-      return held != 0;
-    }
-    for (int index = 0; index < entrances.length || knowReverts(); index++) {
+    // Without a revert after the first copied revision, that one shows every older state the copy
+    // can show: no history is read.
+    final boolean onlyStart = lastEntrance(source.getStorageEngineReader().getActualRevisionRootPage()) == start;
+    int held = 0;
+    int shown = 0;
+    for (int index = 0; shown == 0 && (index < entrances.length || knowReverts()); index++) {
       final int entrance = entrances[index];
       if (entrance > end) {
+        // The commit that brought the state back wrote the node as well: the write stands for both.
         break;
       }
       final JsonNodeReadOnlyTrx cursor = cursorAt(index);
       if (held == 0 && cursor.moveTo(key)) {
         held = entrance;
       }
-      if (lastWrite(cursor.getStorageEngineReader(), key) == lastWrite) {
-        if (held == 0) {
-          return false;
-        }
-        if (held < entrance) {
-          mapped.add(held - offset);
-        }
-        mapped.add(entrance - offset);
-        return true;
+      if (onlyStart || lastWrite(cursor.getStorageEngineReader(), key) == lastWrite) {
+        shown = entrance;
       }
     }
-    // The commit that brought the state back wrote the node as well: the write stands for both.
     if (held == 0) {
       return false;
     }
-    if (held < end) {
+    if (held != end) {
       mapped.add(held - offset);
+    }
+    if (shown != 0 && shown != held) {
+      mapped.add(shown - offset);
     }
     return true;
   }
@@ -143,10 +134,10 @@ final class JsonReplayEarlierStates implements AutoCloseable {
     }
     final IntArrayList descending = new IntArrayList();
     final StorageEngineReader reader = source.getStorageEngineReader();
-    int revert = lastRevert(source);
-    while (revert > start) {
-      descending.add(revert);
-      revert = reader.loadRevRoot(revert - 1).getLastRevertRevision();
+    int entrance = lastEntrance(reader.getActualRevisionRootPage());
+    while (entrance != start) {
+      descending.add(entrance);
+      entrance = lastEntrance(reader.loadRevRoot(entrance - 1));
     }
     final int found = descending.size();
     entrances = new int[found + 1];
@@ -158,8 +149,9 @@ final class JsonReplayEarlierStates implements AutoCloseable {
     return true;
   }
 
-  private static int lastRevert(final JsonNodeReadOnlyTrx cursor) {
-    return cursor.getStorageEngineReader().getActualRevisionRootPage().getLastRevertRevision();
+  /** The last of {@link #entrances} at or before the revision of {@code root}. */
+  private int lastEntrance(final RevisionRootPage root) {
+    return Math.max(root.getLastRevertRevision(), start);
   }
 
   private JsonNodeReadOnlyTrx cursorAt(final int index) {
