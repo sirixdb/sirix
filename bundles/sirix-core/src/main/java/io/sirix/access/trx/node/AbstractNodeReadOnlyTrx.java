@@ -15,7 +15,6 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.PageGuard;
 import io.sirix.cache.ShardedPageCache;
-import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
@@ -55,7 +54,6 @@ import io.sirix.settings.Fixed;
 import io.sirix.utils.NamePageHash;
 import org.jspecify.annotations.Nullable;
 
-import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandles;
@@ -1148,7 +1146,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     DataRecord newNode;
     try {
       newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final SirixIOException | UncheckedIOException | IllegalArgumentException e) {
+    } catch (final IllegalArgumentException e) {
       newNode = null;
     }
     if (newNode == null) {
@@ -1458,7 +1456,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     DataRecord newNode;
     try {
       newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final SirixIOException | UncheckedIOException | IllegalArgumentException e) {
+    } catch (final IllegalArgumentException e) {
       newNode = null;
     }
 

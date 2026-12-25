@@ -28,7 +28,6 @@ import io.sirix.cache.PathSummaryChildIndex;
 import io.sirix.cache.PathSummaryData;
 import io.sirix.cache.PathSummaryCacheKey;
 import io.sirix.exception.SirixException;
-import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NullNode;
@@ -664,12 +663,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
 
     // Remember old node and fetch new one.
     final StructNode oldNode = currentNode;
-    StructNode newNode;
-    try {
-      newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
-    } catch (final SirixIOException e) {
-      newNode = null;
-    }
+    final StructNode newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
 
     if (newNode == null) {
       if (DEBUG_PATH_SUMMARY) {

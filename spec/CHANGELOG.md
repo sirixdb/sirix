@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read): a read that needs an unreadable page fails.
+  It does not answer that the record does not exist, and it ends.
 - Amend [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound). An extraction position of a HOT node counts
   from the key byte of the leading bit and not from the start of the key, so a long common prefix adds no level.
   A reader refuses distances that do not start at 0 and increase.

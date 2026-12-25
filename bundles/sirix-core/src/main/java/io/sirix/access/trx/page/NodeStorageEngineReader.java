@@ -684,23 +684,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return record;
       }
       // Overflow page fallback
-      try {
-        final PageReference reference = page.getPageReference(nodeKey);
-        if (isReadableOverflowReference(reference)) {
-          final var data = requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey);
-          record = getDataRecord(nodeKey, offset, data, page);
-        } else {
-          if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
-            LOGGER.error(
-                "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
-                nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber,
-                kvl.isClosed(), kvl.isOrphaned(), kvl.getGuardCount(),
-                kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
-                kvl.getSlottedPage() == null);
-          }
-          return null;
+      final PageReference reference = page.getPageReference(nodeKey);
+      if (isReadableOverflowReference(reference)) {
+        final var data = requireStoredForm(readOverflowPage(reference, page).getData(), nodeKey);
+        record = getDataRecord(nodeKey, offset, data, page);
+      } else {
+        if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS && page instanceof KeyValueLeafPage kvl) {
+          LOGGER.error(
+              "getValue miss: nodeKey={} offset={} on page {} (type={}, pageRev={}, trxRev={}, closed={}, orphaned={}, guards={}, slotPopulated={}, slottedPageNull={})",
+              nodeKey, offset, kvl.getPageKey(), kvl.getIndexType(), kvl.getRevision(), revisionNumber,
+              kvl.isClosed(), kvl.isOrphaned(), kvl.getGuardCount(),
+              kvl.getSlottedPage() != null && PageLayout.isSlotPopulated(kvl.getSlottedPage(), offset),
+              kvl.getSlottedPage() == null);
         }
-      } catch (final SirixIOException e) {
         return null;
       }
     } else if (page instanceof KeyValueLeafPage kvlPage) {
@@ -1558,9 +1554,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (isReadableOverflowReference(reference)) {
           data = readOverflowPage(reference, page).getData();
         }
-      } catch (final SirixIOException e) {
-        page.releaseGuard();
-        return new SlotOrCachedResult(null, null);
+      } catch (final RuntimeException | Error e) {
+        page.releaseGuard(); // an unreadable overflow page fails the read, it is not an absent record
+        throw e;
       }
     }
 
@@ -1658,9 +1654,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         if (isReadableOverflowReference(reference)) {
           data = readOverflowPage(reference, page).getData();
         }
-      } catch (final SirixIOException e) {
-        page.releaseGuard();
-        return null;
+      } catch (final RuntimeException | Error e) {
+        page.releaseGuard(); // an unreadable overflow page fails the read, it is not an absent record
+        throw e;
       }
     }
 
@@ -4012,15 +4008,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return cached;
     }
 
-    try {
-      final Page loadedPage = pageReader.read(rootRef, resourceConfig);
-      if (loadedPage instanceof HOTLeafPage hotLeaf) {
-        return loadHOTLeafPageWithVersioning(rootRef, cacheKey, rootRef, hotLeaf);
-      }
-      return null;
-    } catch (SirixIOException e) {
-      return null;
-    }
+    final Page loadedPage = pageReader.read(rootRef, resourceConfig);
+    return loadedPage instanceof HOTLeafPage hotLeaf
+        ? loadHOTLeafPageWithVersioning(rootRef, cacheKey, rootRef, hotLeaf)
+        : null;
   }
 
   /**
@@ -4975,38 +4966,34 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return cachedHot;
       }
 
-      try {
-        Page loadedPage = null;
-        if (trxIntentLog == null && !pageReader.returnsSharedPages()) {
-          final Cache<PageReference, HOTLeafPage> rawCache = resourceBufferManager.getHOTLeafFragmentCache();
-          HOTLeafPage rawHead = null;
+      Page loadedPage = null;
+      if (trxIntentLog == null && !pageReader.returnsSharedPages()) {
+        final Cache<PageReference, HOTLeafPage> rawCache = resourceBufferManager.getHOTLeafFragmentCache();
+        HOTLeafPage rawHead = null;
+        try {
+          rawHead = rawCache.getAndGuard(canonicalKey);
+        } catch (final UnsupportedOperationException guardUnsupported) {
+          // EmptyCache never retains a raw image.
+        }
+        if (rawHead != null) {
           try {
-            rawHead = rawCache.getAndGuard(canonicalKey);
-          } catch (final UnsupportedOperationException guardUnsupported) {
-            // EmptyCache never retains a raw image.
-          }
-          if (rawHead != null) {
-            try {
-              loadedPage = rawHead.copyForRead();
-            } finally {
-              rawHead.releaseGuard();
-            }
+            loadedPage = rawHead.copyForRead();
+          } finally {
+            rawHead.releaseGuard();
           }
         }
-        if (loadedPage == null) {
-          loadedPage = pageReader.read(reference, resourceConfig);
-        }
+      }
+      if (loadedPage == null) {
+        loadedPage = pageReader.read(reference, resourceConfig);
+      }
 
-        if (loadedPage instanceof HOTIndirectPage) {
-          reference.setPage(loadedPage);
-          return loadedPage;
-        }
+      if (loadedPage instanceof HOTIndirectPage) {
+        reference.setPage(loadedPage);
+        return loadedPage;
+      }
 
-        if (loadedPage instanceof HOTLeafPage hotLeaf) {
-          return loadHOTLeafPageWithVersioning(reference, canonicalKey, reference, hotLeaf, retainLeafGuard);
-        }
-      } catch (SirixIOException e) {
-        return null;
+      if (loadedPage instanceof HOTLeafPage hotLeaf) {
+        return loadHOTLeafPageWithVersioning(reference, canonicalKey, reference, hotLeaf, retainLeafGuard);
       }
     }
 
