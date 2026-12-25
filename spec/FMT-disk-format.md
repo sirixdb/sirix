@@ -1063,10 +1063,10 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionIntegerForms.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIntegerForms.java):`encode`, `decodeInto`, `sumCodes`, `translate`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeForBitPacked`, `decodeForBitPackedColumnInto`, `unpackScaledInto`, `unpackMappedInto`, `sumMapped`; [ProjectionColumnSegmentFoldScan.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java); [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putColumnSegmentSlot`
+- **Code:** [ProjectionIntegerForms.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIntegerForms.java):`encode`, `decodeInto`, `translate`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeForBitPacked`, `decodeForBitPackedColumnInto`, `unpackInto`, `unpackScaledInto`, `unpackMappedInto`, `sumPacked`, `sumMapped`, `SegmentOutput`; [ProjectionColumnSegmentFoldScan.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java); [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putColumnSegmentSlot`
 - **Verified by:** [ProjectionIntegerFormsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsTest.java); [ProjectionIntegerFormsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsPropertyTest.java); [ProjectionIntegerFormsStoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsStoreTest.java); [ProjectionIntegerFormsAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsAllocationTest.java); [NarrowCodeUnpackTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/NarrowCodeUnpackTest.java); [ProjectionIntegerFormsScanTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsScanTest.java); [ProjectionIntegerFormsPlacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsPlacementTest.java); [ProjectionIntegerFormsWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionIntegerFormsWorkBudgetTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The forms, their limits and the placement were decided by the maintainer on 2026-12-24: all eight choices of [PROJECTION_INTEGER_FORMS.md](../docs/PROJECTION_INTEGER_FORMS.md#choices-decided-by-the-maintainer), as recommended there; they can still change until the 1.0 format is frozen. That document also counts the bytes each form saves. Gaps: instructions per value are counted by hand, and a standing test sees only which loop runs; no timed comparison has run.
+- **Gap/note:** The forms, their limits and the placement were decided by the maintainer on 2026-12-24: all eight choices of [PROJECTION_INTEGER_FORMS.md](../docs/PROJECTION_INTEGER_FORMS.md#choices-decided-by-the-maintainer), as recommended there; they can still change until the 1.0 format is frozen. That document also counts the bytes each form saves. On 2026-12-25 the maintainer added a condition for every part of the 1.0 format: no measurable slowdown of a read or a commit. [What costs more than before](../docs/PROJECTION_INTEGER_FORMS.md#what-costs-more-than-before) lists the counted differences, and [the timing plan](../docs/PROJECTION_INTEGER_FORMS.md#timing-plan) names the kit that decides. Gaps: instructions are counted by hand, and a standing test sees only which loop runs, what is allocated and how far a search goes; the timed comparison has not run.
 
 The BODY segment of a projection column whose cells are integers (long, timestamp in epoch
 seconds, date in epoch days, global string identifier, per-segment string identifier) ends with
@@ -1127,11 +1127,25 @@ literal translated once per row group, not decode the cells first:
 A read MUST NOT execute more instructions per value, touch more cache lines per value, read more
 pages or allocate more than the plain form does. A thread MAY keep one table of 256 entries.
 
-**Work.** Two costs change no result and are therefore bounded here. A sum over the codes of a
-divisor lane MUST take codes of up to 16 bits one after another from a running window and wider ones
-in pairs, two from each load: for each width the loop that executes fewer instructions. A writer MUST
-find the dictionary entry of a cell by looking at no more than two places on average, however many
-entries there are.
+**Work.** These costs change no result and are therefore bounded here. "Before" is the plain form
+alone, as it was written and read before this requirement.
+
+- *Sum.* A sum over plain or divisor codes MUST take codes of 17 to 28 bits two from each load, and
+  all others from words that are each loaded once: for each width the loop that executes fewer
+  instructions.
+- *Decoding.* The codes of a plain run and of a divisor form of up to 28 bits MUST be taken two from
+  one load. A plain run of wider codes MUST load each of its words once, not once per code. A run that
+  ends behind its segment MUST be refused before the first cell is written.
+- *Pruned row groups.* A scan that skips a row group by its bounds or presence MUST NOT read the
+  lane behind the selector: neither the divisor, nor the entries, nor the codes.
+- *State of a scan.* A scan MUST NOT allocate for the lanes it reads: a thread keeps one state per
+  column of a scan and uses it again. A scan without a filter allocates nothing.
+- *Search for a divisor.* A writer MUST stop as soon as the divisor of the cells it has seen is too
+  small for the form to be chosen, and MUST divide no cell by it: a division takes longer than all
+  other work on a cell.
+- *Search for entries.* A writer MUST look for the dictionary entry of a cell once, at no more than
+  two places on average, however many entries there are, and MUST stop when the entries are too many
+  for the form to be chosen.
 
 **Refusals.** A reader MUST refuse a lane with an unassigned selector, a divisor below 2, a code
 width of 0 or above 28 in the divisor form, a dictionary count byte of 0, entries not strictly
