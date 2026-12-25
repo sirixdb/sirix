@@ -21,6 +21,7 @@ import io.sirix.index.redblacktree.keyvalue.CASValue;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -72,6 +73,49 @@ final class PostingGroupBoundTest {
         key -> (char) (key.endpoint() >>> Byte.SIZE) + ((key.endpoint() & 0xff) == 0
             ? ""
             : String.valueOf((char) (key.endpoint() & 0xff))));
+  }
+
+  /** A stored key of nothing but a chunk number has no value to report, and what follows it has. */
+  @Test
+  @Verifies("FMT-235")
+  void aChunkWithoutAKeyIsLeftOutOfAScan() {
+    final HOTKeySerializer<String> texts = new HOTKeySerializer<>() {
+      @Override
+      public int serialize(final String key, final byte[] dest, final int offset) {
+        for (int i = 0; i < key.length(); i++) {
+          dest[offset + i] = (byte) key.charAt(i);
+        }
+        return key.length();
+      }
+
+      @Override
+      public int maxSerializedLength(final String key) {
+        return key.length();
+      }
+
+      @Override
+      public String deserialize(final byte[] bytes, final int offset, final int length) {
+        return new String(bytes, offset, length, StandardCharsets.ISO_8859_1);
+      }
+    };
+    final Path file = directory.resolve("empty");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(file)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("resource").storeDiffs(false).build());
+      try (JsonResourceSession session = database.beginResourceSession("resource");
+          JsonNodeTrx trx = session.beginNodeTrx()) {
+        final HOTIndexWriter<String> writer =
+            HOTIndexWriter.create(trx.getStorageEngineWriter(), texts, IndexType.CAS, 0);
+        writer.indexNodeKey("", 5);
+        writer.indexNodeKey("aaaa", 7);
+        writer.indexNodeKey("bbbb", 9);
+        final List<String> found = new ArrayList<>();
+        HOTIndexReader.create(trx.getStorageEngineReader(), texts, IndexType.CAS, 0)
+                      .iterator()
+                      .forEachRemaining(entry -> found.add(entry.getKey() + entry.getValue().getNodeKeys()));
+        assertEquals(List.of("aaaa{7}", "bbbb{9}"), found);
+      }
+    }
   }
 
   /**

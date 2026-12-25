@@ -585,6 +585,22 @@ final class HOTLeafSectionsPropertyTest {
     }
   }
 
+  /** Two postings of one chunk may meet in a node key, which is then collected once. */
+  @Example
+  @Verifies("FMT-235")
+  void aNodeKeyInTwoPostingsIsCollectedOnce() throws Exception {
+    final List<Entry> entries = List.of(new Entry(bytes(1), posting(5, 9)), new Entry(bytes(2), posting(9, 12)));
+    try (HOTLeafPage leaf = Reader.HEAP.read(
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN))) {
+      final ChunkAccumulator collector = new ChunkAccumulator();
+      collector.addChunk(leaf, leaf.valueRef(0), 0);
+      collector.addChunk(leaf, leaf.valueRef(1), 0);
+      // A compact run is handed to scans as it is, so it may not hold a key twice.
+      assertTrue(!collector.isCompact() || collector.compactCount() == 3);
+      assertArrayEquals(new long[] {5, 9, 12}, collector.toNodeReferencesAndReset().getNodeKeys().toArray());
+    }
+  }
+
   /** Ordinals close to the largest one, in front of a list of carried values. */
   @Example
   @Verifies("FMT-235")

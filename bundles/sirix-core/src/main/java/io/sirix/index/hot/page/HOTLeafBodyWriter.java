@@ -128,17 +128,19 @@ public final class HOTLeafBodyWriter {
     int valueBytes = 0;
     for (int index = nextEntry(leaf, 0, sparse); index >= 0; index = nextEntry(leaf, index + 1, sparse)) {
       final int slot = leaf.getSlotOffset(index);
-      if (slot > used - 2 * Short.BYTES) {
+      // What the region leaves for the key and the value behind their two lengths.
+      final int room = used - slot - 2 * Short.BYTES;
+      if (room < 0) {
         throw invalidSourceSlot(index);
       }
       final int keyLength = lengthAt(slots, slot, sparse);
       int key = slot + Short.BYTES;
-      if (keyLength > used - key - Short.BYTES) {
+      if (keyLength > room) {
         throw invalidSourceSlot(index);
       }
       final int valueLength = lengthAt(slots, key + keyLength, sparse);
       final int size = 2 * Short.BYTES + keyLength + valueLength;
-      if (size > used - slot || taken + size > used) {
+      if (keyLength + valueLength > room || taken + size > used) {
         throw invalidSourceSlot(index);
       }
       if (sparse) {

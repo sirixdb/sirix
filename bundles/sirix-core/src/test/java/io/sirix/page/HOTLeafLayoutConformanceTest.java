@@ -255,6 +255,31 @@ final class HOTLeafLayoutConformanceTest {
     }
   }
 
+  /** The largest sections a reader accepts are twice as long as a slot region. */
+  @ParameterizedTest
+  @EnumSource(Reader.class)
+  @Verifies("FMT-211")
+  void theLargestSectionsAreRefusedOnTheFirstChange(final Reader reader) throws Exception {
+    final Entry[] entries = new Entry[512];
+    for (int i = 0; i < entries.length; i++) {
+      // 511 lengths of 127 and 128 in turn and one of 383 make 65,535 bytes of keys, and of values.
+      final byte[] key = new byte[i == 511
+          ? 383
+          : 127 + (i & 1)];
+      key[0] = (byte) (i >>> 8);
+      key[1] = (byte) i;
+      entries[i] = new Entry(key, new byte[key.length]);
+    }
+    assertEquals(65_535, Arrays.stream(entries).mapToInt(entry -> entry.key().length).sum());
+    final byte[] image = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, List.of(entries), true,
+        new long[0], KeyForm.CHOSEN);
+    assertTrue(image.length > 2 * HOTLeafPage.DEFAULT_SIZE + 1_000, "sections of " + image.length + " bytes");
+    try (HOTLeafPage leaf = reader.read(image)) {
+      assertArrayEquals(entries[511].key(), leaf.getKey(511));
+      assertThrows(IllegalStateException.class, leaf::copyForRead);
+    }
+  }
+
   static void assertRefused(final Reader reader, final byte[] image, final String label) {
     // A refusal is an exception of the reader, never a linkage or memory error.
     assertThrows(Exception.class, () -> {

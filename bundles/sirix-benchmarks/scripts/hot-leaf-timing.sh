@@ -25,6 +25,14 @@
 # (FMT-217), then `warm`. `page` times single leaf operations far above their share of a query or a
 # commit, and some are known to be slower: it explains a result and is recorded without a verdict.
 #
+# HOW LONG IT TOOK where the kit was tried, a virtual machine with four cores, on a store of 2,000
+# records (RECORDS=2000 COMMITS=2) with one pair, READS="NUMBER RANGE", SHAPES=NUMBERS and
+# OPERATIONS="FIND WRITE_ALL": build 175 s for both arms with a filled Gradle home, stores 12 s,
+# answers 6 s, count 91 s, commit 46 s, cold 25 s, warm 69 s, load 16 s and page 35 s for the pair.
+# COUNTER=valgrind took up to seven minutes for the commits of one arm. That is no forecast for the
+# default sizes: there are ten reads at two revisions, eleven operations on four leaves and up to
+# MAX_ATTEMPTS pairs a stage, so run `count` first and look at the time of one pair of `commit`.
+#
 # This is a measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet
 # machine. A pair whose machine was busy before either of its processes is rejected and replaced.
 # The ledger is named by SIRIX_BENCH_LEDGER and the machine needs an entry in docs/bench/CONDITIONS.md
@@ -225,7 +233,8 @@ count_one() { # <arm> <subject> <operation> <repetitions> <warm-up calls>
       -cp "$out/$arm.jar" "${arguments[@]}" > "$count/$name.log" 2>&1 || die "$name failed, see $count/$name.log"
   else
     # The JVM reads registers in its signal handler, and compiles code while it runs.
-    valgrind --tool=callgrind --cache-sim=yes --separate-threads=yes --instr-atstart=no --callgrind-out-file="$out/tmp/$name" --smc-check=all \
+    valgrind --tool=callgrind --cache-sim=yes --separate-threads=yes --instr-atstart=no \
+      --callgrind-out-file="$out/tmp/$name" --smc-check=all \
       --vex-iropt-register-updates=allregs-at-mem-access "${command[@]}" -XX:UseAVX=2 -Xms512m -Xmx1g \
       "-Dsirix.count.valgrind=$out/tmp/libcount.so" -cp "$out/$arm.jar" "${arguments[@]}" \
       > "$count/$name.log" 2>&1 || die "$name failed, see $count/$name.log"
