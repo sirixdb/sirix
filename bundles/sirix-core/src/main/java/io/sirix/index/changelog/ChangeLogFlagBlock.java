@@ -348,19 +348,36 @@ final class ChangeLogFlagBlock {
    */
   void loadIndex(final MemorySegment part0) {
     clear();
-    stored.parse(part0, 0, Math.toIntExact(part0.byteSize()));
-    int previous = -1;
-    for (int record = 0; record < stored.records; record++) {
-      final int offset = stored.offset(part0, record);
-      offsets[record] = (short) offset;
-      rowOf[record] = (short) stored.row(part0, record);
-      if (offset <= previous) {
-        throw damaged();
-      }
-      previous = offset;
+    final int length = Math.toIntExact(part0.byteSize());
+    if (length > SLOT) {
+      throw damaged();
     }
-    storedLength = (int) part0.byteSize();
-    MemorySegment.copy(part0, ValueLayout.JAVA_BYTE, 0, storedIndex, 0, storedLength);
+    stored.parse(part0, 0, length);
+    final byte[] bytes = storedIndex;
+    MemorySegment.copy(part0, ValueLayout.JAVA_BYTE, 0, bytes, 0, length);
+    int previous = -1;
+    for (int from = 0; from < stored.records; from += LANE) {
+      final int count = Math.min(LANE, stored.records - from);
+      BitUnpackSimd.unpack(bytes, stored.residualsAt + from / Byte.SIZE * stored.width, stored.width, lane, 0, count);
+      for (int i = 0; i < count; i++) {
+        final int offset = stored.base + (from + i) * stored.stride + (int) lane[i];
+        if (offset <= previous || offset >= RECORDS) {
+          throw damaged();
+        }
+        offsets[from + i] = (short) offset;
+        previous = offset;
+      }
+      BitUnpackSimd.unpack(bytes, stored.numbersAt + from / Byte.SIZE * stored.numberWidth, stored.numberWidth, lane, 0,
+          count);
+      for (int i = 0; i < count; i++) {
+        final int number = (int) lane[i];
+        if (number >= stored.rows) {
+          throw damaged();
+        }
+        rowOf[from + i] = (short) number;
+      }
+    }
+    storedLength = length;
   }
 
   /**
@@ -654,14 +671,13 @@ final class ChangeLogFlagBlock {
         ? 0
         : (offsets[records - 1] - offsets[0]) / (records - 1);
     int base = Integer.MAX_VALUE;
-    for (int record = 0; record < records; record++) {
-      base = Math.min(base, offsets[record] - record * stride);
+    int highest = Integer.MIN_VALUE;
+    for (int record = 0, line = 0; record < records; record++, line += stride) {
+      final int distance = offsets[record] - line;
+      base = Math.min(base, distance);
+      highest = Math.max(highest, distance);
     }
-    int residuals = 0;
-    for (int record = 0; record < records; record++) {
-      residuals |= offsets[record] - record * stride - base;
-    }
-    final int width = Integer.SIZE - Integer.numberOfLeadingZeros(residuals);
+    final int width = Integer.SIZE - Integer.numberOfLeadingZeros(highest - base);
     final int numberWidth = numberWidth(rows);
     final int residualsAt = VarInt.sizeOfUnsigned(records) + VarInt.sizeOfUnsigned(rows) + VarInt.sizeOfSigned(base)
         + VarInt.sizeOfUnsigned(stride) + 1;

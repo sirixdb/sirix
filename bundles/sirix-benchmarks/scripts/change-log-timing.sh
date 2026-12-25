@@ -257,7 +257,7 @@ under_perf() { # <arm> <operation> <operations> <warm-up>: a line of figures per
     "-Dsirix.changeLog.perfControl=$out/tmp/control" "-Dsirix.changeLog.perfAck=$out/tmp/ack" \
     -cp "$out/$arm.jar" io.sirix.benchmark.ChangeLogKitMain count "$out/store-$arm" "$2" "$3" "$4" \
     > "$out/count/$arm-$2.out" 2> "$out/count/$arm-$2.log" || die "counting $2 failed, see $out/count/$arm-$2.log"
-  awk -F, -v n="$3" '$1 ~ /^[0-9.]+$/ {printf " %s=%.1f", $3, $1 / n}
+  awk -F, -v n="$3" '$1 ~ /^[0-9.]+$/ {printf " %s=%.4f", $3, $1 / n}
     $1 ~ /^</ {print "unsupported " $3 > "/dev/stderr"; bad = 1} END {exit bad}' "$stat"
 }
 
@@ -320,8 +320,9 @@ for name, arms in rows.items():
     for key in old:
         if key == 'operations' or (not old[key] and not new[key]):
             continue
-        # Below one unit, one per cent, or a few hundred instructions a difference says nothing.
-        least = 200 if key.startswith(('instructions', 'cycles')) else 1
+        # Below one unit, one per cent, or a few hundred instructions a difference says nothing. The unit
+        # of the CPU time is a millisecond, which many of these operations stay far below.
+        least = 200 if key.startswith(('instructions', 'cycles')) else 0.0005 if key.startswith('task-clock') else 1
         more = new[key] - old[key] > max(least, 0.01 * old[key])
         change = f' ({100 * (new[key] / old[key] - 1):+.0f} %)' if old[key] > 0 else ''
         parts.append(f"{key} {old[key]:.10g} -> {new[key]:.10g}{change}{' +' if more else ''}")

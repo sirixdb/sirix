@@ -1,6 +1,7 @@
 package io.sirix.index.changelog;
 
 import com.sun.management.ThreadMXBean;
+import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.VarInt;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -455,6 +456,26 @@ final class ChangeLogFlagBlockTest {
     assertEquals(1, index.locate(part0, 0, stored[0].length, 1));
     assertThrows(IllegalStateException.class, () -> index.locate(part0, 0, stored[0].length, 2));
     assertThrows(IllegalStateException.class, () -> load(stored, 2));
+  }
+
+  /** Lanes wider than any block needs can take the index past a slot. No writer stores that. */
+  @Test
+  void anIndexLongerThanASlotIsRefused() {
+    final int records = ChangeLogFlagBlock.RECORDS;
+    final byte[] part = new byte[2 * ChangeLogStorage.CHUNK_BYTES];
+    int at = VarInt.writeUnsigned(part, 0, records);
+    at = VarInt.writeUnsigned(part, at, records);
+    at = VarInt.writeSigned(part, at, 0);
+    at = VarInt.writeUnsigned(part, at, 0);
+    part[at++] = ChangeLogFlagBlock.SHIFT;
+    final long[] numbers = new long[records];
+    Arrays.setAll(numbers, i -> i);
+    final int lane = records / Byte.SIZE * ChangeLogFlagBlock.SHIFT;
+    BitUnpackSimd.pack(numbers, 0, records, ChangeLogFlagBlock.SHIFT, part, at);
+    BitUnpackSimd.pack(numbers, 0, records, ChangeLogFlagBlock.SHIFT, part, at + lane);
+    final byte[][] stored = {Arrays.copyOf(part, at + 2 * lane)};
+    assertTrue(stored[0].length > ChangeLogStorage.CHUNK_BYTES);
+    assertThrows(IllegalStateException.class, () -> load(stored, 64));
   }
 
   /** Rows go back into part 0 as soon as they fit, also equal ones. */
