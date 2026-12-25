@@ -1,5 +1,6 @@
 package io.sirix.service.validtime;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -298,7 +299,7 @@ final class ValidTimeSplitOracleProperty {
               throw new AssertionError(a + " and " + b + " both cover " + t);
             }).orElseThrow(() -> new AssertionError("nothing covers " + t + " of " + row + " after " + call));
         assertEquals(isInPortion
-            ? row.withCity(call.city())
+            ? row.withCity(requireNonNull(call.city()))
             : row.content(), piece.content());
         if (!isAffected || isInPortion) {
           assertEquals(row.nodeKey(), piece.nodeKey());
