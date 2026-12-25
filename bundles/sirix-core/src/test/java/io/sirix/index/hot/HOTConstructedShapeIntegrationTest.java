@@ -495,6 +495,11 @@ final class HOTConstructedShapeIntegrationTest {
       return height;
     }
 
+    /** The keys of the trie as the open transaction sees it. */
+    List<Long> keys() {
+      return List.copyOf(expected.keySet());
+    }
+
     void put(final long slot, final byte[] value) {
       storage.putBlob(slot, value);
       expected.put(slot, value);

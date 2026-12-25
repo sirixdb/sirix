@@ -642,6 +642,46 @@ final class HOTUnchangedPageEdgeCaseTest {
                                                                      .map(id -> Arguments.of(kind, versioning, id))));
   }
 
+  /** A key that parts from all others above a full root gets a leaf and a new root beside it. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aNodeThatIsWrappedWholeIsNotStoredAgain(final VersioningType versioning) {
+    try (HOTIndexHistory history = twoFullLevels(versioning)) {
+      final HOTCommittedPages before = history.commit();
+      history.reopen();
+      history.put(1L << 40, 1);
+      final List<StoredPage> stored = history.commit().storedSince(before);
+      assertEquals(2, stored.size(), () -> "the new leaf and the new root: " + stored);
+      history.reopen();
+      history.verifyAllRevisions();
+    }
+  }
+
+  /**
+   * A leaf that splits gives its node one child more: another node takes its place. The transaction
+   * then changes the other leaves too. The stored node still names its own pages.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theNeighboursOfASplitLeafChangeUnderTheNewNodeOnly(final VersioningType versioning) {
+    try (HOTIndexHistory history =
+        new HOTIndexHistory(temporaryDirectory.resolve("database"), HOTIndexKind.PATH, versioning, 3)) {
+      history.load(fullLeaf(TWO_LEVELS_START, 10), 1);
+      final List<Long> neighbours =
+          LongStream.rangeClosed(1, 9).map(HOTUnchangedPageEdgeCaseTest::belowInnerNode).boxed().toList();
+      history.load(neighbours, 1);
+      history.commit();
+      history.reopen();
+      history.put(TWO_LEVELS_START + 1, 1);
+      for (final long neighbour : neighbours) {
+        history.put(neighbour, 2);
+      }
+      history.commit();
+      history.reopen();
+      history.verifyAllRevisions();
+    }
+  }
+
   /**
    * The postings of a key may live on a page of their own. A put that finds its posting there changes
    * nothing, and another one replaces that page and thereby changes the leaf that refers to it. The
