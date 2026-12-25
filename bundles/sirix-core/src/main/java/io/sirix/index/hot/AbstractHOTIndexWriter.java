@@ -6706,12 +6706,18 @@ public abstract class AbstractHOTIndexWriter<K> {
    * {@code entryCount} times those bytes on top of the entry and refuses the rebuild, splitting
    * instead, when the grown residents no longer fit the frame: a per-entry estimate cannot bound
    * that, so a key that does not keep the prefix is never taken in place here.
+   *
+   * <p>
+   * The room counts from the full page, not from the leaf's memory: a stored leaf is in memory of its
+   * exact size and gets a full page when it is written to. The size of a packed one is not known.
+   * </p>
    */
   private static boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
     final int prefixLength = leaf.getCommonPrefixLen();
     return leaf.getEntryCount() < HOTLeafPage.MAX_ENTRIES && keySlice.length >= prefixLength
         && Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) < 0
-        && leaf.getRemainingSpace() >= keySlice.length + valueSlice.length + LEAF_ENTRY_SLACK;
+        && !leaf.hasPackedBody()
+        && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= keySlice.length + valueSlice.length + LEAF_ENTRY_SLACK;
   }
 
   /**
