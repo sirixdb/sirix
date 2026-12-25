@@ -1,6 +1,7 @@
 package io.sirix.revert;
 
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
@@ -114,8 +115,33 @@ final class TemporalAxesAcrossRevertsConformanceTest {
   void withoutARevertAnAxisEndsAtTheFirstRevisionWithoutTheNode() {
     final Path path = temporary.resolve("no-revert");
     try (final Database<JsonResourceSession> database = RevertScript.createJson(path, VersioningType.FULL);
-        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE);
-        final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      final long z = writeWithoutARevert(session);
+      assertEquals(2, opened(session, 2, z, at -> new FutureAxis<>(session, at, IncludeSelf.NO), List.of(3)),
+          "revisions 3 and 4, and none of 5 to 8");
+      assertEquals(1, opened(session, 2, z, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of()),
+          "revision 1 only");
+      assertEquals(3, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
+          "the stored history names revision 2 as the first; revisions 2, 3 and 4 are opened");
+    }
+  }
+
+  @Test
+  void withoutAStoredHistoryAnAllTimeAxisStartsAtTheFirstCommit() {
+    try (final Database<JsonResourceSession> database =
+        RevertScript.createJson(temporary.resolve("no-history"), VersioningType.FULL)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("plain").storeNodeHistory(false).build()));
+      try (final JsonResourceSession session = database.beginResourceSession("plain")) {
+        final long z = writeWithoutARevert(session);
+        assertEquals(4, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
+            "revisions 1 to 4, and not the empty revision 0");
+      }
+    }
+  }
+
+  /** Eight revisions; the node whose key is returned is in revisions 2 and 3 only. */
+  private static long writeWithoutARevert(final JsonResourceSession session) {
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":\"one\"}"), JsonNodeTrx.Commit.NO);
       writer.commit(); // 1
       assertTrue(writer.moveTo(1));
@@ -133,12 +159,7 @@ final class TemporalAxesAcrossRevertsConformanceTest {
         writer.setStringValue("value " + revision);
         writer.commit(); // 5 to 8
       }
-      assertEquals(2, opened(session, 2, z, at -> new FutureAxis<>(session, at, IncludeSelf.NO), List.of(3)),
-          "revisions 3 and 4, and none of 5 to 8");
-      assertEquals(1, opened(session, 2, z, at -> new PastAxis<>(session, at, IncludeSelf.NO), List.of()),
-          "revision 1 only");
-      assertEquals(3, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
-          "the stored history names revision 2 as the first; revisions 2, 3 and 4 are opened");
+      return z;
     }
   }
 
