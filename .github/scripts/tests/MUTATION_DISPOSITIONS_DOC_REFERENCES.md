@@ -8,14 +8,11 @@ mutant is killed by a behaviour test, removed with code that had no observable e
 below with its reason. No test was written to kill a mutant; each survivor was read as a question
 about unasserted behaviour.
 
-Run: mutmut 3.8.1 against `doc_references.py` (blob `c133c49909c121ba6e217589190b473b561ec8eb`),
-two children, address space of each process limited to 4 GB. Totals: **604 mutants, 565 killed, 4
-timeouts, 35 survived**, 0 without a covering test. Four of the 35 were then killed by tests derived
-from the requirements, and each was run again on that blob with `test_doc_references.py` (blob
-`efc7335abc49d12c0b6e59e4d0b4f1df7ecf1535`): the three that forget that an initializer has
-begun (`statements` 21 to 23) and the one that shifts the line of a dead link behind code spans
-(`dead_links` 15). An added test cannot revive a killed mutant. **31 remain, all listed.** Mutant names
-are valid for that blob only.
+Run: mutmut 3.8.1 against `doc_references.py` (blob `ece8dd037df0980ed9830b4e091d2404fad847ef`)
+with `test_doc_references.py` (blob `e213a3d91f03d9a7805e3781bad855d712dd2a42`), two
+children, address space of each process limited to 4 GB. Totals: **605 mutants, 570 killed, 4
+timeouts, 31 survived**, 0 without a covering test. Every survivor is listed. Mutant names are valid for
+that blob only.
 
 Reproduce: copy the script and its test to `<scratch>/mm/w/` and `<scratch>/mm/w/tests/`, link
 `<scratch>/mm/spec` to the repository's `spec`, take `WorkflowTest` out of the copy (it reads this
@@ -23,12 +20,13 @@ repository, not the mutated one), let the property test there use a fixed seed a
 (mutmut runs a test twice in one process), and run `mutmut run --max-children 2` with
 `source_paths = ["doc_references.py"]`.
 
-## First round
+## Earlier rounds
 
-The first run left 65 of 618 alive. The answers, from CONV-106 and CONV-107:
+The first run left 65 of 618 alive, the second 35 of 604. The answers, from CONV-106 and CONV-107:
 
 - **Tests added:** members of a compact enum body, of an enum without a closing semicolon and of a
-  second declarator behind an array initializer; a record component with an annotated parameter
+  second declarator behind an array initializer; the call behind the block of an
+  initializer; a record component with an annotated parameter
   list; types that a nested class only extends or implements; an overload cited of a member that
   does not exist; `long ...` with a space; two aliases in one document; a bare number behind an alias
   and behind a directory alias; a citation behind text that is none; both files named in the message
