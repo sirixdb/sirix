@@ -198,6 +198,48 @@ final class JsonDiffSerializerArrayPositionTest {
     }
   }
 
+  /**
+   * VER-301: the record a resource lost can also be the element an inner array sits in. That array
+   * and its elements stay readable, so a walk that ignores the failed move up still finds a sibling
+   * index - the one of the level it never left. The position of the lost level stays open instead.
+   */
+  @Test
+  @Verifies("VER-301")
+  void aMissingElementBetweenTwoArraysLeavesThePositionsAboveItOpen() {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder(JsonTestHelper.RESOURCE).storeDiffs(false).build();
+    try (
+        final var database = JsonTestHelper.getDatabaseWithResourceConfig(JsonTestHelper.PATHS.PATH1.getFile(), config);
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0,[10,11],{\"items\":[20,21]},3]"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit();
+
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling() && writer.moveToRightSibling());
+      final long betweenTheArrays = writer.getNodeKey();
+      assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild() && writer.moveToRightSibling());
+      final long nestedNumber = writer.getNodeKey();
+
+      final List<DiffTuple> diffs = List.of(inserted(nestedNumber));
+      assertEquals("/[2]/items/[1]",
+          pathOf(JsonParser.parseString(
+              new JsonDiffSerializer(database.getName(), session, 1, 1, diffs).serializeSidecar()).getAsJsonObject(),
+              0), "while the resource is whole, the outer element is the third one");
+
+      writer.getStorageEngineWriter().removeRecord(betweenTheArrays, IndexType.DOCUMENT, -1);
+      writer.commit();
+      assertFalse(writer.moveTo(betweenTheArrays), "the element between the two arrays is missing");
+      assertTrue(writer.moveTo(nestedNumber), "the elements of the inner array stay readable");
+
+      final JsonObject document = JsonParser.parseString(
+          new JsonDiffSerializer(database.getName(), session, 2, 2, diffs).serializeSidecar()).getAsJsonObject();
+      assertEquals("/[]/items/[1]", pathOf(document, 0),
+          "the outer position is open; 0 would be the index of the inner array within its own object");
+    }
+  }
+
   @Test
   void positionsAreIsolatedBetweenRevisions() {
     final ResourceConfiguration config =

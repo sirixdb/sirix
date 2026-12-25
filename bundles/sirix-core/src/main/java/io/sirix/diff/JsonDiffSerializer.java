@@ -621,26 +621,34 @@ public final class JsonDiffSerializer {
     final long originalNodeKey = rtx.getNodeKey();
 
     try {
-      for (int i = steps.size() - 1; i >= 0; i--) {
-        final var step = steps.get(i);
-
-        if (step.getAxis() == Path.Axis.CHILD_ARRAY) {
-          // For CHILD_ARRAY steps, we need to get the position of the node within the array.
-          // If our parent is the array, we're already at the array element.
-          // If not, we're deeper inside the structure and need to move up first.
-          // iter#32 P2: OBJECT_NAMED_ARRAY is the fused OBJECT_KEY+ARRAY — treat it identically.
-          final NodeKind pKind = rtx.getParentKind();
-          if (pKind == NodeKind.ARRAY || pKind == NodeKind.OBJECT_NAMED_ARRAY) {
-            // We're directly inside the array, get position then move up
-            positions.add(arrayPositions.positionOf(rtx));
-            rtx.moveToParent();
-          } else {
-            // We're inside a nested structure, move up to the array element first
-            rtx.moveToParent();
-            positions.add(arrayPositions.positionOf(rtx));
-          }
-        } else {
+      int step = steps.size() - 1;
+      for (; step >= 0; step--) {
+        final boolean arrayStep = steps.get(step).getAxis() == Path.Axis.CHILD_ARRAY;
+        final long childNodeKey = rtx.getNodeKey();
+        // A level the revision names but does not hold leaves the cursor where it is. Counting
+        // there would take the number from the level the cursor never left.
+        if (!rtx.moveToParent()) {
+          break;
+        }
+        if (!arrayStep) {
+          continue;
+        }
+        // For CHILD_ARRAY steps, we need to get the position of the node within the array.
+        // If the node we reached is the array, we came from the array element itself.
+        // If not, we were deeper inside the structure and the node we reached is the element.
+        // iter#32 P2: OBJECT_NAMED_ARRAY is the fused OBJECT_KEY+ARRAY — treat it identically.
+        final NodeKind pKind = rtx.getKind();
+        if (pKind == NodeKind.ARRAY || pKind == NodeKind.OBJECT_NAMED_ARRAY) {
+          rtx.moveTo(childNodeKey);
+          positions.add(arrayPositions.positionOf(rtx));
           rtx.moveToParent();
+        } else {
+          positions.add(arrayPositions.positionOf(rtx));
+        }
+      }
+      for (; step >= 0; step--) {
+        if (steps.get(step).getAxis() == Path.Axis.CHILD_ARRAY) {
+          positions.add(ArrayPositionCache.UNCOUNTABLE_POSITION);
         }
       }
 
@@ -785,7 +793,7 @@ public final class JsonDiffSerializer {
           }
           anchorNodeKey = rtx.getNodeKey();
           anchorPosition = positions.get(anchorNodeKey);
-          if (anchorPosition < 0 && knownPositions != null) {
+          if (anchorPosition == UNKNOWN_POSITION && knownPositions != null) {
             anchorPosition = knownPositions.getOrDefault(anchorNodeKey, UNKNOWN_POSITION);
           }
           if (anchorPosition == UNCOUNTABLE_POSITION) {
@@ -796,7 +804,7 @@ public final class JsonDiffSerializer {
           }
         }
 
-        if (anchorPosition < 0) {
+        if (anchorPosition == UNKNOWN_POSITION) {
           anchorPosition = 0;
           positions.put(anchorNodeKey, anchorPosition);
         }

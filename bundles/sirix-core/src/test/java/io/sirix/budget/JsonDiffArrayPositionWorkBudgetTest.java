@@ -20,6 +20,7 @@ import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -340,6 +341,63 @@ final class JsonDiffArrayPositionWorkBudgetTest {
       sidecar.work()
              .assertExactly(moves.siblingMoves(), MOVE_FLOOR,
                  "stepping more than once from an element, as a walk to the missing one for each tuple would");
+    }
+  }
+
+  /**
+   * The same damaged array on the route an ordinary commit takes. A commit that also appends hands
+   * the serializer the ordinals it learned while ingesting; they name the appended element, not the
+   * damaged prefix, so the walk is the one above and costs the same. A hint consulted for an element
+   * the walk has already marked as uncountable discards that mark and walks to the missing element
+   * again for every tuple: 49,995,000 moves.
+   */
+  @ParameterizedTest
+  @EnumSource(TupleOrder.class)
+  @Verifies("VER-301")
+  void elementsBehindAMissingOneCostOneWalkTogetherWithIngestHints(final TupleOrder order) throws Exception {
+    try (final var database = openDatabase();
+        final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final JsonNodeTrx wtx = session.beginNodeTrx()) {
+      final long[] elementKeys = shredLargeArray(wtx);
+      wtx.getStorageEngineWriter().removeRecord(elementKeys[0], IndexType.DOCUMENT, -1);
+      wtx.commit();
+
+      assertTrue(wtx.moveTo(elementKeys[LARGE_ARRAY_LENGTH - 1]));
+      wtx.insertNumberValueAsRightSibling(LARGE_ARRAY_LENGTH);
+      final long appendedKey = wtx.getNodeKey();
+      wtx.commit();
+
+      final Long2IntOpenHashMap hints = new Long2IntOpenHashMap();
+      hints.defaultReturnValue(-1);
+      hints.put(appendedKey, LARGE_ARRAY_LENGTH);
+
+      final List<DiffTuple> diffs = new ArrayList<>(LARGE_ARRAY_LENGTH - 1);
+      for (int index = 1; index < LARGE_ARRAY_LENGTH; index++) {
+        diffs.add(inserted(elementKeys[index]));
+      }
+      switch (order) {
+        case REVERSE -> Collections.reverse(diffs);
+        case SHUFFLED -> Collections.shuffle(diffs, new Random(731));
+        case FORWARD -> {
+        }
+      }
+
+      final SiblingMoves moves = new SiblingMoves();
+      final JsonResourceSession countedSession = countingSession(session, moves);
+      final WorkCapture.Captured<String> sidecar =
+          WorkCapture.of(moves.counters())
+                     .call(() -> new JsonDiffSerializer(database.getName(), countedSession, 3, 3,
+                         diffs).serializeSidecar(hints));
+
+      final JsonObject document = JsonParser.parseString(sidecar.result()).getAsJsonObject();
+      assertEquals(LARGE_ARRAY_LENGTH - 1, document.getAsJsonArray("diffs").size());
+      for (int index = 0; index < LARGE_ARRAY_LENGTH - 1; index++) {
+        assertEquals("/[]", pathOf(document, index));
+      }
+      sidecar.work()
+             .assertExactly(moves.siblingMoves(), MOVE_FLOOR,
+                 "an ingest hint overwriting the memo that an element behind the missing one cannot be "
+                     + "counted, which walks to the missing element once per tuple");
     }
   }
 
