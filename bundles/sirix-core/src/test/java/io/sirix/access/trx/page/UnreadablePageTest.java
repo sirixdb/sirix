@@ -48,14 +48,31 @@ final class UnreadablePageTest {
 
   /** Failures that do not know the page. */
   static Stream<RuntimeException> decodingFailures() {
+    return Stream.concat(ioFailures(), rawFailures());
+  }
+
+  /** The type callers of a read know. */
+  static Stream<RuntimeException> ioFailures() {
     return Stream.of(new SirixIOException("too short"),
-        new SirixIOException(new NoSuchFileException("/secret/place/sirix.data")),
-        new IndexOutOfBoundsException("index 7"), new NullPointerException(), new ClassCastException("kind"),
-        new IllegalArgumentException("negative"));
+        new SirixIOException(new NoSuchFileException("/secret/place/sirix.data")));
+  }
+
+  static Stream<RuntimeException> rawFailures() {
+    return Stream.of(new IndexOutOfBoundsException("index 7"), new NullPointerException(),
+        new ClassCastException("kind"), new IllegalArgumentException("negative"));
   }
 
   @ParameterizedTest
-  @MethodSource("decodingFailures")
+  @MethodSource("ioFailures")
+  void ioFailureKeepsItsTypeAndGainsTheName(final RuntimeException failure) {
+    final RuntimeException named = UnreadablePage.named(resource(), PAGE, failure);
+    assertInstanceOf(SirixIOException.class, named);
+    assertNamed(named.getCause(), failure);
+    assertEquals(named.getCause().getMessage(), named.getMessage());
+  }
+
+  @ParameterizedTest
+  @MethodSource("rawFailures")
   void decodingFailureBecomesTheNamedCorruption(final RuntimeException failure) {
     assertNamed(UnreadablePage.named(resource(), PAGE, failure), failure);
   }

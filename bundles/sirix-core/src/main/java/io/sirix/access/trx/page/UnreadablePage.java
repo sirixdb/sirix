@@ -4,6 +4,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixRuntimeException;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.channels.ClosedChannelException;
@@ -20,10 +21,21 @@ final class UnreadablePage {
   private UnreadablePage() {}
 
   /**
-   * The failure to throw for a page that could not be read. A damaged page becomes a
-   * {@link SirixCorruptionException}. An {@link IllegalStateException} stays one, with the corruption
-   * as its cause, because the routes that may decline a damaged index do so on that type. A failure
-   * that says nothing about the page, such as a closed reader or a pruned revision, stays as it is.
+   * A page that cannot be read: the type callers of a read know, with the named corruption as its
+   * cause.
+   */
+  static SirixIOException failure(final ResourceConfiguration resource, final long pageKey, final String reason,
+      final @Nullable RuntimeException cause) {
+    final SirixCorruptionException corruption = new SirixCorruptionException(pageKey, resource, reason, cause);
+    return new SirixIOException(corruption.getMessage(), corruption);
+  }
+
+  /**
+   * The failure to throw for a page that could not be read. A {@link SirixIOException} and an
+   * {@link IllegalStateException} keep their type, which callers know and index routes decline on,
+   * and carry the {@link SirixCorruptionException} as their cause; any other decoding failure becomes
+   * that exception. A failure that says nothing about the page, such as a closed reader or a pruned
+   * revision, stays as it is.
    *
    * @param resource the resource the page belongs to
    * @param pageKey the offset of the page
@@ -32,19 +44,21 @@ final class UnreadablePage {
    */
   static RuntimeException named(final ResourceConfiguration resource, final long pageKey,
       final RuntimeException failure) {
+    if (SirixCorruptionException.causeOf(failure) != null) {
+      return failure;
+    }
     if (failure instanceof SirixIOException) {
       return isClosedOrInterrupted(failure)
           ? failure
-          : new SirixCorruptionException(pageKey, resource, reasonOf(failure), failure);
+          : failure(resource, pageKey, reasonOf(failure), failure);
     }
     if (failure instanceof SirixRuntimeException) {
       return failure;
     }
     if (failure instanceof IllegalStateException) {
       return failure.getClass() != IllegalStateException.class || CLOSED_MAPPING.equals(failure.getMessage())
-          || SirixCorruptionException.causeOf(failure) != null
-              ? failure
-              : declinable(new SirixCorruptionException(pageKey, resource, reasonOf(failure), failure));
+          ? failure
+          : declinable(new SirixCorruptionException(pageKey, resource, reasonOf(failure), failure));
     }
     return new SirixCorruptionException(pageKey, resource, reasonOf(failure), failure);
   }
@@ -55,14 +69,17 @@ final class UnreadablePage {
    */
   static RuntimeException namedForIndex(final ResourceConfiguration resource, final long pageKey,
       final RuntimeException failure) {
+    if (failure instanceof SirixCorruptionException) {
+      return failure;
+    }
     final RuntimeException named = named(resource, pageKey, failure);
-    return named != failure && named instanceof final SirixCorruptionException corruption
-        ? declinable(corruption)
-        : named;
+    final SirixCorruptionException corruption = SirixCorruptionException.causeOf(named);
+    return corruption == null || named instanceof IllegalStateException
+        ? named
+        : declinable(corruption);
   }
 
-  /** The corruption as the cause of the type an index route may decline. */
-  static IllegalStateException declinable(final SirixCorruptionException corruption) {
+  private static IllegalStateException declinable(final SirixCorruptionException corruption) {
     return new IllegalStateException(corruption.getMessage(), corruption);
   }
 

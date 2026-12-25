@@ -834,17 +834,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** Retires a page that decoded as another kind than its reference names and returns the failure. */
-  private SirixCorruptionException wrongKind(final PageReference reference, final @Nullable Page page,
-      final String expected) {
-    final SirixCorruptionException failure = foreignKind(reference, page, expected);
+  private SirixIOException wrongKind(final PageReference reference, final @Nullable Page page, final String expected) {
+    final SirixIOException failure = foreignKind(reference, page, expected);
     retireUnadoptedPage(page, failure);
     return failure;
   }
 
   /** As {@link #wrongKind}, for a page its caller retires. */
-  private SirixCorruptionException foreignKind(final PageReference reference, final @Nullable Page page,
+  private SirixIOException foreignKind(final PageReference reference, final @Nullable Page page,
       final String expected) {
-    return new SirixCorruptionException(reference.getKey(), resourceConfig,
+    return UnreadablePage.failure(resourceConfig, reference.getKey(),
         "expected " + expected + " but found " + (page == null
             ? "nothing"
             : page.getClass().getSimpleName()),
@@ -902,7 +901,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     try {
       loadedPages = pageReader.read(references, resourceConfig);
     } catch (final RuntimeException failure) {
-      throw nameUnreadable(references, failure, false);
+      throw nameUnreadable(references, failure);
     }
     final OverflowPage[] pages = new OverflowPage[offsets.length];
     for (int i = 0; i < loadedPages.length; i++) {
@@ -911,7 +910,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         continue;
       }
       if (!(loadedPage instanceof OverflowPage segmentPage)) {
-        final SirixCorruptionException foreign = foreignKind(references[i], loadedPage, "an overflow page");
+        final SirixIOException foreign = foreignKind(references[i], loadedPage, "an overflow page");
         retireUnadoptedPages(loadedPages, 0, foreign);
         throw foreign;
       }
@@ -3540,15 +3539,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           ? pageReader.readHOTLeafFragments(references, resourceConfig)
           : pageReader.read(references, resourceConfig);
     } catch (final RuntimeException failure) {
-      throw nameUnreadable(references, failure, hotFragments);
+      throw nameUnreadable(references, failure);
     }
     if (loaded == null) {
       final Page[] scalar = new Page[references.length];
       try {
         for (int i = 0; i < references.length; i++) {
-          scalar[i] = hotFragments
-              ? readIndexPage(references[i])
-              : readPage(references[i]);
+          scalar[i] = readPage(references[i]);
         }
       } catch (final RuntimeException | Error failure) {
         retireUnadoptedPages(scalar, 0, failure);
@@ -4033,7 +4030,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return loadHOTChain(rootRef, cacheKey, hotLeaf, false);
     }
     if (loadedPage != null && !(loadedPage instanceof HOTIndirectPage)) {
-      throw UnreadablePage.declinable(wrongKind(rootRef, loadedPage, "a HOT page"));
+      throw UnreadablePage.namedForIndex(resourceConfig, rootRef.getKey(),
+          wrongKind(rootRef, loadedPage, "a HOT page"));
     }
     return null; // the root is not a leaf
   }
@@ -4322,7 +4320,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param chainRef the index-root reference carrying the prior-fragment chain
    * @return the window, newest first, of exactly {@code 1 + chainRef.getPageFragments().size()}
    *         fragments; empty only when {@code chainRef} has no durable key yet
-   * @throws RuntimeException naming the page (FMT-701) if a fragment cannot be read, is not a
+   * @throws SirixIOException naming the page (FMT-701) if a fragment cannot be read, is not a
    *         {@link HOTLeafPage}, or carries another revision
    */
   @Override
@@ -4425,8 +4423,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    *
    * @param pageFragments the chain keys, newest first
    * @param fragments the cleanup-owned window; element 0 is the caller's first page
-   * @throws IllegalStateException naming the page (FMT-701) when a fragment is absent, not a HOT
-   *         leaf, or carries another revision
+   * @throws SirixIOException naming the page (FMT-701) when a fragment is absent, not a HOT leaf, or
+   *         carries another revision
    */
   private void loadChainFragmentsGuarded(final List<PageFragmentKey> pageFragments, final List<HOTLeafPage> fragments) {
     final int count = pageFragments.size();
@@ -4498,14 +4496,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         // A SHORT window is worse than none: carryForwardAgingHOTEntries takes the LAST element as
         // the fragment about to age out, so a skipped fragment silently re-points that at the
         // wrong one — carrying entries that are not aging and losing the ones that are.
-        throw UnreadablePage.declinable(new SirixCorruptionException(fragmentKey.key(), resourceConfig,
-            "expected a HOT leaf page; without it the versioning window is incomplete", null));
+        throw UnreadablePage.failure(resourceConfig, fragmentKey.key(),
+            "expected a HOT leaf page; without it the versioning window is incomplete", null);
       }
       final int physicalRevision = hotFragment.getRevision();
       if (fragmentKey.revision() != physicalRevision) {
-        throw UnreadablePage.declinable(
-            new SirixCorruptionException(fragmentKey.key(), resourceConfig, "expected a fragment of revision "
-                + fragmentKey.revision() + " but found one of revision " + physicalRevision, null));
+        throw UnreadablePage.failure(resourceConfig, fragmentKey.key(),
+            "HOT fragment revision mismatch: metadata revision=" + fragmentKey.revision()
+                + ", physical header revision=" + physicalRevision,
+            null);
       }
     }
   }
@@ -4585,8 +4584,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * The failure of a batch read, naming its first unreadable page. A batch fails as a whole, so each
    * page is read again on its own; that happens only after a failure.
    */
-  private RuntimeException nameUnreadable(final PageReference[] references, final RuntimeException failure,
-      final boolean index) {
+  private RuntimeException nameUnreadable(final PageReference[] references, final RuntimeException failure) {
     if (SirixCorruptionException.causeOf(failure) != null) {
       return failure;
     }
@@ -4595,9 +4593,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         continue;
       }
       try {
-        retireUnadoptedPage(index
-            ? readIndexPage(reference)
-            : readPage(reference), failure);
+        retireUnadoptedPage(readPage(reference), failure);
       } catch (final RuntimeException unreadable) {
         return unreadable;
       }
@@ -4923,8 +4919,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
         visited++;
         if (fragment.getRevision() != next.revision() || fragment.getIndexType() != IndexType.PROJECTION) {
-          throw new SirixCorruptionException(next.key(), resourceConfig, "invalid header of a projection fragment",
-              null);
+          throw UnreadablePage.failure(resourceConfig, next.key(), "invalid header of a projection fragment", null);
         }
       }
     } finally {
@@ -5064,7 +5059,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         return loadHOTChain(reference, canonicalKey, hotLeaf, retainLeafGuard);
       }
       if (loadedPage != null) {
-        throw UnreadablePage.declinable(wrongKind(reference, loadedPage, "a HOT page"));
+        throw UnreadablePage.namedForIndex(resourceConfig, reference.getKey(),
+            wrongKind(reference, loadedPage, "a HOT page"));
       }
     }
 

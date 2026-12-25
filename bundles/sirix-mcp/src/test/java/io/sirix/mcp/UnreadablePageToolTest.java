@@ -16,7 +16,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 
@@ -57,7 +59,9 @@ final class UnreadablePageToolTest {
     final Frame page = StoredPageDamage.frames(data, StoredPageDamage.OVERFLOW_PAGE).getFirst();
     StoredPageDamage.flipBit(data, page, StoredPageDamage.LENGTH_BIT_BEYOND_FILE);
 
-    final var config = McpServerConfig.defaults(directory);
+    final Path auditLog = directory.resolve("audit.jsonl");
+    final McpServerConfig config = new McpServerConfig("test", "1.0.0", "stdio", directory.toString(), true, List.of(),
+        List.of(), Map.of(), 100, 4096, false, false, true, auditLog.toString());
     final var access = new AccessControl(config);
     final var handlers = new ToolHandlers(config, access, new OutputSanitizer(config), new SnapshotRegistry(access),
         AuditLog.create(config));
@@ -76,6 +80,16 @@ final class UnreadablePageToolTest {
     final CallToolResult answered = query(handlers, "jn:doc('damaged-database','damaged-resource').n");
     assertThat(answered.isError()).isFalse();
     assertThat(((TextContent) answered.content().getFirst()).text()).contains("7");
+
+    final CallToolResult malformed = handlers.query(null, new CallToolRequest("test", Map.of("query", "1")));
+    assertThat(malformed.isError()).isTrue();
+
+    // Every call is recorded with its outcome, a refused one as an error with the reason.
+    final List<String> records = Files.readAllLines(auditLog);
+    assertThat(records).hasSize(3);
+    assertThat(records.get(0)).contains("\"status\":\"error\"", "Page at offset " + page.offset());
+    assertThat(records.get(1)).contains("\"status\":\"success\"");
+    assertThat(records.get(2)).contains("\"status\":\"error\"", "database");
   }
 
   private static CallToolResult query(final ToolHandlers handlers, final String query) {

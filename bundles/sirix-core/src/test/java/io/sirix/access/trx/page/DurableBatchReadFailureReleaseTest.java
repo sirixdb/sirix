@@ -10,6 +10,7 @@ import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.EmptyCache;
 import io.sirix.cache.ShardedPageCache;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.Reader;
@@ -99,7 +100,9 @@ final class DurableBatchReadFailureReleaseTest {
     final SirixIOException injected = new SirixIOException("injected read failure of the last fragment");
     final PageReference chain = chainFailingAtItsLastFragment(head, first, second, injected);
 
-    assertSame(injected, assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain)));
+    // FMT-701: the failure names the page, and the injected one is what made the page unreadable.
+    final SirixIOException failure = assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain));
+    assertSame(injected, SirixCorruptionException.causeOf(failure).getCause());
 
     assertTrue(first.isClosed(), "a fragment read before the failure must be released");
     assertTrue(second.isClosed(), "a fragment read before the failure must be released");
@@ -119,7 +122,9 @@ final class DurableBatchReadFailureReleaseTest {
     final SirixIOException injected = new SirixIOException("injected read failure of the last fragment");
     final PageReference chain = chainFailingAtItsLastFragment(leaf(100L, new AtomicInteger()), first, second, injected);
 
-    assertSame(injected, assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain)));
+    // FMT-701: the failure names the page, and the injected one is what made the page unreadable.
+    final SirixIOException failure = assertThrows(SirixIOException.class, () -> storage.loadHOTLeafFragments(chain));
+    assertSame(injected, SirixCorruptionException.causeOf(failure).getCause());
 
     assertFalse(first.isClosed(), "a fragment the backend still owns must not be released");
     assertFalse(second.isClosed(), "a fragment the backend still owns must not be released");
