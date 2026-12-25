@@ -27,7 +27,6 @@
  */
 package io.sirix.query.function.xml.diff;
 
-import java.util.Objects;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
@@ -37,34 +36,18 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.annotation.FunctionAnnotation;
-import io.sirix.access.Utils;
-import io.sirix.access.trx.node.HashType;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.diff.DiffDepth;
-import io.sirix.diff.DiffFactory;
-import io.sirix.diff.DiffFactory.DiffOptimized;
-import io.sirix.diff.DiffFactory.DiffType;
-import io.sirix.diff.DiffObserver;
-import io.sirix.diff.DiffTuple;
-import io.sirix.node.NodeKind;
-import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
-import io.sirix.query.node.XmlDBNode;
-
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
+import io.sirix.query.node.XmlDBStore;
+import org.jspecify.annotations.Nullable;
 
 /**
  * <p>
- * Function for diffing two revisions of an XML resource in a collection/database.
+ * Function for diffing two revisions of an XML resource in a collection/database. The answer is an
+ * XQuery update script that, run against the first revision, yields the second (QRY-901), or the
+ * empty sequence when the revisions do not differ.
  * </p>
  * <p>
  * Registered signatures are defined in {@link XMLFun}.
@@ -73,16 +56,12 @@ import java.util.stream.Collectors;
  * @author Johannes Lichtenberger
  */
 @FunctionAnnotation(description = "Diffing of two versions of a resource.", parameters = {"$coll, $res, $rev1, $rev2"})
-public final class Diff extends AbstractFunction implements DiffObserver {
+public final class Diff extends AbstractFunction {
 
   /**
    * Diff function name.
    */
   public final static QNm DIFF = new QNm(XMLFun.XML_NSURI, XMLFun.XML_PREFIX, "diff");
-
-  private final StringBuilder buffer;
-
-  private final List<DiffTuple> diffs;
 
   /**
    * Constructor.
@@ -92,18 +71,17 @@ public final class Diff extends AbstractFunction implements DiffObserver {
    */
   public Diff(final QNm name, final Signature signature) {
     super(name, signature, true);
-
-    buffer = new StringBuilder();
-    diffs = new ArrayList<>();
   }
 
   @Override
-  public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
+  public @Nullable Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
     if (args.length != 4) {
       throw new QueryException(new QNm("No valid arguments specified!"));
     }
 
-    final XmlDBCollection collection = (XmlDBCollection) ctx.getNodeStore().lookup(((Str) args[0]).stringValue());
+    final String databaseName = ((Str) args[0]).stringValue();
+    final XmlDBStore store = (XmlDBStore) ctx.getNodeStore();
+    final XmlDBCollection collection = store.lookup(databaseName);
 
     if (collection == null) {
       throw new QueryException(new QNm("No valid arguments specified!"));
@@ -112,253 +90,17 @@ public final class Diff extends AbstractFunction implements DiffObserver {
     final String resourceName = ((Str) args[1]).stringValue();
     final int revision1 = FunUtil.getInt(args, 2, "revision1", -1, null, false);
     final int revision2 = FunUtil.getInt(args, 3, "revision2", -1, null, false);
-    final XmlDBNode doc = collection.getDocument(resourceName);
-    if (doc == null) {
+    // The database owns the session and hands the same one to every reader of the resource: the
+    // collection's cached documents, other queries, a writer. It is borrowed here, never closed.
+    final XmlResourceSession session = collection.getDatabase().beginResourceSession(resourceName);
+    if (store.implicitRevisions().revision(session) == 0) {
+      // QRY-801: the resource holds no document at the revision this query reads.
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
 
-    diffs.clear();
-    buffer.setLength(0);
-    try (final XmlResourceSession resourceSession = doc.getTrx().getResourceSession()) {
-      DiffFactory.invokeFullXmlDiff(new DiffFactory.Builder<>(resourceSession, revision2, revision1,
-          resourceSession.getResourceConfig().hashType == HashType.NONE
-              ? DiffOptimized.NO
-              : DiffOptimized.HASHED,
-          Set.of(this)).skipSubtrees(true));
-
-      if (diffs.size() == 1
-          && (diffs.get(0).getDiff() == DiffType.SAMEHASH || diffs.get(0).getDiff() == DiffType.SAME)) {
-        return null;
-      }
-
-      final Set<Long> nodeKeysOfInserts =
-          diffs.stream()
-               .filter(tuple -> tuple.getDiff() == DiffType.INSERTED || tuple.getDiff() == DiffType.REPLACEDNEW)
-               .map(DiffTuple::getNewNodeKey)
-               .collect(Collectors.toSet());
-
-      final Set<Long> nodeKeysOfDeletes =
-          diffs.stream()
-               .filter(tuple -> tuple.getDiff() == DiffType.DELETED || tuple.getDiff() == DiffType.REPLACEDOLD)
-               .map(DiffTuple::getOldNodeKey)
-               .collect(Collectors.toSet());
-
-      buffer.append("let $doc := ");
-      createDocString(args, revision1);
-      buffer.append(System.getProperty("line.separator"));
-      buffer.append("return (");
-      buffer.append(System.getProperty("line.separator"));
-
-      try (final XmlNodeReadOnlyTrx oldRtx = resourceSession.beginNodeReadOnlyTrx(revision1);
-          final XmlNodeReadOnlyTrx newRtx = resourceSession.beginNodeReadOnlyTrx(revision2)) {
-
-        final Iterator<DiffTuple> iter = diffs.iterator();
-        while (iter.hasNext()) {
-          final DiffTuple tuple = iter.next();
-
-          final DiffType diffType = tuple.getDiff();
-
-          if (diffType == DiffType.SAME || diffType == DiffType.SAMEHASH || diffType == DiffType.REPLACEDOLD) {
-            iter.remove();
-          } else if (diffType == DiffType.INSERTED || diffType == DiffType.REPLACEDNEW) {
-            newRtx.moveTo(tuple.getNewNodeKey());
-
-            if ((newRtx.isAttribute() || newRtx.isNamespace()) && nodeKeysOfInserts.contains(newRtx.getParentKey()))
-              iter.remove();
-          }
-
-          if (diffType == DiffType.DELETED) {
-            oldRtx.moveTo(tuple.getOldNodeKey());
-
-            if ((oldRtx.isAttribute() || oldRtx.isNamespace()) && nodeKeysOfDeletes.contains(oldRtx.getParentKey()))
-              iter.remove();
-          }
-        }
-
-        if (diffs.isEmpty())
-          return null;
-
-        // Plain old for-loop as Java is still missing an indexed forEach(...) loop (on a
-        // collection).
-        for (int i = 0, length = diffs.size(); i < length; i++) {
-          final DiffTuple diffTuple = diffs.get(i);
-          final DiffType diffType = diffTuple.getDiff();
-          newRtx.moveTo(diffTuple.getNewNodeKey());
-          oldRtx.moveTo(diffTuple.getOldNodeKey());
-
-          switch (diffType) {
-            case INSERTED:
-              if ((newRtx.isAttribute() || newRtx.isNameNode()) && nodeKeysOfInserts.contains(newRtx.getParentKey()))
-                continue;
-
-              if (newRtx.isAttribute()) {
-                buffer.append("  insert node ").append(printNode(newRtx)).append(" into sdb:select-item($doc");
-                buffer.append(",");
-                buffer.append(newRtx.getParentKey());
-                buffer.append(")");
-              } else {
-                buffer.append("  insert nodes ");
-                buffer.append(printSubtreeNode(newRtx));
-
-                if (oldRtx.isDocumentRoot()) {
-                  buildUpdateStatement(newRtx);
-                } else {
-                  buildUpdateStatement(oldRtx);
-                }
-              }
-
-              if (i + 1 < length)
-                buffer.append(",");
-
-              buffer.append(System.getProperty("line.separator"));
-              break;
-            case DELETED:
-              if ((newRtx.isAttribute() || newRtx.isNameNode()) && nodeKeysOfInserts.contains(newRtx.getParentKey()))
-                continue;
-
-              buffer.append("  delete nodes sdb:select-item($doc");
-              buffer.append(", ");
-              buffer.append(diffTuple.getOldNodeKey());
-              buffer.append(")");
-
-              if (i + 1 < length)
-                buffer.append(",");
-
-              buffer.append(System.getProperty("line.separator"));
-              break;
-            case REPLACEDNEW:
-              if (newRtx.getKind() == NodeKind.ATTRIBUTE && nodeKeysOfInserts.contains(newRtx.getParentKey()))
-                continue;
-
-              buffer.append("  replace node sdb:select-item($doc");
-              buffer.append(", ");
-              buffer.append(diffTuple.getOldNodeKey());
-              buffer.append(") with ");
-              buffer.append(printSubtreeNode(newRtx));
-
-              if (i + 1 < length)
-                buffer.append(",");
-
-              buffer.append(System.getProperty("line.separator"));
-              break;
-            case UPDATED:
-              if (oldRtx.isText() || oldRtx.isComment()) {
-                replaceValue(newRtx, diffTuple);
-              } else if (oldRtx.isAttribute()) {
-                final boolean isNameEqual = oldRtx.getName().equals(newRtx.getName());
-                if (!isNameEqual) {
-                  renameNode(newRtx, diffTuple);
-                }
-                if (!Objects.equals(oldRtx.getValue(), newRtx.getValue())) {
-                  if (!isNameEqual) {
-                    buffer.append(",");
-                    buffer.append(System.getProperty("line.separator"));
-                  }
-                  replaceValue(newRtx, diffTuple);
-                }
-              } else {
-                renameNode(newRtx, diffTuple);
-              }
-
-              if (i + 1 < length)
-                buffer.append(",");
-
-              buffer.append(System.getProperty("line.separator"));
-              // $CASES-OMITTED$
-              // fall through: the default case emits no further update statements.
-            default:
-              // Do nothing.
-          }
-        }
-      }
-    }
-
-    buffer.append(")");
-    buffer.append(System.getProperty("line.separator"));
-
-    return new Str(buffer.toString());
-  }
-
-  private void replaceValue(final XmlNodeReadOnlyTrx newRtx, final DiffTuple diffTuple) {
-    buffer.append("  replace value of node sdb:select-item($doc");
-    buffer.append(", ");
-    buffer.append(diffTuple.getOldNodeKey());
-    buffer.append(") with ");
-    buffer.append("\"");
-    buffer.append(newRtx.getValue());
-    buffer.append("\"");
-  }
-
-  private void renameNode(final XmlNodeReadOnlyTrx newRtx, final DiffTuple diffTuple) {
-    buffer.append("  rename node sdb:select-item($doc");
-    buffer.append(", ");
-    buffer.append(diffTuple.getOldNodeKey());
-    buffer.append(") as \"");
-    buffer.append(Utils.buildName(newRtx.getName()));
-    buffer.append("\"");
-  }
-
-  private void buildUpdateStatement(final XmlNodeReadOnlyTrx rtx) {
-    if (rtx.hasLeftSibling()) {
-      buffer.append(" before sdb:select-item($doc");
-    } else {
-      rtx.moveToParent();
-      buffer.append(" as first into sdb:select-item($doc");
-    }
-
-    buffer.append(", ");
-    buffer.append(rtx.getNodeKey());
-    buffer.append(")");
-  }
-
-  private void createDocString(final Sequence[] args, final int revision1) {
-    buffer.append(XMLFun.XML_PREFIX).append(":doc('");
-    buffer.append(((Str) args[0]).stringValue());
-    buffer.append("','");
-    buffer.append(((Str) args[1]).stringValue());
-    buffer.append("', ");
-    buffer.append(revision1);
-    buffer.append(")");
-  }
-
-  @Override
-  public void diffListener(final DiffType diffType, final long newNodeKey, final long oldNodeKey,
-      final DiffDepth depth) {
-    diffs.add(new DiffTuple(diffType, newNodeKey, oldNodeKey, depth));
-  }
-
-  @Override
-  public void diffDone() {
-    // The diff is invoked synchronously.
-  }
-
-  private static String printSubtreeNode(final XmlNodeReadOnlyTrx rtx) {
-    switch (rtx.getKind()) {
-      case ELEMENT -> {
-        final ByteArrayOutputStream out = new ByteArrayOutputStream();
-        final XmlSerializer serializer =
-            XmlSerializer.newBuilder(rtx.getResourceSession(), out, rtx.getRevisionNumber())
-                         .startNodeKey(rtx.getNodeKey())
-                         .build();
-        serializer.call();
-        return out.toString(StandardCharsets.UTF_8);
-      }
-      case ATTRIBUTE -> {
-        return "attribute " + rtx.getName() + " { \"" + rtx.getValue() + "\" }";
-      }
-      // $CASES-OMITTED$
-      default -> {
-        return "\"" + rtx.getValue() + "\"";
-      }
-    }
-  }
-
-  private static String printNode(final XmlNodeReadOnlyTrx rtx) {
-    return switch (rtx.getKind()) {
-      case ELEMENT -> "<" + rtx.getName() + "/>";
-      case ATTRIBUTE -> "attribute " + rtx.getName() + " { \"" + rtx.getValue() + "\" }";
-      // $CASES-OMITTED$
-      default -> "\"" + rtx.getValue() + "\"";
-    };
+    final String script = XmlDiffScript.write(session, databaseName, resourceName, revision1, revision2);
+    return script == null
+        ? null
+        : new Str(script);
   }
 }
