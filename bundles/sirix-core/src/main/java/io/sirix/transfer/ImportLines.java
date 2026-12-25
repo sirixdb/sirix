@@ -1,0 +1,467 @@
+package io.sirix.transfer;
+
+import org.jspecify.annotations.Nullable;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Reads the lines of an export (FMT-601) from front to back. It accepts exactly the written form: one
+ * JSON object in a line, no white space, the members in their order. Check lines are verified and
+ * skipped. Every refusal names its place.
+ */
+final class ImportLines {
+
+  private static final int CHUNK_SIZE = 1 << 16;
+  private static final int MAX_LINE = Integer.MAX_VALUE - 8;
+  private static final byte[] CHECK = "{\"check\":".getBytes(StandardCharsets.US_ASCII);
+  private static final byte[] END = "{\"end\":".getBytes(StandardCharsets.US_ASCII);
+
+  private final InputStream in;
+  private final MessageDigest digest = ExportLines.sha256();
+  private final CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                                                               .onMalformedInput(CodingErrorAction.REPORT)
+                                                               .onUnmappableCharacter(CodingErrorAction.REPORT);
+  private final StringBuilder text = new StringBuilder();
+  private final byte[] chunk = new byte[CHUNK_SIZE];
+  private int chunkPosition;
+  private int chunkEnd;
+
+  private byte[] line = new byte[1024];
+  private int lineLength;
+  private int position;
+  private boolean first;
+  private String kind = "";
+
+  private long lineNumber;
+  private long lineOffset;
+  private long nextOffset;
+  private long checkedLine;
+  private long checkedOffset;
+  private boolean afterCheck;
+  private String place = "";
+
+  ImportLines(final InputStream in) {
+    this.in = requireNonNull(in);
+  }
+
+  /** Name what the following lines belong to in every refusal. */
+  void place(final String resource, final int revision) {
+    place = revision < 0
+        ? ", resource " + resource
+        : ", resource " + resource + ", revision " + revision;
+  }
+
+  /** The first member name of the current line. */
+  String kind() {
+    return kind;
+  }
+
+  /** Whether a check line stands directly before the current line. */
+  boolean isAfterCheck() {
+    return afterCheck;
+  }
+
+  /** Move to the next line that is no check line, and to the value of its first member. */
+  void next() throws IOException {
+    afterCheck = false;
+    while (true) {
+      readLine();
+      if (!startsWith(CHECK)) {
+        break;
+      }
+      verify();
+      afterCheck = true;
+    }
+    if (startsWith(END)) {
+      verify();
+      if (chunkPosition < chunkEnd || fill()) {
+        throw refuse("The export goes on behind its end line", null);
+      }
+    } else {
+      digest.update(line, 0, lineLength);
+      if (lineNumber - checkedLine > ExportLines.LINES_PER_CHECK) {
+        throw refuse("More than " + ExportLines.LINES_PER_CHECK + " lines follow each other without a check", null);
+      }
+    }
+    position = 0;
+    expect('{');
+    kind = string();
+    expect(':');
+    first = false;
+  }
+
+  private void readLine() throws IOException {
+    lineOffset = nextOffset;
+    lineLength = 0;
+    while (true) {
+      if (chunkPosition == chunkEnd && !fill()) {
+        throw range("The export is cut off: it stops at byte " + nextOffset + " without its end line", null);
+      }
+      int end = chunkPosition;
+      while (end < chunkEnd && chunk[end] != '\n') {
+        end++;
+      }
+      final boolean complete = end < chunkEnd;
+      append(chunkPosition, complete
+          ? end + 1
+          : end);
+      nextOffset += end - chunkPosition + (complete
+          ? 1
+          : 0);
+      chunkPosition = complete
+          ? end + 1
+          : end;
+      if (complete) {
+        lineNumber++;
+        return;
+      }
+    }
+  }
+
+  private void append(final int from, final int to) {
+    final int count = to - from;
+    if (count > line.length - lineLength) {
+      if (count > MAX_LINE - lineLength) {
+        throw range("A line is longer than any value can be", null);
+      }
+      line = Arrays.copyOf(line, (int) Math.min(MAX_LINE, Math.max(2L * line.length, (long) lineLength + count)));
+    }
+    System.arraycopy(chunk, from, line, lineLength, count);
+    lineLength += count;
+  }
+
+  private boolean fill() throws IOException {
+    chunkPosition = 0;
+    chunkEnd = Math.max(0, in.read(chunk, 0, CHUNK_SIZE));
+    return chunkEnd > 0;
+  }
+
+  private boolean startsWith(final byte[] prefix) {
+    return lineLength >= prefix.length && Arrays.equals(line, 0, prefix.length, prefix, 0, prefix.length);
+  }
+
+  /** The line promises a number of lines and their digest; compare both with what was read. */
+  private void verify() {
+    final String expected = ExportLines.current(digest);
+    position = 0;
+    expect('{');
+    string();
+    expect(':');
+    first = false;
+    final long lines = integer();
+    required("sha256");
+    final String found = string();
+    endLine();
+    if (lines != lineNumber - 1 || !expected.equals(found)) {
+      throw range("The export is damaged: the check does not match", null);
+    }
+    digest.update(line, 0, lineLength);
+    checkedLine = lineNumber;
+    checkedOffset = nextOffset;
+  }
+
+  /** Move behind the name of a member that may be absent; return whether it is there. */
+  boolean member(final String name) {
+    final int start = position;
+    final boolean wasFirst = first;
+    if (position < lineLength && line[position] == (first
+        ? '"'
+        : ',')) {
+      if (!first) {
+        position++;
+      }
+      if (matches(name)) {
+        first = false;
+        return true;
+      }
+    }
+    position = start;
+    first = wasFirst;
+    return false;
+  }
+
+  /** Member names need no escapes, so their bytes are compared directly. */
+  private boolean matches(final String name) {
+    final int length = name.length();
+    if (position + length + 3 > lineLength || line[position] != '"' || line[position + length + 1] != '"'
+        || line[position + length + 2] != ':') {
+      return false;
+    }
+    for (int i = 0; i < length; i++) {
+      if (line[position + 1 + i] != name.charAt(i)) {
+        return false;
+      }
+    }
+    position += length + 3;
+    return true;
+  }
+
+  void required(final String name) {
+    if (!member(name)) {
+      throw refuse("Expected member \"" + name + "\" at character " + (position + 1), null);
+    }
+  }
+
+  long required(final String name, final long atLeast) {
+    required(name);
+    final long value = integer();
+    if (value < atLeast) {
+      throw refuse("Member \"" + name + "\" is " + value, null);
+    }
+    return value;
+  }
+
+  /** The value of a member that is left out when it has the value {@code absent}. */
+  long optional(final String name, final long absent) {
+    if (!member(name)) {
+      return absent;
+    }
+    final long value = integer();
+    if (value <= absent) {
+      throw refuse("Member \"" + name + "\" is " + value, null);
+    }
+    return value;
+  }
+
+  int optionalInt(final String name, final int absent) {
+    return toInt(name, optional(name, absent));
+  }
+
+  int requiredInt(final String name, final int atLeast) {
+    return toInt(name, required(name, atLeast));
+  }
+
+  private int toInt(final String name, final long value) {
+    if (value != (int) value) {
+      throw refuse("Member \"" + name + "\" is " + value, null);
+    }
+    return (int) value;
+  }
+
+  void beginObject() {
+    expect('{');
+    first = true;
+  }
+
+  void endObject() {
+    expect('}');
+    first = false;
+  }
+
+  void beginArray() {
+    expect('[');
+    first = true;
+  }
+
+  /** Move to the next element of the array, or behind its end and return {@code false}. */
+  boolean element() {
+    if (position < lineLength && line[position] == ']') {
+      position++;
+      first = false;
+      return false;
+    }
+    if (!first) {
+      expect(',');
+    }
+    first = false;
+    return true;
+  }
+
+  /** The line must end here. */
+  void endLine() {
+    expect('}');
+    if (position != lineLength - 1) {
+      throw refuse("The line goes on behind its object at character " + (position + 1), null);
+    }
+  }
+
+  private void expect(final char c) {
+    if (position >= lineLength || line[position] != c) {
+      throw refuse("Expected '" + c + "' at character " + (position + 1), null);
+    }
+    position++;
+  }
+
+  boolean bool() {
+    if (literal("true")) {
+      return true;
+    }
+    if (literal("false")) {
+      return false;
+    }
+    throw refuse("Expected true or false at character " + (position + 1), null);
+  }
+
+  private boolean literal(final String word) {
+    if (position + word.length() > lineLength) {
+      return false;
+    }
+    for (int i = 0; i < word.length(); i++) {
+      if (line[position + i] != word.charAt(i)) {
+        return false;
+      }
+    }
+    position += word.length();
+    return true;
+  }
+
+  boolean isString() {
+    return position < lineLength && line[position] == '"';
+  }
+
+  long integer() {
+    final String number = number();
+    try {
+      final long value = Long.parseLong(number);
+      if (value != 0 || number.length() == 1) {
+        return value;
+      }
+    } catch (final NumberFormatException noInteger) {
+      throw refuse("Expected an integer, but found " + number, noInteger);
+    }
+    throw refuse("Expected an integer, but found " + number, null);
+  }
+
+  /** The text of a JSON number. */
+  String number() {
+    final int start = position;
+    if (at('-')) {
+      position++;
+    }
+    if (at('0')) {
+      position++;
+    } else {
+      digits();
+    }
+    if (at('.')) {
+      position++;
+      digits();
+    }
+    if (at('e') || at('E')) {
+      position++;
+      if (at('+') || at('-')) {
+        position++;
+      }
+      digits();
+    }
+    return new String(line, start, position - start, StandardCharsets.US_ASCII);
+  }
+
+  private boolean at(final char c) {
+    return position < lineLength && line[position] == c;
+  }
+
+  private void digits() {
+    final int start = position;
+    while (position < lineLength && line[position] >= '0' && line[position] <= '9') {
+      position++;
+    }
+    if (position == start) {
+      throw refuse("Expected a digit at character " + (position + 1), null);
+    }
+  }
+
+  String string() {
+    expect('"');
+    text.setLength(0);
+    int start = position;
+    while (true) {
+      if (position >= lineLength) {
+        throw refuse("A string does not end", null);
+      }
+      final byte b = line[position];
+      if (b == '"') {
+        decode(start, position);
+        position++;
+        break;
+      }
+      if (b >= 0 && b < 0x20) {
+        throw refuse("A string holds a control character at character " + (position + 1), null);
+      }
+      position++;
+      if (b == '\\') {
+        decode(start, position - 1);
+        escape();
+        start = position;
+      }
+    }
+    final String value = text.toString();
+    requireWholeCharacters(value);
+    return value;
+  }
+
+  private void requireWholeCharacters(final String value) {
+    for (int i = 0; i < value.length(); i++) {
+      if (Character.isSurrogate(value.charAt(i))) {
+        if (Character.charCount(value.codePointAt(i)) == 1) {
+          throw refuse("A string holds half of a surrogate pair", null);
+        }
+        i++;
+      }
+    }
+  }
+
+  private void decode(final int from, final int to) {
+    try {
+      text.append(decoder.decode(ByteBuffer.wrap(line, from, to - from)));
+    } catch (final CharacterCodingException e) {
+      throw refuse("A string is no UTF-8", e);
+    }
+  }
+
+  private void escape() {
+    if (position >= lineLength) {
+      throw refuse("A string does not end", null);
+    }
+    final char c = (char) line[position++];
+    switch (c) {
+      case '"', '\\', '/' -> text.append(c);
+      case 'b' -> text.append('\b');
+      case 'f' -> text.append('\f');
+      case 'n' -> text.append('\n');
+      case 'r' -> text.append('\r');
+      case 't' -> text.append('\t');
+      case 'u' -> {
+        int value = 0;
+        for (int i = 0; i < 4; i++) {
+          final int digit = position < lineLength
+              ? Character.digit(line[position], 16)
+              : -1;
+          if (digit < 0) {
+            throw refuse("A string holds an incomplete escape", null);
+          }
+          value = value << 4 | digit;
+          position++;
+        }
+        text.append((char) value);
+      }
+      default -> throw refuse("A string holds an unknown escape", null);
+    }
+  }
+
+  /** A refusal of the current line. */
+  ExportRefusedException refuse(final String reason, final @Nullable Throwable cause) {
+    return new ExportRefusedException(
+        reason + " (line " + lineNumber + ", bytes " + lineOffset + " to " + (nextOffset - 1) + place + ")", lineNumber,
+        lineNumber, cause);
+  }
+
+  /** A refusal of everything behind the last check that matched. */
+  ExportRefusedException range(final String reason, final @Nullable Throwable cause) {
+    final long last = Math.max(lineNumber, checkedLine + 1);
+    return new ExportRefusedException(
+        reason + " (lines " + (checkedLine + 1) + " to " + last + ", bytes " + checkedOffset + " to "
+            + Math.max(checkedOffset, nextOffset - 1) + place + ")",
+        checkedLine + 1, last, cause);
+  }
+}
