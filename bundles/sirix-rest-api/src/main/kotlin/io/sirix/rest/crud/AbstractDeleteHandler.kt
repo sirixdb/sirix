@@ -9,58 +9,35 @@ import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import io.brackit.query.jdm.StructuredItemStore
-import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
+import io.sirix.access.ResourceAccessScope
 import io.sirix.access.User
-import io.sirix.access.trx.node.HashType
 import io.sirix.api.Database
-import io.sirix.api.ResourceSession
 import io.vertx.ext.web.Route
 import java.nio.file.Files
 import java.nio.file.Path
 
 abstract class AbstractDeleteHandler(protected val location: Path) {
     suspend fun handle(ctx: RoutingContext): Route {
-        val databaseName: String? = ctx.pathParam("database") ?: ctx.get("databaseName")
+        // DeleteHandler resolves the database before it delegates here, from the path parameter or
+        // from the name of the database it is iterating, so a request always names one. It also
+        // confines that name (REST-202) before it resolves it, and a name it iterated is a
+        // directory the storage root itself listed, so there is nothing left to confine here.
+        val databaseName: String = ctx.pathParam("database") ?: ctx.get("databaseName")!!
         val resource: String? = ctx.pathParam("resource")
         // A nodeId narrows the delete to one subtree. A malformed one must never read as "absent",
         // which would widen the delete to the whole resource.
         val nodeId: Long? = requireSubtreeNodeId(ctx)
 
-        if (databaseName != null) {
-            PathValidation.validatePathParam(databaseName, "database")
-        }
+        // REST-202: the resource name is the one path parameter no caller has confined yet.
         if (resource != null) {
             PathValidation.validatePathParam(resource, "resource")
         }
 
-        if (databaseName == null) {
-            dropDatabasesOfType(ctx, getDatabaseType())
-        } else {
-            delete(databaseName, resource, nodeId, ctx)
-        }
+        delete(databaseName, resource, nodeId, ctx)
 
         return ctx.currentRoute()!!
     }
-
-    protected suspend fun dropDatabasesOfType(ctx: RoutingContext, dbType: DatabaseType) {
-        // Initialize queryResource context and store.
-        val dbStore = createStore(ctx)
-
-        ctx.vertx().executeBlocking {
-            val databases = Files.list(location)
-
-            databases.use {
-                databases.filter { Files.isDirectory(it) && Databases.getDatabaseType(it) == dbType }
-                    .forEach {
-                        dbStore.drop(it.fileName.toString())
-                    }
-            }
-        }.coAwait()
-    }
-
-    abstract fun createStore(ctx: RoutingContext): StructuredItemStore
 
     protected suspend fun delete(databaseName: String, resPathName: String?, nodeId: Long?, ctx: RoutingContext) {
         val dbFile = location.resolve(databaseName)
@@ -74,6 +51,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
                     IllegalStateException("Database not found.")
                 )
             }
+            requireNoStrictResource(dbFile)
             removeDatabase(dbFile, dispatcher)
             return
         }
@@ -91,7 +69,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
             }
 
             if (nodeId == null) {
-                removeResource(dispatcher, database, resPathName)
+                removeResource(context, database, dbFile, resPathName, ctx)
             } else {
                 removeSubtree(database, resPathName, nodeId, context, ctx)
             }
@@ -110,12 +88,23 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
     }
 
     private suspend fun removeResource(
-        dispatcher: CoroutineDispatcher, database: Database<*>,
-        resPathName: String?
+        ctx: Context, database: Database<*>, dbFile: Path, resPathName: String,
+        routingCtx: RoutingContext
     ) {
-        withContext(dispatcher) {
-            database.removeResource(resPathName)
-        }
+        // REST-204, REST-212: the whole resource is the target, so the precondition is the
+        // resource-level check of TXN-311, evaluated inside the removal itself. Only a delete a
+        // precondition is at stake for binds the policy; any other one admits no writer and
+        // removes the resource as it did before.
+        val conditional = hasPreconditionHeader(routingCtx.request()) || strictResourceConfig(dbFile, resPathName) != null
+        ctx.executeBlocking {
+            // REST-205: a resource delete publishes no surviving head, so it returns no ETag.
+            if (conditional) {
+                ResourceAccessScope.where(ResourceDeletePolicy(routingCtx.request(), resPathName))
+                    .call<Unit, RuntimeException> { database.removeResource(resPathName) }
+            } else {
+                database.removeResource(resPathName)
+            }
+        }.coAwait()
     }
 
     private suspend fun removeSubtree(
@@ -131,22 +120,21 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
                 val wtx = manager.beginNodeTrx()
 
                 wtx.use {
-                    // Deleting a nonexistent node used to silently return success (204) — a client
-                    // whose target was already removed/replaced by a concurrent commit never
-                    // learned its precondition was stale.
+                    // REST-204: after writer admission, before any mutation. A supplied precondition
+                    // is evaluated first, so a node that a concurrent commit removed answers 412;
+                    // without one the absent node keeps its 404 rather than a silent success.
+                    checkWritePrecondition(routingCtx.request(), wtx, WriteTarget.subtree(nodeId))
                     wtx.moveToOrNotFound(nodeId)
-
-                    if (hashType(manager) != HashType.NONE && !wtx.isDocumentRoot) {
-                        checkNodeHashPrecondition(routingCtx, wtx.hash)
-                    }
 
                     wtx.remove()
                     wtx.commit()
+                    // REST-205: the delete of a node publishes one surviving resource head.
+                    routingCtx.response().putHeader(
+                        HttpHeaders.ETAG,
+                        ConditionalToken.entityTag(manager.resourceConfig, wtx.revisionNumber - 1)
+                    )
                 }
             }
         }.coAwait()
     }
-
-    protected abstract fun hashType(manager: ResourceSession<*, *>): HashType
-    protected abstract fun getDatabaseType(): DatabaseType
 }

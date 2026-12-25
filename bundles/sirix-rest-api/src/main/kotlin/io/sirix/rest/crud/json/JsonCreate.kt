@@ -27,6 +27,7 @@ import io.sirix.rest.crud.AbstractCreateHandler
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCounts
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
+import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
@@ -69,7 +70,7 @@ class JsonCreate(
     }
     
     override suspend fun insertResource(
-        dbFile: Path?, resPathName: String,
+        dbFile: Path, resPathName: String,
         ctx: RoutingContext
     ) {
         // #region debug trace
@@ -128,11 +129,12 @@ class JsonCreate(
                     val manager = database.beginResourceSession(target)
 
                     manager.use {
-                        val maxNodeKey = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile?.fileName?.toString())
+                        val imported = insertJsonSubtreeAsFirstChild(manager, ctx, dbFile.fileName.toString())
 
-                        if (maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
-                            body = serializeResource(manager, ctx)
+                        if (imported.maxNodeKey <= MAX_NODES_TO_SERIALIZE) {
+                            body = serializeResource(manager, imported.revision, ctx)
                         }
+                        putPublishedToken(ctx, manager.resourceConfig, imported.revision)
                     }
                 }
             }
@@ -190,10 +192,11 @@ class JsonCreate(
 
     override fun serializeResource(
         manager: JsonResourceSession,
+        revision: Int,
         routingContext: RoutingContext
     ): Buffer {
         val out = ByteArrayOutputStream()
-        val serializerBuilder = JsonSerializer.newBuilder(manager, out)
+        val serializerBuilder = JsonSerializer.newBuilder(manager, out, revision)
         val serializer = serializerBuilder.build()
 
         return JsonSerializeHelper().serialize(
@@ -201,8 +204,7 @@ class JsonCreate(
             out,
             routingContext,
             manager,
-            intArrayOf(1),
-            null
+            intArrayOf(revision)
         )
     }
 
@@ -210,8 +212,8 @@ class JsonCreate(
     private suspend fun insertJsonSubtreeAsFirstChild(
         manager: JsonResourceSession,
         ctx: RoutingContext,
-        databaseName: String?
-    ): Long {
+        databaseName: String
+    ): ImportedResource {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
         // Validated by handle before anything was touched (REST-221).
         val nameIndexFields = requestedNameIndexFields(ctx)
@@ -261,7 +263,7 @@ class JsonCreate(
                 ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
             CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
-            return@use wtx.maxNodeKey
+            return@use ImportedResource(wtx.revisionNumber - 1, wtx.maxNodeKey)
         }
     }
 

@@ -1,0 +1,453 @@
+package io.sirix.access;
+
+import io.sirix.api.Database;
+import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceSession;
+import io.sirix.api.WritePrecondition;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.io.StorageType;
+import io.sirix.service.json.shredder.JsonShredder;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.lang.reflect.Field;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * REST-212: the request-scoped write boundary of the engine. A bound
+ * {@link ResourceAccessScope.Policy} answers for a write before the writer is admitted, is told the
+ * admitted writer before the caller receives it, and answers for the target of a resource
+ * replacement before anything is staged. A refusal at any of the three leaves no trace: no
+ * revision, no held write permit, no staged resource.
+ */
+final class ResourceAccessScopeWriteBoundaryTest {
+
+  private static final String RESOURCE = "resource";
+
+  @TempDir
+  Path temporary;
+
+  /** Records what the engine asks and refuses where a test tells it to. */
+  private static class RecordingPolicy implements ResourceAccessScope.Policy {
+    final List<String> calls = new ArrayList<>();
+
+    @Override
+    public void checkDatabase(final Path database, final boolean write) {
+      calls.add("database " + database.getFileName() + " write=" + write);
+    }
+
+    @Override
+    public void checkResource(final Path database, final String resource, final boolean write) {
+      calls.add("resource " + database.getFileName() + "/" + resource + " write=" + write);
+    }
+
+    @Override
+    public void checkWrite() {
+      calls.add("write");
+    }
+  }
+
+  private static final class Refusal extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    Refusal(final String message) {
+      super(message);
+    }
+  }
+
+  private Path createDatabase() {
+    final Path database = temporary.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,2]"));
+      }
+    }
+    return database;
+  }
+
+  /**
+   * Leaves {@code writer} in the terminal state a failed durable cleanup leaves, where it cannot roll
+   * back.
+   */
+  private static void breakRollbackOf(final NodeTrx writer) {
+    try {
+      final Field terminal = AbstractNodeTrxImpl.class.getDeclaredField("postDurableFailureTerminal");
+      terminal.setAccessible(true);
+      terminal.setBoolean(writer, true);
+    } catch (final ReflectiveOperationException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static <T> T bound(final ResourceAccessScope.Policy policy, final Callable<T> body) {
+    try {
+      return ResourceAccessScope.where(policy).call(body::call);
+    } catch (final RuntimeException e) {
+      throw e;
+    } catch (final Exception e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: the admitted writer reaches the policy once, unchanged, before the caller receives it")
+  void admittedWriterReachesThePolicyFirst() {
+    final Path database = createDatabase();
+    final List<NodeTrx> admitted = new ArrayList<>();
+    final List<Integer> revisions = new ArrayList<>();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        admitted.add(writer);
+        revisions.add(writer.getRevisionNumber());
+        calls.add("admitted");
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      final int head = session.getMostRecentRevisionNumber();
+      final JsonNodeTrx wtx = bound(policy, session::beginNodeTrx);
+      try (wtx) {
+        assertEquals(1, admitted.size(), "one admission, one notification");
+        assertSame(wtx, admitted.get(0), "the policy sees the writer the caller receives");
+        assertEquals(List.of(head + 1), revisions, "the writer appends at the head it was admitted on");
+        final int write = policy.calls.indexOf("resource db/" + RESOURCE + " write=true");
+        assertTrue(write >= 0, "the write is authorized before admission: " + policy.calls);
+        assertTrue(write < policy.calls.indexOf("admitted"), "authorization precedes admission: " + policy.calls);
+        assertTrue(wtx.isDocumentRoot(), "the admitted writer is positioned at the document root");
+        wtx.moveToFirstChild();
+        wtx.insertNumberValueAsFirstChild(0);
+        wtx.commit();
+      }
+      assertEquals(head + 1, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: a refusal on the admitted writer closes it, frees the permit and appends no revision")
+  void refusedAdmissionLeavesNoTrace() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("refused on the admitted writer");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        throw refusal;
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      final int head = session.getMostRecentRevisionNumber();
+      assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, session::beginNodeTrx)),
+          "the policy's own failure reaches the caller");
+      assertEquals(0, refusal.getSuppressed().length, "closing the refused writer does not fail");
+      assertFalse(session.getNodeTrx().isPresent(), "the refused writer is not left on the session");
+      assertEquals(head, session.getMostRecentRevisionNumber(), "no revision is appended");
+      // The write permit is free again: the next writer is admitted at once and at the same head.
+      try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(head + 1, wtx.getRevisionNumber());
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: a refused writer whose rollback fails is still closed and frees the permit")
+  void aRefusedWriterIsClosedWhenItsRollbackFails() {
+    // IN_MEMORY storage: a failed rollback writes no recovery marker, so it refuses no later writer.
+    final Path database = temporary.resolve("volatile-db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    final Refusal refusal = new Refusal("refused on a writer that cannot roll back");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        breakRollbackOf(writer);
+        throw refusal;
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertTrue(
+          db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.IN_MEMORY).build()));
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+        try (final JsonNodeTrx seed = session.beginNodeTrx()) {
+          seed.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,2]"));
+        }
+        final int head = session.getMostRecentRevisionNumber();
+        assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, session::beginNodeTrx)),
+            "the refusal is what the caller sees");
+        assertEquals(1, refusal.getSuppressed().length, "the failed rollback is attached, not thrown in its place");
+        assertFalse(session.getNodeTrx().isPresent(), "the refused writer is closed even when its rollback fails");
+        assertEquals(head, session.getMostRecentRevisionNumber(), "no revision is appended");
+        try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+          assertEquals(head + 1, wtx.getRevisionNumber(), "the write permit is free");
+        }
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: what a policy did on the writer before refusing is discarded with it")
+  void aRefusalDiscardsWhatThePolicyDidOnTheWriter() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("refused after touching the writer");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        final JsonNodeTrx json = (JsonNodeTrx) writer;
+        json.moveToFirstChild();
+        json.insertNumberValueAsFirstChild(7);
+        throw refusal;
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      final int head = session.getMostRecentRevisionNumber();
+      assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, session::beginNodeTrx)));
+      assertEquals(0, refusal.getSuppressed().length, "the pending change does not keep the writer from closing");
+      assertFalse(session.getNodeTrx().isPresent());
+      assertEquals(head, session.getMostRecentRevisionNumber(), "the policy's change was not committed");
+      try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(head + 1, wtx.getRevisionNumber());
+        wtx.moveToFirstChild();
+        assertEquals(2, wtx.getChildCount(), "the next writer does not see the discarded change");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: a refusal stays the reported failure when the writer cannot be cleaned up")
+  void aCleanupFailureIsSuppressedOnTheRefusal() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("refused after closing the writer");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        // A policy that released the writer itself: the session has nothing left to roll back.
+        writer.close();
+        throw refusal;
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      final int head = session.getMostRecentRevisionNumber();
+      assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, session::beginNodeTrx)));
+      assertEquals(1, refusal.getSuppressed().length, "the failed cleanup is attached, not thrown in its place");
+      try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(head + 1, wtx.getRevisionNumber(), "the write permit is free");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: the conditional check decides on the admitted writer, where no commit can intervene")
+  void theConditionalCheckRunsOnTheAdmittedWriter() {
+    final Path database = createDatabase();
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      final long incarnation = session.getResourceConfig().getIncarnationId();
+      final int read = session.getMostRecentRevisionNumber();
+      final RecordingPolicy tokenOfRead = new RecordingPolicy() {
+        @Override
+        public void writerAdmitted(final NodeTrx writer) {
+          writer.checkPrecondition(WritePrecondition.resourceUnchanged(incarnation, read));
+        }
+      };
+      // The token holds: the writer is admitted and commits.
+      try (final JsonNodeTrx wtx = bound(tokenOfRead, session::beginNodeTrx)) {
+        wtx.moveToFirstChild();
+        wtx.insertNumberValueAsFirstChild(0);
+        wtx.commit();
+      }
+      // The same token is stale now: the admission is refused and the head stays.
+      final int head = session.getMostRecentRevisionNumber();
+      assertEquals(read + 1, head);
+      assertThrows(SirixPreconditionFailedException.class, () -> bound(tokenOfRead, session::beginNodeTrx));
+      assertFalse(session.getNodeTrx().isPresent());
+      assertEquals(head, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: a policy that decides from the open session is asked with it, before admission")
+  void theSessionFormIsAskedBeforeAdmission() {
+    final Path database = createDatabase();
+    final List<ResourceSession<?, ?>> asked = new ArrayList<>();
+    final Refusal refusal = new Refusal("refused before admission");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkWrite(final ResourceSession<?, ?> session) {
+        asked.add(session);
+        throw refusal;
+      }
+
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        calls.add("admitted");
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      final int head = session.getMostRecentRevisionNumber();
+      assertSame(refusal, assertThrows(Refusal.class, () -> bound(policy, session::beginNodeTrx)));
+      assertEquals(1, asked.size());
+      assertSame(session, asked.get(0), "the policy is asked with the session the write goes through");
+      assertFalse(policy.calls.contains("admitted"), "a write refused before admission admits no writer");
+      assertFalse(policy.calls.contains("resource db/" + RESOURCE + " write=true"),
+          "an overriding policy is not asked a second time by path");
+      try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(head + 1, wtx.getRevisionNumber(), "no write permit was taken by the refused write");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a removal the policy decides on admits the resource's writer at the head it destroys")
+  void aRemovalAsksThePolicyOnItsOwnWriter() {
+    final Path database = createDatabase();
+    final List<Integer> revisions = new ArrayList<>();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public boolean checksRemoval(final Path databasePath, final String resource) {
+        calls.add("removal " + databasePath.getFileName() + "/" + resource);
+        return RESOURCE.equals(resource);
+      }
+
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        revisions.add(writer.getRevisionNumber());
+        calls.add("admitted");
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      final int head;
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+        head = session.getMostRecentRevisionNumber();
+      }
+      bound(policy, () -> db.removeResource(RESOURCE));
+      assertEquals(List.of(head + 1), revisions, "the writer is based on the head the removal destroys");
+      assertTrue(policy.calls.indexOf("removal db/" + RESOURCE) < policy.calls.indexOf("admitted"),
+          "the removal asks before it admits: " + policy.calls);
+      assertFalse(db.existsResource(RESOURCE), "an accepted removal removes the resource");
+    }
+  }
+
+  /** Refuses every removal it is asked about, on the writer the removal admits. */
+  private static RecordingPolicy refusingRemoval(final Refusal refusal) {
+    return new RecordingPolicy() {
+      @Override
+      public boolean checksRemoval(final Path databasePath, final String resource) {
+        return true;
+      }
+
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        throw refusal;
+      }
+    };
+  }
+
+  @Test
+  @DisplayName("TXN-311: a refused removal destroys nothing and leaves the resource writable")
+  void aRefusedRemovalDestroysNothing() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertSame(refusal,
+          assertThrows(Refusal.class, () -> bound(refusingRemoval(refusal), () -> db.removeResource(RESOURCE))));
+      assertTrue(db.existsResource(RESOURCE), "the refused removal removed nothing");
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        assertEquals(2, wtx.getRevisionNumber(), "no revision was appended and the write permit is free");
+        wtx.moveToFirstChild();
+        assertEquals(2, wtx.getChildCount(), "the content the token was about is untouched");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a refused removal leaves no session behind, so the next removal runs at once")
+  void aRefusedRemovalLeavesNoSessionBehind() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertSame(refusal,
+          assertThrows(Refusal.class, () -> bound(refusingRemoval(refusal), () -> db.removeResource(RESOURCE))));
+      // Nothing opens or closes a session in between: the refusal itself has to have left none.
+      db.removeResource(RESOURCE);
+      assertFalse(db.existsResource(RESOURCE));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a removal refused twice still leaves the resource removable")
+  void aRemovalRefusedTwiceLeavesTheResourceRemovable() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the resource must not be removed");
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      for (int attempt = 0; attempt < 2; attempt++) {
+        assertSame(refusal,
+            assertThrows(Refusal.class, () -> bound(refusingRemoval(refusal), () -> db.removeResource(RESOURCE))));
+      }
+      db.removeResource(RESOURCE);
+      assertFalse(db.existsResource(RESOURCE));
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-311: a removal no policy decides on admits no writer")
+  void aRemovalNoPolicyDecidesOnAdmitsNoWriter() {
+    final Path database = createDatabase();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        calls.add("admitted");
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      bound(policy, () -> db.removeResource(RESOURCE));
+      assertFalse(policy.calls.contains("admitted"), "the default answer admits no writer: " + policy.calls);
+      assertFalse(db.existsResource(RESOURCE));
+    }
+  }
+
+  @Test
+  @DisplayName("REST-212: a replacement asks for its target before anything is staged")
+  void aReplacementAsksForItsTargetFirst() {
+    final Path database = createDatabase();
+    final Refusal refusal = new Refusal("the target must not be replaced");
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkResource(final Path databasePath, final String resource, final boolean write) {
+        super.checkResource(databasePath, resource, write);
+        if (write) {
+          throw refusal;
+        }
+      }
+    };
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      final List<String> before = db.listResources().stream().map(path -> path.getFileName().toString()).toList();
+      assertSame(refusal,
+          assertThrows(Refusal.class, () -> bound(policy, () -> db.beginResourceReplacement(RESOURCE))));
+      assertEquals(List.of("resource db/" + RESOURCE + " write=true"),
+          policy.calls.stream().filter(call -> call.endsWith("write=true")).toList(),
+          "the target itself is the first and only write asked for");
+      assertEquals(before, db.listResources().stream().map(path -> path.getFileName().toString()).toList());
+      // Nothing was staged or reserved: an unbound replacement of the same target starts at once.
+      db.beginResourceReplacement(RESOURCE).close();
+    }
+  }
+}

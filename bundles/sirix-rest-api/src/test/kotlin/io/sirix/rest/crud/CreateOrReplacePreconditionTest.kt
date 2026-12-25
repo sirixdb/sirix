@@ -8,6 +8,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.io.StorageType
 import io.sirix.service.json.shredder.JsonShredder
+import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpServerRequest
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.RoleBasedAuthorization
@@ -37,9 +38,15 @@ import io.sirix.api.ResourceReplacement
 
 /**
  * REST-217 (spec/REST-api.md#rest-217--resource-create-or-replace-preconditions) and TXN-405: PUT
- * stays create-or-replace, `If-None-Match: *` makes it create-only and `If-Match: *` replace-only,
- * each answered 412 without effect; the replacement itself is atomic, so a failed write leaves the
- * resource it would have replaced complete.
+ * stays create-or-replace, `If-None-Match: *` makes it create-only and an `If-Match` on an absent
+ * resource is refused, each answered 412 without effect; the replacement itself is atomic, so a
+ * failed write leaves the resource it would have replaced complete.
+ *
+ * Preconditions are built from request headers here, as the route builds them, so the parsing and
+ * the decision are checked together. The token a supplied `If-Match` states is decided on the
+ * resource's own writer and is covered over the routes by [PutConditionalReplaceTest]; what that
+ * token still requires when the replacement is published is decided here, where a commit can be
+ * placed inside the staged import.
  */
 @Tag("offline")
 class CreateOrReplacePreconditionTest {
@@ -125,7 +132,7 @@ class CreateOrReplacePreconditionTest {
             val refused = assertThrows(HttpException::class.java) {
                 AbstractCreateHandler.createAndWriteResource(
                     database, ::config, "doc", userWith("create|modify|delete"), "auth",
-                    CreatePreconditions(requireAbsent = true, requirePresent = false)
+                    preconditions(ifNoneMatch = "*")
                 ) { _ -> }
             }
             assertEquals(412, refused.statusCode)
@@ -142,7 +149,7 @@ class CreateOrReplacePreconditionTest {
             val outcomes = mutableListOf<Boolean>()
             AbstractCreateHandler.createAndWriteResource(
                 database, ::config, "fresh", userWith("create"), "auth",
-                CreatePreconditions(requireAbsent = true, requirePresent = false), outcomes::add
+                preconditions(ifNoneMatch = "*"), outcomes::add
             ) { target -> writeValue(database, target, 7) }
             assertEquals(listOf(true), outcomes, "a creation must be reported as one (201)")
             assertEquals(setOf("doc", "fresh"), resources(database))
@@ -157,7 +164,7 @@ class CreateOrReplacePreconditionTest {
             val refused = assertThrows(HttpException::class.java) {
                 AbstractCreateHandler.createAndWriteResource(
                     database, ::config, "missing", userWith("create|modify|delete"), "auth",
-                    CreatePreconditions(requireAbsent = false, requirePresent = true)
+                    preconditions(ifMatch = "*")
                 ) { _ -> }
             }
             assertEquals(412, refused.statusCode)
@@ -172,7 +179,7 @@ class CreateOrReplacePreconditionTest {
             val outcomes = mutableListOf<Boolean>()
             AbstractCreateHandler.createAndWriteResource(
                 database, ::config, "doc", userWith("create|modify|delete"), "auth",
-                CreatePreconditions(requireAbsent = false, requirePresent = true), outcomes::add
+                preconditions(ifMatch = "*"), outcomes::add
             ) { target -> writeValue(database, target, 9) }
             assertEquals(listOf(false), outcomes, "a replacement must be reported as one (200)")
             assertEquals(setOf("doc"), resources(database))
@@ -201,6 +208,71 @@ class CreateOrReplacePreconditionTest {
     }
 
     /**
+     * REST-217: with no commit in between, the current token publishes the replacement, reported as
+     * a replacement (200).
+     */
+    @Test
+    fun aMatchingTokenPublishesTheReplacement() {
+        withDatabase { database ->
+            val outcomes = mutableListOf<Boolean>()
+            AbstractCreateHandler.createAndWriteResource(
+                database, ::config, "doc", userWith("create|modify|delete"), "auth",
+                preconditions(ifMatch = tokenOf(database, "doc")), outcomes::add
+            ) { target -> writeValue(database, target, 9) }
+            assertEquals(listOf(false), outcomes, "a replacement must be reported as one (200)")
+            assertEquals(setOf("doc"), resources(database))
+            assertEquals(1, revisions(database, "doc"), "the replaced history is discarded")
+            assertEquals(9, value(database, "doc"))
+        }
+    }
+
+    /**
+     * REST-217: the hold orders operations on the name, not writers inside the resource, so a commit
+     * can land on the replaced resource while the body is imported. The publish requires the state
+     * the token was decided against, so that commit is answered 412 with the head's current token
+     * and survives, instead of being discarded by the replacement (TXN-405).
+     */
+    @Test
+    fun aCommitDuringTheStagedImportIsRefusedByThePublish() {
+        withDatabase { database ->
+            val refused = assertThrows(PreconditionFailureException::class.java) {
+                AbstractCreateHandler.createAndWriteResource(
+                    database, ::config, "doc", userWith("create|modify|delete"), "auth",
+                    preconditions(ifMatch = tokenOf(database, "doc"))
+                ) { target ->
+                    commitValue(database, "doc", 5)
+                    writeValue(database, target, 9)
+                }
+            }
+            assertEquals(412, refused.statusCode)
+            assertEquals(tokenOf(database, "doc"), refused.currentEntityTag, "the refusal names the head to re-read")
+            assertEquals(setOf("doc"), resources(database), "no staging resource may be left behind")
+            assertEquals(3, revisions(database, "doc"), "the commit the publish refused to discard survives")
+            assertEquals(5, value(database, "doc"), "the replaced resource keeps the committed content")
+        }
+    }
+
+    /**
+     * REST-217: `If-Match: *` asks whether the target exists, which the hold already established, so
+     * the check opens nothing on the resource. Admitting a writer to decide it would wait for
+     * another writer of the resource and then answer 500, and would refuse a resource that the same
+     * request without the header replaces.
+     */
+    @Test
+    fun aWildcardPreconditionOpensNoSessionOnTheReplacedResource() {
+        withDatabase { database ->
+            val boundary = Mockito.mock(Database::class.java, AdditionalAnswers.delegatesTo<Database<*>>(database))
+            AbstractCreateHandler.createAndWriteResource(
+                boundary, ::config, "doc", userWith("create|modify|delete"), "auth",
+                preconditions(ifMatch = "*")
+            ) { target -> writeValue(database, target, 9) }
+            Mockito.verify(boundary, Mockito.never()).beginResourceSession("doc")
+            assertEquals(1, revisions(database, "doc"))
+            assertEquals(9, value(database, "doc"))
+        }
+    }
+
+    /**
      * Authorization decides before the precondition: a caller who may not replace the resource is
      * answered 403 even when `If-None-Match: *` would also have failed, so a 412 never reveals a
      * resource the caller may not touch (REST-217).
@@ -211,7 +283,7 @@ class CreateOrReplacePreconditionTest {
             val refused = assertThrows(HttpException::class.java) {
                 AbstractCreateHandler.createAndWriteResource(
                     database, ::config, "doc", userWith("create"), "auth",
-                    CreatePreconditions(requireAbsent = true, requirePresent = false)
+                    preconditions(ifNoneMatch = "*")
                 ) { _ -> }
             }
             assertEquals(403, refused.statusCode, "the missing role decides, not the precondition")
@@ -221,25 +293,21 @@ class CreateOrReplacePreconditionTest {
         }
     }
 
-    /** Only `*` is evaluated on this route; any other value is a client error (400). */
+    /**
+     * `If-None-Match` carries no meaning beyond `*` on this route, and `If-Match` is the token of
+     * REST-204: a value outside that grammar is a client error (400) rather than a comparison.
+     */
     @Test
-    fun onlyTheWildcardPreconditionIsAccepted() {
-        assertEquals(CreatePreconditions.NONE, CreatePreconditions.of(contextWith(null, null)))
-        assertEquals(
-            CreatePreconditions(requireAbsent = true, requirePresent = false),
-            CreatePreconditions.of(contextWith("*", null))
-        )
-        assertEquals(
-            CreatePreconditions(requireAbsent = false, requirePresent = true),
-            CreatePreconditions.of(contextWith(null, "*"))
-        )
-        // A conditional-write token is not issued yet (REST-204 depends on FMT-209), so a client
-        // must not be told its token was honoured.
-        assertThrows(IllegalArgumentException::class.java) {
-            CreatePreconditions.of(contextWith(null, "\"0123456789abcdef.3\""))
-        }
+    fun onlyAWildcardOrATokenIsAccepted() {
+        // A well-formed token is accepted here and decided later, on the resource's own writer.
+        CreatePreconditions.of(contextWith(null, "\"0123456789abcdef.3\""))
+        CreatePreconditions.of(contextWith("*", "*"))
         assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith("\"etag\"", null)) }
-        assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith(null, "W/\"*\"")) }
+        assertThrows(IllegalArgumentException::class.java) { CreatePreconditions.of(contextWith("W/\"*\"", null)) }
+        // The retired node-hash form has no separator, so it is no token (REST-204).
+        assertThrows(IllegalArgumentException::class.java) {
+            CreatePreconditions.of(contextWith(null, "\"6253518718\""))
+        }
     }
 
     /** The legacy request `ETag` header is not a precondition on this route (REST-217). */
@@ -247,24 +315,25 @@ class CreateOrReplacePreconditionTest {
     fun theLegacyETagHeaderIsNotReadOnCreation() {
         val request = Mockito.mock(HttpServerRequest::class.java)
         Mockito.`when`(request.getHeader("If-None-Match")).thenReturn(null)
-        Mockito.`when`(request.getHeader("If-Match")).thenReturn(null)
-        Mockito.`when`(request.getHeader("ETag")).thenReturn("\"6253518718...\"")
+        Mockito.`when`(request.getHeader(HttpHeaders.IF_MATCH)).thenReturn(null)
+        Mockito.`when`(request.getHeader(HttpHeaders.ETAG)).thenReturn("\"6253518718...\"")
         val ctx = Mockito.mock(RoutingContext::class.java)
         Mockito.`when`(ctx.request()).thenReturn(request)
-        assertEquals(CreatePreconditions.NONE, CreatePreconditions.of(ctx))
+        // Neither an existing nor an absent resource is refused: the request states no precondition.
+        CreatePreconditions.of(ctx).check("doc", true)
+        CreatePreconditions.of(ctx).check("doc", false)
     }
 
-    /** REST-217: absent headers impose no requirement; each star imposes only its own requirement. */
+    /** REST-217: absent headers impose no requirement; each header imposes only its own. */
     @Test
-    fun parsedHeadersExposeExactlyTheirRequestedPreconditions() {
-        for (requireAbsent in listOf(false, true)) {
-            for (requirePresent in listOf(false, true)) {
-                val parsed = CreatePreconditions.of(contextWith(
-                    if (requireAbsent) "*" else null,
-                    if (requirePresent) "*" else null
-                ))
-                assertEquals(requireAbsent, parsed.requireAbsent)
-                assertEquals(requirePresent, parsed.requirePresent)
+    fun parsedHeadersImposeExactlyTheirRequestedPreconditions() {
+        for (ifNoneMatch in listOf(null, "*")) {
+            for (ifMatch in listOf(null, "*")) {
+                val parsed = CreatePreconditions.of(contextWith(ifNoneMatch, ifMatch))
+                // `If-None-Match: *` is the only one an existing resource fails on its own.
+                assertEquals(ifNoneMatch != null, refusalOf(parsed, exists = true) != null, "exists: $ifNoneMatch/$ifMatch")
+                // An absent resource fails any `If-Match`, and satisfies `If-None-Match: *`.
+                assertEquals(ifMatch != null, refusalOf(parsed, exists = false) != null, "absent: $ifNoneMatch/$ifMatch")
             }
         }
     }
@@ -273,8 +342,6 @@ class CreateOrReplacePreconditionTest {
     @Test
     fun createOnlyWinsOverReplaceOnly() {
         val both = CreatePreconditions.of(contextWith("*", "*"))
-        assertTrue(both.requireAbsent)
-        assertTrue(both.requirePresent)
         val refused = assertThrows(HttpException::class.java) { both.check("doc", true) }
         assertEquals(412, refused.statusCode)
         assertTrue(
@@ -283,13 +350,47 @@ class CreateOrReplacePreconditionTest {
         )
     }
 
+    /** The 412 [preconditions] answers for a name that does or does not exist, or `null`. */
+    private fun refusalOf(preconditions: CreatePreconditions, exists: Boolean): HttpException? = try {
+        preconditions.check("doc", exists)
+        null
+    } catch (refused: HttpException) {
+        assertEquals(412, refused.statusCode)
+        refused
+    }
+
+    /** The preconditions the route reads from a request carrying these two headers. */
+    private fun preconditions(ifNoneMatch: String? = null, ifMatch: String? = null): CreatePreconditions =
+        CreatePreconditions.of(contextWith(ifNoneMatch, ifMatch))
+
     private fun contextWith(ifNoneMatch: String?, ifMatch: String?): RoutingContext {
         val request = Mockito.mock(HttpServerRequest::class.java)
         Mockito.`when`(request.getHeader("If-None-Match")).thenReturn(ifNoneMatch)
-        Mockito.`when`(request.getHeader("If-Match")).thenReturn(ifMatch)
+        // The route reads If-Match through the typed constant, as the engine-side check does.
+        Mockito.`when`(request.getHeader(HttpHeaders.IF_MATCH)).thenReturn(ifMatch)
         val ctx = Mockito.mock(RoutingContext::class.java)
         Mockito.`when`(ctx.request()).thenReturn(request)
         return ctx
+    }
+
+    /** The token of the resource's current head, as a response `ETag` carries it. */
+    private fun tokenOf(database: Database<JsonResourceSession>, name: String): String =
+        database.beginResourceSession(name).use { session ->
+            ConditionalToken.entityTag(session.resourceConfig, session.mostRecentRevisionNumber)
+        }
+
+    /** Commit one more revision of an existing resource, as a concurrent node write would. */
+    private fun commitValue(database: Database<JsonResourceSession>, name: String, value: Int) {
+        database.beginResourceSession(name).use { session ->
+            session.beginNodeTrx().use { writer ->
+                writer.moveToDocumentRoot()
+                writer.moveToFirstChild()
+                writer.moveToFirstChild()
+                writer.moveToFirstChild()
+                writer.setNumberValue(value)
+                writer.commit()
+            }
+        }
     }
 
     private fun writeValue(database: Database<*>, name: String, value: Int) {

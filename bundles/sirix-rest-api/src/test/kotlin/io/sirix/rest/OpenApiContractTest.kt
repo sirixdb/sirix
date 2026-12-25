@@ -41,11 +41,12 @@ class OpenApiContractTest {
     @Test
     fun aDescribedResponseIsAccepted() {
         check("GET", "/db/res/diff?first-revision=1", 400, ERROR)
-        check("GET", "/db/res?nodeId=1", 200, """{"any":["stored",1,null]}""", "ETag" to "-42")
+        check("GET", "/db/res?nodeId=1", 200, """{"any":["stored",1,null]}""", "ETag" to TOKEN)
         check("GET", "/db/res?withMetaData=true", 200, """{"metadata":{"nodeKey":1,"hash":"00000000000000ff"},"value":1}""")
         check("HEAD", "/db/res", 404, null)
         check("DELETE", "/db/res", 204, null)
-        check("POST", "/db/res?insert=asFirstChild", 200, null, "ETag" to "42")
+        check("DELETE", "/db/res?nodeId=1", 204, null, "ETag" to TOKEN)
+        check("POST", "/db/res?insert=asFirstChild", 200, null, "ETag" to TOKEN)
         check("OPTIONS", "/no/such/documented/path", 204, null)
         check("DELETE", "", 204, null) // an absolute URI without a path addresses the root
         check("GET", "/db/res?withMetaData=true", 200, "null")
@@ -63,7 +64,8 @@ class OpenApiContractTest {
         rejected("undocumented body") { check("GET", "/db/res/diff", 400, "bad", "Content-Type" to "text/plain") }
         rejected("undocumented body") { check("DELETE", "/db/res", 204, "{}") }
         rejected("header ETag") { check("GET", "/db/res", 200, "{}", "ETag" to "00000000000000ff") }
-        rejected("undocumented header") { check("DELETE", "/db/res", 204, null, "ETag" to "42") }
+        rejected("header ETag") { check("DELETE", "/db/res?nodeId=1", 204, null, "ETag" to "42") }
+        rejected("undocumented header") { check("DELETE", "/db/res", 204, null, "Sirix-Result-More" to "false") }
         rejected("undocumented header") { check("GET", "/db/res/diff", 400, ERROR, "Sirix-Snapshot" to "t") }
     }
 
@@ -163,6 +165,8 @@ class OpenApiContractTest {
 
     private companion object {
         const val HOST = "127.0.0.1"
+        /** A conditional-write token in the strong entity-tag form of REST-205. */
+        const val TOKEN = "\"00000000000000ff.2\""
         const val ERROR = """{"statusCode":400,"message":"m"}"""
         const val PLAIN_METADATA = """{"metadata":{"nodeKey":1},"value":1}"""
     }

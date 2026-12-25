@@ -30,13 +30,13 @@ import java.net.Socket
 /**
  * REST-217 over the HTTP route (spec/REST-api.md#rest-217--resource-create-or-replace-preconditions):
  * PUT creates with 201 and replaces with 200, `If-None-Match: *` makes it create-only and
- * `If-Match: *` replace-only — each answered 412 with the resource left exactly as it was — any
- * other precondition value is a client error, and the legacy request `ETag` header is not read.
+ * `If-Match: *` replace-only — each answered 412 with the resource left exactly as it was — a
+ * precondition value outside the grammar of REST-204 is a client error, and the legacy request
+ * `ETag` header is not read as a precondition here.
  *
  * <p>
- * The `ETag` a successful response carries is still the node hash of REST-205's retired form; the
- * token form arrives with FMT-209. This suite asserts that a token-valued `If-Match` is refused
- * with 400 until then, which is the interim REST-217's Gap note documents.
+ * The token a supplied `If-Match` states is evaluated against the resource it would replace;
+ * [PutConditionalReplaceTest] covers that check and the resource that requires one (CONF-109).
  * </p>
  */
 @Tag("offline")
@@ -107,15 +107,15 @@ class PutPreconditionHttpTest {
     }
 
     /**
-     * Every precondition value this route cannot evaluate is a client error, including a
-     * conditional-write token: the server issues none yet (REST-204 depends on FMT-209), so a
-     * client must not be told its token was honoured.
+     * Every precondition value this route cannot evaluate is a client error: `If-None-Match` carries
+     * no meaning beyond `*`, and an `If-Match` member outside the token grammar of REST-204 is
+     * malformed rather than compared, so a client cannot mistake a value this server never issued
+     * for protection it does not have.
      */
     @ParameterizedTest
     @CsvSource(
-        "If-Match,\"0123456789abcdef.3\"",
-        "If-Match,0123456789abcdef.3",
-        "If-Match,W/\"*\"",
+        "If-Match,\"0123456789abcdef\"",
+        "If-Match,\"0123456789abcde.3\"",
         "If-Match,\"*\"\\,\"other\"",
         "If-None-Match,\"an-entity-tag\"",
         "If-None-Match,W/\"*\""
@@ -125,6 +125,27 @@ class PutPreconditionHttpTest {
             assertEquals(201, put(client, port, false, jsonBody).statusCode())
             val refused = put(client, port, false, jsonReplacement, header to value)
             assertEquals(400, refused.statusCode(), refused.bodyAsString())
+            assertPersisted(false, jsonBody, revisions = 1)
+        }
+    }
+
+    /**
+     * A well-formed token is evaluated against the resource the replacement would destroy, and a
+     * weak tag never matches it (REST-217, REST-204): both are 412 with the resource untouched,
+     * where this route used to answer 400 without comparing anything.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        "\"0123456789abcdef.1\"",
+        "0123456789abcdef.1",
+        "W/\"0123456789abcdef.1\""
+    )
+    fun aTokenOfAnotherIncarnationIsEvaluatedAndRefused(value: String) = runBlocking {
+        withHttp { client, port ->
+            assertEquals(201, put(client, port, false, jsonBody).statusCode())
+            val refused = put(client, port, false, jsonReplacement, "If-Match" to value)
+            assertEquals(412, refused.statusCode(), refused.bodyAsString())
+            assertNotNull(refused.getHeader("ETag"), "REST-211: the refusal names the current token")
             assertPersisted(false, jsonBody, revisions = 1)
         }
     }
@@ -141,9 +162,8 @@ class PutPreconditionHttpTest {
     }
 
     /**
-     * A successful create or replace carries an entity tag for the published resource when the
-     * resource is hashed. The value is still REST-205's retired node-hash form; the token form
-     * arrives with FMT-209, and REST-205 then also covers unhashed resources.
+     * A successful create or replace carries the conditional-write token of the head it published
+     * (REST-205), on a hashed resource as on any other.
      */
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
@@ -156,6 +176,44 @@ class PutPreconditionHttpTest {
             assertEquals(200, replaced.statusCode())
             assertNotNull(replaced.getHeader("ETag"), "a replaced resource must identify its new head")
         }
+    }
+
+    /**
+     * REST-212: `PUT /{database}` creates a database and names no resource a token could be about,
+     * so a supplied `If-Match` — or the legacy request `ETag` header — is refused with 400 and no
+     * database is created. The same request without the header still answers 201.
+     */
+    @ParameterizedTest
+    @CsvSource("true, If-Match", "false, If-Match", "true, ETag", "false, ETag")
+    fun aPreconditionOnADatabaseCreationIsRefusedAndCreatesNothing(xml: Boolean, header: String) = runBlocking {
+        val database = directory.resolve("sirix-data/auth")
+        withHttp { client, port ->
+            val refused = createDatabase(client, port, xml, header to "\"00000000000000ff.1\"")
+            assertEquals(400, refused.statusCode(), refused.bodyAsString())
+            val body = requireNotNull(refused.bodyAsJsonObject()) { "the refusal owes the documented body" }
+            assertEquals(400, body.getInteger("statusCode"), refused.bodyAsString())
+            val message = body.getString("message")
+            for (named in listOf("If-Match", "ETag", "database")) {
+                assertTrue(message.contains(named), "the refusal must name $named: $message")
+            }
+            assertFalse(Files.exists(database), "a refused database creation must create no database")
+
+            val created = createDatabase(client, port, xml)
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            assertTrue(Files.exists(database), "the same request without the header must create the database")
+        }
+    }
+
+    private suspend fun createDatabase(
+        client: WebClient,
+        port: Int,
+        xml: Boolean,
+        vararg headers: Pair<String, String>
+    ): HttpResponse<Buffer> {
+        val request = client.put(port, "127.0.0.1", "/auth")
+            .putHeader("content-type", if (xml) "application/xml" else "application/json")
+        headers.forEach { (name, value) -> request.putHeader(name, value) }
+        return request.sendBuffer(Buffer.buffer(body(xml))).coAwait()
     }
 
     private suspend fun put(
