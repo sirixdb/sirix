@@ -642,7 +642,8 @@ final class NodeTransactionAbortLifecycleTest {
       if (refusedBefore) {
         assertThrows(IllegalStateException.class, transaction::rollback);
       }
-      assertThrows(SirixUsageException.class, transaction::close);
+      final SirixUsageException lost = assertThrows(SirixUsageException.class, transaction::close);
+      assertTrue(lost.getMessage().contains("lost"), lost::getMessage);
       assertTrue(transaction.isClosed());
       assertFalse(fixture.first.hasRunningNodeWriteTrx());
       try (NodeTrx next = fixture.first.beginNodeTrx()) {

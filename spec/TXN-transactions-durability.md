@@ -1150,7 +1150,7 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
    reopened (TXN-705 clause 3). After steps 10
    and 11 the writer is finished, a new writer commits N + 1. Closing the finished writer MUST release
    it whatever it holds: a pipelined commit can fail there when the writer has already begun N + 1,
-   whose changes are then lost; the close MUST report that with a `SirixUsageException`. A rollback, the admission of a writer
+   whose changes are then lost; the close MUST say that they are lost with a `SirixUsageException`. A rollback, the admission of a writer
    and a close can have to write themselves; while the disk is still full they MAY fail, which is an
    ordinary failure that costs nothing, and the same call MUST work once there is space again.
 4. **The next commit in a new process.** The open MUST go back to the newest complete revision, the
@@ -1173,7 +1173,8 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
 7. **Derived aggregates.** They have a resource and commits of their own (TXN-612), for which clauses
    1 to 4 hold. A failure there MUST NOT fail a commit of the source or a read of it. Whatever state
    the failure left their writer in, closing the database MUST succeed, and after the next open they
-   MUST catch up with the source.
+   MUST catch up with the source. Maintenance that ends, by a failure or by its close, MUST release
+   its writer, so that the derived resource admits another one.
 8. **Creation.** A creation that fails at any step MUST leave no resource, or one that opens at a
    complete revision; repeating what is missing then works.
 9. **Cost.** A commit without a failure writes the same bytes with the same number of writes and

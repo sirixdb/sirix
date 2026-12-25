@@ -32,10 +32,12 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,6 +52,7 @@ import java.util.stream.Stream;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -218,6 +221,38 @@ final class FailedWriteConformanceTest {
       Databases.clearGlobalCaches();
     }
     assertArrayEquals(before, Files.readAllBytes(data), "the refused open must not change the store");
+  }
+
+  /** Clause 7: maintenance that ends gives the only writer of the derived resource back. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void maintenanceThatEndsReleasesTheWriterOfTheDerivedResource(final boolean byAFailure)
+      throws IOException, ReflectiveOperationException {
+    final FaultyFileSystem files = new FaultyFileSystem();
+    final Path database = newDatabase(files, FaultedShape.JSON_DERIVED, StorageType.FILE_CHANNEL, null);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedShape.JSON_DERIVED.open(database);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final DerivedIndexMaintainer.Resource maintenance =
+          requireNonNull(FaultedShape.JSON_DERIVED.pausedDerived(session));
+      // No user can open the derived resource; its only session is the one of the maintenance.
+      final Field field = DerivedIndexMaintainer.Resource.class.getDeclaredField("derived");
+      field.setAccessible(true);
+      final ResourceSession<?, ?> derived = (ResourceSession<?, ?>) field.get(maintenance);
+      append(FaultedShape.JSON_DERIVED, session, 2);
+      maintenance.drain();
+      assertTrue(derived.hasRunningNodeWriteTrx(), "maintenance keeps its writer between two batches");
+      if (byAFailure) {
+        append(FaultedShape.JSON_DERIVED, session, 3);
+        files.arm(1, Fault.REFUSED);
+        maintenance.maintainNextBatch();
+        files.free();
+        assertEquals(3, maintenance.poisonedRevision());
+      } else {
+        maintenance.close();
+      }
+      assertFalse(derived.hasRunningNodeWriteTrx());
+      derived.beginNodeTrx().close();
+    }
   }
 
   @TestFactory
@@ -400,7 +435,9 @@ final class FailedWriteConformanceTest {
     }
   }
 
-  /** Every revision of a small store; of a grown one the first, one of the middle and the last ones. */
+  /**
+   * Every revision of a small store; of a grown one the first, one of the middle and the last ones.
+   */
   private static TreeSet<Integer> checked(final int last) {
     final TreeSet<Integer> revisions = new TreeSet<>();
     for (int revision = last > 10
