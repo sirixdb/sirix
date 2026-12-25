@@ -10,6 +10,14 @@ The maintainer accepted recommendations 1 to 15 under [Choices](#choices) on 202
 recommendation 16 on 2026-12-25: the rule "one slot for a passed leaf" stays limited to the change log for
 now. All can still be changed until the 1.0 format is frozen.
 
+On 2026-12-25 the maintainer set a condition for every part of the 1.0 format: **no measurable slowdown,
+for reads and for commits.** A part that is measurably slower than main does not go in as it is, however
+much smaller it is. [What costs more than before](#what-costs-more-than-before) lists every operation that
+does more work than on main. Whether any of it can be measured decides
+[`change-log-timing.sh`](../bundles/sirix-benchmarks/scripts/change-log-timing.sh) on the measuring
+machine; that has not run yet. Counting for this list led to recommendation 17, which the maintainer has
+**not** decided on yet.
+
 ## Who pays and who gains
 
 The log of a projection is written only while a temporal aggregate index is declared on it. The sizes
@@ -53,17 +61,15 @@ Stored bytes of change-log leaves:
 
 | Lane | SH1 100k | own `typed` | own `text` |
 |---|---:|---:|---:|
-| leaf headers, common prefixes, frame length | 305,120 | 17,370 | 17,370 |
-| provenance: slot directory | 2,786,808 | 106,612 | 106,612 |
-| provenance: keys | 8,353,538 | 319,792 | 319,792 |
-| provenance: lengths | 5,573,616 | 213,224 | 213,224 |
-| provenance: values | 9,010,521 | 345,420 | 345,420 |
-| slab chunks: values | 17,964,433 | 1,068,671 | 1,633,049 |
-| slab chunks: directory, keys, lengths | 61,513 | 3,802 | 5,748 |
-| slab extents, all lanes | 852 | 780 | 780 |
-| operand blocks and their headers, all lanes | 11,494,211 | 315,103 | 315,103 |
-| other | 712 | 563 | 563 |
-| **change-log leaves** | **55,551,324** | **2,391,337** | **2,957,661** |
+| leaf headers, common prefixes, frame length | 305,120 | 123,157 | 17,370 | 5,888 | 17,370 | 6,155 |
+| flags: values | 9,010,521 | 981,729 | 345,420 | 73,274 | 345,420 | 73,274 |
+| flags: directory, keys, lengths | 16,713,962 | 128,511 | 639,628 | 28,928 | 639,628 | 28,928 |
+| slab chunks: values | 17,964,433 | 4,355,687 | 1,068,671 | 206,962 | 1,633,049 | 589,472 |
+| slab chunks: directory, keys, lengths | 61,513 | 14,984 | 3,802 | 1,261 | 5,748 | 3,085 |
+| slab extents, all lanes | 852 | 750 | 780 | 1,639 | 780 | 1,603 |
+| operand blocks and their headers, all lanes | 11,494,211 | 10,269,060 | 315,103 | 206,796 | 315,103 | 194,386 |
+| other | 712 | 674 | 563 | 646 | 563 | 619 |
+| **change-log leaves** | **55,551,324** | **15,874,552** | **2,391,337** | **525,394** | **2,957,661** | **897,522** |
 | whole data file | 473,686,016 | 25,559,040 | 42,336,256 |
 
 SH1 25k: 15,005,882 bytes of change-log leaves in a store of 132,653,056.
@@ -128,42 +134,43 @@ The same programs over stores built again from the same inputs. Stored bytes of 
 
 | Lane | SH1 100k before | after | own `typed` before | after | own `text` before | after |
 |---|---:|---:|---:|---:|---:|---:|
-| leaf headers, common prefixes, frame length | 305,120 | 112,114 | 17,370 | 2,478 | 17,370 | 3,653 |
-| flags: values | 9,010,521 | 958,089 | 345,420 | 74,348 | 345,420 | 75,182 |
-| flags: directory, keys, lengths | 16,713,962 | 124,300 | 639,628 | 28,960 | 639,628 | 29,632 |
-| slab chunks: values | 17,964,433 | 4,355,687 | 1,068,671 | 458,082 | 1,633,049 | 717,378 |
-| slab chunks: directory, keys, lengths | 61,513 | 15,016 | 3,802 | 3,107 | 5,748 | 4,158 |
-| slab extents, all lanes | 852 | 750 | 780 | 2,180 | 780 | 1,373 |
-| operand blocks and their headers, all lanes | 11,494,211 | 10,269,089 | 315,103 | 352,674 | 315,103 | 234,798 |
-| other | 712 | 674 | 563 | 700 | 563 | 646 |
-| **change-log leaves** | **55,551,324** | **15,835,719** | **2,391,337** | **922,529** | **2,957,661** | **1,066,820** |
+| leaf headers, common prefixes, frame length | 305,120 | 117,676 | 17,370 | 5,888 | 17,370 | 9,941 |
+| flags: values | 9,010,521 | 981,768 | 345,420 | 73,274 | 345,420 | 80,766 |
+| flags: directory, keys, lengths | 16,713,962 | 129,537 | 639,628 | 28,928 | 639,628 | 21,181 |
+| slab chunks: values | 17,964,433 | 4,306,535 | 1,068,671 | 206,962 | 1,633,049 | 558,072 |
+| slab chunks: directory, keys, lengths | 61,513 | 14,814 | 3,802 | 1,261 | 5,748 | 2,048 |
+| slab extents, all lanes | 852 | 750 | 780 | 1,639 | 780 | 857 |
+| operand blocks and their headers, all lanes | 11,494,211 | 10,282,346 | 315,103 | 206,796 | 315,103 | 194,386 |
+| other | 712 | 674 | 563 | 646 | 563 | 600 |
+| **change-log leaves** | **55,551,324** | **15,834,100** | **2,391,337** | **525,394** | **2,957,661** | **867,851** |
 | whole data file | 473,686,016 | 431,742,976 | 25,559,040 | 25,559,040 | 42,336,256 | 42,336,256 |
 
-SH1 25k: 15,005,882 to 4,227,657 bytes of change-log leaves; the store from 132,653,056 to 124,264,448.
+SH1 25k: 15,005,882 to 4,206,069 bytes of change-log leaves. No commit of the own stores or of SH1 100k
+stores more bytes of its log than on main.
 
-The rule for leaves passed on the way (see *A small commit*) is part of these numbers. Without it the logs
-are larger:
+Two rules about leaves are part of these numbers: one slot for a leaf passed on the way (see *A small commit*)
+and leaves of limited size (recommendation 17). This was their effect one after the other:
 
-| Store | Columns and flag blocks only | with the rule |
-|---|---:|---:|
-| SH1 100k, tree of 3,263 leaf images | 16,614,024 | 15,835,719 |
-| SH1 100k, tree of 4,832 leaf images | 17,640,363 | 16,000,140 |
-| SH1 25k, equal publication identities | 4,508,547 | 4,227,657 |
-| own `typed` | 1,022,868 | 922,529 |
-| own `text` | 1,569,596 | 1,066,820 |
+| Store | Columns and flag blocks only | with the rule for passed leaves | and small leaves |
+|---|---:|---:|---:|
+| SH1 100k, tree of 3,263 leaf images | 16,614,024 | 15,835,719 | 15,874,552 (one tree) |
+| SH1 100k, tree of 4,832 leaf images | 17,640,363 | 16,000,140 | |
+| SH1 25k | 4,508,547 | 4,227,657 | 4,206,069 |
+| own `typed` | 1,022,868 | 922,529 | 525,394 |
+| own `text` | 1,569,596 | 1,066,820 | 897,522 |
 
 Two builds of one store differ by some percent. Publication identities are random and part of the
-operand-block keys, and SH1 100k came out with one of two trees, both seen with and without the rule. Each
-row compares builds of equal shape. The 25k build with random identities has 4,341,097 bytes.
+operand-block keys, and SH1 100k came out with one of two trees. The two middle columns compare builds of equal
+shape, 25k with equal identities; the last column is one build with random identities.
 
 * The encoding of an operand block did not change. Its total moves because the counts are of leaf
   fragments: a leaf now holds the slots of more revisions, and a fragment that carries older slots
   forward counts them again. For the same reason the slab values of the own store are more than the
-  columns counted above.
+  columns counted above. Smaller leaves hold the slots of fewer revisions, so that less is carried.
 * Data files grow in steps, so that the own stores show no difference in file size. The framed bytes
-  of `typed` went from 20,515,448 to 18,984,305, those of `text` from 36,350,131 to 34,404,369.
-* The own store is the one with real times of day. Its log shrinks by 61 % (`typed`) and 64 %
-  (`text`), SH1 by 71 %: days share a divisor, times of day do not.
+  of `typed` went from 20,515,448 to 18,602,050, those of `text` from 36,350,131 to 34,243,192.
+* The log of the own store, the one with real times of day, shrinks by 78 % (`typed`) and 70 %
+  (`text`), that of SH1 by 71 %.
 * Keys, directory entries and lengths of all slots are now 0.23 MB of the SH1 100k log. That is what
   FMT-239 can still save.
 
@@ -180,6 +187,10 @@ encoding with the writer as it was, "after" adds the rule of FMT-237 for leaves 
 | 25 | 838 | 367 | 367 | 906 | 409 | 409 |
 | 26 | 837 | 366 | 366 | 905 | 1,142 | 674 |
 | all five | 75,183 | 35,475 | 35,475 | 105,164 | 137,169 | 36,221 |
+
+With small leaves in addition, commits 22 to 26 take 2,138, 665, 647, 640 and 639 bytes in `typed` (4,729 in
+all) and 2,181, 707, 689, 682 and 681 in `text` (4,940 in all). Every one is smaller than on main; commits 23
+and 24 were not before. The explanation below is that of the first two steps.
 
 **Why `text` grew.** Commit 22 has the same five new slots before and after the change of encoding, apart
 from the smaller slab. Everything else it stored were slots of older revisions, none of them changed:
@@ -209,56 +220,97 @@ two. Smaller slabs made the image that is stored for nothing larger.
 
 **What changed.** After each slot the change log marks one slot, the first with the shortest value, in a leaf
 that was copied and not changed. The serializer then writes a fragment of one slot. Nothing about the
-format, the fragment chain or the number of fragments a read loads changes; the fragment is smaller than
-the image it replaces. The bytes stored up to any commit cannot grow: a slot is stored again only when its
+format or the fragment chain changes; the fragment is smaller than the image it replaces. The bytes stored up to any commit cannot grow: a slot is stored again only when its
 last copy leaves the versioning window, and the full image stored it no later than that. A single
 commit can: it may have to carry a slot that the image of an earlier commit would have covered.
 In the five comparisons above, no commit is larger with the rule.
 No slot is searched twice and nothing is allocated.
 
-**What remains.** Commit 24 of `text` stores 25,801 bytes of slab 17 and 7,746 of operand blocks again,
+**What remained.** Commit 24 of `text` stored 25,801 bytes of slab 17 and 7,746 of operand blocks again,
 because their last copies leave the window of three revisions. That is the price of `SLIDING_SNAPSHOT` for
-any leaf that takes part in a commit. It could go only if a passed leaf did not take part at all: the
+any leaf that takes part in a commit, and it is bounded by what a leaf may hold: recommendation 17
+limits that. It could go entirely only if a passed leaf did not take part at all: the
 insert would have to compare the key before it copies, or the commit would have to take the copy and its
 fragment chain back. Both change the insert or commit path of every HOT index, which this part does not
 touch. The other HOT indexes still store passed leaves in full. One call after their insert would
 give them the same rule; its effect there is counted in a separate task.
 
-### Allocations, slots and reads
+### Size of a leaf
 
-Bytes allocated per call after warm-up, escape analysis off (`-XX:-DoEscapeAnalysis`), 20,000 records
-with flags, eight columns / 64 columns:
+Smaller slots made fuller leaves, and a commit that takes part in a leaf stores again what leaves the versioning
+window. That made small commits store up to 45,000 bytes where main stores 9,000. A limit on leaf bytes
+removes it, but one limit for all leaves splits a slab of values that hardly pack. Counted with 2,000 records and
+24 revisions; "long" slabs hold 200 records with texts of 300 characters that never repeat:
 
-| Operation | Before | After |
-|---|---:|---:|
-| flags of a record that has some | 696 / 808 | 80 / 136 |
-| flags of a record that has none | 88 / 88 | 47 / 47 |
-| first load, per record | 1,795 / 1,685 | 137 / 30 |
-| one maintenance of 20 neighbouring records | 20,234 / 24,153 | 2,928 / 3,341 |
-| one maintenance of one record | 1,109 / 1,325 | 1,827 / 2,218 |
+| Per operation | Main | 16,384 for all | 16,512 for all | 33,024 for all | **16,512, and 33,024 for one slab** |
+|---|---:|---:|---:|---:|---:|
+| read a long slab: leaves | 6.00 | 15.92 | 9.00 | 5.00 | **5.00** |
+| read a long slab: read calls | 18.2 | 38.3 | 24.5 | 16.5 | **16.5** |
+| write a long slab: bytes stored | 169,262 | 127,724 | 128,825 | 130,956 | **130,956** |
+| write a slab of one record: bytes stored | 6,798 | 3,137 | 3,147 | 4,911 | **3,147** |
+| commit of one record: bytes stored | 10,233 | 10,175 | 10,175 | 10,447 | **10,175** |
+| commit of 200 records: bytes stored | 100,712 | 74,767 | 74,767 | 76,674 | **74,767** |
+| commit of 5,000 inserts: leaves | 50.0 | 43.4 | 45.6 | 37.6 | **38.8** |
 
-| Slab of n updates, eight columns | Bytes before | after | Encode before | after | Decode before | after |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 110 | 61 | 688 | 640 | 736 | 920 |
-| 20 | 1,471 | 417 | 5,952 | 2,440 | 9,032 | 7,520 |
-| 300 | 21,527 | 5,389 | 87,512 | 32,008 | 131,112 | 103,840 |
-| 5,000 | 358,011 | 88,810 | 1,407,104 | 449,512 | 2,180,312 | 1,720,640 |
+With 33,024 for all, a commit of one record is larger than on main; with 16,384 or 16,512 for all, reading a long
+slab loads more leaves than on main. The rule with two limits is the only one of the four that does neither.
+The limits are eight and sixteen full chunks with their keys and lengths.
 
-Two numbers are higher than before. A maintenance that changes the flags of a single record allocates
-some 700 to 900 bytes more, because it rewrites the block of its neighbours. Decoding a slab of one entry
-allocates 184 bytes more, for the arrays of its lanes. Both happen once per maintenance, not per record.
+## What costs more than before
 
-Slots: 20 neighbouring records with changed flags write one slot instead of 20, a first load of 20,000
-records 530 instead of 40,002. Looking up flags takes one slot instead of two, and with rows outside
-the first slot one plus one per 2,048 columns, as before. A slab has a quarter of the chunks on SH1. The work
-budgets hold unchanged.
+The list the condition of 2026-12-25 asks for. Every number is counted; none is a time. "Main" is
+1ca9f8879, the merge base. Three sources:
 
-Instructions were not counted: the machine offers no hardware counters. No time was measured.
+* the stage `count` of [`change-log-timing.sh`](../bundles/sirix-benchmarks/scripts/change-log-timing.sh),
+  which runs the same operation with both arms: bytes allocated, slots and bytes stored, leaves and older
+  fragments loaded, read calls and bytes read. Here with 2,000 records and 12 revisions;
+* the same steps with escape analysis off, which counts objects that a fully compiled run may not create;
+* cachegrind for instructions and cache misses (48 kB first level, 2 MB last level). The container has no
+  hardware counters. A step costs a few hundred instructions more or less from run to run.
+
+### Found and removed
+
+| Operation | Main | This part, before | Now | What was done |
+|---|---:|---:|---:|---|
+| commit of one record, bytes stored | 9,885 | up to 45,000 | 9,823 | leaves of limited size, see [above](#size-of-a-leaf) |
+| first read of a slab, read calls (point query, last revision) | 59.0 | 4 more | 59.0 | a slot is taken from the newest fragment that holds it; older ones are no longer loaded |
+| maintenance after a commit of one record, read calls | 53.0 | 12 more | 52.5 | the same |
+| one changed flag row in a block of many rows: slots written, bytes allocated | 2, 4,736 | whole block rewritten | 1, 4,742 (4,978 against 5,676 without escape analysis) | rows share parts of 256 bytes, and only the parts that change are read and written |
+| lookup of a row outside part 0, bytes allocated | 344 | 454 | 88 | read in place, without a key, a view or a copy of the part |
+| lookup of a record without flags, bytes allocated | 32 | 40 | 0 | the same |
+| insert and removal of one record with flags in part 0, bytes allocated | 6,625 | more than main | 6,551 | arrays, key and work area are kept between maintenances |
+| slab of one record, bytes allocated to write it | 592 | 624 | 488 | a slab whose entries have one shape needs no map of shapes |
+| read of a slab of 200 records with long texts that never repeat: leaves, read calls | 6.0, 18.2 | 15.9, 38.3 | 5.0, 16.5 | a leaf that holds one slab only may take twice the bytes |
+| slab of 200 records with 64 columns, each with flags of its own: instructions to write / read | 4.56 / 4.02 million | 4.77 / 6.78 million | 2.91 / 2.64 million | what a column stores of each shape is worked out once |
+
+### What remains
+
+| # | Operation | Main | Now | Why it is not removed | How often |
+|---:|---|---:|---:|---|---|
+| 1 | insert and removal of one record whose block keeps its rows outside part 0, two maintenances | 6,888 bytes allocated, removal writes 2 slots | 8,711 bytes, 3 slots | The last row moves into the gap, so that no part is stored for rows nobody uses. A gap left open would cost its bytes in every later commit that carries the part | No block of the four stores: 0 of 3,685 have rows outside part 0. A full block of 1,024 records takes about 250 different flag rows of eight columns for that, or 50 of 64 columns |
+| 2 | flags of one record change, rows outside part 0 | 4,736 bytes allocated, 2 slots | 4,742 bytes, 1 slot | The part is copied out of the leaf before it is changed | as 1 |
+| 3 | insert of a record with flags | no lookup | one lookup of part 0 | The block has to be read to be changed. In exchange one slot is written, not two | Once per block and commit, not per record: SH1 100k inserts 7,830 records per commit and stores 585 flag slots |
+| 4 | stored bytes of one changed flag row | 2 slots, 37 bytes with keys and lengths | part 0 of its block, at most 2,048 bytes, 67 on average on SH1 100k, 41 in `typed` | It is what makes 1.4 million slots 14,636 | None of the 155,768 updates in the four stores changes flags; inserts and deletes do |
+| 5 | one value far from all others in a column of a slab, 200 inserts | 7,290 bytes, 24,000 allocated | 10,189 bytes, 41,936 allocated; reading it allocates less, 50,680 to 39,608 | A lane has one width, at most 64 bits a value. Exceptions would be a second form of every lane | None of the 594 lanes of the four stores is widened by 8 bits or more by one value. The worst case is 8 bytes a value |
+| 6 | writing and reading a slab of 200 records: first-level cache misses | write 3,285, read 2,111 | write 5,843, read 9,281 | The columns are passed one after the other over row objects. Last-level misses fall (835 to 238, 1,397 to 1,083) and so do instructions (1.06 to 0.24 and 1.00 to 0.28 million) | every slab |
+| 7 | lookup of a record without flags, 64 columns: instructions | 3,056, 15.8 last-level misses | 3,423, 12.9 misses | The header of the block is read and checked. Part 0 replaces two slots, the tree is smaller, and the misses fall. With 8 columns both arms are about equal | Lookups of records without flags in resources with some 64 columns |
+| 8 | bytes read by a point query in an empty cache, first revision | 122,163 | 127,553 | Same leaves and read calls. The leaf with the slab's identity also holds chunks, up to 33,024 bytes in one leaf; on main up to 65,536 | First read of a revision after opening. In the last revision it is 408,442 against 374,423 |
+| 9 | new slot in the change log | | one scan of the slots of the leaf it passes, once per leaf and commit | It finds the slot that is stored instead of the whole leaf | A leaf of flag slots has at most 16,512 bytes, some 200 slots |
+| 10 | insert into any other HOT index | | one comparison of a field with null | The limit on leaf bytes belongs to the shared insert | every insert |
+| 11 | commit that changes the flags of one record, bytes stored | 11,148 | 11,384 | The block of up to 1,024 records is one slot, stored again with its changed row | In the 24-revision store it is 11,374 against 11,290: which leaf leaves the versioning window decides |
+| 12 | maintenance of the aggregates from the log after a commit of one record, leaves loaded | 6.09, 405,944 bytes allocated | 6.62, 407,808 bytes | Limited leaves are more leaves. Read calls: 52.96 to 52.52. The outlier of row 5 loads 7.19 leaves against 8.69, with read calls 64.30 to 64.94 and bytes read 98,831 to 91,928 | every maintenance from the log |
+| 13 | point query in an empty cache, last of 24 revisions | 47 read calls, 349,000 bytes | 48, 391,000 | Not the log: strace shows the same reads of the index. Two record-page fragments now lie 42 kB apart in the smaller file, and the reader takes them in one call as it always does for near ones | Depends on where pages fall in the file; with 12 revisions 408,442 against 374,423 |
+| 14 | commit of a slab of long texts that never repeat: read calls | 73.4 | 76.9 | After a split the HOT writer checks the path and loads its small child nodes, 1 kB each; how many there are swings (55 to 87 in windows of 300 commits, on both arms). Bytes read fall from 243,865 to 199,018, bytes stored from 169,782 to 131,228 | mean of 3,000 commits; only slabs that hardly pack split leaves in every commit |
+| 15 | aggregate query in an empty cache, last revision: read calls | 480 | 485 | Same 335 leaves and 27 older fragments. Not traced; probably as 13, because the pages lie elsewhere in the smaller file. Bytes read fall from 1,700,903 to 1,501,190 | as 13 |
+| 16 | reads of revisions the aggregates trail, in an empty cache: older fragments | 35 | 37 | Leaves fall from 35 to 31 and read calls from 119 to 106 | as 12 |
+
+Page faults rise in some counts, such as the load of 20,000 flags. Less is allocated, so that no
+collection falls into the counted window and the heap is touched for the first time instead of again.
 
 ## Choices
 
 Each line is a decision a maintainer could take differently. Choices 1 to 15 were accepted on 2026-12-24, choice 16
-on 2026-12-25. All are open to change until the 1.0 format is frozen. The specification says and the code does what the third
+on 2026-12-25. Choice 17 waits for the maintainer. All are open to change until the 1.0 format is frozen. The specification says and the code does what the third
 column names.
 
 | # | Question | Accepted recommendation | What the other choice costs |
@@ -267,7 +319,7 @@ column names.
 | 2 | Offsets inside a block | stride and packed residual | Plain 10-bit offsets: 0.9 MB more on SH1. A bitmap: 2.2 MB more, but a lookup needs no search |
 | 3 | Scope of the flag dictionary | one per block | One per leaf, as the study proposed, needs the lane mode of the leaf (FMT-239), and still a key per record: 0.7 million keys on SH1 100k |
 | 4 | A default flag row for the whole log | none | Would remove most flag blocks of SH1, where every record carries flags and few different rows occur; not counted. Then the unexceptional records are the ones that must be stored, and the choice of the default row must be kept right as data changes |
-| 5 | Common divisor in number lanes | yes | Without it 1.55 MB more on SH1. With it one byte per lane where it does not help, and one 64-bit division per stored value on write |
+| 5 | Common divisor in number lanes | yes | Without it 1.55 MB more on SH1. With it one byte per lane where it does not help; the writer divides at most 64 times per lane and multiplies otherwise |
 | 6 | Value dictionary in number lanes | no | 0.8 % less on SH1, nothing on the own store, for a second form of every lane |
 | 7 | Before and after values in one lane or two | one | Two: 0.03 MB less on SH1, 0.001 MB more on the own store, and one more lane header per column in every small commit |
 | 8 | Record keys of a slab | variable-length gaps | Packed gaps: 20 % more on SH1, 12 % less on the own store. A slab is always read from its start, so random access has no user |
@@ -277,5 +329,6 @@ column names.
 | 12 | Checks of a flag lookup | header, length and the values it meets | All checks on every lookup would read the whole block; the page checksum already covers the bytes |
 | 13 | Flag changes held in memory | up to 4,096 records or 1 MiB per maintenance | Writing at once would rewrite a block for each record in it. A larger buffer saves nothing on ordered data |
 | 14 | Changed-cell bits beyond the last column | dropped | Keeping them costs up to 63 bits per shape for bits that nothing reads |
-| 15 | Flag changes of a single record | rewrite its block | Costs 700 to 900 bytes of allocation more than the row form per maintenance. A slot per record avoids that and costs 25.7 MB instead of 1.1 MB on SH1 100k |
+| 15 | Flag changes of a single record | rewrite the first part of its block | It has at most 2,048 bytes, 67 on average on SH1 100k. Two slots per record write about 37 and cost 25.7 MB instead of 1.1 MB on SH1 100k. The 700 to 900 bytes of allocation it took more when this was accepted are gone |
 | 16 | Leaves a new slot passes | one slot, for the change log only for now | The full image: 0.5 MB more in the `text` log of 26 revisions. The rule for every HOT index: its effect is counted in a separate task |
+| 17 | Bytes in a change-log leaf (**not accepted yet**) | at most 16,512, or 33,024 if all slots belong to one slab | Counted under [size of a leaf](#size-of-a-leaf): with one limit for all leaves either a small commit or the read of a slab that hardly packs does more than on main |

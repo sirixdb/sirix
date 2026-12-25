@@ -15,19 +15,26 @@
 #   count    every operation once under `perf stat` (instructions, cycles, cache misses, user mode) with
 #            bytes allocated, slots and bytes stored, index leaves and older fragments merged, read calls and
 #            bytes read; prints old against new into count.txt
-#   steps    timed pairs: single steps, among them the worst cases of both structures
+#   steps    timed pairs: single steps, among them the worst cases of both structures: encoding and
+#            decoding slabs, commits (write-*) and reads with empty caches (read-*) of nothing but a slab,
+#            and lookups and maintenance of flags
 #   reads    timed pairs: point, range, aggregate and record, warm and with empty caches, first and last
 #            revision, and a last revision that the aggregates trail by 8 (reads the log)
 #   writes   timed pairs: commits of 1, 200 and 5,000 records, a load of 20,000, and the maintenance of
 #            the temporal aggregates from the log after each kind of commit
 #   cold     timed pairs: the reads in a fresh process each, behind an eviction of the store's files
 #
-# Which stages matter most: `count` first. It takes minutes, sees changes far below the 4 % that timing
-# can resolve, and names the operations to look at. Then `writes`, because every commit of a resource
+# Which stages matter most: `count` first. It sees changes far below the 4 % that timing can resolve, needs
+# no quiet machine, and names the operations to look at. Then `writes`, because every commit of a resource
 # with a temporal aggregate goes through the change log, then `reads`. `steps` tells which part is slow
 # if one of them is; `cold` matters least, since a read touches at most one slot of the log.
 #
-# How long it takes: @DURATIONS@
+# How long a stage took on four shared, busy cores with RECORDS=2000 REVISIONS=12 HEAP=1g: build 110 s,
+# stores 8 s, answers 7 s, count 2,700 s with every operation, beside other jobs; and with one pair of
+# QUICK=1, which is no measurement: steps 205 s, reads 325 s, writes 360 s, cold 50 s. Without QUICK a pair
+# runs ten times the iterations and the stop rule wants 10 to 20 pairs, so that `reads` or `writes` can
+# take ten hours there for 10 pairs. The time with the default store, a hundred times larger, was not
+# measured. OPERATIONS narrows a stage down, such as OPERATIONS='^commit-' for the plain commits.
 #
 # This is a latency measurement, not a test: it never runs in CI. Run it alone on a quiet machine. A pair
 # whose machine was busy before either process is recorded as rejected and replaced. The output directory
@@ -224,6 +231,9 @@ counted() { # <operation>: how many times it runs, and how many times before tha
     *code-*-200 | *code-200) n=3000 warm=15000 ;;
     flags-load-* | rows-load-*) n=30 warm=60 ;;
     *code-* | flags-* | rows-*) n=20000 warm=30000 ;;
+    # A split loads the small nodes beside its path. How many there are swings over hundreds of commits.
+    write-*) n=3000 warm=300 ;;
+    read-*) n=300 warm=1500 ;;
     load-*) n=5 warm=10 ;;
     *-insert-5000) n=10 warm=20 ;;
     commit-* | maintain-*) n=100 warm=200 ;;
@@ -273,7 +283,7 @@ count() {
   case $counter in
     perf)
       perf=${PERF:-$(command -v perf || true)}
-      [[ -n $perf ]] || die "perf is missing: install it (linux-tools), name it in PERF, or set COUNTER=cachegrind"
+      [[ -x $perf ]] || die "perf is missing${perf:+ at $perf}: install it (linux-tools), name it in PERF, or set COUNTER=cachegrind"
       "$perf" stat -x, -e "$events" -o "$out/tmp/probe" -- true 2> "$out/tmp/probe.log" ||
         die "perf cannot count: $(tail -1 "$out/tmp/probe.log") (kernel.perf_event_paranoid has to be 2 or less)"
       ! grep -q '^<not supported>' "$out/tmp/probe" ||

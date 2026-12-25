@@ -536,9 +536,9 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * Split a leaf before its slots take more bytes than {@code limit} allows, keys and lengths included,
-   * instead of when they no longer fit the page. For an index whose commits are small: they store again
-   * what leaves the versioning window, which grows with the leaf.
+   * Split a leaf before its slots take more bytes than {@code limit} allows, keys and lengths
+   * included, instead of when they no longer fit the page. For an index whose commits are small: they
+   * store again what leaves the versioning window, which grows with the leaf.
    */
   protected final void limitLeaves(final LeafLimit limit) {
     leafLimit = requireNonNull(limit);
@@ -547,7 +547,9 @@ public abstract class AbstractHOTIndexWriter<K> {
   /** How many bytes the slots of a leaf may take. */
   @FunctionalInterface
   protected interface LeafLimit {
-    /** The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes. */
+    /**
+     * The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes.
+     */
     int bytes(byte[] key, int shared);
   }
 

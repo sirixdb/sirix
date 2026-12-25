@@ -335,7 +335,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
         : leaf.valueRef(entry);
   }
 
-  /** Copy a part of a block outside part 0, which must have {@code length} bytes, to the work area. */
+  /**
+   * Copy a part of a block outside part 0, which must have {@code length} bytes, to the work area.
+   */
   private void holdFlagPart(final ChangeLogFlagWork work, final long block, final int number, final int length) {
     if (block == heldBlock && number == heldNumber) {
       return;

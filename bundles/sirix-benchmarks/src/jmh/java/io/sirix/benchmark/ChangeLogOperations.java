@@ -23,9 +23,9 @@ import java.util.Random;
 /**
  * The single steps of the projection change log, each as one repeatable operation: encoding and
  * decoding a slab, committing and reading one, looking flags up, and keeping flags in one
- * maintenance. {@link #NAMES} includes
- * the shapes that are worst for slabs stored as columns and for flags stored in blocks. Uses only
- * API that main at 1ca9f8879 has too, so that the same source is built against either arm.
+ * maintenance. {@link #NAMES} includes the shapes that are worst for slabs stored as columns and
+ * for flags stored in blocks. Uses only API that main at 1ca9f8879 has too, so that the same source
+ * is built against either arm.
  *
  * <p>
  * Not thread-safe. An operation returns a value that depends on its work.
@@ -108,7 +108,9 @@ public final class ChangeLogOperations implements AutoCloseable {
     return slots;
   }
 
-  /** Bytes of the slab of a slab operation or of the average commit of {@code write-*}, 0 for others. */
+  /**
+   * Bytes of the slab of a slab operation or of the average commit of {@code write-*}, 0 for others.
+   */
   public long slabBytes() {
     return turn != 0 && name.startsWith("write")
         ? (end() - bytes) / turn

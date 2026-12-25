@@ -195,10 +195,10 @@ final class ChangeLogStorageTest {
 
   /**
    * FMT-238: a lookup allocates the row it returns, and nothing if the record has no flags. The rows
-   * of eight columns lie in part 0, those of 64 outside. Both logs are one leaf, because the search in
-   * inner nodes uses vectors, whose objects only the JIT compiler removes. The second log has more than
-   * 32 slots: for a smaller leaf whose keys differ in more than eight bytes the tree tries to build its
-   * routing index at every search.
+   * of eight columns lie in part 0, those of 64 outside. Both logs are one leaf, because the search
+   * in inner nodes uses vectors, whose objects only the JIT compiler removes. The second log has more
+   * than 32 slots: for a smaller leaf whose keys differ in more than eight bytes the tree tries to
+   * build its routing index at every search.
    */
   @ParameterizedTest
   @CsvSource({"8,300", "64,500"})

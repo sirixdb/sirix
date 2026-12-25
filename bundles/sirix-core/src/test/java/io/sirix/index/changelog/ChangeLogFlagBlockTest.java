@@ -408,7 +408,9 @@ final class ChangeLogFlagBlockTest {
     assertSame(row, ChangeLogFlagBlock.readGroup((_, _) -> row, 0, 2, columns));
   }
 
-  /** A lookup looks at the records whose offset can match, not at others, which may even be damaged. */
+  /**
+   * A lookup looks at the records whose offset can match, not at others, which may even be damaged.
+   */
   @Test
   void aLookupLooksOnlyWhereTheRecordCanBe() {
     final ChangeLogFlagBlock block = new ChangeLogFlagBlock(2);
@@ -432,8 +434,7 @@ final class ChangeLogFlagBlockTest {
     assertEquals(0, stored[base]);
     final byte[] moved = stored.clone();
     moved[base] = (byte) VarInt.zigZagEncode(-50);
-    assertEquals(ChangeLogFlagBlock.ABSENT,
-        index.locate(ChangeLogTestData.nativeCopy(moved), 0, moved.length, 50));
+    assertEquals(ChangeLogFlagBlock.ABSENT, index.locate(ChangeLogTestData.nativeCopy(moved), 0, moved.length, 50));
     assertThrows(IllegalStateException.class, () -> load(new byte[][] {stored}, 2));
   }
 
