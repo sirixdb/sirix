@@ -32,11 +32,8 @@ import it.unimi.dsi.fastutil.shorts.ShortList;
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.utils.GapList;
-import io.sirix.exception.SirixIOException;
-import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -57,33 +54,16 @@ public enum SerializationType {
       assert out != null;
       assert pageReferences != null;
 
-      try {
-        serializeBitSet(out, bitmap);
-
-        for (int index = 0; index < pageReferences.size(); index++) {
-          final PageReference pageReference = pageReferences.get(index);
-          writePageFragments(out, pageReference);
-          writeHash(out, pageReference);
-        }
-      } catch (final IOException e) {
-        throw new SirixIOException(e);
-      }
+      serializeBitSet(out, bitmap);
+      writeReferenceBlock(out, pageReferences);
     }
 
     @Override
     public void serializeReferencesPage4(BytesOut<?> out, List<PageReference> pageReferences, ShortList offsets) {
-      try {
-        out.writeByte((byte) pageReferences.size());
-        for (int index = 0; index < pageReferences.size(); index++) {
-          final PageReference pageReference = pageReferences.get(index);
-          writePageFragments(out, pageReference);
-          writeHash(out, pageReference);
-        }
-        for (int index = 0; index < offsets.size(); index++) {
-          out.writeShort(offsets.getShort(index));
-        }
-      } catch (final IOException e) {
-        throw new SirixIOException(e);
+      out.writeByte((byte) pageReferences.size());
+      writeReferenceBlock(out, pageReferences);
+      for (int index = 0; index < offsets.size(); index++) {
+        out.writeShort(offsets.getShort(index));
       }
     }
 
@@ -92,89 +72,70 @@ public enum SerializationType {
         final BytesIn<?> in) {
       assert in != null;
 
-      try {
-        final BitSet bitmap = deserializeBitSet(in);
-        if (bitmap.length() > referenceCount) {
-          throw new IllegalStateException(FormatReservations.refusedReferenceSlotMessage(referenceCount,
-              bitmap.get(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG),
-              "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")"));
-        }
-        final int length = bitmap.cardinality();
-        final GapList<PageReference> references = new GapList<>(length);
-
-        for (int offset = 0; offset < length; offset++) {
-          final PageReference reference = new PageReference();
-          readPageFragments(in, reference);
-          readHash(in, reference);
-          references.add(offset, reference);
-        }
-
-        return new DeserializedBitmapReferencesPageTuple(references, bitmap);
-      } catch (final IOException e) {
-        throw new SirixIOException(e);
+      final BitSet bitmap = deserializeBitSet(in);
+      if (bitmap.length() > referenceCount) {
+        throw new IllegalStateException(FormatReservations.refusedReferenceSlotMessage(referenceCount,
+            bitmap.get(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG),
+            "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")"));
       }
+      final int length = bitmap.cardinality();
+      final GapList<PageReference> references = new GapList<>(length);
+      readReferenceBlock(in, length, references);
+      return new DeserializedBitmapReferencesPageTuple(references, bitmap);
     }
 
     @Override
     public DeserializedReferencesPage4Tuple deserializeReferencesPage4(BytesIn<?> in) {
-      try {
-        final byte size = in.readByte();
-        final List<PageReference> pageReferences = new ArrayList<>(4);
-        final ShortList offsets = new ShortArrayList(4);
-        for (int i = 0; i < size; i++) {
-          final var reference = new PageReference();
-          readPageFragments(in, reference);
-          readHash(in, reference);
-          pageReferences.add(reference);
-        }
-        for (int i = 0; i < size; i++) {
-          offsets.add(in.readShort());
-        }
-        return new DeserializedReferencesPage4Tuple(pageReferences, offsets);
-      } catch (final IOException e) {
-        throw new SirixIOException(e);
+      final byte size = in.readByte();
+      final List<PageReference> pageReferences = new ArrayList<>(4);
+      final ShortList offsets = new ShortArrayList(4);
+      readReferenceBlock(in, size, pageReferences);
+      for (int i = 0; i < size; i++) {
+        offsets.add(in.readShort());
       }
+      return new DeserializedReferencesPage4Tuple(pageReferences, offsets);
     }
 
     @Override
     public void serializeFullReferencesPage(BytesOut<?> out, PageReference[] pageReferences) {
-      try {
-        serializeReferencePresence(out, pageReferences);
-
-        for (int index = 0; index < pageReferences.length; index++) {
-          final PageReference pageReference = pageReferences[index];
-          if (pageReference != null) {
-            // writePageFragments already writes pageReference.getKey() as its trailing long, so the
-            // former explicit out.writeLong(getKey()) here duplicated the key (8 wasted bytes/ref).
-            // Mirrors serializeBitmapReferencesPage / serializeReferencesPage4, which never wrote it.
-            writePageFragments(out, pageReference);
-            writeHash(out, pageReference);
-          }
+      serializeReferencePresence(out, pageReferences);
+      long summary = 0;
+      boolean present = false;
+      for (final PageReference pageReference : pageReferences) {
+        if (pageReference != null) {
+          summary = ReferenceBlock.summarize(summary, pageReference);
+          present = true;
         }
-      } catch (final IOException e) {
-        throw new SirixIOException(e);
+      }
+      if (!present) {
+        return;
+      }
+      ReferenceBlock.writeHeader(out, summary, true);
+      for (final PageReference pageReference : pageReferences) {
+        if (pageReference != null) {
+          ReferenceBlock.writeReference(out, summary, pageReference, true);
+        }
       }
     }
 
     @Override
     public PageReference[] deserializeFullReferencesPage(BytesIn<?> in) {
-      try {
-        final PageReference[] references = new PageReference[Constants.INP_REFERENCE_COUNT];
-        final BitSet bitSet = deserializeBitSet(in);
-
-        for (int i = bitSet.nextSetBit(0); i >= 0; i = bitSet.nextSetBit(i + 1)) {
-          final var pageReference = new PageReference();
-          // readPageFragments reads the trailing key long and setKey()s it (mirrors the serialize
-          // side); the former explicit setKey(readLong()) here consumed a duplicate 8-byte key.
-          readPageFragments(in, pageReference);
-          readHash(in, pageReference);
-          references[i] = pageReference;
-        }
-
+      final PageReference[] references = new PageReference[Constants.INP_REFERENCE_COUNT];
+      final BitSet bitSet = deserializeBitSet(in);
+      int slot = bitSet.nextSetBit(0);
+      if (slot < 0) {
         return references;
-      } catch (final IOException e) {
-        throw new SirixIOException(e);
       }
+      final long base = ReferenceBlock.readBase(in);
+      final int form = ReferenceBlock.readHashForm(in, true);
+      int seen = 0;
+      for (; slot >= 0; slot = bitSet.nextSetBit(slot + 1)) {
+        final PageReference pageReference = new PageReference();
+        seen |= ReferenceBlock.readReference(in, base, form, pageReference);
+        references[slot] = pageReference;
+      }
+      ReferenceBlock.finish(base, form, seen);
+      return references;
     }
   };
 
@@ -187,56 +148,39 @@ public enum SerializationType {
    */
   public static final int HASH_FORM_XXH3_64 = 1;
 
-  private static void writeHash(BytesOut<?> out, PageReference pageReference) throws IOException {
-    // Other forms must not be interpreted as an 8-byte hash.
-    if (!pageReference.hasHash()) {
-      out.writeByte((byte) HASH_FORM_NONE);
-    } else {
-      out.writeByte((byte) HASH_FORM_XXH3_64);
-      // BytesOut primitives are little-endian, while the established checksum wire is the
-      // canonical big-endian representation produced by HashAlgorithm.longToBytes().
-      out.writeLong(Long.reverseBytes(pageReference.getHashAsLong()));
+  /**
+   * Write the reference block (FMT-228) of the references of a bitmap or four-slot body. A body
+   * without references has no block.
+   */
+  private static void writeReferenceBlock(final BytesOut<?> out, final List<PageReference> pageReferences) {
+    final int size = pageReferences.size();
+    if (size == 0) {
+      return;
+    }
+    long summary = 0;
+    for (int index = 0; index < size; index++) {
+      summary = ReferenceBlock.summarize(summary, pageReferences.get(index));
+    }
+    ReferenceBlock.writeHeader(out, summary, true);
+    for (int index = 0; index < size; index++) {
+      ReferenceBlock.writeReference(out, summary, pageReferences.get(index), true);
     }
   }
 
-  private static void readHash(final BytesIn<?> in, final PageReference reference) throws IOException {
-    final int hashForm = in.readByte() & 0xFF;
-    if (hashForm == HASH_FORM_XXH3_64) {
-      reference.setHash(Long.reverseBytes(in.readLong()));
-    } else if (hashForm != HASH_FORM_NONE) {
-      throw new IllegalStateException(FormatReservations.refusedHashFormMessage(hashForm,
-          "Unknown page reference hash form " + hashForm + " — supported forms are 0 (none) and 1 (XXH3-64)"));
+  /** Read a reference block of {@code count} children and append them to {@code references}. */
+  private static void readReferenceBlock(final BytesIn<?> in, final int count, final List<PageReference> references) {
+    if (count <= 0) {
+      return;
     }
-  }
-
-  private static void readPageFragments(BytesIn<?> in, PageReference reference) throws IOException {
-    final int keysSize = in.readByte() & 0xff;
-    if (keysSize > 0) {
-      for (int i = 0; i < keysSize; i++) {
-        final var revision = in.readInt();
-        final var key = in.readLong();
-        // Note: Database and resource IDs will be set by Reader.fixupPageReferenceIds()
-        // after the page is fully deserialized. This matches PostgreSQL pattern.
-        reference.addPageFragment(new PageFragmentKeyImpl(revision, key, 0, 0));
-      }
+    final long base = ReferenceBlock.readBase(in);
+    final int form = ReferenceBlock.readHashForm(in, true);
+    int seen = 0;
+    for (int index = 0; index < count; index++) {
+      final PageReference reference = new PageReference();
+      seen |= ReferenceBlock.readReference(in, base, form, reference);
+      references.add(reference);
     }
-    final long key = in.readLong();
-    reference.setKey(key);
-  }
-
-  private static void writePageFragments(BytesOut<?> out, PageReference pageReference) throws IOException {
-    final var keys = pageReference.getPageFragments();
-    if (keys.size() > 255) {
-      // The count is one byte on the wire — a silent (byte) wrap would mis-frame everything after.
-      throw new IllegalStateException("Too many page fragments to serialize: " + keys.size() + " (max 255)");
-    }
-    out.writeByte((byte) keys.size());
-    for (int index = 0; index < keys.size(); index++) {
-      final PageFragmentKey key = keys.get(index);
-      out.writeInt(key.revision());
-      out.writeLong(key.key());
-    }
-    out.writeLong(pageReference.getKey());
+    ReferenceBlock.finish(base, form, seen);
   }
 
   public static void serializeBitSet(BytesOut<?> out, final BitSet bitmap) {

@@ -12,3 +12,11 @@ HOT indirect 13 is a two-child single-mask span node. Other pages are empty root
 
 Do not regenerate with the current writer: LegacyEnvelopeImagesTest depends on
 these as an independent old-writer oracle for every page kind.
+
+Exception, made by hand for the compact reference block (FMT-228): the child references of
+5.bin and 13.bin. The old writer stored each of the eight references of the revision root as ten
+bytes (no fragment, key -15, no hash) and each of the two children of the HOT indirect page as
+nine. Those bytes were replaced by the block the wire table gives for them: base 00, hash form
+00, and one byte 04 per reference without a key. No other byte of either image was touched, and
+no writer produced the new bytes, so both images are still an oracle the current writer did not
+write. 5.bin shrank from 128 to 58 bytes and 13.bin from 47 to 33.

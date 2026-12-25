@@ -841,10 +841,10 @@ Body fields below follow the shared envelope and any extension block.
 | 10a | SINGLE_MASK: u16 LE `initialBytePos`, u64 LE `bitMask`, i16 LE `mostSignificantBitIndex` | the i16 is written but **ignored** on read; the factory recomputes it (`#HOT_INDIRECT_PAGE`: `serializePage` "SingleMask: write initialBytePos + bitMask"; `deserializePage` "SingleMask: read initialBytePos + bitMask" and the `createSpanNode` / `createMultiNode` calls) |
 | 10b | MULTI_MASK: i16 LE `mostSignificantBitIndex`, u16 LE `numExtractionBytes`, `numExtractionBytes` × u8 positions, ⌈n/8⌉ × u64 LE masks | (`#HOT_INDIRECT_PAGE`: `serializePage` "MultiMask: write extraction positions and masks"; `deserializePage` "MultiMask: read extraction positions and masks") |
 | 11 | numChildren × {u8 \| u16 LE \| i32 LE} | partial keys, width per §2.6.3 (`hot/page/HOTIndirectPage.java#writePartialKeys`; `page/PageKind.java#HOT_INDIRECT_PAGE` ("Read partial keys")) |
-| 12 | numChildren × (i64 childDiskKey, u8 fragmentCount, fragmentCount × (i32 revision, i64 key)) | child references with their fragment chains; a null child is written as key −1, count 0; `fragmentCount > 255` throws (`#HOT_INDIRECT_PAGE`: `serializePage` "Write child references"; `deserializePage` "Read child references with embedded pageFragments") |
+| 12 | reference block | the child references with their fragment chains, as one [reference block](../spec/FMT-disk-format.md#fmt-228--compact-reference-block) of `numChildren` children with hash form 0; a null child is written as a reference without a key (one byte) (`page/ReferenceBlock.java`; `page/PageKind.java#HOT_INDIRECT_PAGE`) |
 
-- The field order of a child reference (`key, count, fragments`) differs from the generic
-  reference encoding (`count, fragments, key, hash`) (`page/SerializationType.java#DATA` (`serializeBitmapReferencesPage`), `#writePageFragments`, `#readPageFragments`).
+- The children use the same reference block as every other page with child references
+  (`page/SerializationType.java#DATA`), without hashes.
 - **Child references carry no hash** (§3.6).
 - Child-count validation and its error cases follow §2.8.
 

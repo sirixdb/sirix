@@ -1048,10 +1048,6 @@ class = "io.sirix.index.IndexType"
 tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
 
 [[association]]
-class = "io.sirix.page.SerializationType"
-tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
-
-[[association]]
 class = "io.sirix.page.FlyweightNodeFactory"
 tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
 
@@ -1320,3 +1316,16 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageTest", "io.sirix.index.hot.p
 [[association]]
 class = "io.sirix.index.interval.HotOrderedStore"
 tests = ["io.sirix.index.interval.HotOrderedStorePostingTest", "io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest", "io.sirix.index.interval.ValidTimeScanWorkTest"]
+
+[[association]]
+class = "io.sirix.page.PageKind"
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest"]
+
+[[association]]
+class = "io.sirix.page.SerializationType"
+tests = ["io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest", "io.sirix.page.StrictReferenceFormatTest"]
+
+# FMT-228/229: the block's tests are named after the requirement, not after the codec class.
+[[association]]
+class = "io.sirix.page.ReferenceBlock"
+tests = ["io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest", "io.sirix.page.StrictReferenceFormatTest"]

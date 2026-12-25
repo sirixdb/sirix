@@ -249,38 +249,37 @@ final class ReservedIdentifiersConformanceTest {
   }
 
   /**
-   * An indirect page with one reference, written by hand from the kind-4 layout: kind, version,
-   * flags, the four-reference delegate ({@code 0}), one reference, then the reference itself as
-   * fragment count, key and hash form.
+   * The indirect page image with the hash form of its reference block (FMT-228) replaced and a hash
+   * behind its first child, written by hand from the kind-4 layout: kind, version, flags, the
+   * four-reference delegate ({@code 0}), the reference count, then the block: the base, the hash
+   * form, and the children.
    */
   private static byte[] indirectPageWithHashForm(final int hashForm, final byte[] hash) throws IOException {
     final byte[] plain = indirectPageImage();
     final IndirectPage page = (IndirectPage) decode(plain);
     assertEquals(4096L, page.getReferences().get(0).getKey());
-    // Locate the hash form byte of the first reference: the page's first reference is written as
-    // [fragment count u8 = 0][key i64][hash form u8], and a hash-free page holds form 0 there.
     final int formAt = firstHashFormOffset(plain);
-    assertEquals(0, plain[formAt], "a reference without a hash carries form 0");
+    assertEquals(0, plain[formAt], "a block without a hash carries form 0");
+    // The first child: 1024 bytes below the base, as a varint of two bytes. Bit 1 says that a hash
+    // follows it.
+    assertEquals((byte) 0x80, plain[formAt + 1]);
+    assertEquals(0x08, plain[formAt + 2]);
     final byte[] head = Arrays.copyOf(plain, formAt);
-    return concat(head, new byte[] {(byte) hashForm}, hash, Arrays.copyOfRange(plain, formAt + 1, plain.length));
+    return concat(head, new byte[] {(byte) hashForm, (byte) 0x82, 0x08}, hash,
+        Arrays.copyOfRange(plain, formAt + 3, plain.length));
   }
 
   /**
-   * The offset of the first reference's hash form: behind its one-byte fragment count and its key.
+   * The offset of the hash form of the page's reference block: behind the delegate type, the
+   * reference count and the base. The largest key of the page is 5120, so the base is 640 frames, a
+   * varint of two bytes.
    */
   private static int firstHashFormOffset(final byte[] indirectImage) {
-    final byte[] key = new byte[Long.BYTES];
-    long value = 4096L;
-    for (int i = 0; i < Long.BYTES; i++) {
-      key[i] = (byte) value;
-      value >>>= 8;
+    final int at = FLAGS + 1;
+    if (indirectImage[at] == 0 && indirectImage[at + 2] == (byte) 0x80 && indirectImage[at + 3] == 0x05) {
+      return at + 4;
     }
-    for (int at = FLAGS + 1; at + Long.BYTES < indirectImage.length; at++) {
-      if (indirectImage[at] == 0 && Arrays.equals(indirectImage, at + 1, at + 1 + Long.BYTES, key, 0, Long.BYTES)) {
-        return at + 1 + Long.BYTES;
-      }
-    }
-    throw new AssertionError("first reference not found in " + HexFormat.of().formatHex(indirectImage));
+    throw new AssertionError("reference block not found in " + HexFormat.of().formatHex(indirectImage));
   }
 
   @Test

@@ -326,7 +326,7 @@ pinned by `GoldenFormatTest.reservedFormatIdsArePinned`.
 | Value | Where | Reserved for | Requirement |
 |---|---|---|---|
 | codec ID `5` | every page-local codec ID field: the monolith, inline and chunked record-page bodies, region payloads, overflow payloads | Zstandard | [FMT-220](../spec/FMT-disk-format.md#fmt-220--reserved-zstandard-codec-id) |
-| flag `0x01` | indirect pages (kind 4) | a reference form other than the 1.0 form, such as varint and delta encoded references | [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag) |
+| flag `0x01` | indirect pages (kind 4) | a reference form other than the 1.0 form, such as references that are read from an older image of the page | [FMT-221](../spec/FMT-disk-format.md#fmt-221--reserved-indirect-page-reference-form-flag) |
 | `incompat` bit 0 (`0x00000001`) | the store feature words of the uber page | access-group encryption: the store holds group-encrypted content | [FMT-222](../spec/FMT-disk-format.md#fmt-222--reserved-store-feature-bit-for-access-group-encryption) |
 | extension tag `0x81` | the page-extension block of every page kind | the key generation a page is encrypted under | [FMT-223](../spec/FMT-disk-format.md#fmt-223--reserved-page-extension-tags-for-key-generation-access-group-and-per-record-key-ids) |
 | extension tag `0x82` | the page-extension block of every page kind | the access group a page belongs to | FMT-223 |
@@ -751,13 +751,24 @@ using one without its corresponding store `incompat` bit is corruption.
 
 ## 3. Integrity
 
-Generic DATA reference containers (`SerializationType.DATA`) encode the hash discriminator as
-`[hashForm u8]`: 0 means no hash, 1 means an eight-byte XXH3-64 hash in canonical big-endian order.
-Every other value is refused before consuming a hash payload. Form 2 is reserved for a future
-32-byte digest (`FormatReservations.RESERVED_HASH_FORM_DIGEST_256`) and is **not supported**; its
-refusal names the reservation. This rule applies to the four-reference, bitmap and full
-containers; it does not add hashes to offset-only HOT references. `StrictReferenceFormatTest`
-checks all unsupported form bytes.
+A page that holds child references stores them as one **reference block**
+([FMT-228](../spec/FMT-disk-format.md#fmt-228--compact-reference-block); a candidate for issue 1395
+and not decided, see [the comparison](COMPACT_REFERENCE_BLOCK.md)). The block is the base (the
+largest head key of the page, in frames of eight bytes), one hash-form byte, and one entry per
+child in slot order: the distance of its head key to the base, eight bytes of checksum if it
+carries one, and its older fragments as distances to the entry before them. It is the form of the
+four-reference, bitmap and full containers (`SerializationType.DATA`) and of the children of a HOT
+indirect page; [`ReferenceBlock`](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java)
+is its only writer and reader.
+
+The hash form is stated once per block: 0 means that no child carries a hash, 1 means an
+eight-byte XXH3-64 hash in canonical big-endian order behind every child whose hash bit is set.
+Every other value is refused before a child is read. Form 2 is reserved for a future 32-byte
+digest (`FormatReservations.RESERVED_HASH_FORM_DIGEST_256`) and is **not supported**; its refusal
+names the reservation. A HOT indirect page writes form 0 and refuses form 1: its references stay
+offset-only. A reader accepts only the image a writer emits for the references it decodes
+([FMT-229](../spec/FMT-disk-format.md#fmt-229--strict-decoding-of-the-reference-block));
+`CompactReferenceBlockStrictTest` and `StrictReferenceFormatTest` check the refusals.
 
 - Ordinary parent `PageReference`s store the page's XXH3-64 of the compressed payload, verified on
   read when `verifyChecksumsOnRead` (default true). HOT child, fragment, and side-map references

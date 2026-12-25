@@ -225,7 +225,7 @@ A salted record page MUST persist a nonzero 64-bit salt at offset 24 of its 32-b
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`deserializeSegmentRefs`; [PagePersister.java](../bundles/sirix-core/src/main/java/io/sirix/page/PagePersister.java):`deserializePage`
-- **Verified by:** [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java) **Planned:** StrictReaderFuzzTest: fixed-seed byte mutations, all prefix truncations and differential heap/segment decoders; no unbounded allocation from counts.
+- **Verified by:** [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java) (the reference block, FMT-229) **Planned:** StrictReaderFuzzTest: fixed-seed byte mutations, all prefix truncations and differential heap/segment decoders; no unbounded allocation from counts.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
@@ -688,7 +688,7 @@ Every golden image stays byte-identical.
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM`, `refuseReservedIndirectPageFlags`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`INDIRECTPAGE`, `readIndirectPageVersionAndFlags`
 - **Verified by:** [ReservedFormatIdsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedFormatIdsConformanceTest.java) (the refusal for each reference layout, with and without an extension block, before the body is read; the flags byte of every written indirect page); [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`reservedFormatIdsArePinned`; [PageEnvelopeContractTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PageEnvelopeContractTest.java) and [LegacyEnvelopeImagesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LegacyEnvelopeImagesTest.java) (unchanged kind-4 images and extension handling). **Planned:** a paired timing of the cold indirect-page read under CONV-302, with [IndirectPageReadBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/IndirectPageReadBenchmark.java).
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Decided by the maintainer on 2026-11-15 (footprint plan item S6, decision F1a). Indirect pages store every present child reference at a fixed width; a later release may want a denser reference form (varint and delta encoding of keys and offsets, or the fragment chain moved out of the parent reference), and an indirect page then has to say which form it carries. Before this requirement kind 4 assigned no flag in bits 0 to 6 and refused each of them as unknown, so no stored byte and no accepted image changes. The check lies behind the test for a nonzero flags byte that the kind-4 reader already made, once per page and outside the loop over references: a page with a zero flags byte, which is every page a 1.0 writer produces, executes the same instructions as before.
+- **Gap/note:** Decided by the maintainer on 2026-11-15 (footprint plan item S6, decision F1a). Indirect pages store every present child reference at a fixed width; a later release may want a denser reference form (varint and delta encoding of keys and offsets, or the fragment chain moved out of the parent reference), and an indirect page then has to say which form it carries. Before this requirement kind 4 assigned no flag in bits 0 to 6 and refused each of them as unknown, so no stored byte and no accepted image changes. The check lies behind the test for a nonzero flags byte that the kind-4 reader already made, once per page and outside the loop over references: a page with a zero flags byte, which is every page a 1.0 writer produces, executes the same instructions as before. Decision F1a kept the fixed-width form for 1.0. FMT-228 is a candidate that reopens it and is not decided: it makes the one 1.0 form varint and delta encoded, for every page with child references and without a flag. This reservation is not touched by it; the flag then stands for a form beyond FMT-228, of which FMT-231 is the stated candidate.
 
 Flag `0x01` of an indirect page (kind 4, FMT-201) MUST be reserved to announce a reference form
 other than the 1.0 form. A 1.0 writer MUST NOT set it: every indirect page it writes carries the
@@ -910,6 +910,168 @@ Each position MUST be a named constant.
 and for zero a superblock that validates; for every nonzero value of the tail-log reserved word
 require an invalid entry and for zero, with an otherwise intact entry, a valid one. Require that no
 feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
+
+### FMT-228 — Compact reference block
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`summarize`, `writeHeader`, `writeReference`, `readBase`, `readHashForm`, `readReference`, `finish`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOT_INDIRECT_PAGE`
+- **Verified by:** [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java) (hand-written images of each body and field; the writer against [ReferenceBlockImages.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReferenceBlockImages.java), a second encoder written from the table, for generated pages: I1); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (writing a block allocates nothing); [ParentPageBytesBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java) (the block of every stored parent page); the frozen store and page images of the format fixtures. **Planned:** a pin of one image per body in GoldenFormatTest.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Proposed for issue 1395 and not decided: a paired cold and warm timing against the fixed-width form decides whether this form or the earlier one is frozen ([plan](../docs/COMPACT_REFERENCE_BLOCK.md#timing-plan)). Before this requirement a stored reference took 18 bytes plus 12 bytes for each older fragment (10 plus 12 without a hash; a HOT child 9 plus 12), every child of a page at full width, and each of the three delegate bodies and the HOT indirect page wrote that form with its own loop. A HOT child reference stored no hash before and stores none now. The in-memory reference (key, hash, fragment list) is unchanged, so no reader of a decoded page changes.
+
+A *reference block* stores the child references of one page. For each child it holds the key of
+the child's newest page image (the *head key*), the checksum of that image if the reference
+carries one, and the older fragments a reader needs besides the head, each with its revision and
+key, newest first.
+
+The body of every page that holds its references in a reference delegate (page kinds 2, 4, 5, 6,
+8, 10, 11 and 15 to 19, in the bitmap body, the four-slot body and the full body) and the body of
+a HOT indirect page (kind 13) MUST store its child references as one reference block. No other
+form of a stored child reference belongs to the 1.0 format (FMT-404). The block stands where the
+references stood: behind the presence bitmap of a bitmap or full body, behind the slot count of a
+four-slot body and in front of its offsets, and behind the partial keys of a HOT indirect page.
+The number of children *n* is given by that part of the body. A block of zero children has no
+bytes.
+
+A key is *regular* when it is not negative and a multiple of 8; every offset of a page frame in a
+data file is regular (FMT-202). The *base* of a block is its largest regular head key, or 0 when
+no head key is regular. `uvarint` is an unsigned integer in groups of seven bits, least
+significant group first, the high bit of a byte set when another byte follows, in the smallest
+number of bytes. `svarint` is a signed integer *v* written as the `uvarint` of
+`(v << 1) ^ (v >> 63)`.
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `b` | uvarint | n > 0 | base divided by 8 |
+| `form` | u8 | n > 0 | hash form of the block: 0 = no child carries a hash, 1 = XXH3-64 in eight bytes; 2 is reserved (FMT-225) |
+| per child, in slot order | | | |
+| `a` | uvarint | always | bit 0 `F`: older fragments follow; bit 1 `H`: a hash follows; bit 2 `X`: special key. `X` = 0: the head key is base minus `a` with its low three bits cleared. `X` = 1: `a >> 3` is 0 for a reference without a key (key −15) or 1 for a raw key |
+| `key` | i64 little-endian | raw key | the head key |
+| `hash` | 8 bytes | `H` | the XXH3-64 checksum, most significant byte first |
+| `nf` | uvarint | `F` | `count << 1 \| R`; count is 1 to 255; `R` = 1: the fragment keys are raw |
+| `rev` | uvarint | `F` | revision of the first fragment, as an unsigned 32-bit number |
+| `fkey` | svarint, or i64 little-endian if `R` | `F` | first fragment: (head key − fragment key) / 8, or the raw key |
+| then count − 1 times | | | |
+| `drev` | svarint | | revision of the previous fragment minus this fragment's revision |
+| `fkey` | svarint, or i64 little-endian if `R` | | (previous fragment key − this fragment key) / 8, or the raw key |
+
+A writer MUST choose the base as defined. It MUST write a regular head key as a difference to
+the base, a reference without a key in the one-byte form, and every other head key raw. It MUST
+set `H` exactly for the references that carry a hash and `form` to 1 exactly when at least one
+child has `H`; the writer of a HOT indirect page MUST write `form` 0 and no hash. It MUST set `F`
+exactly for the references with at least one older fragment, and `R` to 0 exactly when the head
+key and every fragment key of that reference are regular. It MUST refuse to write a reference
+with more than 255 older fragments. A child that a HOT indirect page holds as absent is written as
+a reference without a key.
+
+A reader MUST rebuild, for every child, the same head key, the same hash or absence of one, and
+the same fragments in the same order with the same revisions and keys. The page frame, the page
+envelope and its flags (FMT-201, FMT-221), every part of a body in front of or behind the block,
+and every page kind without child references are unchanged.
+
+**Acceptance criteria.** For each of the four bodies write, by hand from the table, the image of a
+page with an absent child slot, a child without a key, a regular key, a raw key, a hash, one older
+fragment, several older fragments with equal and with falling revisions, a raw fragment list and
+255 fragments; require that the writer emits exactly those bytes and that the reader returns the
+references. For generated pages require that the writer's bytes equal those of a second encoder
+written from the table, and that reading them returns the page. Require that an empty block has no
+bytes. Pin one image per body.
+
+### FMT-229 — Strict decoding of the reference block
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`summarize`, `writeHeader`, `writeReference`, `readBase`, `readHashForm`, `readReference`, `finish`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOT_INDIRECT_PAGE`
+- **Verified by:** [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java) (one hand-written image per refusal next to an accepted one; every one-byte change of a set of blocks is refused or is the image of what it decodes to: I2; heap and segment input); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java). **Planned:** the one-byte changes for the block of a HOT indirect page.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Extends FMT-207 to the block of FMT-228. The design for issue 1395 also asked a reader to refuse a key at or above the offset the page itself was read from. A page decoder is not told that offset, so the rule is the writer's (TXN-617) and is tested on the file, not enforced on read; enforcing it would cost one comparison per stored key when a page is loaded ([open choice](../docs/COMPACT_REFERENCE_BLOCK.md#open-choices)).
+
+Every image of a reference block that a reader accepts MUST be the image a 1.0 writer emits for
+the references it decodes to (FMT-404). A reader MUST therefore refuse, before it hands out the
+page:
+
+- a `uvarint` or `svarint` that is longer than ten bytes, that is not in its smallest form, or
+  whose value does not fit its field (`b` above 2^60 − 1, `nf` above 511, `rev` above 2^32 − 1, a
+  revision outside the signed 32-bit range);
+- a `form` other than 0 and 1, naming the reservation for 2 (FMT-225); `form` 1 with no child
+  that has `H`; `H` in a block with `form` 0; `form` 1 in a HOT indirect page;
+- a difference in `a` that is larger than the base; a base that is not the largest regular head
+  key of the block, which includes a base other than 0 in a block without a regular head key;
+- `X` = 1 with `a >> 3` above 1; a raw head key that is regular or is −15;
+- a fragment count of 0; `R` = 0 for a reference whose head key is not regular; a fragment key
+  that `R` = 0 would place below 0 or outside the signed 64-bit range; `R` = 1 when the head key
+  and every fragment key are regular;
+- a block that ends before its last field.
+
+Bytes behind the last child are refused by the page (FMT-207). The refusal MUST be the same for
+heap and for segment input and MUST happen before the reader allocates from a count it has not
+checked. A reader MUST NOT refuse a fragment list for the order of its revisions or keys: that
+order is the writer's duty (VER-305), and a negative or zero difference is a legal value.
+
+**Acceptance criteria.** One hand-written image for each refusal above, each differing from an
+accepted image in the one field under test. For a set of accepted images of every body: change
+each byte to every other value and cut the image at every length; each result is refused or
+decodes to a page whose image is exactly the changed bytes.
+
+### FMT-230 — Size of a stored reference block
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java); [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`
+- **Verified by:** [ParentPageBytesBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ParentPageBytesBudgetTest.java) (every stored indirect page and HOT indirect page of twelve commit series against the block of its children, the bound and the fixed-width form: I6)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A work budget in bytes (CONV-301). The fixed-width form cost 18 + 12·c bytes per child with c older fragments. What stays is the shape: a parent is still written whole when one child changes, so the bytes of a commit follow the number of children of the parents it touches ([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
+
+The size of a stored reference block MUST depend on nothing but the head keys, hashes and
+fragments of its children. For a block whose keys are all regular and below 2^35 (a data file
+below 32 GiB) it MUST NOT exceed 6 bytes plus, per child, 13 bytes with a hash or 5 without, plus
+1 + 10·c bytes for c older fragments (c at most 63), and it MUST NOT exceed what the fixed-width form took: 18 + 12·c bytes per child with a hash,
+10 + 12·c without, 9 + 12·c for a HOT child. A commit MUST write an indirect page at most once, however
+many records below it changed.
+
+**Acceptance criteria.** For series of commits on a tree with about three leaf pages and on a tree
+with about forty leaf pages under one parent, at restore windows 3, 8 and 32, walk the data file.
+For every indirect page and every HOT indirect page of every commit require that its stored block
+is exactly the block of its decoded children, and compare the size of that block with the bound
+and with the fixed-width form. Require that every such page is named by a page of the commit that
+wrote it. A parent with all 1,024 children is counted by a program, not by a test
+([counts](../docs/COMPACT_REFERENCE_BLOCK.md#counted-bytes)).
+
+### FMT-231 — Owner-link form of an indirect page
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** after 1.0
+- **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RESERVED_INDIRECT_PAGE_FLAG_REFERENCE_FORM`
+- **Verified by:** No existing test mapped. **Planned:** a pin of the form; OwnerLinkPropertyTest (I7); the refusal of the flag by a 1.0 reader exists (FMT-221).
+- **Evidence class:** doc-only (open question; no behavior is chosen)
+- **Gap/note:** Not decided and not implemented. Written down so that the flag FMT-221 reserves has a stated candidate, and so that FMT-228 can be judged as its base form. The bytes are a sketch; the release that sets the flag fixes them.
+
+If adopted: an indirect page with flag `0x01` stores only the references that changed since an
+older image of the same page (its *owner*) and names that owner by key and checksum; every other
+present slot is read from the owner. A slot is either local or names exactly one owner that holds
+it locally, so a lookup visits at most one older page. A page names at most K owners. The form is
+not written for a page whose FMT-228 image is below a size threshold, and a page without links is
+an FMT-228 page, byte for byte. The store publishes one `incompat` feature bit with the commit
+that first writes such a page (FMT-403).
+
+### FMT-232 — Read cost of owner links
+
+- **Level:** MUST
+- **Status:** open
+- **Since:** after 1.0
+- **Code:** [KeyedTrieReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/KeyedTrieReader.java)
+- **Verified by:** No existing test mapped. **Planned:** OwnerLinkReadWorkBudgetTest with the engine work counters.
+- **Evidence class:** doc-only (open question; no behavior is chosen)
+- **Gap/note:** Not decided and not implemented; the budget FMT-231 would have to meet.
+
+If FMT-231 is adopted: a cold lookup reads at most one page more per trie level than without
+links. A second lookup of the same slot reads no page and does not search the page cache again:
+the resolved reference is kept in the slot of the newer page.
 
 ### FMT-233 — HOT leaf sections
 
@@ -2456,6 +2618,11 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-224 | See [FMT-224 evidence and remaining gaps](#fmt-224--retired-identifiers). | partial |
 | FMT-225 | See [FMT-225 evidence and remaining gaps](#fmt-225--identifiers-feature-bits-and-extension-tags-reserved-for-erasure-retention-and-ledger-hashes). | partial |
 | FMT-226 | See [FMT-226 evidence and remaining gaps](#fmt-226--reserved-header-fields). | partial |
+| FMT-228 | See [FMT-228 evidence and remaining gaps](#fmt-228--compact-reference-block). | partial |
+| FMT-229 | See [FMT-229 evidence and remaining gaps](#fmt-229--strict-decoding-of-the-reference-block). | partial |
+| FMT-230 | See [FMT-230 evidence and remaining gaps](#fmt-230--size-of-a-stored-reference-block). | partial |
+| FMT-231 | See [FMT-231 evidence and remaining gaps](#fmt-231--owner-link-form-of-an-indirect-page). | open |
+| FMT-232 | See [FMT-232 evidence and remaining gaps](#fmt-232--read-cost-of-owner-links). | open |
 | FMT-233 | See [FMT-233 evidence and remaining gaps](#fmt-233--hot-leaf-sections). | partial |
 | FMT-234 | See [FMT-234 evidence and remaining gaps](#fmt-234--hot-leaf-key-section). | partial |
 | FMT-235 | See [FMT-235 evidence and remaining gaps](#fmt-235--hot-leaf-value-sections). | partial |
