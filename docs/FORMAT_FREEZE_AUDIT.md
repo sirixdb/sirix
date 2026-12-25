@@ -1,0 +1,313 @@
+# Audit of the 1.0 on-disk format before the freeze
+
+**Read:** `main` at `0f01d501e` and seven storage-format branches, on 2026-12-25. **Changed:** nothing
+in the product. This page lists what would be regretted after the freeze, ranked, each with its
+evidence, the smallest change and the cost. Byte counts come from stores built for this audit; there
+are no timings in it. The one later commit on `main`, `919920878`, adds a planner and changes no storage code.
+Requirements of the FMT chapter that only a branch defines are written *branch 228*, without the prefix,
+because no chapter on `main` defines them yet.
+
+A change is only *needed before the freeze* if a later release could not make it. FMT-403 already
+allows additions: a new page kind, codec, record kind or extension entry behind an `incompat` bit. What
+it does not allow is changing the meaning or width of a field that every 1.0 store already holds. So a
+reader that is too tolerant is listed under *should be*, not under *must be*: the feature words cover it.
+
+## 1. Must be changed before the freeze
+
+| # | What | Smallest change | Bytes | Work |
+|---|---|---|---|---|
+| M1 | Three kinds of page reference carry no checksum, so damage gives wrong answers | store the XXH3-64 of the page beside the key, as every other reference does | +8 per HOT child, older fragment and overflow reference, +1 per HOT child for the form byte: 0.04 % after a load, 1.9 % after 50 small commits | small in the writer (the hash is computed already), one hash per page read cold |
+| M2 | The number of values of a path and of a name is an i32 that wraps; the store cannot be opened normally afterwards | write both as an unsigned variable-length long | 0 to −3 per path and per name | small |
+| M3 | Settings name Java classes, and an encrypted store holds the absolute path of its key | stable names, and no path | 0 in the data file | small |
+| M4 | Two branches give the change-log slab format number 5 two meanings | the later merge takes 6, or the two are merged as one form | 0 | none before the merge |
+
+### M1. References without a checksum
+
+*Where.* A reference whose page has no stored hash is read without a check and without a message:
+`io/AbstractReader.java:143` ("No hash to verify"). No hash is stored for
+
+- the children of a HOT indirect page: key and fragments only (`page/PageKind.java:5947`);
+- the older fragments of any page: revision and key only (`page/SerializationType.java:213`); in
+  `rwto29` also those of the new node-history page (kind 21);
+- the overflow references of a record page: key only. (Projection segments and long postings carry
+  their own content hash and are safe.)
+
+*Evidence.* One bit flipped per trial, checksums on, `main`; [section 6](#6-the-damage-runs) has every
+region.
+
+| Damaged page | Trials | Refused or declined | Wrong answer, no message | Raw exception | Out of memory or no end |
+|---|---:|---:|---:|---:|---:|
+| record page (kind 1) | 392 | 271 | 14 | 2 | 2 |
+| HOT leaf (kind 12) | 392 | 282 | 43 | 2 | 0 |
+| overflow page (kind 9) | 392 | 184 | 23 | 7 | 4 |
+| record page, versioning `FULL` (no older fragments) | 200 | 121 | 0 | 0 | 0 |
+
+The remaining trials changed no answer. The last row is the control: without older fragments no damage
+of a record page gave a wrong answer, so the fragments are the cause. No page that its
+parent always hashes gave a wrong answer with checksums on.
+
+*Why it cannot wait.* The rule "checksums are verified on read" holds for most pages, so nobody will
+look for the rest. A hash added later is missing in every page already written, and a 1.0 reader refuses
+the new form. Four branch requirements also rely on it: *branch 234* and *235* (`4zqbxe`), *238* (`wo4htg`)
+and *604* (`8e42tr`) leave out checks in a HOT leaf because "the page checksum protects it (FMT-202)".
+For a HOT leaf that is not true today. *Branch 228* (`i1395`) even forbids a hash for a HOT child. And hash
+form 2, reserved for ledger hashes (FMT-225), cannot cover these references, because they have no
+hash-form byte. `docs/TAMPER_EVIDENCE_PLAN.md` names the fragments and assumes that HOT trees are hashed.
+
+*Smallest change.* Use the reference form of ordinary pages: a hash-form byte per reference (or, with
+*branch 228*, the one per block, where a HOT child then sets its hash bit) and eight bytes of hash, also in
+each fragment entry and overflow reference. The writer has the value: it hashes every page it writes
+(`io/filechannel/FileChannelWriter.java:641`), and a reference that becomes a fragment entry still holds
+it.
+
+*Cost,* counted in a store of 100,000 records with a CAS, a PATH and a NAME index, `SLIDING_SNAPSHOT`:
+
+| Store | Page bytes | HOT children | Older fragments | Overflow references | Added |
+|---|---:|---:|---:|---:|---:|
+| after the load | 7,013,731 | 299 | 4 | 0 | 2,723 (0.04 %) |
+| after 50 commits of 20 changes | 23,256,538 | 6,745 | 47,092 | 0 | 437,441 (1.9 %) |
+
+Reads hash each HOT leaf and each older fragment once when it comes from the file; pages in the cache
+cost nothing. Whether that is measurable has to be timed (commands in [section 7](#7-commands)).
+
+*The alternative* is eight bytes behind the length word of every page frame, seeded with the offset of
+the frame: 0.15 % and 0.18 % in the same two stores, and it also covers the length word. It is cheaper
+but it does not find an old page left at the right offset by a lost write, and it does not help ledger
+hashes. Recommended: hashes in the references.
+
+### M2. Counts that wrap
+
+`PathNode.references` (`node/NodeKind.java:619`) and the occurrence count of a name
+(`node/HashCountEntryNode.java:61`) are i32, and are incremented without a check
+(`index/path/summary/PathNode.java:158`). One more value than 2,147,483,647 on one path writes
+−2,147,483,648 without an error, and reading the path summary back then fails with
+`references must be >= 0!`. This was run with the production
+classes on a record whose count was set to the limit, not by storing two billion values. A path is one entry per
+*distinct* path, so all rows of a table count on the same one: 21 times the 100 million rows of the
+documented ClickBench import are enough, and an array of numbers needs far fewer bytes. The child and
+descendant counts beside it are already 64 bits wide.
+
+*Change.* Write both with the unsigned variable-length form already used in the same record, hold them as
+`long`, and add an exact increment. A path with fewer than 2^28 values takes 1 to 4 bytes instead of 4.
+
+### M3. Settings that name code and places
+
+- `persistenter` holds `io.sirix.node.NodeSerializerImpl` and `byteHandlerClasses` holds the class of
+  each handler. They are read with `Class.forName` (`access/ResourceConfiguration.java:1173`, `:1228`),
+  and CONF-102 fixes the names. Renaming or moving a class after 1.0 then makes every store
+  unreadable, another implementation has to imitate Java names, and a file decides which class is
+  loaded and constructed. FMT-201 replaced enum ordinals by stable ids for the same reason.
+- An encrypted resource stores the absolute path of its own directory as the place of the key
+  (`io/bytepipe/ByteHandlerKind.java:112`). An encrypted database that was moved to another
+  directory no longer opens (`No file for encryption key found`), although the key
+  moved with it. A backup restored to another place would meet the same refusal.
+
+*Change.* `"persistenter": "default"`, handler names `deflate`, `lz4`, `encryptor`, and no path (the key
+lies in the resource; an external path may stay as an explicit option). No byte of a page changes.
+
+### M4. One number, two formats
+
+`8e42tr` and `wo4htg` both raise `ChangeLogSlab.FORMAT` from 4 to 5. In the first it means the old
+layout with narrower timestamps, in the second the column layout of *branch 237*. Each branch is right alone;
+if both merge, git reports a conflict in the layout but not in the number. Also, *branch 239* of `wo4htg`
+refers to a leaf mode of FMT-210 that `4zqbxe` removes. Requirement numbers and page kind 21 do not
+collide.
+
+## 2. Should be changed before the freeze
+
+| # | What | Evidence | Smallest change | Cost |
+|---|---|---|---|---|
+| S1 | An unreadable overflow page makes a value disappear, or a read never ends. A defect of the reader, not of the format, but 1.0 should not ship with it | `access/trx/page/NodeStorageEngineReader.java:1524`, `:1625` and `index/path/summary/PathSummaryReader.java:670` catch the error and answer "no record"; the constructor of `PathSummaryReader` then loops for ever. Seen from a single bit in a length word (`length of kind 9`) and in an image | pass the error on | 0 bytes |
+| S2 | The resource settings, `dbsetting.obj` and the index catalogue have no checksum | one bit of every byte of each file flipped: 17 of 834, 115 of 168 and 138 of 1,125 were accepted in silence (a few are harmless, such as `tRue`). Among them the restore window, the valid-time paths, the incarnation id, the database id, and paths of index definitions. Two in the catalogue gave wrong answers (an index id changed, so the index reads as empty) | a last member or attribute with the XXH3-64 of the text before it | about 30 bytes per file |
+| S3 | The index catalogue ignores attributes and elements it does not know, and `dbsetting.obj` checks its names with `assert` only | the same runs: a misspelled `validTimeFormat` is accepted; `access/DatabaseConfiguration.java:537`. FMT-403 promises the opposite for settings | refuse unknown names; give the catalogue a version attribute | about 12 bytes per catalogue |
+| S4 | Unknown bits that FMT-403 says are refused are accepted: structural flag `0x40` of a record page (`page/PageKind.java:663`), bits 3 to 7 of the record-page header flags, negative reference counts (`page/SerializationType.java:121`, read as "no reference"), one region kind twice in a table. The page key, revision and index type that a page carries are not compared with what was asked for (a record page compares its key only with its other fragments), so nothing in an intact page from another place gives it away | by reading, and by flipping each byte of the page heads with checksums off: revision, index type, the second key, header flags and salt of a record page, key and revision of a HOT leaf, and key, revision and height of a HOT node changed no answer; the feature words make it repairable later | refuse them | 0 bytes |
+| S5 | Lengths are used before they are checked: commit message (`page/PageKind.java:5546`), the arrays of the name and path-summary pages (`:6256`), node-history lists | with a checksum that matches or is off, one flipped bit gave `OutOfMemoryError` in pages of kinds 2, 5, 6 and 12 and in the node history; with checksums **on** in two record-page fragments and one overflow page (M1) | compare with the bytes that remain | 0 bytes |
+| S6 | A freed name slot gives one name two keys. `Aa` and `BB` collide; delete every `Aa`, insert `BB`: the document then holds `BB` as key 2113 and as 2112, and the lookup by name finds only the second | run with the public API; described as a known limitation in `index/name/Names.java:386`, which says that the repair needs a mark in the stored dictionary | state in the specification that a count of 0 marks a slot that was used, and stop removing the entry. The bytes for it exist | one dictionary entry per deleted name |
+| S7 | Structures that nothing uses: the changed-nodes tree (slot 1 of the revision root, i64 maximum, level byte, an empty tree at creation) and `numberOfArrays` of the name page | `access/trx/page/StorageEngineWriterFactory.java:146` creates the tree; no code adds or reads a record. `page/PageKind.java:5388` | drop them and retire slot 1 and index type 2 | −27 bytes per revision root (10 % of it), −4 per name page |
+| S8 | A HOT node whose key bits lie more than 8 bytes apart cannot use key bytes behind 255, because its positions are one byte each and count from the start of the key. Long common prefixes (URLs) then give small nodes and more pages | `index/hot/page/HOTIndirectPage.java:1541`, `index/hot/HOTIncrementalInsert.java:1018` | count the positions from the first used byte, which the node already stores as `mostSignificantBitIndex` | 0 bytes |
+| S9 | Nothing refuses the revision 2^31. At the 330 to 570 commits per second of the published benchmarks that is 44 to 75 days of commits without a pause | revision numbers are i32 in the root page, the fragment entries, the tail-log entries and the node history | refuse the commit with a message, and state in FMT that the field is to be read as unsigned later | 0 bytes |
+| S10 | `dbsetting.obj` stores the absolute path of the database, which nothing reads | `access/DatabaseConfiguration.java:426`, comment at `:539` | drop the member | shorter |
+| S11 | The two offsets at 24 and 32 of the superblock are written and hashed but not compared (known gap of FMT-102) | `io/Superblock.java`, `validate` | compare them | 0 bytes |
+
+## 3. May stay
+
+| What | Why it may stay |
+|---|---|
+| Rest of the superblock and beacon slots, end of the tail-log ring, padding behind a page: written as zero, never checked | every one of the 960 flips there changed nothing. No meaning can ever be given to them without a new layout version (FMT-403), so there is nothing a check would protect |
+| Key, revision, index type and counts stored twice in a record page (about 21 bytes) | decided in `DISK_FORMAT.md` section 5 |
+| i32 length of a page frame (2 GiB) | pages are bounded far below it |
+| 1,024 slots per record page and references per indirect page; 64 record kinds in the compact directory | raw slots carry the kind as a whole byte (FMT-225) |
+| Mixed byte order (section 4, question 4) | fixed on every machine; only untidy |
+| Page kinds without a version byte of their own (`PathStats`, some records) | the page envelope and the feature words version them |
+
+## 4. The six questions
+
+**1. Decisions that cannot be changed later, and which of them have no measurement or reason.** Fixed
+for ever by FMT-403: the superblock, beacons and tail log, the 32-byte revision record, the frame prefix
+and its alignment, and the meaning of every field of an existing page, record and slot. Most have their
+reason in FMT or in a study. Without one:
+
+- which references carry a checksum (M1): the code calls hashes in fragments a "future improvement"
+  (`access/trx/page/NodeStorageEngineReader.java:4269`), and no text weighs the cost;
+- i32 for the counts of M2, beside 64-bit counts in the same record;
+- one-byte key positions in HOT nodes (S8);
+- the forms of the open branches. Their bytes are counted, and their paired timings have a script each,
+  but on 2026-12-25 the branches record no result: temporal aggregates (`8e42tr`), change log (`wo4htg`), projection
+  integers (`8pwz8h`), node history (`rwto29`), HOT leaf sections (`4zqbxe`). The compact reference block
+  (`i1395`) is marked "proposed and not decided";
+- FMT-208 asks for a frozen corpus of stores. It does not exist yet, so after the freeze nothing would
+  notice a changed byte except the golden pins.
+
+**2. Can every structure grow?**
+
+| What | Limit | Set by | Growth |
+|---|---|---|---|
+| file size | 2^63 bytes | i64 offsets in references, revision records, tail log | enough |
+| nodes, pages | 2^63 | variable-length i64 keys; 8 levels of 1,024 | enough |
+| values per path, uses per name | 2^31 − 1 | i32 | **no (M2)** |
+| revisions | 2^31 − 1 | i32 in five structures | as unsigned later (S9) |
+| page kinds, index types | 128, 128 | signed id byte | enough; 7, 14 retired, 20 and 14 reserved |
+| record kinds | 64 in the directory, 256 as raw slots | 6 bits; one byte | enough |
+| record inside a page | 1,023 bytes | 10 bits of the compact directory | longer values go to overflow pages |
+| older fragments of a page | 255 | u8 | refused by the writer |
+| templates of a record page | 255 | u8 | falls back to plain records |
+| indexes of one type | 1,024 | references of the index page | a deeper tree needs an `incompat` bit |
+| HOT leaf | 512 entries, 65,536 bytes, u16 lengths | leaf header | long postings and segments go to side pages |
+| HOT node | 32 children, height 255, key bits below 2^15 | u8 height, i16 bit index | key bytes above 255: S8 |
+| rows of a projection | 2^24 groups of at most 1,024 rows (1.7 · 10^10) | slot number; fences start at 2^42 | refused above it |
+| names | 2^32 keys, linear probing | i32 key from `String.hashCode` | S6 |
+| page flags, extension entries | 7 bits, 255 tags | page envelope | enough |
+| feature words | 24 core bits in each of three | uber page | enough |
+| checksum | hash-form byte per reference | FMT-207 | **not for the references of M1** |
+| codec | one id byte; Zstandard has id 5 | FMT-220 | enough |
+| encryption | one key per resource; three tags and a bit reserved | FMT-222, FMT-223 | enough; key path M3 |
+| erasing single records | record kinds 46 and 47, page kind 20, bits and tags reserved | FMT-225 | enough. An erased page changes its bytes, so its parents' hashes no longer match; the reserved redaction bit makes older readers refuse such a store |
+| branches of a history | not reserved | the revision number is the position in one file | possible later with a required extension entry on the revision root for the parent revision and an `incompat` bit. No byte is needed now |
+
+**3. Bytes without a reader, bytes the writer does not promise, padding.** Without a reader: the
+structures of S7, the path of S10, the two offsets of S11, the most significant bit index of a
+single-mask HOT node (read and dropped, `page/PageKind.java:5915`), and the duplicates of section 3.
+Accepted without a promise: S3 and S4. Padding is not checked (section 3 says why it may stay); the
+superblock spare bytes and the reserved word of the tail log are checked, as FMT-226 asks. The heads of
+record pages and HOT pages carry keys, revisions and, in HOT nodes, a height that reads ignore (S4).
+
+**4. The same thing encoded in two ways.** None of these gives a wrong answer; each costs a reader in
+another language one more rule. The smallest useful step is one table of the primitives in FMT.
+
+- Byte order: scalars of pages are little-endian. Big-endian are checksums, the compact directory and
+  the lengths in it, the Roaring bitmaps of the name page, headers of the temporal aggregates, the head
+  of a change-log slab, and the ordinals of postings.
+- Variable-length integers: at least three definitions, only some of which refuse a longer spelling of
+  the same number.
+- Bit lanes: the branches add six descriptions of "width, base, packed values" (*branch 228, 233, 237, 240,
+  241, 601*), with different heads and different padding rules. Each was measured for its own data. If two
+  of them can share one, it has to happen before the freeze.
+- Versions: i32 in the change-log slab on `main`, a variable-length integer in `wo4htg`, one byte in the
+  projection structures, starting at 0 in some and at 1 in others.
+- Checksums: behind the content (beacon), beside the reference (pages), in the marker (postings), in the
+  descriptor (projection segments).
+
+**5. Damaged bytes.** See [section 6](#6-the-damage-runs). In short: superblocks, beacons, revision
+records and every page that its parent hashes are safe: refused, or repaired from the second copy. The
+wrong answers, endless loops and huge allocations that remain come from the three references of M1, from
+S1, and from the files of S2.
+
+**6. Byte order, page size, locale, time zone, processor.** No dependence found in persisted bytes.
+Scalars name their byte order; the native-order accesses (`node/SegmentAccess.java`,
+`index/projection/ProjectionVectorKernels.java`, `index/hot/cache/HOTLookupKey.java`) work on memory only.
+Offsets use the constants 4,096 and 8, not the page size of the machine. Text is UTF-8; upper and lower
+case use `Locale.ROOT`; times are UTC microseconds. Vector kernels compute what is stored, not how. Two
+remarks: the settings files are read and written with the default charset of the process
+(`access/ResourceConfiguration.java:1423`, `access/DatabaseConfiguration.java:422`), which is UTF-8 unless
+`file.encoding` is set, so name UTF-8 there; and index paths are stored as the text that the query
+library prints, so a change of its quoting would change the catalogue.
+
+## 5. Order of work
+
+1. M1, together with the decision on *branch 228*, because both change the same bytes. 2. M2 and M3. 3. M4 when
+the second of the two branches merges. 4. S1 and S5, which are defects whatever the format says. 5. S2, S3,
+S6, S7 and S8, each of which changes bytes and is cheap now. 6. The timings of the branches. 7. The frozen
+corpus of FMT-208, after the last change.
+
+## 6. The damage runs
+
+[`FormatDamageFuzz`](../bundles/sirix-core/src/test/java/io/sirix/fuzz/FormatDamageFuzz.java) builds one
+store (700 records, five revisions, overflow values, Dewey IDs, node history, every index kind and a
+temporal aggregate), damages one place, opens the store as a new process would, and compares what the
+document, path summary, history, index and aggregate reads answer in each revision. It knows only the
+frame layout, so the same source ran on all seven branches.
+For `i1395` the store was built again with a wait for the aggregate after every commit, because the first
+build had merged two revisions of it; the tool now always waits. "Declined" means that an index gave no answer and
+the query reads the document instead.
+
+**`main`, checksums on.** Main and derived resource together.
+
+| Region | Trials | Refused | Declined | Wrong answer | Raw exception | No end, memory | Unchanged |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| superblock | 48 | 28 | 20 | 0 | 0 | 0 | 0 |
+| beacon | 24 | 0 | 0 | 0 | 0 | 0 | 24 |
+| unused bytes and tail-log ring | 120 | 0 | 0 | 0 | 0 | 0 | 120 |
+| revision records | 32 | 4 | 4 | 0 | 0 | 0 | 24 |
+| HOT leaf (12) | 484 | 282 | 34 | 46 | 16 | 0 | 106 |
+| HOT leaf (12), length word | 24 | 16 | 5 | 0 | 0 | 0 | 3 |
+| overflow page (9) | 392 | 184 | 0 | 23 | 7 | 4 | 174 |
+| overflow page (9), length word | 12 | 2 | 0 | 0 | 0 | 2 | 8 |
+| pages always hashed by their parent (kinds 2, 4, 5, 6, 8, 10, 11, 13, 16 to 19) | 388 | 263 | 39 | 0 | 0 | 0 | 86 |
+| pages always hashed by their parent (kinds 2, 4, 5, 6, 8, 10, 11, 13, 16 to 19), length word | 228 | 110 | 28 | 0 | 0 | 0 | 90 |
+| record page (1) | 484 | 271 | 0 | 14 | 2 | 2 | 195 |
+| record page (1), length word | 24 | 8 | 0 | 0 | 0 | 0 | 16 |
+
+**All builds, checksums on.** Images of the three page kinds of M1 (and page kind 21), both resources. The seeds are the same, so a branch that does not change a page is damaged at the same places as `main`.
+
+| Build | Trials | Refused or declined | Wrong answer | Raw exception | No end, memory |
+|---|---:|---:|---:|---:|---:|
+| main | 460 | 211 | 22 | 17 | 1 |
+| temporal aggregates (`8e42tr`) | 460 | 245 | 30 | 5 | 0 |
+| change log (`wo4htg`) | 460 | 212 | 21 | 17 | 1 |
+| projection integers (`8pwz8h`) | 460 | 211 | 22 | 17 | 1 |
+| node history (`rwto29`) | 552 | 259 | 31 | 16 | 0 |
+| HOT leaf sections (`4zqbxe`) | 460 | 207 | 29 | 13 | 1 |
+| compact references (`i1395`) | 460 | 203 | 23 | 17 | 1 |
+| unchanged HOT pages (`5gzf18`) | 460 | 214 | 23 | 17 | 1 |
+
+**All builds, checksums off.** What the decoders find alone, over the images of every page kind.
+
+| Build | Trials | Refused or declined | Wrong answer | Raw exception | No end, memory |
+|---|---:|---:|---:|---:|---:|
+| main | 360 | 107 | 12 | 13 | 4 |
+| temporal aggregates (`8e42tr`) | 345 | 111 | 10 | 19 | 1 |
+| change log (`wo4htg`) | 360 | 106 | 12 | 13 | 4 |
+| projection integers (`8pwz8h`) | 360 | 107 | 12 | 13 | 4 |
+| node history (`rwto29`) | 375 | 111 | 12 | 13 | 1 |
+| HOT leaf sections (`4zqbxe`) | 360 | 106 | 12 | 13 | 3 |
+| compact references (`i1395`) | 360 | 100 | 16 | 18 | 2 |
+| unchanged HOT pages (`5gzf18`) | 360 | 111 | 11 | 14 | 4 |
+
+## 7. Commands
+
+The tool, from the repository root, with the class path and JVM options of the `:sirix-core:test` task in
+`CP` and `OPTS`:
+
+```bash
+FUZZ="java $OPTS -cp $CP io.sirix.fuzz.FormatDamageFuzz"
+$FUZZ dir=/tmp/fuzz trials=1 only=nothing                      # build the store once
+for i in 0 1 2 3; do $FUZZ dir=/tmp/fuzz trials=12 seed=11 part=$i/4 out=/tmp/fuzz/$i.tsv & done; wait
+$FUZZ dir=/tmp/fuzz trials=300 seed=77 'only=image_of_kind_(1|9|12)'
+$FUZZ dir=/tmp/full versioning=FULL trials=200 seed=77 'only=image_of_kind_(1|9|12)'
+$FUZZ dir=/tmp/off checksums=off trials=15 seed=5 'only=(derived_)?image.*'
+$FUZZ dir=/tmp/fuzz trials=1200 seed=3 'sweep=file_ressetting.obj'
+```
+
+On a branch, compile `FormatDamageFuzz.java` against the classes of that branch. Each build got 12 trials
+per region (seed 11) and 80 for the images of kinds 1, 9, 12, 13 and 21 (seed 99) with checksums on, and
+15 per image kind (seed 5) with checksums off; `main` got 300 more for kinds 1, 9 and 12 (seed 77).
+
+M1 needs a paired timing
+([CONV-302](../spec/CONV-conventions.md#conv-302--timed-acceptance-verdict)) once it is built on a
+branch: `main` against the branch, cold and warm reads through an index and through pages with older
+fragments, and small commits. Two branches already have scripts for these paths:
+`hot-leaf-timing.sh` (`4zqbxe`) and `parent-page-timing.sh` (`i1395`), for example
+
+```bash
+SIRIX_BENCH_LEDGER=<ledger> bundles/sirix-benchmarks/scripts/parent-page-timing.sh <main SHA> <branch SHA> <output directory>
+```
