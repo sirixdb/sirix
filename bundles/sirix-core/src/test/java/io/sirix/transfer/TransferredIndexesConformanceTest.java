@@ -193,11 +193,7 @@ class TransferredIndexesConformanceTest {
   void aNumericIndexIsAsCompleteInTheCopyAsInItsSource() throws IOException {
     final IndexDef numbers = IndexDefs.createCASIdxDef(false, Type.LON, Set.of(field("n")), 0, IndexDef.DbType.JSON);
     for (final String value : List.of("1.5", "\"text\"")) {
-      final TransferTestSupport.Edit add = (writer, _) -> {
-        writer.moveTo(1);
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"n\":" + value + "}"),
-            JsonNodeTrx.Commit.NO);
-      };
+      final TransferTestSupport.Edit add = addNumber(value);
       final TransferTestSupport.Edit remove = (writer, _) -> {
         writer.moveTo(1);
         writer.moveToFirstChild();
@@ -218,6 +214,32 @@ class TransferredIndexesConformanceTest {
       assertTransferred(source);
       TransferTestSupport.delete(directory.resolve("copy"));
     }
+  }
+
+  private static TransferTestSupport.Edit addNumber(final String value) {
+    return (writer, _) -> {
+      writer.moveTo(1);
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"n\":" + value + "}"), JsonNodeTrx.Commit.NO);
+    };
+  }
+
+  /** The revert leads from an index that met a text to the one that met a fraction only. */
+  @Test
+  void aRevertGivesANumericIndexTheStatementOfItsRevisionBack() throws IOException {
+    final IndexDef numbers = IndexDefs.createCASIdxDef(false, Type.LON, Set.of(field("n")), 0, IndexDef.DbType.JSON);
+    final Path source = write(directory.resolve("source"), records(), insert(RECORDS), create(numbers),
+        addNumber("1.5"), addNumber("\"text\""), (writer, _) -> writer.revertTo(3), MORE);
+    try (var database = Databases.openJsonDatabase(source); var session = database.beginResourceSession(RESOURCE)) {
+      final var numeric = new ArrayList<Boolean>();
+      for (int revision = 2; revision <= 6; revision++) {
+        final IndexDef index = session.getRtxIndexController(revision).getIndexes().getIndexDef(0, IndexType.CAS);
+        numeric.add(index.hasNumericValuesOnly());
+        assertEquals(revision == 2, index.hasCompleteNumericCoverage(), "test setup");
+      }
+      assertEquals(List.of(true, true, false, true, true), numeric, "test setup");
+    }
+
+    assertTransferred(source);
   }
 
   @Test

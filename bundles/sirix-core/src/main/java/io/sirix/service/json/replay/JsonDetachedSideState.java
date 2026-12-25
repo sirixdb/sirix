@@ -229,9 +229,7 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
     }
     target.persistRecord(new RevisionReferencesNode(key, revisions), IndexType.RECORD_TO_REVISIONS, 0);
     final var root = target.getActualRevisionRootPage();
-    if (key > root.getMaxNodeKeyInRecordToRevisionsIndex()) {
-      root.setMaxNodeKeyInRecordToRevisionsIndex(key);
-    }
+    root.setMaxNodeKeyInRecordToRevisionsIndex(Math.max(key, root.getMaxNodeKeyInRecordToRevisionsIndex()));
   }
 
   @Override
