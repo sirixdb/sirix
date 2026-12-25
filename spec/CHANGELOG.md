@@ -57,8 +57,11 @@
   its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
   and every remaining piece is a new one. The response maps originals to pieces; nothing about the
   origin is stored, and no stored byte changes. The interface is stable from 1.0. The interval planner,
-  the range type, the strict reading and canonical writing of bounds and the error codes are
-  implemented; no surface performs a split yet.
+  the range type, the strict reading and canonical writing of bounds, the error codes and the patch for
+  JSON records are implemented; no surface performs a split yet.
+- Make [VTP-203](VTP-valid-time-split.md#vtp-203--the-patch) precise for JSON: a repeated member name in
+  the patch text and a path that leads through a bound are malformed, a stored member name that occurs
+  more than once on a path does not apply, and a replacement by the same JSON text writes nothing.
 - Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
   and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
