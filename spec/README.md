@@ -10,7 +10,7 @@ conformance or frozen release artifact is claimed by this documentation change.
 | Chapter | Contract | Status |
 |---|---|---|
 | [CONV](CONV-conventions.md) | normative language, IDs, evidence, the traceability tool with its waivers and rollout, official work budgets, timed acceptance verdict, results ledger, nightly trend tier and the measurement of every exact-zero allocation budget | P0 draft |
-| [FMT](FMT-disk-format.md) | persisted bytes, feature negotiation, strict readers, compatibility | P0 draft |
+| [FMT](FMT-disk-format.md) / [corpus inventory](FMT-corpus-inventory.md) | persisted bytes, feature negotiation, strict readers, compatibility | P0 draft |
 | [TXN](TXN-transactions-durability.md) | isolation, durability, recovery, async commits, hooks and backup consistency | P0 draft |
 | [VER](VER-versioning-bitemporal.md) | revisions, timestamps, retention representation, versioning equivalence | P0 core draft |
 | [CONF](CONF-configuration.md) | persisted database/resource settings and format-affecting defaults | P0 persisted-settings draft |
