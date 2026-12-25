@@ -17,6 +17,7 @@ import io.sirix.index.SearchMode;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.changelog.ChangeLogSlab;
 import io.sirix.index.changelog.ChangeLogStorage;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.path.json.JsonPCRCollector;
@@ -57,6 +58,9 @@ final class RestoreWindowHistories {
   /** Entries present after the first commit: many more than one commit touches, less than a page. */
   private static final int BASE_ENTRIES = 60;
 
+  /** More than one HOT leaf holds, so the leaves hang under an inner page. */
+  private static final int ENTRIES_OF_TWO_LEAVES = HOTLeafPage.MAX_ENTRIES + 8;
+
   private RestoreWindowHistories() {}
 
   /** A deterministic stream of changes to one page kind, and the model of its content. */
@@ -83,9 +87,11 @@ final class RestoreWindowHistories {
         NameDictionaryHistory::new), RECORD_TO_REVISIONS(
             () -> new RecordHistory(IndexType.RECORD_TO_REVISIONS, 0, false)), CHANGED_NODES(
                 () -> new RecordHistory(IndexType.CHANGED_NODES, -1, true)), HOT_PATH(PathIndexHistory::new), HOT_CAS(
-                    CasIndexHistory::new), HOT_NAME(NameIndexHistory::new), HOT_VALIDTIME(
-                        ValidTimeHistory::new), HOT_PROJECTION(ProjectionHistory::new), HOT_TEMPORAL_AGGREGATE(
-                            TemporalAggregateHistory::new), HOT_CHANGE_LOG(ChangeLogHistory::new);
+                    () -> new CasIndexHistory(BASE_ENTRIES)), HOT_CAS_TWO_LEAVES(
+                        () -> new CasIndexHistory(ENTRIES_OF_TWO_LEAVES)), HOT_NAME(
+                            NameIndexHistory::new), HOT_VALIDTIME(ValidTimeHistory::new), HOT_PROJECTION(
+                                ProjectionHistory::new), HOT_TEMPORAL_AGGREGATE(
+                                    TemporalAggregateHistory::new), HOT_CHANGE_LOG(ChangeLogHistory::new);
 
     private final Supplier<History> factory;
 
@@ -166,7 +172,7 @@ final class RestoreWindowHistories {
     @Override
     public void create(final JsonResourceSession session, final JsonNodeTrx wtx) {
       object = wtx.insertObjectAsFirstChild().getNodeKey();
-      for (int i = 0; i < BASE_ENTRIES; i++) {
+      for (int i = 0; i < entries(); i++) {
         insert(wtx, "base" + i);
       }
     }
@@ -203,6 +209,10 @@ final class RestoreWindowHistories {
         }
       }
       return content;
+    }
+
+    int entries() {
+      return BASE_ENTRIES;
     }
 
     abstract String describe(String name, long nodeKey);
@@ -297,6 +307,17 @@ final class RestoreWindowHistories {
   }
 
   private static final class CasIndexHistory extends MemberIndexHistory {
+    private final int entries;
+
+    private CasIndexHistory(final int entries) {
+      this.entries = entries;
+    }
+
+    @Override
+    int entries() {
+      return entries;
+    }
+
     @Override
     IndexDef definition() {
       return IndexDefs.createCASIdxDef(false, Type.STR, Set.of(parse("/*", PathParser.Type.JSON)), 0,

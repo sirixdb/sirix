@@ -95,7 +95,11 @@ final class RestoreWindowConformanceTest {
     final Stream.Builder<Arguments> arguments = Stream.builder();
     for (final PageKind kind : PageKind.values()) {
       for (final VersioningType type : VersioningType.values()) {
-        for (final int window : new int[] {1, 2, 3, 5}) {
+        // Two leaves take many times longer to read; what differs there is the page above them.
+        final int[] windows = kind == PageKind.HOT_CAS_TWO_LEAVES
+            ? new int[] {1, 3}
+            : new int[] {1, 2, 3, 5};
+        for (final int window : windows) {
           arguments.add(Arguments.of(kind, type, window));
         }
       }
@@ -142,7 +146,7 @@ final class RestoreWindowConformanceTest {
   }
 
   static Stream<Arguments> windowsAroundTheLongestStoredChain() {
-    return Stream.of(PageKind.DOCUMENT, PageKind.HOT_NAME)
+    return Stream.of(PageKind.DOCUMENT, PageKind.HOT_NAME, PageKind.HOT_CAS_TWO_LEAVES)
                  .flatMap(kind -> Stream.of(VersioningType.values())
                                         .flatMap(type -> Stream.of(LONGEST_CHAIN, LONGEST_CHAIN + 1, Integer.MAX_VALUE)
                                                                .map(window -> Arguments.of(kind, type, window))));
