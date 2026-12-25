@@ -95,6 +95,17 @@ final class HOTLargeValueInsertTest {
         0ff1/16000 079d/16000 0ef1/16000 03a5/16000 0391/16000 03a1/16000 0399/16000 0311/16000
         02b5/16000 038d/16000
         """),
+    /**
+     * The last of 39 inserts splits a full node and gives its key a branch of its own. A leaf on the
+     * other side of the branch has a key on the side of the new one, which a lookup must still find.
+     */
+    BRANCH_IN_FULL_NODE("""
+        14434407/1 14434406/65520 1445a400/1 145327f6/1 145327f7/65520 00d964b5/1 149b84/1 144707/1
+        145185/1 144305/1 1449/1 129d07b3/1 14df8656/1 16c1/1 14434674/1 045f/1 169fc7/1 1603/1
+        144f6696/1 061b/1 169987/1 144525/1 145545/1 04d7/1 16c98682/1 1459/1 16d3/1 1458/1
+        16992565/1 161f47/1 169901/1 169938/1 169902/1 169968/1 16997a/1 169910/1 16993b/1 169909/1
+        16993f/1
+        """),
     /** The last insert splits a leaf of which one half needs two pages. */
     HALF_OF_TWO_PAGES("""
         2943d1/2513 29c5e9/51649 29c5f8/41 29c7e8/27738 29c5e3/20000

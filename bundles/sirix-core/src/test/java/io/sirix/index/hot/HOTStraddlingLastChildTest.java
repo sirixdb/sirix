@@ -25,8 +25,8 @@ import static io.sirix.index.hot.HOTRawTrie.value;
  * such a leaf has no place below the parent.
  *
  * <p>
- * The tries are valid and assembled by hand: no sequence of inserts is known which leaves a leaf of
- * this kind as the last child of its node. Bit 0 is the first bit of a key, 0x80 of its first byte.
+ * One trie is the result of ordinary operations. The others are valid, assembled by hand and small
+ * enough to read. Bit 0 is the first bit of a key, 0x80 of its first byte.
  * </p>
  */
 @Verifies("FMT-309")
@@ -59,6 +59,40 @@ final class HOTStraddlingLastChildTest {
     references[children - 1] = trie.leaf(lastSize, lastKeys);
     partials[children - 1] = 32;
     return trie.node(new int[] {7, 11, 12, 13, 14, 15}, partials, references);
+  }
+
+  /**
+   * Puts of a key and the size of its value, none for a deletion, and commits (C). The last but one
+   * leaves a full node below the root, on bits 16 to 21, with {169987, 169fc7} as its last child,
+   * whose keys differ at bit 13. The last one goes between the two.
+   */
+  private static final String OPERATIONS = """
+      14434406/65532 1445a400/0 145327f7/65532 00d964b5/0 149b84/0 14434430/0 145d/0 144707/0
+      145547/65532 145185/0 144706/0 144305/0 1449/0 129d07b3/0 14df8656/0 16c1/0 14434674/0
+      045f/0 169fc7/0 1603/0 144f6697/65532 169987/0 1401/0 144525/0 061b/0 C 145545/0 141d2502/0
+      04d7/0 14df86c6/0 16c98682/0 14570672/0 144767/0 16d3/0 144727/0 1459/65532 145747/0 144d/0
+      C 161f47/0 16992565/0 169900/65532 169904/0 169908/0 16990c/0 169910/0 169914/0 169918/0
+      16991c/0 169928/0 16992c/0 169930/0 169934/0 169938/0 16993c/0 169940/0 169944/0 169948/0
+      16994c/0 169950/0 169954/0 169958/0 16995c/0 169960/0 169964/0 169968/0 16996c/0 169970/0
+      169974/0 169978/0 16997c/0 1699dc/0
+      """;
+
+  @Test
+  void ordinaryOperationsBuildAFullNodeWithSuchALastChild() {
+    try (HOTRawTrie trie = trie()) {
+      int fill = 0;
+      for (final String operation : OPERATIONS.strip().split("\\s+")) {
+        if (operation.equals("C")) {
+          trie.commit();
+          continue;
+        }
+        final String[] put = operation.split("/");
+        trie.put(key(put[0]), value(Integer.parseInt(put[1]), ++fill));
+        trie.check();
+      }
+      trie.commit();
+      trie.reopen();
+    }
   }
 
   /** The new key parts from the leaf at a bit its keys differ in: the leaf is split where it is. */
