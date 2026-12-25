@@ -280,6 +280,18 @@ final class ChangeLogSlabTest {
   }
 
   /** The removed form of FMT-404: an empty slab of format 4 as the last version wrote it. */
+  /** The kinds of eight columns fill three bytes to the last bit; nothing behind them is read. */
+  @Test
+  void everyTruncationOfEightColumnsIsRefused() {
+    final byte[] kinds = {1, 2, 1, 2, 1, 2, 1, 2};
+    final byte[] bytes = new ChangeLogSlab(0, 1, 0, kinds, List.of()).encode();
+    assertArrayEquals(kinds, ChangeLogSlab.decode(bytes).kinds());
+    for (int end = 0; end < bytes.length; end++) {
+      final byte[] truncated = Arrays.copyOf(bytes, end);
+      assertThrows(IllegalStateException.class, () -> ChangeLogSlab.decode(truncated));
+    }
+  }
+
   @Test
   void rowSlabsOfFormatFourAreRefused() {
     assertRefused("53434c470000000400000000000000010000000000000000000101" + "00000000");
