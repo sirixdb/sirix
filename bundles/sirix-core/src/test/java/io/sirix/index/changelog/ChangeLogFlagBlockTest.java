@@ -1,6 +1,7 @@
 package io.sirix.index.changelog;
 
 import com.sun.management.ThreadMXBean;
+import io.sirix.page.pax.VarInt;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -426,6 +427,13 @@ final class ChangeLogFlagBlockTest {
     final MemorySegment part0 = ChangeLogTestData.nativeCopy(stored);
     assertEquals(0, index.locate(part0, 0, stored.length, 200));
     assertEquals(ChangeLogFlagBlock.ABSENT, index.locate(part0, 0, stored.length, 202));
+    // The same with a base that puts the first record before the block: the second is at 51.
+    final int base = residuals - 3;
+    assertEquals(0, stored[base]);
+    final byte[] moved = stored.clone();
+    moved[base] = (byte) VarInt.zigZagEncode(-50);
+    assertEquals(ChangeLogFlagBlock.ABSENT,
+        index.locate(ChangeLogTestData.nativeCopy(moved), 0, moved.length, 50));
     assertThrows(IllegalStateException.class, () -> load(new byte[][] {stored}, 2));
   }
 

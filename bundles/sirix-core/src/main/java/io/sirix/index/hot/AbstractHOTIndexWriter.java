@@ -172,8 +172,8 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private static volatile int consolidationIntervalForTesting;
 
-  /** Bytes of slots at which an insert splits its leaf; see {@link #limitLeafBytes}. */
-  private int leafByteLimit = HOTLeafPage.DEFAULT_SIZE;
+  /** Null if leaves may fill their pages; see {@link #limitLeaves}. */
+  private @Nullable LeafLimit leafLimit;
 
   /** This writer's consolidation cadence: the production constant unless a test overrode it. */
   private final int consolidationInterval;
@@ -536,23 +536,19 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * Split a leaf before its slots take more than {@code bytes}, keys and lengths included, instead of
-   * when they no longer fit the page. For an index whose commits are small: they store again what
-   * leaves the versioning window, which grows with the leaf.
+   * Split a leaf before its slots take more bytes than {@code limit} allows, keys and lengths included,
+   * instead of when they no longer fit the page. For an index whose commits are small: they store again
+   * what leaves the versioning window, which grows with the leaf.
    */
-  protected final void limitLeafBytes(final int bytes) {
-    if (bytes < 1 || bytes > HOTLeafPage.DEFAULT_SIZE) {
-      throw new IllegalArgumentException("Leaf limit outside a page: " + bytes);
-    }
-    leafByteLimit = bytes;
+  protected final void limitLeaves(final LeafLimit limit) {
+    leafLimit = requireNonNull(limit);
   }
 
-  /**
-   * The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes. Asked
-   * only after {@link #limitLeafBytes}.
-   */
-  protected int leafByteLimit(final byte[] key, final int shared) {
-    return leafByteLimit;
+  /** How many bytes the slots of a leaf may take. */
+  @FunctionalInterface
+  protected interface LeafLimit {
+    /** The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes. */
+    int bytes(byte[] key, int shared);
   }
 
   /**
@@ -560,7 +556,8 @@ public abstract class AbstractHOTIndexWriter<K> {
    * share the whole prefix of the leaf gives the rest of it back to every slot.
    */
   private boolean exceedsLeafLimit(final HOTLeafPage leaf, final byte[] key, final int keyLen, final int valueLen) {
-    if (leafByteLimit == HOTLeafPage.DEFAULT_SIZE || !leaf.canSplit()) {
+    final LeafLimit limit = leafLimit;
+    if (limit == null || !leaf.canSplit()) {
       return false;
     }
     final int prefix = leaf.getCommonPrefixLen();
@@ -568,7 +565,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final int shared = mismatch < 0
         ? prefix
         : mismatch;
-    final long free = leafByteLimit(key, shared) - (keyLen - shared + valueLen + 2L * Short.BYTES)
+    final long free = limit.bytes(key, shared) - (keyLen - shared + valueLen + 2L * Short.BYTES)
         - (long) (prefix - shared) * leaf.getEntryCount();
     return leaf.getUsedSlotsSize() > free && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
   }
@@ -2828,7 +2825,10 @@ public abstract class AbstractHOTIndexWriter<K> {
           StructuralSplitKey.ABSENT);
       structurallyChanged = true;
     } else if (merge) {
-      structuralKey = mergeIntoLeaf(navResult, keyBuf, keyLen, valueBuf, valueLen);
+      structuralKey = exceedsLeafLimit(navResult.leaf(), keyBuf, keyLen, valueLen)
+          ? splitLeafAndDischargeOverflow(navResult, navResult.leaf(), keyBuf, keyLen, valueBuf, valueLen,
+              opaqueValue(valueBuf, valueLen))
+          : mergeIntoLeaf(navResult, keyBuf, keyLen, valueBuf, valueLen);
       structurallyChanged = structuralKey != null;
     } else {
       structuralKey = exactKeyForStructuralMutation(keyBuf, keyLen);
@@ -5023,6 +5023,15 @@ public abstract class AbstractHOTIndexWriter<K> {
     return OffPathOverflow.HANDLED;
   }
 
+  /** The value in an array of its length if the index stores opaque values, else null. */
+  private byte @Nullable [] opaqueValue(final byte[] valueBuf, final int valueLen) {
+    return indexType.hasOpaqueValues()
+        ? valueLen == valueBuf.length
+            ? valueBuf
+            : Arrays.copyOf(valueBuf, valueLen)
+        : null;
+  }
+
   /**
    * The merge outcome of {@link #doIndex}: the key belongs inside the routed leaf/bucket. Merges it
    * in; on bucket overflow defragments and retries once, then splits the leaf page and integrates the
@@ -5035,11 +5044,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     // payload (including the zero-length tombstone), so a duplicate must replace the prior value
     // byte-for-byte. Keep the opaque value slice exact once;
     // callers normally already provide an exact array, so the hot path allocates nothing.
-    final byte[] projectionValue = indexType.hasOpaqueValues()
-        ? valueLen == valueBuf.length
-            ? valueBuf
-            : Arrays.copyOf(valueBuf, valueLen)
-        : null;
+    final byte[] projectionValue = opaqueValue(valueBuf, valueLen);
     if (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME) {
       final int index = leaf.findEntry(keyBuf, keyLen);
       if (index >= 0 && NodeReferencesSerializer.isReferenced(leaf, leaf.valueRef(index))) {
@@ -5047,21 +5052,19 @@ public abstract class AbstractHOTIndexWriter<K> {
         return null;
       }
     }
-    // The check has compacted a leaf that is at its limit, so that only the split below is left.
-    final boolean fits = !exceedsLeafLimit(leaf, keyBuf, keyLen, valueLen);
     // Fast path: the entry fits the bucket. The leaf is mutated in place — already in the TIL.
     // No indirect structure changes, so no structural validation scope is needed (return null).
     // Both leaf APIs consume the valid key prefix directly. The serializer's spare buffer capacity
     // never participates in ordering and no exact-size key array is created on this path.
-    if (fits && (indexType.hasOpaqueValues()
+    if (indexType.hasOpaqueValues()
         ? leaf.putOrReplace(keyBuf, keyLen, projectionValue)
-        : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen))) {
+        : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen)) {
       return null;
     }
     // The bucket is full. compact() only repacks the physically present entries; tombstones remain
     // because removing them without also publishing a complete version boundary could resurrect an
     // older value. Retry the merge once if the bounded, leaf-local repack reclaimed space.
-    if (fits && leaf.compact() > 0 && (indexType.hasOpaqueValues()
+    if (leaf.compact() > 0 && (indexType.hasOpaqueValues()
         ? leaf.putOrReplace(keyBuf, keyLen, projectionValue)
         : leaf.mergeWithNodeRefs(keyBuf, keyLen, valueBuf, valueLen))) {
       return null;

@@ -279,6 +279,31 @@ final class ChangeLogPassedLeafTest {
         : ChangeLogStorage.slabKey(slot, 0);
   }
 
+  /** The extent has the key that is farthest from the chunks of its slab, and lies in their leaf. */
+  @Test
+  void theExtentOfASlabCountsAsPartOfIt(@TempDir final Path directory) throws IOException {
+    final int chunks = 13;
+    final Path path = create(VersioningType.SLIDING_SNAPSHOT, directory);
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("data");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertObjectAsFirstChild();
+      commit(writer, log -> {
+        for (int revision = 1; revision < 4; revision++) {
+          for (int chunk = -1; chunk < chunks; chunk++) {
+            put(log, ChangeLogStorage.slabKey(revision, chunk), bytes(chunk < 0
+                ? 24
+                : ChangeLogStorage.CHUNK_BYTES));
+          }
+        }
+      });
+    }
+    // Two lengths of two bytes and the four bytes of the chunk number go with each slot.
+    assertEquals(chunks * (ChangeLogStorage.CHUNK_BYTES + 8) + 24 + 8,
+        ChangeLogCensusMain.largestLeaf(path.resolve("resources/data/data/sirix.data")));
+    check(path);
+  }
+
   private static Map<Integer, List<String>> stored(final Path path) throws IOException {
     return ChangeLogCensusMain.keysByRevision(path.resolve("resources/data/data/sirix.data"));
   }

@@ -95,7 +95,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
 
   public ChangeLogStorage(final StorageEngineWriter writer, final int projection) {
     super(writer, IndexType.CHANGE_LOG, projection);
-    limitLeafBytes(LEAF_BYTES);
+    limitLeaves(ChangeLogStorage::leafByteLimit);
     initializeChangeLogIndex();
     reader = new HOTTrieReader(writer);
     header = get(HEADER);
@@ -651,8 +651,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     keyBuffer = buffer;
   }
 
-  @Override
-  protected int leafByteLimit(final byte[] key, final int shared) {
+  private static int leafByteLimit(final byte[] key, final int shared) {
     return shared >= SLAB_PREFIX_BYTES && key[0] == SLABS
         ? SLAB_LEAF_BYTES
         : LEAF_BYTES;
