@@ -119,8 +119,15 @@ Counted, not estimated: instructions and cache lines of one thread of a real JVM
 QEMU user emulation with a counting plugin, after a warm-up, two processes or more per figure. One
 process is not enough. The JIT compiles the same loop differently from process to process: a filter
 over the same column takes 187 instructions per value in one process of main and 276 in the next,
-whatever the form. A run whose warm-up was too short is worthless and was thrown away. There was no
-hardware counter and no quiet clock, so cycles and time are for the kit.
+whatever the form. A run whose warm-up was too short is worthless and was thrown away.
+
+**Instructions alone misled once.** The first sum of the forms executed fewer instructions than main in
+every case and still took up to twice as long: 1.51 ns per value against 0.77 for codes of 4 bits, and 6
+to 42 % more for the plain columns of the kit. The JVM puts a load together from eight bytes, which is
+many instructions the processor runs side by side, while the shifts that replaced them wait for each
+other. It showed only in processes that sum codes of one width, which is what the kit's `lane` stage
+runs; with several widths in one process the same code was faster than main. Every operation was
+therefore timed as well, see [Time](#time-in-the-container). There was no hardware counter.
 
 ### What still costs more
 
@@ -128,14 +135,14 @@ hardware counter and no quiet clock, so cycles and time are for the kit.
 |---|---|---:|---:|---|
 | Encode a lane | 64 rows, 8 distinct values | 6,230 to 6,710 | 6,780 to 7,060 instructions | The search and the sorting of the entries are fixed work, which 64 rows hardly pay for. Only the last row group of a small resource has so few rows. With 1,024 rows the same column takes 0.75 to 0.84 of main's instructions |
 | Encode a lane | any, cache lines touched | 103 to 131 (1,024 rows), 9 to 10 (64) | 132 to 194, 10 to 16 | The search for entries needs its table: 11 KB per thread, reused, in the first two cache levels. Each lane with a range has to be searched before the writer knows that it stays plain. The instructions fall by 10 to 62 % meanwhile |
+| Skip a row group by its bounds | 64 rows | 206 to 213 per row group | 216 to 250 instructions | Only small resources have such row groups. With 1,024 rows it is 0.92. It takes 0.70 to 0.83 of the time with 64 rows |
 | Place a segment | each BODY segment of a commit | 15 | 18 plain, 61 divisor, 86 dictionary instructions | The placement rule derives the plain length from the lane. Encoding the same segment takes tens of thousands |
-| Sum | plain codes of 51 bits, in a process that sums no other width | 46.7 per value | 48.4 | Of so wide a run hardly a load is saved. In a process with several widths the same sum takes 51.3 against 60.6. Needs a range of more than 2^48 within a row group, and the scan refuses such a sum over more than 16 row groups, because it could overflow |
 | Stored bytes | codes in long runs or a short cycle | 79 to 141 per segment | 101 to 206 | Only where the outer codec (FMT-216) shrinks the repeating plain bytes further than the codes: runs of 32 equal values and more, or a fixed cycle. At most 72 bytes more per segment; 20 of 264 shapes tried, while 211 got smaller, and all together 144,215 bytes became 65,847. Judging after the outer codec would need a trial compression of both forms in every commit |
 
 Two more differences are not counted as instructions. A thread that writes or reads these lanes keeps
-11 KB of tables and one state per scanned column. And the word loop has a branch per code that depends on
-the width alone; its pattern repeats after at most 64 codes, but a count cannot show whether the
-processor predicts it. The cases `even`, `late` and `huge` of the kit measure it.
+11 KB of tables and one state per scanned column. And the word loops have a branch per code or block that
+depends on the width alone; its pattern repeats after at most 64 of them. The times below contain what the
+processor mispredicts of it here; the cases `even`, `late` and `huge` of the kit measure it elsewhere.
 
 ### What was removed
 
@@ -144,7 +151,7 @@ The first version of the forms did all of this. Each cause went without a second
 | Operation | First version, against main | Cause | Now, against main |
 |---|---|---|---|
 | Encode a lane, 1,024 rows | +12,000 to +33,000 instructions | the divisor was sought in every cell by division, cells were looked up twice, the search for entries ran on when there were too many | 0.38 to 0.90 |
-| Skip a row group by its bounds | up to +82 instructions | base, divisor and entries were read before the bounds were looked at; then presence and selector still were | 0.92 (1,024 rows); 216 to 250 against 206 to 213 (64) |
+| Skip a row group by its bounds | up to +82 instructions | base, divisor and entries were read before the bounds were looked at; then presence and selector still were | 0.92 (1,024 rows); for 64 see above |
 | State of a scan | +36 bytes per column and scan | six new fields in an object made for each scan | nothing allocated without a filter |
 | `between` over 256 entries | +3,200 instructions per row group | each bound read and checked all entries | 9 entries at most for the second bound |
 | Decode, plain | up to +7 instructions per value where a process had also decoded the new forms | the loops were inlined into the scan and shared its registers | one method per target, which the JIT compiles by itself |
@@ -152,6 +159,10 @@ The first version of the forms did all of this. Each cause went without a second
 | Decode plain codes of 49 to 56 bits | +4.0 instructions per value in a process that decodes no other width | a loop of its own for the words that lie whole in the segment | 48.8 against 55.1 at 56 bits |
 | Filter a plain lane of 51 bits | +2 to +5 % in some processes | the same | 169.5 against 178.6 to 183.1 |
 | Decode wide codes in a native image | +2.3 instructions per value | words loaded once save nothing where a load is one instruction | 17.2 to 18.7 against 19.2 |
+| Decode a lane into a slab or an array | +24 bytes per segment in one process of three | with the new forms the decoder outgrew what the JIT inlines, and the cursor of the segment became an object. The counting stage of the kit found it | nothing: the decoder takes a position |
+| Sum, plain codes, one width in a process | up to twice the time, with fewer instructions | codes of 17 to 28 bits came two from a load, so that most bytes were loaded twice; the others behind a look for the end of the segment before each word | 0.4 to 0.95 of the time: up to eight codes are added at once within words loaded once |
+| Decode plain codes of 56 bits into a slab | +17 % time | a loop of its own for the words that lie whole in the segment | 0.99 |
+| Decode plain codes of 50 bits into a slab, native image | +84 % time | no loop with a load per code there, only for arrays | 0.79 |
 | Sum of a constant column | +90 to +130 instructions per row group | the state had more fields to set | the base times the number of rows |
 
 ### Reads, per value
@@ -161,8 +172,8 @@ Instructions per value, both processes; 1,024 rows unless noted. `last` is a pla
 
 | Read | Real times of day (26 bits, plain) | Whole days (divisor) | 8 status codes (dictionary) | 256 values (dictionary) | `last` (plain) | One value |
 |---|---|---|---|---|---|---|
-| sum, main | 41.0 | 41.6 | 35.1 | 61.6 to 66.6 | 60.6 | 0.56 |
-| sum, now | 29.7 | 21.9 | 12.3 to 13.0 | 27.9 to 30.6 | 51.3 | 0.43 |
+| sum, main | 39.6 to 41.0 | 37.9 to 41.6 | 29.5 to 35.1 | 61.6 to 66.6 | 58.6 to 60.6 | 0.49 to 0.56 |
+| sum, now | 23.8 to 26.5 | 12.4 to 13.1 | 12.3 to 19.2 | 27.9 to 30.6 | 41.5 | 0.30 to 0.46 |
 | least and greatest, main | 66.8 | 66.8 | 66.8 | 64.9 | 66.8 | 9.5 |
 | least and greatest, now | 35.9 to 39.9 | 38.3 to 39.4 | 26.3 to 26.8 | 37.4 | 54.2 to 55.3 | 0.28 |
 | decode into a slab, main | 63.2 | 63.2 | 63.2 | 60.3 | 63.3 | 1.54 |
@@ -171,8 +182,8 @@ Instructions per value, both processes; 1,024 rows unless noted. `last` is a pla
 | `>`, now, same compiled comparison | 156.7 | 156.8 | 156.8 | 168.9 | 169.5 | skipped |
 | `between`, main | 307.7 to 308.2 | 307.7 to 308.2 | 307.7 to 308.1 | 307.8 to 308.2 | 307.8 to 308.2 | skipped |
 | `between`, now, same compiled comparison | 284.8 | 284.9 | 285.1 | 297.5 | 296.8 | skipped |
-| sum, 64 rows, main | 45.8 to 46.2 | | | 64.0 to 64.4 (16 values) | 64.0 to 64.4 | 6.1 to 6.6 |
-| sum, 64 rows, now | 37.1 to 39.4 | | | 32.6 to 35.2 (16 values) | 56.8 to 62.4 | 6.5 to 6.7 |
+| sum, 64 rows, main | 43.7 to 46.2 | | | 64.0 to 64.4 (16 values) | 64.0 to 67.7 | 5.8 to 6.6 |
+| sum, 64 rows, now | 32.2 to 32.3 | | | 32.6 to 35.2 (16 values) | 47.9 to 48.3 | 4.6 |
 
 - **Real times of day** save no byte, and cost none and no instruction: their searches end after a few
   cells (divisor) or at the 257th distinct value (entries), and they are read and written with fewer
@@ -187,22 +198,56 @@ Instructions per value, both processes; 1,024 rows unless noted. `last` is a pla
   among them. With escape analysis each arm differs by 32 KB from process to process, in either
   direction.
 
+### Time in the container
+
+Time per value, now against main: medians of four alternating pairs of fresh processes, each of which
+reads one column with one operation, 1,024 rows. Three cells were repeated with eight or ten pairs,
+because a process of one arm or the other ran at half speed. The scan refuses a sum that its zone maps
+cannot prove to fit a long; codes of 51 bits and 256 values were summed over four row groups instead of
+16. A constant column is decided by its bounds, some 0.2 ns per value at most.
+
+| Read | 4 bits | 10 bits | 20 bits | Times of day, 26 bits | 40 bits | 51 bits | 56 bits | Whole days (divisor) | 8 codes (dictionary) | 256 values (dictionary) | One value |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| sum | 0.59 | 0.81 | 0.83 | 0.96 | 0.69 | 0.74 | refused | 0.42 | 0.68 | 0.42 | 0.62 |
+| least and greatest | 0.85 | 0.83 | 0.60 | 0.59 | 0.71 | 0.81 | 0.83 | 0.56 | 0.49 | 0.55 | 0.01 |
+| `>` | 0.52 | 0.52 | 0.50 | 0.53 | 0.62 | 0.73 | 0.79 | 0.52 | 0.52 | 0.68 | 0.86 |
+| `=` | 0.52 | 0.53 | 0.72 | 0.36 | 0.61 | 0.73 | 0.72 | 0.50 | 0.50 | 0.72 | 1.02 |
+| `between` | 0.51 | 0.37 | 0.49 | 0.51 | 0.63 | 0.74 | 0.77 | 0.52 | 0.55 | 0.67 | 0.75 |
+| sum behind a filter | 0.59 | 0.61 | 0.59 | 0.55 | 0.70 | refused | refused | 0.64 | 0.53 | refused | 0.83 |
+| decode into a slab | 0.47 | 0.65 | 0.50 | 0.40 | 0.85 | 0.73 | 0.99 | 0.39 | 0.35 | 0.40 | 0.97 |
+| decode into an array | 0.76 | 0.78 | 0.50 | 0.51 | 0.65 | 0.75 | 0.58 | 0.54 | 0.46 | 0.42 | 0.98 |
+
+- Skipping a row group by its bounds takes 0.42 to 0.71 (1,024 rows) and 0.70 to 0.83 (64).
+- With 64 rows the sums take 0.55 to 0.95 of main's time and the other reads 0.15 to 0.92.
+- Where one instruction loads eight bytes, as in a native image, sums take 0.49 to 0.75, slabs 0.47 to
+  0.80, arrays 0.55 to 0.93 and `>` 0.68 to 0.93.
+- Encoding a lane takes 0.80 to 0.99 with 1,024 and with 64 rows, also where it executes more
+  instructions than main.
+- A commit takes as long as on main. Four alternating pairs over a store of 20,000 records gave these
+  ratios of the medians per process: one time of day 1.06, 0.90, 0.88, 0.96; one value of `late` 0.95,
+  1.02, 0.95, 0.99; 200 times of day 0.97, 0.78, 1.05, 1.22; 200 values in every form 1.02, 1.05, 0.98,
+  0.99.
+
+These are no verdicts: the container has four virtual CPUs and foreign load. They found the slow sum;
+the kit decides.
+
 ## Mutation of the changed lines
 
-891 mutants, 866 detected. The other 25 have an entry in
-[mutation-dispositions.toml](../.github/mutation-dispositions.toml). 24 give the same result and take
+1,011 mutants, 984 detected. The other 27 have an entry in
+[mutation-dispositions.toml](../.github/mutation-dispositions.toml). 26 give the same result and take
 the same work, or one constant step more at a single boundary, which is what
 [CONV-201](../spec/CONV-conventions.md#conv-201--mutation-disposition-record) calls equivalent. One
 copies the state of a scan anew each time; the allocation test, which cannot run in the lane, detects
 it.
 
-The loop for wide codes that only a native image takes is tested in the lane as well, because the
-unpacker takes the choice as an argument. `projectionDirectLoadTest` repeats the unpacking tests in a
+The loops for wide codes that only a native image takes are tested in the lane as well, because the
+decoders and the sum take the choice as an argument. `projectionDirectLoadTest` repeats the unpacking tests in a
 JVM that loads eight bytes with one instruction.
 
 A mutant that changes only the work done is not equivalent. Those are visible in counters, which
-`ProjectionIntegerFormsWorkBudgetTest` checks and the compiler drops in production: which loop sums or
-decodes the codes of each width, how many codes are read with a look for the end of the segment, how
+`ProjectionIntegerFormsWorkBudgetTest` checks and the compiler drops in production: how many codes a sum
+adds at once, which loop decodes the codes of each width, how many codes are summed with a look for the
+end of the segment, how
 many entries a fold or a filter reads, and how many places the writer's search looks at. The hash of
 that search stays: without it a cell looks at 128 places instead of 1.0 to 1.4 with 256 entries.
 
