@@ -52,20 +52,20 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
 
         openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }.use { database ->
             snapshot?.requireRecordedResourcesExist(database)
-            database.beginSessionOrNotFound(resource).use { manager ->
-                if (isQuery) {
-                    requireQueryContext(ctx, manager, snapshot, nodeId)
-                    // REST-205: a query result carries no token.
-                    ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, contentType)
-                } else {
-                    val revisions = Revisions.toSerialize(ctx, manager)
-                    if (nodeId != null) {
-                        requireNodeInEveryRevision(manager, revisions, nodeId)
-                    }
-                    requireServableBody(ctx, manager, revisions, nodeId)
-                    requireReadable(manager, revisions)
-                    putReadHeaders(ctx, contentType, manager, revisions)
+            // Closing the database closes the session.
+            val manager = database.beginSessionOrNotFound(resource)
+            if (isQuery) {
+                requireQueryContext(ctx, manager, snapshot, nodeId)
+                // REST-205: a query result carries no token.
+                ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, contentType)
+            } else {
+                val revisions = Revisions.toSerialize(ctx, manager)
+                if (nodeId != null) {
+                    requireNodeInEveryRevision(manager, revisions, nodeId)
                 }
+                requireServableBody(ctx, manager, revisions, nodeId)
+                requireReadable(manager, revisions)
+                putReadHeaders(ctx, contentType, manager, revisions)
             }
         }
 

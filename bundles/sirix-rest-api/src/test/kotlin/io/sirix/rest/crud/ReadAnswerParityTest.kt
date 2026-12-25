@@ -195,9 +195,11 @@ class ReadAnswerParityTest {
                 assertEquals(status, send(client, port, HttpMethod.GET, uri, accept).statusCode(), "GET $uri")
                 assertEquals(status, send(client, port, HttpMethod.HEAD, uri, accept).statusCode(), "HEAD $uri")
             }
-            client.delete(port, HOST, format.path).putHeader("Accept", format.contentType).send().coAwait()
-            for (method in listOf(HttpMethod.GET, HttpMethod.HEAD)) {
-                assertEquals(410, send(client, port, method, before, accept).statusCode(), "$method, the resource is gone")
+            for (gone in listOf(format.path, "/${format.database}")) {
+                client.delete(port, HOST, gone).putHeader("Accept", format.contentType).send().coAwait()
+                for (method in listOf(HttpMethod.GET, HttpMethod.HEAD)) {
+                    assertEquals(410, send(client, port, method, before, accept).statusCode(), "$method, $gone is gone")
+                }
             }
         }
     }

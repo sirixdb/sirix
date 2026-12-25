@@ -290,7 +290,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         }, false).coAwait()!!
     }
 
-    abstract suspend fun openDatabase(dbFile: Path): Database<T>
+    abstract fun openDatabase(dbFile: Path): Database<T>
 
     protected abstract suspend fun getDBCollection(databaseName: String?, database: Database<T>): W
 

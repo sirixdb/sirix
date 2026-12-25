@@ -188,7 +188,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         queryContext.contextItem = dbNode
     }
 
-    override suspend fun openDatabase(dbFile: Path): Database<XmlResourceSession> {
+    override fun openDatabase(dbFile: Path): Database<XmlResourceSession> {
         return Databases.openXmlDatabase(dbFile)
     }
 

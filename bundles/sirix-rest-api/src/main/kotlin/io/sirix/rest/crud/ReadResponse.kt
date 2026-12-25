@@ -43,7 +43,7 @@ internal suspend fun isReadAsXml(ctx: RoutingContext, databasePath: Path): Boole
  * Opens the database a request addresses. A missing one answers 404; whether it is missing is asked
  * only after [open] failed, so a request that succeeds does no work for the distinction.
  */
-internal inline fun <D> openDatabaseOrNotFound(databasePath: Path, open: () -> D): D = try {
+internal fun <D> openDatabaseOrNotFound(databasePath: Path, open: () -> D): D = try {
     open()
 } catch (e: SirixUsageException) {
     if (Databases.existsDatabase(databasePath)) {

@@ -301,6 +301,26 @@ class RestMethodParityTest {
         }
     }
 
+    @Test
+    @Verifies("REST-223")
+    fun anXmlUpdateWithoutANodeActsOnTheRootElementInEveryInsertionMode() = runBlocking {
+        val format = WriteFormat.XML
+        OfflineRestServer.withHttp(directory) { client, port ->
+            format.modes.forEachIndexed { index, mode ->
+                val answers = listOf("nodeId=1", "", "nodeId=0").mapIndexed { target, node ->
+                    val path = "/db/root-$index-$target"
+                    CommitMetadataSupport.create(client, port, format, path, "", "<r><a/></r>")
+                    val query = listOf(node, mode?.let { "insert=$it" }.orEmpty()).filter { it.isNotEmpty() }.joinToString("&")
+                    val response = client.post(port, HOST, "$path?$query").putHeader("Content-Type", format.contentType)
+                        .putHeader("Accept", format.contentType).sendBuffer(Buffer.buffer("<n/>")).coAwait()
+                    val stored = client.get(port, HOST, path).putHeader("Accept", format.contentType).send().coAwait()
+                    listOf(response.statusCode(), response.bodyAsString(), stored.bodyAsString())
+                }
+                assertEquals(listOf(answers[0], answers[0]), answers.drop(1), "insert=$mode")
+            }
+        }
+    }
+
     private fun selections(fixture: RevisionHistoryFixture, format: Format): List<Read> {
         val head = RevisionHistoryFixture.REVISIONS
         val rows = ArrayList<Read>()

@@ -287,7 +287,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         }
     }
 
-    override suspend fun openDatabase(dbFile: Path): Database<JsonResourceSession> {
+    override fun openDatabase(dbFile: Path): Database<JsonResourceSession> {
         return Databases.openJsonDatabase(dbFile)
     }
 
