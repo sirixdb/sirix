@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.List;
 import java.util.SplittableRandom;
@@ -96,25 +97,71 @@ final class ProjectionIntegerFormsWorkBudgetTest {
     }
   }
 
-  /** The JVM puts a load together from bytes, so a load for each code would read most bytes twice. */
+  /**
+   * Two codes come from a load where it always holds two. Wider ones are taken from words loaded
+   * once: the JVM puts a load together from bytes, so a load for each code would read most bytes
+   * twice.
+   */
   @Test
-  void aDecodingOfWideCodesLoadsEachWordOnce() throws Exception {
-    for (int width = 29; width <= 56; width++) {
-      final long[] values = new long[ROWS];
-      final long widest = (1L << width) - 1;
-      Arrays.setAll(values, row -> row * 0x9E3779B97F4A7C15L & widest);
-      final Column column = Column.of(values);
+  void aDecodingTakesTheCheaperLoopForTheWidthOfItsCodes() throws Exception {
+    final MemorySegment slab = MemorySegment.ofArray(new long[ROWS]);
+    for (int width = 1; width <= 56; width++) {
+      final byte[] run = new byte[width * ROWS / 8 + 40];
       final int bits = width;
-      final Captured<long[]> decoded =
-          WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE).call(() -> {
-            final long[] cells = new long[ROWS];
-            ProjectionIndexRowGroupCodec.unpackInto(column.lane(), 9, ROWS, bits, 0, cells, 0);
-            return cells;
-          });
-      assertEquals(width, column.lane()[8]);
-      decoded.work()
-             .assertExactly(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE, 0,
-                 "codes of " + width + " bits decoded with a load each");
+      final int paired = width <= 28
+          ? 2 * ROWS
+          : 0;
+      WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE,
+          EngineWorkCounters.PROJECTION_CODES_DECODED_IN_PAIRS)
+                 .call(() -> ProjectionIndexRowGroupCodec.unpackInto(run, 0, ROWS, bits, 0, new long[ROWS], 0)
+                     + ProjectionIndexRowGroupCodec.unpackInto(run, 0, ROWS, bits, 0, slab, 0L))
+                 .work()
+                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE, 0,
+                     "codes of " + width + " bits decoded with a load each")
+                 .assertExactly(EngineWorkCounters.PROJECTION_CODES_DECODED_IN_PAIRS, paired,
+                     "codes of " + width + " bits decoded by the loop that takes more instructions for them");
+    }
+  }
+
+  /** What a native image does instead shows in the counter the test above expects to stay at 0. */
+  @Test
+  void aLoadForEachCodeIsCounted() throws Exception {
+    WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE).call(() -> {
+      ProjectionIndexRowGroupCodec.unpackLoaded(new byte[5 * ROWS], 0, ROWS, 40, 0, new long[ROWS], 0);
+      return null;
+    })
+               .work()
+               .assertExactly(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE, ROWS,
+                   "codes decoded with a load each");
+  }
+
+  /**
+   * Only a code that ends behind the last whole word is read with a look for the end of the array.
+   */
+  @Test
+  void onlyTheLastCodesAreReadWithALookForTheEnd() throws Exception {
+    final MemorySegment slab = MemorySegment.ofArray(new long[ROWS]);
+    for (final int count : new int[] {5, 100, ROWS}) {
+      for (int width = 1; width <= 56; width++) {
+        final byte[] run = new byte[(width * count + 7) / 8];
+        final int bits = width;
+        // A code that ends with the last whole word would load the word behind it.
+        final int lastWordEnd = run.length / 8 * 64;
+        final int atEnd = count - Math.min(count, Math.max(0, lastWordEnd - 1) / width);
+        final String what = count + " codes of " + width + " bits read with a look for the end";
+        WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_READ_AT_END)
+                   .call(() -> ProjectionIndexRowGroupCodec.sumPacked(run, 0, count, bits))
+                   .work()
+                   .assertExactly(EngineWorkCounters.PROJECTION_CODES_READ_AT_END, width > 16 && width <= 28
+                       ? 0
+                       : atEnd, what + ", sum");
+        WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_READ_AT_END)
+                   .call(() -> ProjectionIndexRowGroupCodec.unpackInto(run, 0, count, bits, 0, slab, 0L))
+                   .work()
+                   .assertExactly(EngineWorkCounters.PROJECTION_CODES_READ_AT_END, width <= 28
+                       ? 0
+                       : atEnd, what + ", segment");
+      }
     }
   }
 
@@ -189,13 +236,15 @@ final class ProjectionIntegerFormsWorkBudgetTest {
                 : Op.LE,
             entries[200])
         : ColumnPredicate.numeric(0, op, entries[64]);
-    WorkCapture.of(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES)
-               .call(() -> ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(),
-                   new ColumnPredicate[] {filter}, store.fetcher()))
-               .work()
-               .assertBetween(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES, 255, range
-                   ? 255 + 9
-                   : 255, "a range that reads the entries once per bound");
+    // Eight looks or nine find one of 255 entries; which it is depends on the bound alone.
+    final Captured<Long> filtered =
+        WorkCapture.of(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES)
+                   .call(() -> ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(),
+                       new ColumnPredicate[] {filter}, store.fetcher()));
+    filtered.work()
+            .assertExactly(EngineWorkCounters.PROJECTION_DICTIONARY_ENTRIES, range
+                ? 255 + 8
+                : 255, "a range that reads the entries once per bound");
   }
 
   /** One distinct cell more than a dictionary may have ends the search, not the last cell. */

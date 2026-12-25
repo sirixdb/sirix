@@ -5031,6 +5031,16 @@ public final class ProjectionColumnStore {
     return ProjectionIndexRowGroupCodec.codesLoadedOneByOne();
   }
 
+  /** Packed codes decoded two to a load (FMT-240). */
+  public static long codesDecodedInPairs() {
+    return ProjectionIndexRowGroupCodec.codesDecodedInPairs();
+  }
+
+  /** Packed codes read by a loop that looks for the end of the segment before each load (FMT-240). */
+  public static long codesReadAtEnd() {
+    return ProjectionIndexRowGroupCodec.codesReadAtEnd();
+  }
+
   /** Packed codes summed from words that are each loaded once (FMT-240). */
   public static long codesSummedByWord() {
     return ProjectionIndexRowGroupCodec.codesSummedByWord();

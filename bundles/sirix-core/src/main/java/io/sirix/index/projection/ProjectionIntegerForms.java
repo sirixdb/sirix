@@ -176,7 +176,8 @@ final class ProjectionIntegerForms {
     int most = 0;
     for (int width = 1; width <= ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH; width++) {
       final int room = mostBytes - segmentHead - 1 - runBytes(rowCount, width);
-      if (room < 0) {
+      if (room < Long.BYTES) {
+        // No second entry fits, and a wider code leaves still less room.
         break;
       }
       most = Math.max(most, Math.min(1 << width, room / Long.BYTES + 1));

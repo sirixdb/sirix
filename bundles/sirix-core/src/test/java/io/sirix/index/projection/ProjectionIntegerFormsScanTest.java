@@ -18,10 +18,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.Arrays;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -132,6 +135,83 @@ final class ProjectionIntegerFormsScanTest {
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(),
         new ColumnPredicate[] {ColumnPredicate.numeric(1, Op.EQ, 1)}, 0, result, store.fetcher());
     assertArrayEquals(new long[] {0, 0, Long.MAX_VALUE, Long.MIN_VALUE}, result);
+  }
+
+  /**
+   * Row group of {@code kinds} whose cell in {@code row} and {@code column} is
+   * {@code cells[column][row]}.
+   */
+  private static Store twoColumns(final byte[] kinds, final long[][] cells, final boolean[] present) {
+    final ProjectionIndexRowGroupPage page = new ProjectionIndexRowGroupPage(kinds);
+    final boolean[] no = new boolean[2];
+    for (int row = 0; row < cells[0].length; row++) {
+      page.appendRow(row + 1L, new long[] {cells[0][row], cells[1][row]}, no, new String[2], present, no, no, no);
+    }
+    return Store.of(List.of(ProjectionIndexColumnSegmentCodec.encode(page.serialize())));
+  }
+
+  @Test
+  void aConstantIsCountedOnlyInTheRowsAnotherColumnKeeps() {
+    final long[] constant = new long[100];
+    Arrays.fill(constant, 42);
+    final long[] numbers = new long[100];
+    Arrays.setAll(numbers, row -> row);
+    final byte kind = ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG;
+    final Store store =
+        twoColumns(new byte[] {kind, kind}, new long[][] {constant, numbers}, new boolean[] {true, true});
+    final long[] result = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(),
+        new ColumnPredicate[] {ColumnPredicate.numeric(1, Op.LT, 7)}, 0, result, store.fetcher());
+    assertArrayEquals(new long[] {7, 7 * 42, 42, 42}, result);
+  }
+
+  /** Without a value in the filtered column a row group is skipped, and its bits are not read. */
+  @Test
+  void aRowGroupWithoutAValueInTheFilteredColumnIsNotReadBehindItsPresence() {
+    final byte flag = ProjectionIndexRowGroupPage.COLUMN_KIND_BOOLEAN;
+    final Store store = twoColumns(new byte[] {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG, flag},
+        new long[][] {new long[100], new long[100]}, new boolean[] {true, false});
+    final byte[][] segments = store.columns().columnBytes(1, store.fetcher());
+    // The head, the bounds and the marker that no row has a value.
+    segments[0] = Arrays.copyOf(segments[0], IntegerLaneModel.LANE_OFFSET);
+    assertEquals(0, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(),
+        new ColumnPredicate[] {ColumnPredicate.booleanEq(1, false)}, store.fetcher()));
+  }
+
+  /** Decimal digits of doubles are no integer lane, whatever this thread has read before. */
+  @Test
+  void aDecimalLaneMakesTheDirectScanDecline() {
+    final Store integers = Store.of(List.of(Lane.DICTIONARY.column(false).encoded()));
+    final long[] prices = new long[ROWS];
+    Arrays.setAll(prices, row -> ProjectionDoubleEncoding.encode((7 * row + 1) / 100.0));
+    final Column column = new Column(ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE, prices, null);
+    assertEquals(ProjectionAlpEncoding.WIDTH_ESCAPE_ALP, column.lane()[8]);
+    final Store decimals = Store.of(List.of(column.encoded()));
+    final ColumnPredicate[] none = {};
+    for (int time = 0; time < 2; time++) {
+      assertTrue(ProjectionColumnSegmentFoldScan.eligible(integers.columns(), none, 0, integers.fetcher()));
+      assertFalse(ProjectionColumnSegmentFoldScan.eligible(decimals.columns(), none, 0, decimals.fetcher()));
+    }
+  }
+
+  /** The state of a scan stays with its thread: filters of other widths follow one another. */
+  @Test
+  void filtersOfGrowingAndShrinkingWidthOnANewThread() throws Exception {
+    final Store store = Store.of(List.of(Lane.WIDE_DIVISOR.column(false).encoded()));
+    final long[] sorted = Arrays.stream(Lane.WIDE_DIVISOR.column(false).values()).sorted().toArray();
+    try (ExecutorService thread = Executors.newSingleThreadExecutor()) {
+      for (final int width : new int[] {0, 1, 3, 2, 5, 1}) {
+        final ColumnPredicate[] filter =
+            IntStream.range(0, width)
+                     .mapToObj(place -> ColumnPredicate.numeric(0, Op.GE, sorted[100 * (place + 1)]))
+                     .toArray(ColumnPredicate[]::new);
+        final long left = Arrays.stream(sorted).filter(value -> width == 0 || value >= sorted[100 * width]).count();
+        assertEquals(left,
+            thread.submit(
+                () -> ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), filter, store.fetcher())).get(),
+            width + " predicates");
+      }
+    }
   }
 
   @Test
@@ -264,16 +344,17 @@ final class ProjectionIntegerFormsScanTest {
     final long[] least = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, least, store.fetcher(),
         ProjectionColumnSegmentFoldScan.AGG_MIN);
-    assertEquals(min, least[2], "least, " + what);
+    assertArrayEquals(new long[] {min, Long.MIN_VALUE}, Arrays.copyOfRange(least, 2, 4), "only the least, " + what);
     final long[] greatest = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, greatest,
         store.fetcher(), ProjectionColumnSegmentFoldScan.AGG_MAX);
-    assertEquals(max, greatest[3], "greatest, " + what);
+    assertArrayEquals(new long[] {Long.MAX_VALUE, max}, Arrays.copyOfRange(greatest, 2, 4),
+        "only the greatest, " + what);
     if (magnitude < 1e15) {
       final long[] sums = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
       ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), predicates, 0, sums, store.fetcher(),
           ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_SUM);
-      assertArrayEquals(new long[] {count, sum}, new long[] {sums[0], sums[1]}, what);
+      assertArrayEquals(new long[] {count, sum, Long.MAX_VALUE, Long.MIN_VALUE}, sums, "only count and sum, " + what);
     }
     if (predicates.length == 1) {
       final PredicateTree tree = PredicateTree.of(predicates, new byte[] {0});

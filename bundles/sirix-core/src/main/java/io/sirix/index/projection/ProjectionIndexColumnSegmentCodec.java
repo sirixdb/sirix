@@ -335,7 +335,7 @@ public final class ProjectionIndexColumnSegmentCodec {
      * the next reset, so neither later segment writes nor later row-group encodes can mutate an
      * {@link EncodedRowGroup} that has already escaped this workspace.
      */
-    private final SegmentOutput segmentOutput = new SegmentOutput(256);
+    private final SegmentOutput segmentOutput = new SegmentOutput();
     private FSSTCompressor.Workspace fsstWorkspace;
 
     void claim() {

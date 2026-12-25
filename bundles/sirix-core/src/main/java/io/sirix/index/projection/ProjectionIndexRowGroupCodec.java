@@ -1237,6 +1237,9 @@ final class ProjectionIndexRowGroupCodec {
     final long mask = (1L << width) - 1L;
     int i = 0;
     if (width <= MAX_PAIRED_WIDTH) {
+      if (ProjectionColumnStore.segmentDiagEnabled()) {
+        CODES_DECODED_IN_PAIRS.add(count);
+      }
       final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
       int bitPos = 0;
       for (; i < pairs; i += 2) {
@@ -1268,6 +1271,9 @@ final class ProjectionIndexRowGroupCodec {
         code |= word << (width - used);
       }
       SegmentAccess.putLong(out, outBase + ((long) i << 3), base + (code & mask));
+    }
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_READ_AT_END.add(count - i);
     }
     for (; i < count; i++) {
       long code = word >>> used;
@@ -1477,13 +1483,13 @@ final class ProjectionIndexRowGroupCodec {
    */
   static final class SegmentOutput extends ByteArrayOutputStream {
 
-    SegmentOutput(final int size) {
-      super(size);
+    SegmentOutput() {
+      super(256);
     }
 
     private void putWord(final long word) {
       if (buf.length - count < Long.BYTES) {
-        buf = Arrays.copyOf(buf, Math.max(2 * buf.length, count + Long.BYTES));
+        buf = Arrays.copyOf(buf, 2 * buf.length);
       }
       putLongLEAt(buf, count, word);
       count += Long.BYTES;
@@ -1664,6 +1670,9 @@ final class ProjectionIndexRowGroupCodec {
     final long mask = (1L << width) - 1L;
     int i = 0;
     if (width <= MAX_PAIRED_WIDTH) {
+      if (ProjectionColumnStore.segmentDiagEnabled()) {
+        CODES_DECODED_IN_PAIRS.add(count);
+      }
       final int pairs = Math.min(loadable(src.length - pos, count, width), count - 1);
       int bitPos = 0;
       for (; i < pairs; i += 2) {
@@ -1685,21 +1694,11 @@ final class ProjectionIndexRowGroupCodec {
       unpackLoaded(src, pos, count, width, base, out, outOff);
       return end;
     }
-    final int whole = codesBeforeLastWord(src.length - pos, count, width);
+    // Unlike the segment twin and the sum, no loop of its own for the words that lie whole in the
+    // array: here the comparison in wordAt takes fewer instructions than the checks it replaces.
     int bytePos = pos;
     long word = wordAt(src, bytePos);
     int used = 0;
-    for (; i < whole; i++) {
-      long code = word >>> used;
-      used += width;
-      if (used >= Long.SIZE) {
-        bytePos += Long.BYTES;
-        word = getLongLE(src, bytePos);
-        used -= Long.SIZE;
-        code |= word << (width - used);
-      }
-      out[outOff + i] = base + (code & mask);
-    }
     for (; i < count; i++) {
       long code = word >>> used;
       used += width;
@@ -1810,6 +1809,9 @@ final class ProjectionIndexRowGroupCodec {
       }
       sum += code & mask;
     }
+    if (ProjectionColumnStore.segmentDiagEnabled()) {
+      CODES_READ_AT_END.add(count - i);
+    }
     for (; i < count; i++) {
       long code = word >>> used;
       used += width;
@@ -1852,11 +1854,22 @@ final class ProjectionIndexRowGroupCodec {
 
   /** Counted only where {@link ProjectionColumnStore#segmentDiagEnabled()}. */
   private static final LongAdder CODES_LOADED_ONE_BY_ONE = new LongAdder();
+  private static final LongAdder CODES_DECODED_IN_PAIRS = new LongAdder();
+  /** By a loop that looks for the end of the segment before each load. */
+  private static final LongAdder CODES_READ_AT_END = new LongAdder();
   private static final LongAdder CODES_SUMMED_BY_WORD = new LongAdder();
   private static final LongAdder CODES_SUMMED_IN_PAIRS = new LongAdder();
 
   static long codesLoadedOneByOne() {
     return CODES_LOADED_ONE_BY_ONE.sum();
+  }
+
+  static long codesDecodedInPairs() {
+    return CODES_DECODED_IN_PAIRS.sum();
+  }
+
+  static long codesReadAtEnd() {
+    return CODES_READ_AT_END.sum();
   }
 
   static long codesSummedByWord() {

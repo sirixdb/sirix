@@ -226,6 +226,15 @@ public final class EngineWorkCounters {
           ProjectionColumnStore::codesLoadedOneByOne, "-Dsirix.projection.segmentDiag=true",
           ProjectionColumnStore::segmentDiagEnabled);
 
+  public static final WorkCounter PROJECTION_CODES_DECODED_IN_PAIRS =
+      WorkCounter.gated("projection.codesDecodedInPairs", "one packed code decoded from a load that holds two",
+          ProjectionColumnStore::codesDecodedInPairs, "-Dsirix.projection.segmentDiag=true",
+          ProjectionColumnStore::segmentDiagEnabled);
+
+  public static final WorkCounter PROJECTION_CODES_READ_AT_END = WorkCounter.gated("projection.codesReadAtEnd",
+      "one packed code read behind a look for the end of the segment", ProjectionColumnStore::codesReadAtEnd,
+      "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);
+
   public static final WorkCounter PROJECTION_CODES_SUMMED_IN_PAIRS = WorkCounter.gated("projection.codesSummedInPairs",
       "one packed code summed two per load", ProjectionColumnStore::codesSummedInPairs,
       "-Dsirix.projection.segmentDiag=true", ProjectionColumnStore::segmentDiagEnabled);

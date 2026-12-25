@@ -18,7 +18,9 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.function.IntToLongFunction;
 
@@ -250,6 +252,50 @@ final class ProjectionIntegerFormsTest {
         ? 0
         : (1L << 18) + row % 15);
     assertEquals(190, Column.of(less).body().length);
+  }
+
+  /**
+   * The rule of choice next to every one of its limits: 2 to 20 distinct values with and without a
+   * divisor, in plain lanes of 2 to 30 bits, for each number of rows from 60 to 100.
+   */
+  @Test
+  void theWrittenLaneIsTheOneTheRuleNames() {
+    final Set<Integer> written = new HashSet<>();
+    for (int rows = 60; rows <= 100; rows++) {
+      for (final long divisor : new long[] {1, 5, 1_000}) {
+        for (int distinct = 2; distinct <= 20; distinct++) {
+          for (int bits = 1; bits <= 20; bits++) {
+            final int values = distinct;
+            final long step = Math.max(1, (1L << bits) / distinct);
+            // The last value is one further, so that the steps are no divisor.
+            final long[] cells = cells(rows, row -> divisor * (step * (row % values) + row % values / (values - 1)));
+            final byte[] lane = Column.of(cells).lane();
+            assertArrayEquals(IntegerLaneModel.lane(cells, IntegerLaneModel.LANE_OFFSET), lane,
+                rows + " rows, " + distinct + " values, " + bits + " bits, divisor " + divisor);
+            written.add(Math.max(IntegerLaneModel.DIVISOR - 1, lane[8]));
+          }
+        }
+      }
+    }
+    assertEquals(Set.of(65, IntegerLaneModel.DIVISOR, IntegerLaneModel.DICTIONARY), written);
+  }
+
+  /** A lane decodes to its cells in an array and in a segment, whatever its form and width. */
+  @Test
+  void everyPlainLaneDecodesIntoAnArrayAndASegment() {
+    for (int width = 0; width <= 64; width = width == 56
+        ? 64
+        : width + 1) {
+      final long widest = width == 0
+          ? 0
+          : -1L >>> 64 - width;
+      final long[] cells = cells(100, row -> row == 1
+          ? widest
+          : row * 0x9E3779B97F4A7C15L & widest);
+      final byte[] lane = IntegerLaneModel.plain(cells);
+      assertEquals(width, lane[8]);
+      assertArrayEquals(cells, decode(lane, 100), "width " + width);
+    }
   }
 
   /**

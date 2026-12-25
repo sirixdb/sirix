@@ -82,9 +82,6 @@ public final class ProjectionColumnSegmentFoldScan {
      * the last segment they were opened on.
      */
     Stream[] predicateStreams(final int n) {
-      if (n == 0) {
-        return NO_STREAMS;
-      }
       if (predicates.length < n) {
         final int before = predicates.length;
         predicates = Arrays.copyOf(predicates, n);
@@ -96,7 +93,6 @@ public final class ProjectionColumnSegmentFoldScan {
     }
   }
 
-  private static final Stream[] NO_STREAMS = {};
   private static final byte[][][] NO_BYTES = {};
   private static final boolean[] NO_KINDS = {};
 
