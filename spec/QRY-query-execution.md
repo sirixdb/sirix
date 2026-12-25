@@ -677,19 +677,23 @@ The prompt MUST return after a failure without waiting for a store, database or 
 ### QRY-803 — `jn:diff` releases the read transactions it opens
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** `execute` and `requireDocument` of [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
+- **Code:** `execute` of [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/diff/Diff.java)
 - **Verified by:** [DiffReaderReleaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/diff/DiffReaderReleaseTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Issue 1650 ([write-up](../docs/postmortems/2026-12-24-jn-diff-open-reader.md)). Partial until the test has passed in a default CI lane. Only `jn:diff` is claimed here. The functions found leaking or over-releasing while this was written, and the general rule, are QRY-804.
 
-`jn:diff` answers a value that holds no node read transaction. When a call returns, every read
-transaction it opened MUST be closed, on both of its routes - the stored per-revision diff and the
-computed diff - and the same MUST hold when it fails: on refused arguments, on a revision the
-resource does not have, and on the refusals of QRY-801. After a call, the resource session's number
-of open node transactions and of open storage readers MUST equal the numbers before it, however
-often it is called. The call MUST NOT close a transaction it did not open - a document an earlier
-expression read stays readable - and MUST NOT close the resource session, which it borrows from the
-database. Releasing MUST NOT add a read transaction or a page read to the call.
+`jn:diff` answers a value that holds no node read transaction. It borrows the resource session from
+the database and asks the collection for the resource's document, the one owner of the rule QRY-801
+refuses on: no document at the implicit revision. That document is no part of the answer, so the
+call releases its reader - that reader alone, never the session's shared readers of its revision -
+before the diff opens its own. When a call returns, every read transaction it opened or took over
+MUST be closed, on both of its routes - the stored per-revision diff and the computed diff - and the
+same MUST hold when it fails: on refused arguments, on a revision the resource does not have, and on
+the refusals of QRY-801. After a call, the resource session's number of open node transactions and
+of open storage readers MUST equal the numbers before it, however often it is called. The call MUST
+NOT close a transaction it did not open - a document an earlier expression read stays readable - and
+MUST NOT close the resource session, which it borrows from the database. Releasing MUST NOT add a
+read transaction or a page read to the call.
 
 ### QRY-804 — Every reader a query opens has one owner
 
@@ -697,7 +701,7 @@ database. Releasing MUST NOT add a read transaction or a page read to the call.
 - **Code:** `releaseOwner` of [ThreadSafeJsonReadOnlyTrx.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/ThreadSafeJsonReadOnlyTrx.java); [ValidAt.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidAt.java); [OpenBitemporal.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/OpenBitemporal.java); [ValidTimeIntervalIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/ValidTimeIntervalIndex.java):`routedKeys`; [RoutedGroupRequest.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/RoutedGroupRequest.java); [TemporalAggregateRoute.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/TemporalAggregateRoute.java):`point`; [SirixGroupAggregateExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixGroupAggregateExpr.java):`serveRouted`; [SirixValidTimeScanExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixValidTimeScanExpr.java) and [SirixValidTimeRangeExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixValidTimeRangeExpr.java):`routedKeys`; [ItemHistory.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/ItemHistory.java); `openAt` of [AbstractTemporalAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/AbstractTemporalAxis.java) and `itemIn` of [TemporalNavigation.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/temporal/TemporalNavigation.java), for `jn:next`, `jn:previous`, `jn:first`, `jn:last`, `jn:first-existing` and `jn:last-existing`; [VectorizedPipelineExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/VectorizedPipelineExpr.java):`evaluate`; [HistogramCollector.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/HistogramCollector.java):`collect`; [SirixStatisticsProvider.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/stats/SirixStatisticsProvider.java):`clearCaches`; [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java):`openRevisions`, `getDocuments`, `importResource`, `addAll`; [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java):`getDocuments`; [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java)
 - **Verified by:** [ReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipTest.java); [RoutedReaderOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RoutedReaderOwnershipTest.java); [ReaderOwnershipFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipFailureTest.java); [ReaderOwnershipPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ReaderOwnershipPropertyTest.java); [FailedLookupTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedLookupTest.java); [TemporalAxisReaderOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/axis/temporal/TemporalAxisReaderOwnershipTest.java)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** [Write-up](../docs/postmortems/2026-12-24-query-reader-ownership.md). Partial until the tests have passed in a default CI lane. Not covered: `xn:diff`, which still closes the session it borrowed and is repaired separately under issue 1617; a call whose write into the resource failed closes the session of that resource, and with it the readers of other threads; the readers of a query that succeeded stay open until their session closes (QRY-802), also those of a descendant step, which opens several and keeps the ones it has when it fails to open the next, or of a lazy sequence nobody reads; a routed valid-time slice that finds no usable index falls back and keeps the reader its lazy sequence holds. Writers that an updating expression or an index function opens are not readers and are not claimed.
+- **Gap/note:** [Write-up](../docs/postmortems/2026-12-24-query-reader-ownership.md). Partial until the tests have passed in a default CI lane. Not covered: `xn:diff`, which still closes the session it borrowed and is repaired separately under issue 1617; a call whose write into the resource failed closes the session of that resource, and with it the readers of other threads; the readers of a query that succeeded stay open until their session closes (QRY-802), also those of a descendant step, which opens several and keeps the ones it has when it fails to open the next, or of a lazy sequence nobody reads; when a routed grouping or a routed range drops the sequence of a valid-time slice that found no usable index and fell back, nobody holds that slice's reader, which stays open until its session closes. Writers that an updating expression or an index function opens are not readers and are not claimed.
 
 A *reader* is a node read transaction or a storage reader (a path summary holds one). In sirix-query
 every reader and every session has exactly one owner, and only the owner closes it:

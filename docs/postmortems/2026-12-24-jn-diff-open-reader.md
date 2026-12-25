@@ -30,10 +30,13 @@
   `./gradlew :sirix-query:test --tests 'io.sirix.query.function.jn.diff.DiffReaderReleaseTest'`.
   Before the fix 5 of 6 cases fail with `expected: <3> but was: <6>`; the reversed-revisions control
   passes before and after.
-- Fix: borrow the session from the database, as `Database.beginResourceSession` defines, and keep
-  the QRY-801 refusal of a resource with no document at its implicit revision by probing that
-  revision with a reader that is closed at once. The probe reads what the document lookup read, so
-  the call does no more page reads than before and allocates no item.
+- Fix: borrow the session from the database, as `Database.beginResourceSession` defines, and leave
+  the QRY-801 refusal of a resource with no document at its implicit revision with its one owner,
+  the collection's document lookup. The call still asks the collection for the document and still
+  refuses a missing one, and then releases that document's reader with
+  `ThreadSafeJsonReadOnlyTrx.releaseOwner` - the owner cursor alone, never the session's shared
+  readers of that revision - before the diff opens its own. The lookup reads what it read before
+  the fix, so the call does no more page reads than it did.
 - Siblings examined: `xn:diff` does not leak but closes the borrowed session and every transaction
   on it; `jn:valid-at` and `jn:open-bitemporal` keep the reader of a document they refuse for lack
   of valid-time configuration; `RoutedGroupRequest` and `TemporalAggregateRoute` keep the reader of
