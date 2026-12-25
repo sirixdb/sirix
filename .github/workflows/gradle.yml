@@ -723,10 +723,11 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'sirix-tests'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           "TMPDIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      # The Linux arm64 image has no JDK 25, so Temurin is downloaded there; the action falls back to
+      # a second vendor when that fails. The macOS and Windows images carry it.
       - name: Install JDK
-        uses: actions/setup-java@v4
+        uses: ./.github/actions/setup-jdk
         with:
-          distribution: 'temurin'
           java-version: '25'
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
