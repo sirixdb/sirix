@@ -26468,6 +26468,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * @param decLeaves the tree's decimal leaves, positionally aligned with {@code decImageExact}
    * @param decImageExact whether each decimal threshold is its own double image
    */
+  @SuppressWarnings("java:S6218") // Never compared: a scan builds one and only reads its arrays.
   private record TreeRoute(PredicateNode tree, String[] fieldNames, int[] fieldNameKeys, long[] fieldPathNodeKeys,
       PredicateNode.StrEq[] strLeaves, byte[][][] strLiterals, PredicateNode.DecCmp[] decLeaves,
       boolean[] decImageExact) {
@@ -27089,12 +27090,24 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static double fusedFractionalThreshold(final CompiledPredicate cp, final int i) {
     final BigDecimal dec = cp.decLit[i];
     final double t = dec.doubleValue();
-    if (!Double.isFinite(t) || dec.compareTo(new BigDecimal(t)) != 0) {
+    if (!Double.isFinite(t) || !isExactImage(dec, t)) {
       return Double.NaN;
     }
     return Math.abs(t) >= 9.0e18
         ? Double.NaN
         : t;
+  }
+
+  /**
+   * Whether {@code decimal} is exactly the number its finite double {@code image} stands for.
+   *
+   * <p>
+   * The constructor is meant: it expands the double exactly. {@link BigDecimal#valueOf(double)} goes
+   * through the shortest decimal text and would call 0.1 exact.
+   */
+  @SuppressWarnings("java:S2111")
+  private static boolean isExactImage(final BigDecimal decimal, final double image) {
+    return decimal.compareTo(new BigDecimal(image)) == 0;
   }
 
   /** Narrow this field's interval by a fractional bound, or answer {@code false} when it cannot. */
@@ -27447,7 +27460,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (Double.isNaN(t) || Math.abs(t) >= 9.0e18) {
         return null;
       }
-      if (dec.compareTo(new BigDecimal(t)) != 0) {
+      if (!isExactImage(dec, t)) {
         // The same split foldNumericInterval makes: only the DOUBLE side is lost. The branch
         // still folds exactly in decimal space, and the long side below is taken from `dec`
         // itself. Without this a disjunction of ordinary price literals produced no plan at all.
