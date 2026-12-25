@@ -17,7 +17,8 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
-import io.sirix.node.RevisionReferencesNode;
+import io.sirix.node.HashCountEntryNode;
+import io.sirix.page.NamePage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.PageFragmentKey;
 import io.sirix.settings.Constants;
@@ -173,8 +174,10 @@ final class AsyncFlushOwnedFragmentChainTest {
    * log.
    */
   private static void rotatePastFlushedDocumentPage(final StorageEngineWriter writer) {
-    final long changedNodeKey = writer.getActualRevisionRootPage().getMaxNodeKeyInChangedNodesIndex() + 1;
-    writer.createRecord(new RevisionReferencesNode(changedNodeKey, new int[] {1}), IndexType.CHANGED_NODES, -1);
+    // Any record outside the document: these documents have no names, so the dictionary stays unread.
+    final NamePage names = writer.getNamePage(writer.getActualRevisionRootPage());
+    final int dictionary = NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET;
+    writer.createRecord(new HashCountEntryNode(names.getMaxNodeKey(dictionary) + 1, 1), IndexType.NAME, dictionary);
     writer.asyncFlush();
     writer.awaitPendingAsyncFlush();
   }

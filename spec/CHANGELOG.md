@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-224](FMT-disk-format.md#fmt-224--retired-identifiers). Index type 2 and reference slot 1 of the
+  revision root are retired with the tree of changed nodes, which never held a record. A revision root and a
+  name page no longer carry its two counters and the number of arrays.
 - Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
   stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
 - Add [FMT-247](FMT-disk-format.md#fmt-247--the-last-revision-number). No write transaction opens behind

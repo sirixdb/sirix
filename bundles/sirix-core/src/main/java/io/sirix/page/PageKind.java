@@ -5434,12 +5434,11 @@ public enum PageKind {
 
           final Int2LongMap maxNodeKeys = PageKind.deserializeMaxNodeKeys(source);
           final Int2LongMap maxHotPageKeys = PageKind.deserializeMaxHotPageKeys(source);
-          final int numberOfArrays = source.readInt();
           final Int2IntMap currentMaxLevelsOfIndirectPages =
               PageKind.deserializeCurrentMaxLevelsOfIndirectPages(source);
 
           final NamePage namePage =
-              new NamePage(delegate, maxNodeKeys, maxHotPageKeys, currentMaxLevelsOfIndirectPages, numberOfArrays);
+              new NamePage(delegate, maxNodeKeys, maxHotPageKeys, currentMaxLevelsOfIndirectPages);
           // Approach B: per-dictionary live entry node-keys (Roaring) for O(live) reconstruction.
           final int liveEntryNodeKeySize = readCount(source, Integer.BYTES, "live-key bitmaps");
           for (int i = 0; i < liveEntryNodeKeySize; i++) {
@@ -5484,8 +5483,6 @@ public enum PageKind {
       }
 
       PageKind.serializeMaxHotPageKeys(sink, namePage.maxHotPageKeysForSerialization());
-
-      sink.writeInt(namePage.getNumberOfArrays());
 
       final int currentMaxLevelOfIndirectPagesSize = namePage.getCurrentMaxLevelOfIndirectPagesSize();
       sink.writeInt(currentMaxLevelOfIndirectPagesSize);
@@ -5586,7 +5583,6 @@ public enum PageKind {
                 + lastRevertRevision + " lies after it");
           }
           final long maxNodeKeyInDocumentIndex = source.readLong();
-          final long maxNodeKeyInChangedNodesIndex = source.readLong();
           final long maxNodeKeyInRecordToRevisionsIndex = source.readLong();
           final long revisionTimestampMicros = source.readLong();
           String commitMessage = null;
@@ -5597,7 +5593,6 @@ public enum PageKind {
             commitMessage = new String(commitMessageBytes, Constants.DEFAULT_ENCODING);
           }
           final int currentMaxLevelOfDocumentIndexIndirectPages = source.readByte() & 0xFF;
-          final int currentMaxLevelOfChangedNodesIndirectPages = source.readByte() & 0xFF;
           final int currentMaxLevelOfRecordToRevisionsIndirectPages = source.readByte() & 0xFF;
 
           if (source.readBoolean()) {
@@ -5606,9 +5601,8 @@ public enum PageKind {
           }
 
           requireFullyConsumed(source);
-          return new RevisionRootPage(delegate, revision, maxNodeKeyInDocumentIndex, maxNodeKeyInChangedNodesIndex,
-              maxNodeKeyInRecordToRevisionsIndex, revisionTimestampMicros, commitMessage,
-              currentMaxLevelOfDocumentIndexIndirectPages, currentMaxLevelOfChangedNodesIndirectPages,
+          return new RevisionRootPage(delegate, revision, maxNodeKeyInDocumentIndex, maxNodeKeyInRecordToRevisionsIndex,
+              revisionTimestampMicros, commitMessage, currentMaxLevelOfDocumentIndexIndirectPages,
               currentMaxLevelOfRecordToRevisionsIndirectPages, user, lastRevertRevision);
         }
         default -> throw new IllegalStateException();
@@ -5634,13 +5628,10 @@ public enum PageKind {
       // initial variables from RevisionRootPage, to serialize
       final int revision = revisionRootPage.getRevision();
       final long maxNodeKeyInDocumentIndex = revisionRootPage.getMaxNodeKeyInDocumentIndex();
-      final long maxNodeKeyInChangedNodesIndex = revisionRootPage.getMaxNodeKeyInChangedNodesIndex();
       final long maxNodeKeyInRecordToRevisionsIndex = revisionRootPage.getMaxNodeKeyInRecordToRevisionsIndex();
       final String commitMessage = revisionRootPage.getCommitMessage();
       final int currentMaxLevelOfDocumentIndexIndirectPages =
           revisionRootPage.getCurrentMaxLevelOfDocumentIndexIndirectPages();
-      final int currentMaxLevelOfChangedNodesIndirectPages =
-          revisionRootPage.getCurrentMaxLevelOfChangedNodesIndexIndirectPages();
       final int currentMaxLevelOfRecordToRevisionsIndirectPages =
           revisionRootPage.getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages();
       // The effective commit timestamp of TXN-310 in the epoch microseconds of VER-201; assigned
@@ -5649,7 +5640,6 @@ public enum PageKind {
 
       sink.writeInt(revision);
       sink.writeLong(maxNodeKeyInDocumentIndex);
-      sink.writeLong(maxNodeKeyInChangedNodesIndex);
       sink.writeLong(maxNodeKeyInRecordToRevisionsIndex);
       sink.writeLong(revisionTimestampMicros);
       sink.writeBoolean(commitMessage != null);
@@ -5661,7 +5651,6 @@ public enum PageKind {
       }
 
       sink.writeByte((byte) currentMaxLevelOfDocumentIndexIndirectPages);
-      sink.writeByte((byte) currentMaxLevelOfChangedNodesIndirectPages);
       sink.writeByte((byte) currentMaxLevelOfRecordToRevisionsIndirectPages);
 
       final Optional<User> user = revisionRootPage.getUser();

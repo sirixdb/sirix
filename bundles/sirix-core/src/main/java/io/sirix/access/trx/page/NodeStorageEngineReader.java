@@ -302,7 +302,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * clear ownership and lifecycle. Index-aware: NAME can have multiple keyed-trie dictionaries.
    */
   private RecordPage mostRecentDocumentPage;
-  private RecordPage mostRecentChangedNodesPage;
   private RecordPage mostRecentRecordToRevisionsPage;
   private RecordPage pathSummaryRecordPage;
   private final RecordPage[] mostRecentNamePages = new RecordPage[4];
@@ -607,8 +606,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // only the chunk this record lives in.
     final PageReferenceToPage pageReferenceToPage;
     switch (indexType) {
-      case DOCUMENT, CHANGED_NODES, PATH_SUMMARY, NAME, VECTOR ->
-        pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
+      case DOCUMENT, PATH_SUMMARY, NAME, VECTOR -> pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
       case RECORD_TO_REVISIONS -> {
         pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
         if (pageReferenceToPage != null && pageReferenceToPage.page instanceof final KeyValueLeafPage page
@@ -1515,8 +1513,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // Get the page reference (uses cache) - ONE lookup for both paths
     final PageReferenceToPage pageReferenceToPage = switch (indexType) {
-      case DOCUMENT, CHANGED_NODES, RECORD_TO_REVISIONS, PATH_SUMMARY, NAME, VECTOR ->
-        getRecordPage(reusableIndexLogKey, true);
+      case DOCUMENT, RECORD_TO_REVISIONS, PATH_SUMMARY, NAME, VECTOR -> getRecordPage(reusableIndexLogKey, true);
       default -> null;
     };
 
@@ -1627,8 +1624,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // Get the page reference
     final PageReferenceToPage pageReferenceToPage = switch (indexType) {
-      case DOCUMENT, CHANGED_NODES, RECORD_TO_REVISIONS, PATH_SUMMARY, NAME, VECTOR ->
-        getRecordPage(reusableIndexLogKey, true);
+      case DOCUMENT, RECORD_TO_REVISIONS, PATH_SUMMARY, NAME, VECTOR -> getRecordPage(reusableIndexLogKey, true);
       default -> throw new IllegalStateException("Unsupported index type: " + indexType);
     };
 
@@ -2667,7 +2663,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private RecordPage getMostRecentPage(IndexType indexType, int index, long recordPageKey, int revision) {
     RecordPage candidate = switch (indexType) {
       case DOCUMENT -> mostRecentDocumentPage;
-      case CHANGED_NODES -> mostRecentChangedNodesPage;
       case RECORD_TO_REVISIONS -> mostRecentRecordToRevisionsPage;
       case PATH_SUMMARY -> pathSummaryRecordPage;
       case NAME -> index < mostRecentNamePages.length
@@ -2712,11 +2707,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case DOCUMENT -> {
         RecordPage old = mostRecentDocumentPage;
         mostRecentDocumentPage = page;
-        yield old;
-      }
-      case CHANGED_NODES -> {
-        RecordPage old = mostRecentChangedNodesPage;
-        mostRecentChangedNodesPage = page;
         yield old;
       }
       case RECORD_TO_REVISIONS -> {
@@ -3649,7 +3639,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // $CASES-OMITTED$
     return switch (indexType) {
       case DOCUMENT -> revisionRoot.getIndirectDocumentIndexPageReference();
-      case CHANGED_NODES -> revisionRoot.getIndirectChangedNodesIndexPageReference();
       case RECORD_TO_REVISIONS -> revisionRoot.getIndirectRecordToRevisionsIndexPageReference();
       case DEWEYID_TO_RECORDID -> getDeweyIDPage(revisionRoot).getIndirectPageReference();
       case CAS, PATH -> throw new IllegalArgumentException(indexType + " secondary indexes use HOT storage");
@@ -3732,7 +3721,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     maxLevel = switch (indexType) {
       case REVISIONS -> throw new IllegalStateException();
       case DOCUMENT -> currentRevisionRootPage.getCurrentMaxLevelOfDocumentIndexIndirectPages();
-      case CHANGED_NODES -> currentRevisionRootPage.getCurrentMaxLevelOfChangedNodesIndexIndirectPages();
       case RECORD_TO_REVISIONS -> currentRevisionRootPage.getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages();
       case CAS, PATH -> throw new IllegalArgumentException(indexType + " secondary indexes use HOT storage");
       case NAME -> getNamePage(currentRevisionRootPage).getCurrentMaxLevelOfIndirectPages(index);
@@ -3851,7 +3839,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // currentPageGuard, released above), so there is nothing to release and closing them
       // here would free pages other transactions are still using (see setMostRecentPage).
       mostRecentDocumentPage = null;
-      mostRecentChangedNodesPage = null;
       mostRecentRecordToRevisionsPage = null;
       mostRecentDeweyIdPage = null;
       Arrays.fill(mostRecentNamePages, null);
@@ -3884,7 +3871,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // CRITICAL FIX: Clear all mostRecent*Page fields to drop hard references
       // This allows GC to collect the pages if they are closed and not referenced elsewhere
       mostRecentDocumentPage = null;
-      mostRecentChangedNodesPage = null;
       mostRecentRecordToRevisionsPage = null;
       mostRecentDeweyIdPage = null;
       pathSummaryRecordPage = null;

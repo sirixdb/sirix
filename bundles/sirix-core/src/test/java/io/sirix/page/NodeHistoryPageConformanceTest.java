@@ -936,12 +936,12 @@ final class NodeHistoryPageConformanceTest {
   @Verifies("FMT-404")
   void nodeHistoryInTheSlottedFormIsRefused() {
     final byte[] documents = slottedImage(IndexType.DOCUMENT);
-    final byte[] changedNodes = slottedImage(IndexType.CHANGED_NODES);
-    final int indexTypeAt = Arrays.mismatch(documents, changedNodes);
-    assertEquals(IndexType.CHANGED_NODES.getID(), changedNodes[indexTypeAt], "fixture");
-    read(UNSALTED, changedNodes).close();
-    changedNodes[indexTypeAt] = IndexType.RECORD_TO_REVISIONS.getID();
-    assertThrows(SirixIOException.class, () -> read(UNSALTED, changedNodes).close());
+    final byte[] summary = slottedImage(IndexType.PATH_SUMMARY);
+    final int indexTypeAt = Arrays.mismatch(documents, summary);
+    assertEquals(IndexType.PATH_SUMMARY.getID(), summary[indexTypeAt], "fixture");
+    read(UNSALTED, summary).close();
+    summary[indexTypeAt] = IndexType.RECORD_TO_REVISIONS.getID();
+    assertThrows(SirixIOException.class, () -> read(UNSALTED, summary).close());
   }
 
   private static byte[] slottedImage(final IndexType indexType) {

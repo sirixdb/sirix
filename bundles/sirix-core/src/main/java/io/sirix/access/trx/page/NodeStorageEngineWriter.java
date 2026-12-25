@@ -1560,7 +1560,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // $CASES-OMITTED$
     final long createdRecordKey = switch (indexType) {
       case DOCUMENT -> newRevisionRootPage.incrementAndGetMaxNodeKeyInDocumentIndex();
-      case CHANGED_NODES -> newRevisionRootPage.incrementAndGetMaxNodeKeyInChangedNodesIndex();
       case RECORD_TO_REVISIONS -> {
         // CRITICAL FIX: Use the document node key for page allocation, not an auto-allocated key.
         // The RevisionReferencesNode stores document node key as its nodeKey, and we need to

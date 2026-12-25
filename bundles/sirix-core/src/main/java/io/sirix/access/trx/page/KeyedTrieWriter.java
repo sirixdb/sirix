@@ -180,7 +180,6 @@ final class KeyedTrieWriter {
     // $CASES-OMITTED$
     switch (indexType) {
       case DOCUMENT -> revisionRoot.setOrCreateReference(0, pageReference);
-      case CHANGED_NODES -> revisionRoot.setOrCreateReference(1, pageReference);
       case RECORD_TO_REVISIONS -> revisionRoot.setOrCreateReference(2, pageReference);
       case CAS, PATH, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
@@ -201,7 +200,6 @@ final class KeyedTrieWriter {
     // $CASES-OMITTED$
     return switch (indexType) {
       case DOCUMENT -> revisionRoot.incrementAndGetCurrentMaxLevelOfDocumentIndexIndirectPages();
-      case CHANGED_NODES -> revisionRoot.incrementAndGetCurrentMaxLevelOfChangedNodesIndexIndirectPages();
       case RECORD_TO_REVISIONS -> revisionRoot.incrementAndGetCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages();
       case CAS, PATH, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");

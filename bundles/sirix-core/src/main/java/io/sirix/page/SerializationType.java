@@ -78,6 +78,8 @@ public enum SerializationType {
             bitmap.get(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG),
             "Unknown reference slot " + (bitmap.length() - 1) + " (known slot count " + referenceCount + ")"));
       }
+      FormatReservations.refuseRetiredReferenceSlot(referenceCount,
+          bitmap.get(FormatReservations.RETIRED_REVISION_ROOT_SLOT_1));
       final int length = bitmap.cardinality();
       final GapList<PageReference> references = new GapList<>(length);
       readReferenceBlock(in, length, references);

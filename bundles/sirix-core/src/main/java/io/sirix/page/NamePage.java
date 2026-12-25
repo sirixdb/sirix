@@ -304,11 +304,6 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    */
   private Page delegate;
 
-  /**
-   * The number of arrays stored.
-   */
-  private final int numberOfArrays;
-
 
   /**
    * Maximum node keys.
@@ -355,7 +350,6 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     jsonObjectKeys = Names.getInstance(JSON_OBJECT_KEY_REFERENCE_OFFSET);
     currentMaxLevelsOfIndirectPages = new Int2IntOpenHashMap();
     liveEntryNodeKeys = new Int2ObjectOpenHashMap<>();
-    numberOfArrays = 0;
     writeCopy = false;
   }
 
@@ -365,24 +359,21 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * @param delegate The references page delegate instance.
    * @param maxNodeKeys Maximum node keys.
    * @param currentMaxLevelsOfIndirectPages Current maximum levels of indirect pages in the tree.
-   * @param numberOfArrays The number of arrays stored.
    */
-  NamePage(final Page delegate, final Int2LongMap maxNodeKeys, final Int2IntMap currentMaxLevelsOfIndirectPages,
-      final int numberOfArrays) {
-    this(delegate, maxNodeKeys, new Int2LongOpenHashMap(), currentMaxLevelsOfIndirectPages, numberOfArrays);
+  NamePage(final Page delegate, final Int2LongMap maxNodeKeys, final Int2IntMap currentMaxLevelsOfIndirectPages) {
+    this(delegate, maxNodeKeys, new Int2LongOpenHashMap(), currentMaxLevelsOfIndirectPages);
   }
 
   /**
    * Constructor when is deserialized data (with HOT page keys).
    */
   NamePage(final Page delegate, final Int2LongMap maxNodeKeys, final Int2LongMap maxHotPageKeys,
-      final Int2IntMap currentMaxLevelsOfIndirectPages, final int numberOfArrays) {
+      final Int2IntMap currentMaxLevelsOfIndirectPages) {
     this.delegate = delegate;
     this.maxNodeKeys = maxNodeKeys;
     this.maxHotPageKeys = maxHotPageKeys;
     this.currentMaxLevelsOfIndirectPages = currentMaxLevelsOfIndirectPages;
     this.liveEntryNodeKeys = new Int2ObjectOpenHashMap<>();
-    this.numberOfArrays = numberOfArrays;
     this.writeCopy = false;
   }
 
@@ -448,7 +439,6 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     for (final var entry : other.liveEntryNodeKeys.int2ObjectEntrySet()) {
       this.liveEntryNodeKeys.put(entry.getIntKey(), entry.getValue().clone());
     }
-    this.numberOfArrays = other.numberOfArrays;
     this.writeCopy = true;
     // Names are derived, mutable caches. Leaving them null makes materialization lazy and private to
     // this page; neither the source nor any of its already-loaded dictionaries is touched or shared.
@@ -622,7 +612,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    */
   public long getCount(final int key, final NodeKind nodeKind, final StorageEngineReader storageEngineReader) {
     return nodeKind == NodeKind.ARRAY
-        ? numberOfArrays
+        ? 0
         : namesForRead(nodeKind, storageEngineReader).getCount(key);
   }
 
@@ -1217,10 +1207,6 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
       case FullReferencesPage references -> references.referenceAt(index);
       default -> throw new IllegalStateException("Unknown NamePage delegate type: " + delegate.getClass().getName());
     };
-  }
-
-  public int getNumberOfArrays() {
-    return numberOfArrays;
   }
 
   /**

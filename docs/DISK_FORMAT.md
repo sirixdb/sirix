@@ -362,8 +362,9 @@ None of these features exists in 1.0. The values are constants of `FormatReserva
 **Retired identifiers**
 ([FMT-224](../spec/FMT-disk-format.md#fmt-224--retired-identifiers)). No 1.0 structure uses them
 and no release may assign them: page kinds `7` and `14`, record kinds `17`, `18`, `19`, `26` and
-`55`. They are refused as permanently unassigned, and the engine fails at start-up if a page kind,
-record kind or index type is declared with a retired or reserved id.
+`55`, index type `2` and reference slot `1` of a revision root page. They are refused as permanently
+unassigned, and the engine fails at start-up if a page kind, record kind or index type is declared with
+a retired or reserved id.
 `GoldenFormatTest.noAssignedIdentifierUsesARetiredOrReservedValue` fails when one is reused.
 
 **Reserved header fields**

@@ -130,8 +130,9 @@ public final class GoldenFormatTest {
           + "VECTORPAGE=15,PROJECTIONPAGE=16,VALIDTIMEPAGE=17,TEMPORAL_AGGREGATEPAGE=18,CHANGE_LOGPAGE=19,"
           + "NODE_HISTORY_PAGE=21";
 
+  // ID 2 is retired (FMT-224) and ID 14 is reserved (FMT-225).
   private static final String GOLDEN_INDEX_TYPE_IDS =
-      "REVISIONS=0,DOCUMENT=1,CHANGED_NODES=2,RECORD_TO_REVISIONS=3,PATH_SUMMARY=4,PATH=5,CAS=6,"
+      "REVISIONS=0,DOCUMENT=1,RECORD_TO_REVISIONS=3,PATH_SUMMARY=4,PATH=5,CAS=6,"
           + "NAME=7,DEWEYID_TO_RECORDID=8,VECTOR=9,PROJECTION=10,VALIDTIME=11,TEMPORAL_AGGREGATE=12,CHANGE_LOG=13";
 
   // ==================== cases ====================
@@ -289,6 +290,8 @@ public final class GoldenFormatTest {
     assertEquals(19, FormatReservations.RETIRED_NODE_KIND_ID_19);
     assertEquals(26, FormatReservations.RETIRED_NODE_KIND_ID_26);
     assertEquals(55, FormatReservations.RETIRED_NODE_KIND_ID_55);
+    assertEquals(2, FormatReservations.RETIRED_INDEX_TYPE_ID_2);
+    assertEquals(1, FormatReservations.RETIRED_REVISION_ROOT_SLOT_1);
 
     assertEquals(20, FormatReservations.RESERVED_PAGE_KIND_ID_REDIRECT);
     assertEquals(46, FormatReservations.RESERVED_NODE_KIND_ID_TOMBSTONE);
@@ -317,7 +320,7 @@ public final class GoldenFormatTest {
   /** The retired and reserved IDs of each registry, written out from FMT-224 and FMT-225. */
   private static final int[] RESERVED_PAGE_KIND_IDS = {7, 14, 20};
   private static final int[] RESERVED_NODE_KIND_IDS = {17, 18, 19, 26, 46, 47, 55};
-  private static final int[] RESERVED_INDEX_TYPE_IDS = {14};
+  private static final int[] RESERVED_INDEX_TYPE_IDS = {2, 14};
 
   /**
    * FMT-224 and FMT-225: reusing a retired or reserved ID for a new page kind, record kind or index
@@ -337,7 +340,7 @@ public final class GoldenFormatTest {
     }
     for (final IndexType type : IndexType.values()) {
       final int id = type.getID();
-      assertTrue(type + " uses the reserved index-type ID " + id,
+      assertTrue(type + " uses the retired or reserved index-type ID " + id,
           Arrays.stream(RESERVED_INDEX_TYPE_IDS).noneMatch(reserved -> reserved == id));
     }
     for (final int id : RESERVED_PAGE_KIND_IDS) {

@@ -116,7 +116,9 @@ final class ReservedIdentifiersConformanceTest {
     root.setCommitTimestamp(Instant.ofEpochSecond(1_700_000_000L));
     // Every slot the format assigns is present, so the bitmap is the largest a 1.0 writer emits.
     for (int slot = 0; slot < RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT; slot++) {
-      root.getOrCreateReference(slot).setKey(8192L + 512L * slot);
+      if (slot != 1) { // retired
+        root.getOrCreateReference(slot).setKey(8192L + 512L * slot);
+      }
     }
     return encode(root);
   }
@@ -327,7 +329,7 @@ final class ReservedIdentifiersConformanceTest {
   void theReservedRevisionRootSlotIsRefused() throws IOException {
     final byte[] plain = revisionRootImage();
     assertEquals(13, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
-    assertEquals((byte) 0xFF, plain[REVISION_ROOT_BITMAP_LENGTH + 2], "slots 0 to 7 are present");
+    assertEquals((byte) 0xFD, plain[REVISION_ROOT_BITMAP_LENGTH + 2], "slots 0 and 2 to 7 are present");
     assertEquals((byte) 0x1F, plain[REVISION_ROOT_BITMAP_LENGTH + 3], "slots 8 to 12 are present");
     assertDoesNotThrow(() -> decode(plain));
 
@@ -352,6 +354,31 @@ final class ReservedIdentifiersConformanceTest {
       assertEquals("Unknown reference slot " + highestSlots[index] + " (known slot count 13)",
           refusalOf(IllegalStateException.class, () -> decode(unknown), what), what);
     }
+  }
+
+  @Test
+  @DisplayName("a revision root that names reference slot 1 is refused as permanently unassigned")
+  void theRetiredRevisionRootSlotIsRefused() throws IOException {
+    final byte[] plain = revisionRootImage();
+    // Slot 1 is bit 1 of the first bitmap byte.
+    for (final int low : new int[] {0xFF, 0x02, 0x03}) {
+      final byte[] retired = revisionRootWithBitmap(plain, low, 0x1F);
+      final String what = "bitmap low byte 0x" + Integer.toHexString(low);
+      assertRetired(refusalOf(IllegalStateException.class, () -> decode(retired), what),
+          "reference slot 1 of a revision root page", what);
+      final ByteArrayBytesIn source = new ByteArrayBytesIn(retired);
+      source.readByte();
+      assertThrows(IllegalStateException.class,
+          () -> PageKind.REVISIONROOTPAGE.deserializePage(CONFIG, source, SerializationType.DATA));
+      assertEquals(REVISION_ROOT_BITMAP_LENGTH + 4, source.position(), "no reference is read: " + what);
+    }
+  }
+
+  @Test
+  @DisplayName("index type 2 is refused as permanently unassigned")
+  void theRetiredIndexTypeIsRefused() {
+    assertRetired(refusalOf(IllegalStateException.class, () -> IndexType.getType((byte) 2), "index type 2"),
+        "index type ID 2", "index type 2");
   }
 
   // ---------------------------------------------------------------------------------------------

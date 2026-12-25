@@ -111,7 +111,7 @@ final class HOTPageKeyMetadataSerializationTest {
   private static List<Page> hotContainerPages(final int firstIndex, final int farIndex) {
     return List.of(
         new NamePage(new ReferencesPage4(), new Int2LongOpenHashMap(), hotPageKeys(firstIndex, farIndex),
-            new Int2IntOpenHashMap(), 0),
+            new Int2IntOpenHashMap()),
         new CASPage(new ReferencesPage4(), hotPageKeys(firstIndex, farIndex)),
         new PathPage(new ReferencesPage4(), hotPageKeys(firstIndex, farIndex)),
         new ProjectionIndexPage(new ReferencesPage4(), hotPageKeys(firstIndex, farIndex)),

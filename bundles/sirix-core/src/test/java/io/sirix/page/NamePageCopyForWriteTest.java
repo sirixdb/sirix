@@ -126,7 +126,7 @@ final class NamePageCopyForWriteTest {
     maxNodeKeys.put(DICTIONARY_OFFSET, maxNodeKey);
     final Int2IntOpenHashMap levels = new Int2IntOpenHashMap();
     levels.put(DICTIONARY_OFFSET, 0);
-    return new NamePage(new ReferencesPage4(), maxNodeKeys, levels, 0);
+    return new NamePage(new ReferencesPage4(), maxNodeKeys, levels);
   }
 
   private static StorageEngineWriter writerWithPersistedName(final String name, final int key) {

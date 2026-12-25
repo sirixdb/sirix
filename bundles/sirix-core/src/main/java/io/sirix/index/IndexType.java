@@ -19,12 +19,8 @@ public enum IndexType {
   DOCUMENT((byte) 1),
 
   /**
-   * Indexes changed nodes of the revision (the subtree roots).
-   */
-  CHANGED_NODES((byte) 2),
-
-  /**
-   * Indexes records to all revisions, where the record has been inserted, modified or deleted.
+   * Indexes records to all revisions, where the record has been inserted, modified or deleted. ID 2
+   * is retired (FMT-224).
    */
   RECORD_TO_REVISIONS((byte) 3),
 
@@ -123,9 +119,9 @@ public enum IndexType {
     }
     BY_ID = new IndexType[max + 1];
     for (final IndexType t : all) {
-      // FMT-225: a reserved ID must never name an index type.
+      // FMT-224, FMT-225: a retired or reserved ID must never name an index type.
       if (FormatReservations.isReservedIndexTypeId(t.id)) {
-        throw new ExceptionInInitializerError("IndexType ID " + t.id + " of " + t + " is reserved");
+        throw new ExceptionInInitializerError("IndexType ID " + t.id + " of " + t + " is retired or reserved");
       }
       BY_ID[t.id] = t;
     }

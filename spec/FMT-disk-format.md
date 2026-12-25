@@ -816,7 +816,7 @@ attempt. Pin the three values.
 - **Code:** [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java):`RETIRED_PAGE_KIND_ID_7`, `RETIRED_PAGE_KIND_ID_14`, `RETIRED_NODE_KIND_ID_17`, `RETIRED_NODE_KIND_ID_18`, `RETIRED_NODE_KIND_ID_19`, `RETIRED_NODE_KIND_ID_26`, `RETIRED_NODE_KIND_ID_55`, `isReservedPageKindId`, `isReservedNodeKindId`, `refusedPageKindMessage`, `refusedNodeKindMessage`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`getKind`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`getKind`; [FlyweightNodeFactory.java](../bundles/sirix-core/src/main/java/io/sirix/page/FlyweightNodeFactory.java):`createAndBind`
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`retiredAndReservedIdentifiersArePinned`, `noAssignedIdentifierUsesARetiredOrReservedValue`; [FormatReservationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/FormatReservationsTest.java); [ReservedIdentifiersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ReservedIdentifiersConformanceTest.java) (the refusal at each lookup)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** These values were refused as unknown before this requirement, so no stored byte and no accepted image changes. Page-kind ID 14 was already guarded by a private constant of `PageKind`; the other six were comments in a test. The refusal text does not say what a value once meant: under FMT-401 the engine names no format other than 1.0.
+- **Gap/note:** These values were refused as unknown before this requirement, so no stored byte and no accepted image changes. Page-kind ID 14 was already guarded by a private constant of `PageKind`; the other six were comments in a test. The refusal text does not say what a value once meant: under FMT-401 the engine names no format other than 1.0. Index type 2 and slot 1 were added on 2026-12-25 with finding S7 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze), after a search of every branch of the repository for a user; this is the one part of the requirement that changes stored bytes.
 
 An identifier is *retired* when no 1.0 structure uses it and no release may ever assign it. The
 retired identifiers of the 1.0 format are:
@@ -825,17 +825,26 @@ retired identifiers of the 1.0 format are:
 |---|---|
 | Page kind (FMT-201) | `7`, `14` |
 | Record kind (FMT-201) | `17`, `18`, `19`, `26`, `55` |
+| Index type | `2` |
+| Reference slot of a revision root page | `1` |
+
+Index type 2 and slot 1 belonged to a tree of changed nodes that was created with each store and never
+got a record. A revision root page therefore MUST NOT hold a largest node key or a number of levels
+for it, and a name page MUST NOT hold the number of arrays, which was always 0. A revision root page
+that names slot 1 is refused before a reference is read.
 
 A 1.0 writer MUST NOT emit a retired identifier. A 1.0 reader MUST refuse it wherever it reads an
 identifier of that registry, before it interprets any byte that follows, with an error stating that
 the identifier is permanently unassigned. No release may assign a retired identifier, to any
 meaning. Each MUST be a named constant, and the engine MUST fail at class initialisation, before it
-reads or writes any store, when a page kind or record kind is declared with a retired identifier.
+reads or writes any store, when a page kind, record kind or index type is declared with a retired
+identifier.
 
 **Acceptance criteria.** For each retired identifier require a refusal that states that it is
-permanently unassigned, at the page-kind lookup, at the record-kind lookup and at the flyweight
-binding of a slotted record. Require that no declared page kind or record kind carries one. Pin the
-seven values.
+permanently unassigned, at the page-kind lookup, at the record-kind lookup, at the flyweight
+binding of a slotted record, at the index-type lookup and at the reference bitmap of a revision root
+page. Require that no declared page kind, record kind or index type carries one. Pin the nine
+values.
 
 ### FMT-225 — Identifiers, feature bits and extension tags reserved for erasure, retention and ledger hashes
 

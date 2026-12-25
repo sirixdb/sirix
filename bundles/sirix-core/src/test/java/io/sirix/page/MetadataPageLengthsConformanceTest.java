@@ -127,7 +127,6 @@ final class MetadataPageLengthsConformanceTest {
     final int maxNodeKeys = (int) walk.position();
     walk.skip((long) walk.readInt() * Long.BYTES);
     walk.skip((long) walk.readInt() * (Integer.BYTES + Long.BYTES));
-    walk.skip(Integer.BYTES); // the number of dictionaries
     final int levels = (int) walk.position();
     walk.skip(walk.readInt());
     final int bitmaps = (int) walk.position();
