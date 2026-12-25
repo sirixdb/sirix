@@ -29,6 +29,9 @@
   `ValidTimeRangeCache` (controller identity), `ProjectionBlobCache` and the open-row-group merges
   (content hash). `StatisticsCatalog` can keep a histogram of the removed revision until it expires; it
   steers the choice of a plan and never the answer.
+- Not covered: a reader that works on a removed revision while the truncation runs can store what it
+  derived after the caches were cleared. TXN-404 excludes such readers by refusing the truncation, which
+  the code does not do yet ([#1620](https://github.com/sirixdb/sirix/issues/1620)).
 - Regression test: `ReissuedRevisionCacheTest` (JSON and XML, paths and names, scope of the sweeps),
   `ReissuedRevisionQueryTest` (chain and projection) and `RestPathSummaryHistoryProperty` (random
   histories with truncations through the REST route). Each fails before its part of the fix.
