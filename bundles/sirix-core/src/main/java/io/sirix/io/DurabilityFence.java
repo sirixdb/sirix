@@ -138,6 +138,30 @@ public final class DurabilityFence {
   }
 
   /**
+   * The fence of the resource whose directory holds {@code file}.
+   *
+   * @param file a file of the resource
+   * @return the fence shared by every user of that resource in this process
+   */
+  public static DurabilityFence ofFile(final Path file) {
+    return of(requireNonNull(file, "file").toAbsolutePath().normalize().getParent());
+  }
+
+  /**
+   * The fence a writer channel is guarded by. A writer is opened for every commit, so it takes the
+   * fence from its channel instead of building the path to look it up.
+   *
+   * @param channel a channel of the writer
+   * @param file a file of the resource, for a channel that no storage has guarded
+   * @return the fence of the resource
+   */
+  public static DurabilityFence guarding(final FileChannel channel, final Path file) {
+    return channel instanceof final GuardedChannel guard
+        ? guard.fence
+        : ofFile(file);
+  }
+
+  /**
    * The channel behind a guard, for a caller that needs the operating system's descriptor to give
    * read-ahead advice. Advice changes no byte and is no durability barrier, so it needs no fence;
    * nothing else may be done with the returned channel.

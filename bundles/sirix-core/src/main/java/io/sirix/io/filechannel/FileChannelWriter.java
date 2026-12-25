@@ -271,13 +271,6 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
 
   private final DataAllocationDurability dataAllocationDurability;
 
-  /**
-   * The resource's fence. The channels of this writer come from its storage guarded by it, so every
-   * durability barrier is refused once one failed; the writer itself asks it only before growing the
-   * revisions file. spec: TXN-705
-   */
-  private final DurabilityFence fence;
-
   private volatile boolean unforcedDataWrites;
 
   /**
@@ -435,7 +428,6 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     this.resourceUuidMsb = resourceUuidMsb;
     this.resourceUuidLsb = resourceUuidLsb;
     this.durability = RevisionRecordDurability.forFile(revisionsFilePath, resourceUuidMsb, resourceUuidLsb);
-    this.fence = DurabilityFence.of(revisionsFilePath.toAbsolutePath().normalize().getParent());
     this.dataFileChannel = dataFileChannel;
     this.beaconDurableChannel = requireNonNull(beaconDurableChannel);
     this.serializationType = requireNonNull(serializationType);
@@ -1112,7 +1104,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       final long target = Math.max(needed, revisionsPreallocEnd + REVISIONS_PREALLOC_CHUNK_BYTES);
       // Growth ends in a force. After a failed barrier that force is refused, so the zero-fill it
       // would make durable is not written either. spec: TXN-705
-      fence.requireIntact();
+      DurabilityFence.guarding(dataFileChannel, revisionsFilePath).requireIntact();
       allocateFileRange(revisionsFileChannel, revisionsPreallocEnd, target);
       // Keep revisions-file semantics unchanged. Its deterministic record may be needed for
       // recovery independently of a later data-file write-ahead barrier.

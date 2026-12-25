@@ -61,12 +61,29 @@ public final class StorageChannels {
    *         of the resource whose directory holds {@code file}
    */
   public static FileChannel writerChannel(final Path file, final FileChannel channel, final boolean writeThrough) {
+    return writerChannel(DurabilityFence.ofFile(file), file, channel, writeThrough);
+  }
+
+  /**
+   * As {@link #writerChannel(Path, FileChannel, boolean)}, for a storage that opens channels for
+   * every writer and so looks the fence up once for all of them.
+   *
+   * @param fence the fence of the resource whose directory holds {@code file}
+   * @param file the file the channel belongs to
+   * @param channel the opened channel
+   * @param writeThrough whether each write through this channel is durable when it returns
+   * @return {@code channel}, or what the installed decorator put in its place, guarded by
+   *         {@code fence}
+   */
+  public static FileChannel writerChannel(final DurabilityFence fence, final Path file, final FileChannel channel,
+      final boolean writeThrough) {
+    requireNonNull(fence, "fence");
+    requireNonNull(file, "file");
     requireNonNull(channel, "channel");
-    final Path directory = requireNonNull(file, "file").toAbsolutePath().normalize().getParent();
     final Decorator current = DECORATOR.get();
     final FileChannel opened = current == null
         ? channel
         : requireNonNull(current.decorate(file, channel, writeThrough), "decorated channel");
-    return DurabilityFence.of(directory).guard(opened, writeThrough);
+    return fence.guard(opened, writeThrough);
   }
 }
