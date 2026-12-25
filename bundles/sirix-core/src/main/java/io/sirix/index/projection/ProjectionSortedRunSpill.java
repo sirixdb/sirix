@@ -63,7 +63,7 @@ public final class ProjectionSortedRunSpill {
   static final String SPILL_DIRECTORY_PROPERTY = "sirix.projection.sortedRun.spillDirectory";
 
   /** Name of the spill directory inside a resource's own directory. */
-  static final String RESOURCE_SPILL_DIRECTORY = "projection-sort-spill";
+  public static final String RESOURCE_SPILL_DIRECTORY = "projection-sort-spill";
 
   private static final String BUILD_PREFIX = "build-";
   private static final int MAX_BUILD_DIRECTORY_ATTEMPTS = 1024;

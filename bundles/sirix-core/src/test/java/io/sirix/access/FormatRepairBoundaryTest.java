@@ -52,6 +52,7 @@ import io.sirix.access.json.LocalJsonDatabaseFactory;
 import java.util.UUID;
 import io.sirix.exception.UnsupportedFormatVersionException;
 import io.sirix.io.bytepipe.ByteHandler;
+import io.sirix.utils.OS;
 import java.io.InputStream;
 import java.time.Instant;
 
@@ -1206,7 +1207,10 @@ final class FormatRepairBoundaryTest {
           final var writer = session.beginStorageEngineWriter()) {
         assertEquals(20, session.getMostRecentRevisionNumber());
         final RuntimeException failure = assertThrows(RuntimeException.class, () -> writer.truncateTo(target));
-        assertTrue(messageChain(failure).contains("unsupported format version 1"), messageChain(failure));
+        // Windows does not shorten a mapped file, which refuses the truncation earlier (TXN-404).
+        assertTrue(messageChain(failure).contains(backend == StorageType.MEMORY_MAPPED && OS.isWindows()
+            ? "memory-mapped"
+            : "unsupported format version 1"), messageChain(failure));
         assertEquals(20, session.getMostRecentRevisionNumber());
         assertEquals(before, snapshot(resource));
       }

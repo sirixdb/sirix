@@ -426,7 +426,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     this.lazyRevisionRecords = lazyRevisionRecords && preallocatedCommit;
     this.dataAllocationDurability = requireNonNull(dataAllocationDurability);
     this.revisionsFilePath = requireNonNull(revisionsFilePath);
-    this.spillPath = this.revisionsFilePath.resolveSibling("sirix.spill");
+    this.spillPath = this.revisionsFilePath.resolveSibling(PinnedRevisionFiles.SPILL_FILENAME);
     this.resourceUuidMsb = resourceUuidMsb;
     this.resourceUuidLsb = resourceUuidLsb;
     this.durability = RevisionRecordDurability.forFile(revisionsFilePath, resourceUuidMsb, resourceUuidLsb);

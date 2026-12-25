@@ -3831,6 +3831,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return rootPage.getRevision();
   }
 
+  /**
+   * The revision this reader was opened for. Unlike {@link #getRevisionNumber()} it can be asked of a
+   * reader that another thread is closing.
+   */
+  public int getOpenedRevision() {
+    return revisionNumber;
+  }
+
   @Override
   public Reader getReader() {
     assertNotClosed();

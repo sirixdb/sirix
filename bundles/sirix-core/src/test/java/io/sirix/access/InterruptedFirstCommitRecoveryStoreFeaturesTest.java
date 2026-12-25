@@ -747,9 +747,11 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
     final byte[][] before = new byte[1][];
     try (final var realDatabase = Databases.openJsonDatabase(databasePath);
         final var realSession = realDatabase.beginResourceSession("resource")) {
-      final Database<?> database = mock(Database.class);
+      // The handle's sessions are controlled; its open instance, which lists and pins, is the real one.
+      final DatabaseHandle<?> database = mock(DatabaseHandle.class);
       final var session = mock(JsonResourceSession.class);
-      when(database.listResources()).thenReturn(List.of(config.resourcePath));
+      final LocalDatabase<?, ?> openInstance = ((DatabaseHandle<?>) realDatabase).localDatabase();
+      when(database.localDatabase()).thenAnswer(invocation -> openInstance);
       when(database.beginResourceSession("resource")).thenAnswer(invocation -> session);
       when(session.getMostRecentRevisionNumber()).thenAnswer(invocation -> realSession.getMostRecentRevisionNumber());
       when(session.beginNodeTrx()).thenAnswer(invocation -> realSession.beginNodeTrx());
@@ -790,9 +792,11 @@ class InterruptedFirstCommitRecoveryStoreFeaturesTest {
         final var realSession = realDatabase.beginResourceSession("resource")) {
       // Control the external session boundary deterministically: a real commit activates a feature
       // after backup's read-only preflight and before it acquires its real writer. No sleeps/races.
-      final Database<?> database = mock(Database.class);
+      // The handle's sessions are controlled; its open instance, which lists and pins, is the real one.
+      final DatabaseHandle<?> database = mock(DatabaseHandle.class);
       final var session = mock(JsonResourceSession.class);
-      when(database.listResources()).thenReturn(List.of(config.resourcePath));
+      final LocalDatabase<?, ?> openInstance = ((DatabaseHandle<?>) realDatabase).localDatabase();
+      when(database.localDatabase()).thenAnswer(invocation -> openInstance);
       when(database.beginResourceSession("resource")).thenAnswer(invocation -> session);
       when(session.beginNodeReadOnlyTrx()).thenAnswer(invocation -> realSession.beginNodeReadOnlyTrx());
       when(session.getMostRecentRevisionNumber()).thenAnswer(invocation -> realSession.getMostRecentRevisionNumber());

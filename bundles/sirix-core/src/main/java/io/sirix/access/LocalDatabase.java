@@ -144,6 +144,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
 
   private final Map<Path, ResourceConfiguration> knownInMemoryResources = new HashMap<>();
 
+  /** What running backups pin (TXN-614). Nothing but a drop, a replacement or a backup touches it. */
+  private final BackupPinRegistry backupPins = new BackupPinRegistry();
+
   private final Map<Path, CleanupProof> pendingCleanup = new HashMap<>();
 
   private record CleanupProof(@Nullable Path source, @Nullable UUID incarnation) {
@@ -672,6 +675,8 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final String canonicalName = canonicalResourceName(name);
     ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), canonicalName, true);
     assertNotClosed();
+    // Before the open-session check, whose sessions may be the backup's own, and before any wait.
+    backupPins.requireNotPinned(canonicalName);
     assertNoOpenResourceSessions(
         dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(canonicalName));
     try (var gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), canonicalName);
@@ -718,6 +723,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     final Path resourceFile =
         dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(canonicalName);
 
+    // A backup may have started while this drop waited for its gate. Listing and pinning share this
+    // monitor, so none can pin the resource from here on.
+    backupPins.requireNotPinned(canonicalName);
     // Check that no running resource sessions are opened.
     assertNoOpenResourceSessions(resourceFile);
 
@@ -821,6 +829,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     // A replacement writes the target: a request-scoped policy answers for it before anything is
     // staged.
     ResourceAccessScope.checkResource(dbConfig.getDatabaseFile(), target, true);
+    if (backupPins.isPinned(target)) {
+      throw new SirixUsageException(BackupPinRegistry.refusal(target), target); // without waiting for the hold
+    }
     // The hold spans staging, writing and the publish, so a concurrent store, replacement or
     // removal of the same name waits rather than racing the swap.
     final MutationGate.Handle gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), target);
@@ -835,7 +846,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         // does not move with the directory and there is nothing to publish atomically (TXN-615).
         throw new SirixUsageException("An in-memory resource cannot be replaced", target);
       }
-      requireNoOpenResourceSessions(targetPath, target);
+      requireReplaceable(targetPath, target);
       final String staged = ReplacementNames.stagedName(target);
       reservedReplacements.put(staged, target);
       handedOver = true;
@@ -929,7 +940,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         if (!Files.exists(stagedPath) || ResourceConfiguration.ResourcePaths.compareStructure(stagedPath) != 0) {
           throw new SirixUsageException("No content was staged for the replacement of", target);
         }
-        requireNoOpenResourceSessions(resourceDirectory(target), target);
+        requireReplaceable(resourceDirectory(target), target);
         if (conditional) {
           requireUnchangedTarget(target, expectedIncarnationId, expectedHeadRevision);
         }
@@ -1259,7 +1270,11 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     }
   }
 
-  private void requireNoOpenResourceSessions(final Path resourceFile, final String name) {
+  private void requireReplaceable(final Path resourceFile, final String name) {
+    // A replacement drops the resource it supersedes (TXN-614).
+    if (backupPins.isPinned(name)) {
+      throw new SirixUsageException(BackupPinRegistry.refusal(name), name);
+    }
     if (resourceSessions.containsAnyEntry(resourceFile)) {
       throw new SirixUsageException(
           "Resource '" + name + "' is held by open resource sessions, which must be closed first", name);
@@ -1709,6 +1724,31 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
+  }
+
+  BackupPinRegistry backupPins() {
+    return backupPins;
+  }
+
+  /**
+   * Lists the visible resources and pins the persistent ones for {@code pins}. Creating, dropping and
+   * publishing a resource hold the same monitor, so the listing and its pins are one step to them.
+   */
+  synchronized BackupPins.Listing pinPersistentResources(final BackupPins pins) {
+    final List<Path> added = new ArrayList<>();
+    final List<String> inMemory = new ArrayList<>();
+    for (final Path resource : listResources()) {
+      if (!Files.isDirectory(resource)) {
+        continue; // stray non-directory entry below resources/ — not a resource
+      }
+      final String name = resource.getFileName().toString();
+      if (InMemoryResources.isInMemoryOwned(resource)) {
+        inMemory.add(name);
+      } else if (pins.pin(name)) {
+        added.add(resource);
+      }
+    }
+    return new BackupPins.Listing(added, inMemory);
   }
 
   @Override

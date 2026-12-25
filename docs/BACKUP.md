@@ -27,6 +27,8 @@ sirix-cli -l /path/to/database backup /path/to/backup-dir -v
 - The target directory must not exist yet (or be empty). On failure, cleanup attempts to remove
   the partial target and recreate the empty directory if it pre-existed. Cleanup is best effort:
   if filesystem cleanup itself fails, discard any remaining partial target before retrying.
+- If the process is killed, nothing cleans up. What it leaves is refused as "not a SirixDB database
+  directory", by a restore too: `dbsetting.obj` enters the target of a backup or restore last. Delete it.
 - Works for JSON and XML databases (the type is read from `dbsetting.obj`).
 
 ### What a backup contains
@@ -47,23 +49,26 @@ state) under TXN-615, retirement tombstones, and the runtime files listed below.
 
 ### What it guarantees
 
-- **Per-resource point-in-time consistency.** For each persistent resource copied, the backup acquires the
-  resource's writer lock (the same semaphore `beginNodeTrx` uses, shared across every open
-  handle to that resource in the JVM) and holds it while that resource's files are copied. Every
-  mutation of those files is made by a read-write transaction, and a read-write transaction cannot
-  exist without that semaphore — so while the backup holds it nothing is writing them. (Not every
-  mutation happens inside `commit()`: a `KEEP_OPEN_ASYNC_FLUSH` or `KEEP_OPEN_ASYNC_COMMIT`
-  transaction flushes pages to `sirix.data` from a background thread *before* its commit. Closing
-  such a transaction awaits its pending flushes, so the semaphore still bounds every write.) Since
-  the storage is append-only with checksummed dual uber-beacons, the copied pair
-  (`sirix.data`, `sirix.revisions`) is byte-stable and represents exactly the most recent
-  committed revision (reported in the summary).
+- **One start snapshot** ([TXN-614](../spec/TXN-transactions-durability.md#txn-614--backup-start-snapshot-and-fail-fast-resource-drop)). The backup holds
+  exactly the persistent resources that existed at one instant, its start, each with its history up to
+  the revision that was current then (reported in the summary). At the start the backup holds the
+  writer lock of every one of those resources (the semaphore `beginNodeTrx` uses, shared across every
+  open handle in the JVM) just long enough to read their heads. Resources created and revisions
+  committed later are not in the backup.
+- **Writers continue during the copy.** Committed bytes never change and later commits only append, so
+  the copy takes `sirix.data` and `sirix.revisions` up to the pinned revision without holding a writer
+  lock. The beacons and the resource settings, which commits replace, are read at the start.
+- **Dropping is refused, not waited for.** Until the backup ends, `removeResource` of a resource it
+  pinned, a replacement of it (`beginResourceReplacement`) and `Databases.removeDatabase` fail at once
+  with a "backup in progress" error and change nothing. Resources outside the snapshot, IN_MEMORY ones
+  included, can be dropped. Overlapping backups of one database are allowed; each releases only its
+  own pins.
 - **Consistent derived resources.** A hidden derived resource is written by the database's own
   maintainer thread rather than by a caller's transaction, so its writer semaphore stays taken for
-  that maintainer's lifetime and is useless as a copy barrier. The backup instead holds the
-  maintainer's *history lock* — the lock every derived publication, aggregate fold, summary fold and
-  rewind takes — across both halves of the resource, so the source and its derived store are copied
-  from one state the database never left. A derived store legitimately lags its source; the restored
+  that maintainer's lifetime and is useless as a copy barrier. At the start, while the source's writer
+  is held, the backup takes the maintainer's *history lock* — the lock every derived publication,
+  aggregate fold, summary fold and rewind takes — and pins the derived store's committed revision, so
+  the derived copy never refers beyond the source copy. A derived store legitimately lags its source; the restored
   copy resumes from its own durable frontier (TXN-612) and catches up. A pending truncation rewind
   causes a refusal naming the derived resource. The durable frontier and mappings are checked against
   the copied source head during backup and restore; a later mapping is rejected.
@@ -76,37 +81,41 @@ state) under TXN-615, retirement tombstones, and the runtime files listed below.
   allocator pressure handler, during either successful or failed backup/restore.
 - **Resource IDs.** The target metadata reserves every copied resource ID, including hidden siblings
   created or rebuilt after the initial database metadata copy.
-- **Crash-recovered state.** Acquiring the writer lock first runs the engine's leftover-commit
+- **Crash-recovered state.** Acquiring the writer locks at the start first runs the engine's leftover-commit
   recovery (stale `.commit` marker truncation), so the backup never captures a torn in-flight
   commit.
 - **Full history.** SirixDB never rewrites old revisions, so the backup contains *all*
-  revisions up to the backup point, per resource.
-- **Independence.** Commits made to the original after the backup do not affect the backup.
+  revisions up to the start of the backup, per resource.
+- **Independence.** Commits made to the original after the start of the backup do not affect it.
 - **Skipped resources.** `BackupSummary.notBackedUp()` lists the IN_MEMORY resources omitted
   under TXN-615. The CLI prints these names even without `-v`; their files and settings are
   excluded along with their derived state.
 - Runtime files are skipped: the database `.lock` file, the per-resource intent-log
-  (`log/`, including the `.commit` marker) and atomic-write temporaries (`*.tmp*`).
+  (`log/`, including the `.commit` marker), atomic-write temporaries (`*.tmp*`) and the spill files of
+  open writers and index builds.
 
 ### Caveats
 
 - Invoke `BackupManager` within the running server for an online backup. Before using the
   standalone CLI, close the server's database handles: the CLI cannot open a database owned by
   another process. See the [database ownership rules](operations.md#10-known-limitations-and-operational-caveats).
-- If another transaction holds a resource's writer lock, the backup **fails fast** (after the
-  ~5 s lock-acquisition timeout) rather than copy a moving target. Retry when the writer is
-  done, or use shorter transactions.
+- If another transaction holds a resource's writer lock when the backup starts, the backup **fails
+  fast** (after the ~5 s lock-acquisition timeout). Retry when the writer is done, or use shorter
+  transactions. While the backup starts it holds the writer locks it already has, so a new writer of
+  such a resource waits until the start has ended.
 - An interrupted backup defers the interrupt status until its writers, sessions and database handle
   are closed and partial-target cleanup has been attempted. It restores the caller's interrupt status
   at the outer boundary, including on failure; cancellation does not retain database ownership.
 - If a derived resource's maintenance does not become quiescent within the same ~5 s, the backup is
   **refused** with a message naming that resource, rather than copying a store that is mid-build.
   Retry once its temporal-aggregate maintenance has caught up.
-- Visible resources created after the initial resource listing are not included. A hidden derived
-  sibling created or rebuilt while opening a listed source is included with that source. Avoid
-  creating/removing resources during a backup.
-- The backup briefly blocks writers per resource for the duration of that resource's file copy
-  (readers are unaffected).
+- `truncateTo` below a pinned revision is refused while the backup runs, with a
+  `SirixRevisionInUseException` that names the backup's transaction
+  ([TXN-404](../spec/TXN-transactions-durability.md#txn-404--explicit-truncate)). Repeat it once the
+  backup has ended. Truncating to the pinned revision or above it is allowed.
+- The backup keeps one session and one read-only transaction per resource open until it ends.
+- The guarantees hold within the process that owns the database. Files changed behind its back by
+  another program are not covered.
 
 ## Restore
 

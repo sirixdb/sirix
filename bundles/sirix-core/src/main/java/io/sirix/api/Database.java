@@ -106,15 +106,20 @@ public interface Database<T extends ResourceSession<? extends NodeReadOnlyTrx, ?
    * @param resourceName the resource to replace
    * @return the staged replacement
    * @throws SirixUsageException if the resource does not exist, is internal or in-memory, or is held
-   *         by an open resource session
+   *         by an open resource session or by a running backup
    */
   ResourceReplacement beginResourceReplacement(String resourceName);
 
   /**
    * Truncating a resource. This includes the removal of all data stored within this resource.
    *
+   * <p>
+   * A running backup pins the resources that existed when it started (TXN-614). Removing one of them
+   * fails at once with a "backup in progress" error and changes nothing.
+   *
    * @param resourceName resource name
    * @return Database updated database
+   * @throws IllegalStateException if the resource has open sessions or a backup of it is in progress
    */
   Database<T> removeResource(String resourceName);
 

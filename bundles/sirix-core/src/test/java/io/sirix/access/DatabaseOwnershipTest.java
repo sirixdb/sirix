@@ -14,6 +14,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.exception.SirixDatabaseLockException;
+import io.sirix.backup.BackupManager;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.io.StorageType;
@@ -22,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -906,6 +908,32 @@ final class DatabaseOwnershipTest {
       assertChildOpened(path, type);
     } finally {
       Databases.removeDatabase(path);
+    }
+  }
+
+  @Test
+  @DisplayName("TXN-614: a database whose removal failed can be backed up again")
+  void failedRemovalLeavesBackupsPossible() throws Exception {
+    final Path path = directory.resolve("failed-removal");
+    final Path backup = directory.resolve("backup");
+    assertTrue(createDatabase(path, DatabaseType.JSON));
+    try (final Database<?> database = openDatabase(path, DatabaseType.JSON)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource").build()));
+      final NodeTrx writer = database.beginResourceSession("resource").beginNodeTrx();
+      final StorageEngineWriter original = writer.getStorageEngineWriter();
+      final StorageEngineWriter refusing = mock(StorageEngineWriter.class, delegatesTo(original));
+      final SirixIOException refusal = new SirixIOException("writer teardown refused");
+      doThrow(refusal).when(refusing).rollback();
+      doThrow(refusal).when(refusing).close();
+      setWriterField(writer, "storageEngineWriter", refusing);
+      try {
+        assertThrows(SirixIOException.class, () -> Databases.removeDatabase(path));
+      } finally {
+        setWriterField(writer, "storageEngineWriter", original);
+      }
+      assertTrue(database.isOpen());
+      writer.close();
+      assertEquals(1, BackupManager.backupDatabase(path, backup).resourcesCopied());
     }
   }
 

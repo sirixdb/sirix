@@ -60,6 +60,12 @@ Categories used:
   re-bootstraps a damaged bootstrap-only resource fails while any mapping may still be live.
   Use the default `FILE_CHANNEL` backend on Windows (recovery is fully covered there); the
   corresponding `InterruptedFirstCommitRecoveryTest` cases are skipped on Windows.
+- **Windows + MEMORY_MAPPED storage: `truncateTo` is refused.** For the same reason an explicit
+  truncation throws `UnsupportedOperationException` there and changes nothing, open readers or not
+  ([TXN-404](../spec/TXN-transactions-durability.md#txn-404--explicit-truncate)). A coordinated
+  commit over several resources cannot withdraw the commit of such a resource and reports incomplete
+  compensation. Crash recovery fails with the files as they were if it has uncommitted bytes to cut
+  off. Use `FILE_CHANNEL` for a resource that must be truncated.
 
 ## Disabled-but-by-design
 
