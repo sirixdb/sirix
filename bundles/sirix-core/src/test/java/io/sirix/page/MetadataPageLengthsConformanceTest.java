@@ -94,6 +94,18 @@ final class MetadataPageLengthsConformanceTest {
   }
 
   @Test
+  @DisplayName("a commit message without a character is read back as one")
+  void emptyCommitMessage() {
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.commit("");
+    }
+    Databases.clearGlobalCaches();
+    try (final JsonNodeReadOnlyTrx reopened = session.beginNodeReadOnlyTrx()) {
+      assertEquals("", reopened.getStorageEngineReader().getActualRevisionRootPage().getCommitMessage());
+    }
+  }
+
+  @Test
   @DisplayName("an impossible length of the user's name is refused")
   void userName() {
     final byte[] image = image(PageKind.REVISIONROOTPAGE, reader.getActualRevisionRootPage());

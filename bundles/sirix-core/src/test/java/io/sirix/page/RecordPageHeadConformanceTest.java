@@ -14,6 +14,7 @@ import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
+import io.sirix.node.NodeKind;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
@@ -33,6 +34,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -124,15 +126,17 @@ final class RecordPageHeadConformanceTest {
   @Test
   @DisplayName("a region kind that stands twice in a region table is refused, wanted or not")
   void repeatedRegionKind() {
-    // Count 2; each entry: kind, raw codec, length 1, one byte.
-    final byte[] twice = {2, 0, 0, 0, 2, 0, 1, 0, 0, 0, 7, 2, 0, 1, 0, 0, 0, 8};
-    final byte[] two = twice.clone();
-    two[11] = 6;
-    for (final int mask : new int[] {RegionTable.ALL_KINDS, RegionTable.maskOf(RegionTable.KIND_STRING)}) {
-      assertDoesNotThrow(() -> RegionTable.read(Bytes.wrapForRead(two), mask).close());
-      final IllegalStateException refusal =
-          assertThrows(IllegalStateException.class, () -> RegionTable.read(Bytes.wrapForRead(twice), mask));
-      assertTrue(refusal.getMessage().contains("twice"), refusal.getMessage());
+    for (byte kind = 0; kind < RegionTable.KIND_COUNT; kind++) {
+      // Count 2; each entry: kind, raw codec, length 1, one byte.
+      final byte[] twice = {2, 0, 0, 0, kind, 0, 1, 0, 0, 0, 7, kind, 0, 1, 0, 0, 0, 8};
+      final byte[] two = twice.clone();
+      two[11] = (byte) ((kind + 1) % RegionTable.KIND_COUNT);
+      for (final int mask : new int[] {RegionTable.ALL_KINDS, RegionTable.maskOf(two[11])}) {
+        assertDoesNotThrow(() -> RegionTable.read(Bytes.wrapForRead(two), mask).close());
+        final IllegalStateException refusal =
+            assertThrows(IllegalStateException.class, () -> RegionTable.read(Bytes.wrapForRead(twice), mask));
+        assertTrue(refusal.getMessage().contains("twice"), refusal.getMessage());
+      }
     }
   }
 
@@ -161,6 +165,50 @@ final class RecordPageHeadConformanceTest {
         });
         assertTrue(refusal.getMessage().contains("Expected record page 2"), refusal.getMessage());
         assertTrue(refusal.getMessage().contains("record page 1"), refusal.getMessage());
+        assertTrue(transaction.moveTo(1_024 + 1), "the other page stays readable where it belongs");
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("a page of another place that several revisions wrote is refused, and nothing keeps hold of it")
+  void intactPageOfAnotherPlaceInSeveralFragments() {
+    final Path database = create(true);
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      for (int page = 1; page <= 2; page++) {
+        for (long key = page * 1_024; !writer.moveTo(key) || writer.getKind() != NodeKind.OBJECT_NAMED_STRING;) {
+          key++;
+        }
+        writer.setStringValue("changed");
+      }
+      writer.commit();
+    }
+    for (final boolean columns : new boolean[] {false, true}) {
+      Databases.clearGlobalCaches();
+      try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+          final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+        final StorageEngineReader reader = transaction.getStorageEngineReader();
+        final PageReference reference = reader.getLeafPageReference(2, -1, IndexType.DOCUMENT);
+        final PageReference other = reader.getLeafPageReference(1, -1, IndexType.DOCUMENT);
+        assertFalse(other.getPageFragments().isEmpty(), "the page must have an older fragment");
+        reference.setKey(other.getKey());
+        reference.copyHashFrom(other);
+        reference.setPageFragments(other.getPageFragments());
+        final SirixIOException refusal = assertThrows(SirixIOException.class, () -> {
+          if (columns) {
+            reader.getRecordPageFragmentRegions(
+                new IndexLogKey(IndexType.DOCUMENT, 2, -1, session.getMostRecentRevisionNumber()),
+                RegionTable.ALL_KINDS);
+          } else {
+            transaction.moveTo(2 * 1_024 + 1);
+          }
+        });
+        assertTrue(refusal.getMessage().contains("Expected record page 2"), refusal.getMessage());
+        final KeyValueLeafPage refused = Databases.getGlobalBufferManager().getRecordPageCache().get(reference);
+        assertTrue(refused == null || refused.getGuardCount() == 0, "the refused page can still be evicted");
         assertTrue(transaction.moveTo(1_024 + 1), "the other page stays readable where it belongs");
       }
     }
