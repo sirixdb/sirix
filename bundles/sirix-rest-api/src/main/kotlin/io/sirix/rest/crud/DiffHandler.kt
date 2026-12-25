@@ -110,7 +110,6 @@ class DiffHandler(
             val diff = ctx.vertx().orCreateContext.executeBlocking(Callable {
                 observer?.workerStarted()
                 try {
-                    work.check()
                     compute(ctx, databaseName, resourceName, work) { pendingCache = it }
                 } finally {
                     observer?.workerFinished()
