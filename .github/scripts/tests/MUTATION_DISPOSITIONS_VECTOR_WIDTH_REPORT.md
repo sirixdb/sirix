@@ -6,8 +6,8 @@ kept by the rules of
 [CONV-201](../../../spec/CONV-conventions.md#conv-201--mutation-disposition-record): every surviving
 mutant is answered by a behaviour test or listed below as equivalent with its reason.
 
-Run: mutmut 3.8.1 against `vector_width_report.py` (blob `26981f5fd03c83fba9d8bb32895e5e9ccece639e`) and
-`tests/test_vector_width_report.py` (blob `b8f550fac756b947a5495c8b069392c8cab04d50`), its 23 tests. Totals:
+Run: mutmut 3.8.1 against `vector_width_report.py` (blob `39f14773c79f14fbede9b8b7857c6b1c2a9fe3b4`) and
+`tests/test_vector_width_report.py` (blob `8785f28a4649b7d813fea53fce3340b478cea0d1`), its 24 tests. Totals:
 **263 mutants, 256 killed, 7 survived**. Mutant names are mutmut's and are valid for those blobs only.
 
 Reproduce: copy the script and the test into a scratch project with
