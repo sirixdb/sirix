@@ -1,7 +1,7 @@
 package io.sirix.index.changelog;
 
 import com.sun.management.ThreadMXBean;
-import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.VarInt;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -501,8 +501,8 @@ final class ChangeLogFlagBlockTest {
     final long[] numbers = new long[records];
     Arrays.setAll(numbers, i -> i);
     final int lane = records / Byte.SIZE * ChangeLogFlagBlock.SHIFT;
-    BitUnpackSimd.pack(numbers, 0, records, ChangeLogFlagBlock.SHIFT, part, at);
-    BitUnpackSimd.pack(numbers, 0, records, ChangeLogFlagBlock.SHIFT, part, at + lane);
+    HeapBits.pack(part, at, numbers, 0, records, 0L, ChangeLogFlagBlock.SHIFT);
+    HeapBits.pack(part, at + lane, numbers, 0, records, 0L, ChangeLogFlagBlock.SHIFT);
     final byte[][] stored = {Arrays.copyOf(part, at + 2 * lane)};
     assertTrue(stored[0].length > ChangeLogStorage.CHUNK_BYTES);
     assertThrows(IllegalStateException.class, () -> load(stored, 64));

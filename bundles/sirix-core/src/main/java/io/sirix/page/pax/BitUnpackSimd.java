@@ -10,11 +10,6 @@ import jdk.incubator.vector.VectorShuffle;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.VarHandle;
-import java.nio.ByteOrder;
-import java.util.Arrays;
-import java.util.Objects;
 
 /**
  * Vectorized unpack of a fixed-width bit-packed column, straight out of the encoded form.
@@ -91,8 +86,6 @@ public final class BitUnpackSimd {
 
   private static final int LANES = ColumnLoad.LANES;
 
-  private static final VarHandle HEAP_LONG =
-      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   /**
    * Widest column the two-load window covers. Derived rather than asserted: the last lane's low word
@@ -265,9 +258,7 @@ public final class BitUnpackSimd {
 
   /** Value mask for a width, i.e. {@code w} low bits set. */
   public static long maskFor(final int bitWidth) {
-    return bitWidth >= 64
-        ? ~0L
-        : (1L << bitWidth) - 1L;
+    return HeapBits.maskFor(bitWidth);
   }
 
   /**
@@ -312,144 +303,6 @@ public final class BitUnpackSimd {
     final long remaining = Math.max(0L, size - byteOff);
     for (long k = 0; k < remaining; k++) {
       word |= (payload.get(ValueLayout.JAVA_BYTE, byteOff + k) & 0xFFL) << (k << 3);
-    }
-    return word;
-  }
-
-  /**
-   * Pack {@code count} values of {@code values}, from index {@code from}, into {@code out} at
-   * {@code outOffset}: value {@code i} at bit {@code i * bitWidth}, least significant bit first,
-   * which is the layout every reader of this class decodes. Only the low {@code bitWidth} bits of a
-   * value are stored. Exactly {@link NumberRegion#packedBytes} bytes are overwritten and the unused
-   * high bits of the last one are zero.
-   *
-   * @param bitWidth bits per value, 0 to 64; 0 writes nothing
-   * @throws IllegalArgumentException if the width is out of range
-   * @throws IndexOutOfBoundsException if a range leaves its array
-   */
-  public static void pack(final long[] values, final int from, final int count, final int bitWidth, final byte[] out,
-      final int outOffset) {
-    checkRanges(values, from, count, bitWidth, out, outOffset);
-    if (bitWidth == 0) {
-      return;
-    }
-    final long mask = maskFor(bitWidth);
-    long word = 0L;
-    int used = 0;
-    int position = outOffset;
-    for (int i = from, end = from + count; i < end; i++) {
-      final long value = values[i] & mask;
-      word |= value << used;
-      used += bitWidth;
-      if (used >= Long.SIZE) {
-        HEAP_LONG.set(out, position, word);
-        position += Long.BYTES;
-        used -= Long.SIZE;
-        // Shift counts are taken modulo 64: a value that ended on the word boundary leaves nothing.
-        word = used == 0
-            ? 0L
-            : value >>> (bitWidth - used);
-      }
-    }
-    for (; used > 0; used -= Byte.SIZE) {
-      out[position++] = (byte) word;
-      word >>>= Byte.SIZE;
-    }
-  }
-
-  /**
-   * Unpack {@code count} values of a packed run in a heap array into {@code out}, from index
-   * {@code from}. The inverse of {@link #pack}.
-   *
-   * <p>
-   * Heap arrays have their own path on purpose. The kernels above read native page memory only;
-   * handing them heap segments would make their memory access polymorphic for every scan.
-   *
-   * @param bitWidth bits per value, 0 to 64; 0 reads nothing and yields zeros
-   * @throws IllegalArgumentException if the width is out of range
-   * @throws IndexOutOfBoundsException if a range leaves its array
-   */
-  public static void unpack(final byte[] in, final int inOffset, final int bitWidth, final long[] out, final int from,
-      final int count) {
-    checkRanges(out, from, count, bitWidth, in, inOffset);
-    if (bitWidth == 0) {
-      Arrays.fill(out, from, from + count, 0L);
-      return;
-    }
-    final long mask = maskFor(bitWidth);
-    long bit = 0L;
-    for (int i = from, end = from + count; i < end; i++, bit += bitWidth) {
-      final int position = inOffset + (int) (bit >>> 3);
-      final int shift = (int) (bit & 7L);
-      long value = heapWord(in, position) >>> shift;
-      if (bitWidth > Long.SIZE - shift) {
-        // The shift is at most 7, so what is missing always lies in the one byte after the word.
-        value |= (in[position + Long.BYTES] & 0xFFL) << (Long.SIZE - shift);
-      }
-      out[i] = value & mask;
-    }
-  }
-
-  /**
-   * Unpack {@code count} values of at most eight bits into one byte each of {@code out}, from index
-   * {@code from}. Reads the layout of {@link #pack}, eight values at a time without a loop over them.
-   *
-   * @param bitWidth bits per value, 0 to 8; 0 reads nothing and yields zeros
-   * @throws IllegalArgumentException if the width is out of range
-   * @throws IndexOutOfBoundsException if a range leaves its array
-   */
-  public static void unpackBytes(final byte[] in, final int inOffset, final int bitWidth, final byte[] out,
-      final int from, final int count) {
-    if (bitWidth < 0 || bitWidth > Byte.SIZE) {
-      throw new IllegalArgumentException("Bit width " + bitWidth);
-    }
-    Objects.checkFromIndexSize(from, count, out.length);
-    Objects.checkFromIndexSize((long) inOffset, ((long) count * bitWidth + 7L) >>> 3, in.length);
-    if (bitWidth == 0) {
-      Arrays.fill(out, from, from + count, (byte) 0);
-      return;
-    }
-    // Eight values lie side by side in the low bits. Halves move apart, then quarters, then values.
-    final long fours = maskFor(4 * bitWidth);
-    final long twos = maskFor(2 * bitWidth) * 0x0000_0001_0000_0001L;
-    final long ones = maskFor(bitWidth) * 0x0001_0001_0001_0001L;
-    int position = inOffset;
-    int at = from;
-    for (int left = count; left > 0; left -= Byte.SIZE, position += bitWidth, at += Byte.SIZE) {
-      long word = heapWord(in, position);
-      word = word & fours | (word & fours << 4 * bitWidth) << Integer.SIZE - 4 * bitWidth;
-      word = word & twos | (word & twos << 2 * bitWidth) << Short.SIZE - 2 * bitWidth;
-      word = word & ones | (word & ones << bitWidth) << Byte.SIZE - bitWidth;
-      if (left >= Byte.SIZE) {
-        HEAP_LONG.set(out, at, word);
-      } else {
-        for (int i = 0; i < left; i++, word >>>= Byte.SIZE) {
-          out[at + i] = (byte) word;
-        }
-      }
-    }
-  }
-
-  private static void checkRanges(final long[] values, final int from, final int count, final int bitWidth,
-      final byte[] packed, final int packedOffset) {
-    if (bitWidth < 0 || bitWidth > Long.SIZE) {
-      throw new IllegalArgumentException("Bit width " + bitWidth);
-    }
-    Objects.checkFromIndexSize(from, count, values.length);
-    Objects.checkFromIndexSize((long) packedOffset, ((long) count * bitWidth + 7L) >>> 3, packed.length);
-  }
-
-  private static long heapWord(final byte[] in, final int position) {
-    final int last = in.length - Long.BYTES;
-    if (position <= last) {
-      return (long) HEAP_LONG.get(in, position);
-    }
-    if (last >= 0) {
-      return (long) HEAP_LONG.get(in, last) >>> (position - last) * Byte.SIZE;
-    }
-    long word = 0L;
-    for (int k = in.length - position - 1; k >= 0; k--) {
-      word = word << Byte.SIZE | (in[position + k] & 0xFFL);
     }
     return word;
   }

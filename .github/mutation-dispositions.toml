@@ -1534,60 +1534,6 @@ lookup therefore never returns 0, and both comparisons take the same branch for 
 
 # FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
 [[mutant]]
-class = "io.sirix.page.pax.BitUnpackSimd"
-method = "unpackBytes"
-descriptor = "([BII[BII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [99]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "eec6f48619c1155c36833f887f79f49208220f7b"
-justification = """The loop runs once per eight values. If their number is a multiple of eight, the mutant enters it once
-more with none left. The position is then the end of the run, which the range check has found inside the array or at
-its end; heapWord reads nothing outside the array there, whatever it returns is dropped, and no byte is stored. The
-cost is one eight-byte load per call."""
-
-[[mutant]]
-class = "io.sirix.page.pax.BitUnpackSimd"
-method = "unpackBytes"
-descriptor = "([BII[BII)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [166]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "eec6f48619c1155c36833f887f79f49208220f7b"
-justification = """The branch chooses between storing eight bytes at once and storing the bytes that are left one by one. At
-the mutated boundary eight are left, and the loop stores the same eight bytes of the same word to the same places.
-Only the last group of a call can have exactly eight left, so the cost is at most eight byte stores per call."""
-
-[[mutant]]
-class = "io.sirix.page.pax.BitUnpackSimd"
-method = "heapWord"
-descriptor = "([BI)J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [12]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "eec6f48619c1155c36833f887f79f49208220f7b"
-justification = """The branch chooses between the load at the position and the load of the last eight bytes of the array,
-shifted by the distance. At the mutated boundary, position == length - 8, both loads are the same and the shift is
-by zero, so both return the same word. The cost is one shift."""
-
-[[mutant]]
-class = "io.sirix.page.pax.BitUnpackSimd"
-method = "heapWord"
-descriptor = "([BI)J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [24]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "eec6f48619c1155c36833f887f79f49208220f7b"
-justification = """The branch chooses between one eight-byte load and a loop that assembles the bytes up to the end of the
-array. It is reached only for a position behind length - 8. At the mutated boundary the array has exactly eight
-bytes, and the loop assembles the bytes from the position on in the same order as the shifted load. The cost is at
-most seven steps, and only for arrays of eight bytes."""
-
-[[mutant]]
 class = "io.sirix.index.changelog.ChangeLogSlabDecoder"
 method = "readStrings"
 descriptor = "()V"
@@ -1641,7 +1587,7 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """FMT-238: the loop unpacks the records of a block in runs of 64. If their number is a multiple of 64 the
-mutant enters it once more with an empty run. BitUnpackSimd.unpack reads nothing for 0 values, and the offsets it
+mutant enters it once more with an empty run. HeapBits.unpack reads nothing for 0 values, and the offsets it
 checks lie at the end of lanes that Index.parse has found inside the part. Nothing is stored to offsets or rowOf.
 The cost is two calls without values per block that a maintenance changes, beside at most 16 full runs."""
 
@@ -1655,7 +1601,7 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """FMT-238: the loop packs the records of a block in runs of 64. If their number is a multiple of 64 the
-mutant enters it once more with an empty run. BitUnpackSimd.pack writes nothing for 0 values and accepts an offset at
+mutant enters it once more with an empty run. HeapBits.pack writes nothing for 0 values and accepts an offset at
 the end of the run, which lies inside the part, so part 0 has the same bytes. The cost is one call without values per
 block that is written, at most 16 runs long."""
 

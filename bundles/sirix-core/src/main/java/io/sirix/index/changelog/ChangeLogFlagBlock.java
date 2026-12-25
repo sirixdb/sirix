@@ -1,7 +1,7 @@
 package io.sirix.index.changelog;
 
 import io.sirix.page.pax.BitUnpackSimd;
-import io.sirix.page.pax.NumberRegion;
+import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.VarInt;
 import org.jspecify.annotations.Nullable;
 
@@ -142,8 +142,8 @@ final class ChangeLogFlagBlock {
       width = within(part0.get(ValueLayout.JAVA_BYTE, at++), 0, MAX_WIDTH);
       numberWidth = numberWidth(rows);
       residualsAt = at;
-      numbersAt = at + NumberRegion.packedBytes(records, width);
-      rowsAt = numbersAt + NumberRegion.packedBytes(records, numberWidth);
+      numbersAt = at + HeapBits.packedBytes(records, width);
+      rowsAt = numbersAt + HeapBits.packedBytes(records, numberWidth);
       final long whole = rowsAt - from + (long) rows * rowBytes;
       rowsInside = whole <= SLOT;
       if (size != (rowsInside
@@ -224,7 +224,7 @@ final class ChangeLogFlagBlock {
 
   /** Bytes of one stored flag row: three bits per column and three for the kind. */
   static int rowBytes(final int columns) {
-    return NumberRegion.packedBytes(columns + 1, FLAG_BITS);
+    return HeapBits.packedBytes(columns + 1, FLAG_BITS);
   }
 
   /** Whether the rows of the block that was loaded lie in part 0. */
@@ -287,7 +287,7 @@ final class ChangeLogFlagBlock {
   /** Expand the flag row stored at {@code from}. */
   static byte[] decodeRow(final byte[] packed, final int from, final int columns) {
     final byte[] row = new byte[columns + 1];
-    BitUnpackSimd.unpackBytes(packed, from, FLAG_BITS, row, 0, columns + 1);
+    HeapBits.unpackBytes(packed, from, FLAG_BITS, row, 0, columns + 1);
     final byte kind = row[columns];
     if (kind > 1) {
       throw damaged();
@@ -320,7 +320,7 @@ final class ChangeLogFlagBlock {
             ? 0
             : 1;
       }
-      BitUnpackSimd.pack(lane, 0, count, FLAG_BITS, packed, at);
+      HeapBits.pack(packed, at, lane, 0, count, 0L, FLAG_BITS);
     }
   }
 
@@ -354,7 +354,7 @@ final class ChangeLogFlagBlock {
     int previous = -1;
     for (int from = 0; from < stored.records; from += LANE) {
       final int count = Math.min(LANE, stored.records - from);
-      BitUnpackSimd.unpack(bytes, stored.residualsAt + from / Byte.SIZE * stored.width, stored.width, lane, 0, count);
+      HeapBits.unpack(bytes, stored.residualsAt + from / Byte.SIZE * stored.width, stored.width, lane, 0, count);
       for (int i = 0; i < count; i++) {
         final int offset = stored.base + (from + i) * stored.stride + (int) lane[i];
         if (offset <= previous || offset >= RECORDS) {
@@ -363,7 +363,7 @@ final class ChangeLogFlagBlock {
         offsets[from + i] = (short) offset;
         previous = offset;
       }
-      BitUnpackSimd.unpack(bytes, stored.numbersAt + from / Byte.SIZE * stored.numberWidth, stored.numberWidth, lane, 0,
+      HeapBits.unpack(bytes, stored.numbersAt + from / Byte.SIZE * stored.numberWidth, stored.numberWidth, lane, 0,
           count);
       for (int i = 0; i < count; i++) {
         final int number = (int) lane[i];
@@ -677,8 +677,8 @@ final class ChangeLogFlagBlock {
     final int numberWidth = numberWidth(rows);
     final int residualsAt = VarInt.sizeOfUnsigned(records) + VarInt.sizeOfUnsigned(rows) + VarInt.sizeOfSigned(base)
         + VarInt.sizeOfUnsigned(stride) + 1;
-    final int numbersAt = residualsAt + NumberRegion.packedBytes(records, width);
-    final int rowsAt = numbersAt + NumberRegion.packedBytes(records, numberWidth);
+    final int numbersAt = residualsAt + HeapBits.packedBytes(records, width);
+    final int rowsAt = numbersAt + HeapBits.packedBytes(records, numberWidth);
     final long whole = rowsAt + (long) rows * rowBytes;
     rowsInside = whole <= SLOT;
     final byte[] bytes = index;
@@ -692,11 +692,11 @@ final class ChangeLogFlagBlock {
       for (int i = 0; i < count; i++) {
         lane[i] = offsets[from + i] - (from + i) * stride - base;
       }
-      BitUnpackSimd.pack(lane, 0, count, width, bytes, residualsAt + from / Byte.SIZE * width);
+      HeapBits.pack(bytes, residualsAt + from / Byte.SIZE * width, lane, 0, count, 0L, width);
       for (int i = 0; i < count; i++) {
         lane[i] = rowOf[from + i];
       }
-      BitUnpackSimd.pack(lane, 0, count, numberWidth, bytes, numbersAt + from / Byte.SIZE * numberWidth);
+      HeapBits.pack(bytes, numbersAt + from / Byte.SIZE * numberWidth, lane, 0, count, 0L, numberWidth);
     }
     if (rowsInside) {
       for (int number = 0; number < rows; number++) {

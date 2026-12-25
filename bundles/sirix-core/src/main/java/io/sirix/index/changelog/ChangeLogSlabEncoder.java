@@ -2,7 +2,7 @@ package io.sirix.index.changelog;
 
 import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
-import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.VarInt;
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
 import it.unimi.dsi.fastutil.longs.LongArrays;
@@ -404,7 +404,7 @@ final class ChangeLogSlabEncoder {
 
     void packed(final long[] values, final int count, final int width) {
       final int at = zeros((count * (long) width + 7) / 8); // may replace the array
-      BitUnpackSimd.pack(values, 0, count, width, bytes, at);
+      HeapBits.pack(bytes, at, values, 0, count, 0L, width);
     }
 
     /** A number lane: base, width, divisor and quotients. Overwrites {@code values}. */

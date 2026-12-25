@@ -2,8 +2,8 @@ package io.sirix.index.changelog;
 
 import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
-import io.sirix.page.pax.NumberRegion;
 import io.sirix.spec.Verifies;
+import io.sirix.page.pax.HeapBits;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
@@ -55,7 +55,7 @@ final class ChangeLogSlabPropertyTest {
       entries.add(new Entry(i, new long[] {1}, null, row));
     }
     final byte[] bytes = roundTrip(new ChangeLogSlab(0, 1, 0, new byte[] {ChangeLogSlab.LONG}, entries));
-    final int lane = NumberRegion.packedBytes(values.length, width);
+    final int lane = HeapBits.packedBytes(values.length, width);
     final int widthAt = bytes.length - lane - (width == 0
         ? 1
         : 2);

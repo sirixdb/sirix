@@ -2,7 +2,7 @@ package io.sirix.index.changelog;
 
 import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
-import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.VarInt;
 import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
@@ -461,7 +461,7 @@ final class ChangeLogSlabDecoder {
   }
 
   private void packed(final long[] target, final int values, final int width) {
-    BitUnpackSimd.unpack(bytes, lane(values, width), width, target, 0, values);
+    HeapBits.unpack(bytes, lane(values, width), width, target, 0, values);
   }
 
   /** Read a number lane of {@code values} values into {@link #lane}. */
@@ -479,7 +479,7 @@ final class ChangeLogSlabDecoder {
     }
     final int from = lane(values, width);
     reserveLane(values);
-    BitUnpackSimd.unpack(bytes, from, width, lane, 0, values);
+    HeapBits.unpack(bytes, from, width, lane, 0, values);
     // The largest quotient whose value still is a signed 64-bit number.
     final long limit = Long.divideUnsigned(Long.MAX_VALUE - base, divisor);
     for (int i = 0; i < values; i++) {
