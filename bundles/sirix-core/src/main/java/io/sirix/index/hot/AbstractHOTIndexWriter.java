@@ -5437,8 +5437,8 @@ public abstract class AbstractHOTIndexWriter<K> {
         // The cascade would refuse a fold — at L's parent, where the off-path handler declined its
         // placement and integrate would reach the same fold, or above it — or split a full level
         // into a half no guard can decide. Nothing is allocated yet, so route the whole overflow
-        // through the complete structural frontier. A taller parent is not asked: integrate nests
-        // the halves under a node of their own there, touching no block and cascading nowhere.
+        // through the complete structural frontier. A taller parent is asked for the trie condition
+        // only: integrate nests the halves under a node of their own there and cascades nowhere.
         MERGE_OVERFLOW_ROUTED_FROM_INTEGRATE_ARM.incrementAndGet();
       } else if (outcome != OffPathOverflow.FRONTIER) {
         // Plan §12 Stage 3b: an exception escaping integrate after the clean preflight is a real
@@ -5481,7 +5481,8 @@ public abstract class AbstractHOTIndexWriter<K> {
    * <p>
    * With one key per leaf the split bit is always less significant than the parent's MSB, which is
    * what the published algorithm asserts. A leaf page can hold keys on both sides of a more
-   * significant bit, where its parent has a zero column or none.
+   * significant bit, where its parent has a zero column or none. For a sub-insert, whose route starts
+   * below a node, {@link #subInsertKeepsTrieCondition} has asked about that node.
    * </p>
    */
   private static boolean leafSplitKeepsTrieCondition(final LeafNavigationResult route, final int beta,
@@ -5678,6 +5679,9 @@ public abstract class AbstractHOTIndexWriter<K> {
           comboLeaf.close();
           if (isDirectionOneI8Safe(navResult, insertDepth, affectedChildIndex, keySlice)
               && keyKeepsSpineOrder(navResult, insertDepth + 1, keySlice)) {
+            if (!subInsertKeepsTrieCondition(node, affectedChildIndex, keySlice, valueSlice)) {
+              return false; // the child's new root bit has no place below d*: complete frontier
+            }
             lastDispatchHandler = "h:d1-subinsert";
             DIRECTION_ONE_SUBINSERT.incrementAndGet();
             return subInsertAt(navResult, insertDepth + 1, node.getChildReference(affectedChildIndex), keySlice,
@@ -5841,12 +5845,8 @@ public abstract class AbstractHOTIndexWriter<K> {
           comboLeaf.close();
           if (isDirectionOneI8Safe(navResult, insertDepth + 1, childEntryIndex, keySlice)
               && keyKeepsSpineOrder(navResult, insertDepth + 2, keySlice)) {
-            if (beta <= child.getMostSignificantBitIndex() && (navResult.pathDepth() != insertDepth + 2
-                || !leafTakesKeyInPlace(navResult.leaf(), keySlice, valueSlice))) {
-              // A local structural root at beta would repeat the containing child's MSB (I11).
-              // Commit can fold valid excess levels; this collision needs the existing outer
-              // frontier before publication. A certain in-place leaf write creates no such root.
-              return false;
+            if (!subInsertKeepsTrieCondition(child, childEntryIndex, keySlice, valueSlice)) {
+              return false; // as above, below the boundary child
             }
             lastDispatchHandler = "h:d1-subinsert";
             DIRECTION_ONE_SUBINSERT.incrementAndGet();
@@ -6643,21 +6643,32 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private static final int LEAF_ENTRY_SLACK = 32;
 
-  /**
-   * Whether the Direction-1 sub-insert of {@code K} into the split half's child at
-   * {@code affectedIdx} can leave the half satisfying the trie condition. The half's MSB is measured
-   * before the sub-insert and unchanged by the re-split, while the child is not: a sub-insert that
-   * splits a leaf, or branches above a node, roots the child on the union's MSDB, and the published
-   * route then fails closed when that bit is at or above the half's MSB (I11) — after {@code K} is
-   * already placed, when nothing can decline any more. That MSDB is never more significant than the
-   * MSDB of {@code K} with the child's extremes, so the arm is declined when that one is at or above
-   * the half's MSB, unless the child is a leaf that is certain to take {@code K} in place
-   * ({@link #leafTakesKeyInPlace}), which introduces no bit. A leaf whose keys span the half's MSB (a
-   * straddle its zero column in the half says nothing about) is the shape that reaches this.
-   */
+  /** {@link #subInsertKeepsTrieCondition} for the half of a split node, counting a decline. */
   private boolean subInsertKeepsHalfTrieCondition(final HOTIndirectPage half, final int affectedIdx,
       final byte[] keySlice, final byte[] valueSlice) {
-    final PageReference affected = half.getChildReference(affectedIdx);
+    if (subInsertKeepsTrieCondition(half, affectedIdx, keySlice, valueSlice)) {
+      return true;
+    }
+    DIRECTION_ONE_SPLIT_ABOVE_HALF.incrementAndGet();
+    return false;
+  }
+
+  /**
+   * Whether the Direction-1 sub-insert of {@code K} into {@code node}'s child at {@code affectedIdx}
+   * can leave the node satisfying the trie condition. The node's MSB stays, while the child does not:
+   * a sub-insert that splits a leaf, or branches above a node, roots the child on the union's MSDB,
+   * and the published route then fails closed when that bit is at or above the node's MSB (I11) —
+   * after {@code K} is already placed, when nothing can decline any more. The sub-insert cannot ask
+   * itself: its route starts at the child and does not show the node. That MSDB is never more
+   * significant than the MSDB of {@code K} with the child's extremes, so the arm is declined when
+   * that one is at or above the node's MSB, unless the child is a leaf that is certain to take
+   * {@code K} in place ({@link #leafTakesKeyInPlace}), which introduces no bit. A leaf whose keys
+   * span the node's MSB (a straddle its zero column says nothing about) is the shape that reaches
+   * this.
+   */
+  private boolean subInsertKeepsTrieCondition(final HOTIndirectPage node, final int affectedIdx, final byte[] keySlice,
+      final byte[] valueSlice) {
+    final PageReference affected = node.getChildReference(affectedIdx);
     final byte[] first = firstKeyOfSubtree(affected);
     final byte[] last = lastKeyOfSubtree(affected);
     if (first == null || last == null) {
@@ -6670,15 +6681,12 @@ public abstract class AbstractHOTIndexWriter<K> {
         ? keySlice
         : last;
     if (Arrays.equals(unionMin, unionMax)
-        || HOTBulkBuilder.msdb(unionMin, unionMax) > half.getMostSignificantBitIndex()) {
-      return true; // every bit the sub-insert can introduce lies below the half's MSB
+        || HOTBulkBuilder.msdb(unionMin, unionMax) > node.getMostSignificantBitIndex()) {
+      return true; // every bit the sub-insert can introduce lies below the node's MSB
     }
-    final Page child = resolveHOTPageForTraversal(affected);
-    if (child instanceof HOTLeafPage leaf && leafTakesKeyInPlace(leaf, keySlice, valueSlice)) {
-      return true; // K merges into the leaf in place: no split, no new bit
-    }
-    DIRECTION_ONE_SPLIT_ABOVE_HALF.incrementAndGet();
-    return false;
+    // K merges into the leaf in place: no split, no new bit
+    return resolveHOTPageForTraversal(affected) instanceof HOTLeafPage leaf
+        && leafTakesKeyInPlace(leaf, keySlice, valueSlice);
   }
 
   /**
