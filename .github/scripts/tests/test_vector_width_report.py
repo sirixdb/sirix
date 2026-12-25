@@ -46,6 +46,10 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual('| kernel | cases | loop beats width512 / loses | width128 beats width512 / loses '
                          '| width256 beats width512 / loses | pinned256 beats width512 / loses |', lines[0])
 
+    def test_the_loops_come_before_the_widths(self):
+        lines = report(times('sum-7-a', width128=[2], scalar=[1], loop=[1]))
+        self.assertEqual('| kernel | cases | loop beats width128 / loses | scalar beats width128 / loses |', lines[0])
+
     def test_a_processor_with_narrow_vectors_is_compared_with_its_own_width(self):
         lines = report(times('sum-7-a', loop=[1], width128=[4]))
         self.assertEqual('| kernel | cases | loop beats width128 / loses |', lines[0])

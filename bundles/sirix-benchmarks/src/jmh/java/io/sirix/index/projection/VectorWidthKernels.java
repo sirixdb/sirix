@@ -78,6 +78,11 @@ final class VectorWidthKernels {
   private static final int[] BYTE_LANES = {63, 128, 191, 960, 1023};
   private static final int[] BATCH = {7, 40, 47, 1016, 1023};
 
+  /** The kernels over encoded columns. Each has a loop for the values its vectors do not reach. */
+  private static final List<String> COLUMN_KERNELS = List.of("countPacked12", "countPacked30", "countPlain", "sumPlain",
+      "sumPacked12", "selectPacked12", "countDelta", "countDouble", "countAlp", "countAlpRd", "countDictId",
+      "countDictSet", "selectDictId", "countTrue", "decodeOrdinals");
+
   private static final MethodHandle IS_PLAIN_ASCII =
       hidden("io.sirix.service.json.serialize.JsonValueScan", "isPlainAscii", byte[].class);
   private static final MethodHandle MAY_NEED_ESCAPE =
@@ -86,12 +91,21 @@ final class VectorWidthKernels {
 
   private VectorWidthKernels() {}
 
+  /** Whether the engine holds a loop of its own next to the vectors of this case's kernel. */
+  static boolean hasOwnLoop(final String name) {
+    return COLUMN_KERNELS.contains(name.substring(0, name.indexOf('-')));
+  }
+
+  /** Call a column kernel as the engine does before it has warmed up, which is without vectors. */
+  static long withoutVectors(final LongSupplier kernel) {
+    BitUnpackSimd.setWarmupRemainingForTesting(Integer.MAX_VALUE);
+    return kernel.getAsLong();
+  }
+
   /** Every case, in the order they run. */
   static List<String> cases() {
     final List<String> cases = new ArrayList<>();
-    for (final String kernel : new String[] {"countPacked12", "countPacked30", "countPlain", "sumPlain", "sumPacked12",
-        "selectPacked12", "countDelta", "countDouble", "countAlp", "countAlpRd", "countDictId", "countDictSet",
-        "selectDictId", "countTrue", "decodeOrdinals"}) {
+    for (final String kernel : COLUMN_KERNELS) {
       segmentCases(cases, kernel, LONG_LANES, 0);
     }
     for (final String kernel : new String[] {"countNameKey", "findNameKey"}) {
@@ -191,6 +205,13 @@ final class VectorWidthKernels {
       default -> throw new IllegalArgumentException("unknown kernel: " + name);
     };
     final long expected = built.loop().getAsLong();
+    if (hasOwnLoop(name)) {
+      final long own = withoutVectors(built.vector());
+      if (own != expected) {
+        throw new IllegalStateException(name + ": the engine's loop answers " + own + ", the plain loop " + expected);
+      }
+      BitUnpackSimd.setWarmupRemainingForTesting(0);
+    }
     final long actual = built.vector().getAsLong();
     if (actual != expected) {
       throw new IllegalStateException(name + ": the kernel answers " + actual + ", the loop " + expected);

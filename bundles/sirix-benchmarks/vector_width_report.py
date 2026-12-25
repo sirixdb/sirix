@@ -30,7 +30,7 @@ round to none.
 import sys
 
 BEATS = 0.90
-FORMS = ("loop", "width128", "width256", "width512", "pinned128", "pinned256")
+FORMS = ("loop", "scalar", "width128", "width256", "width512", "pinned128", "pinned256")
 
 
 class Measurements:

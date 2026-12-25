@@ -26,10 +26,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: vector-width-bench-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   kernels:
     name: ${{ matrix.runner }} ${{ matrix.copy }}
@@ -99,6 +95,7 @@ jobs:
           # Counts do not depend on the load of the machine, so the forms run side by side.
           pids=
           counted loop $((native / 8)) & pids="$pids $!"
+          counted scalar $((native / 8)) & pids="$pids $!"
           for bits in 128 256 512; do
             if [ "$bits" -le "$native" ]; then
               counted "width$bits" $((bits / 8)) & pids="$pids $!"

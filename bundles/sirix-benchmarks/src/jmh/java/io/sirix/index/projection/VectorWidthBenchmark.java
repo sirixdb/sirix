@@ -123,6 +123,13 @@ public class VectorWidthBenchmark {
     return vector.getAsLong();
   }
 
+  /** The loop that the engine itself runs instead of the vectors, where the kernel has one. */
+  @Benchmark
+  @Fork(value = 1, jvmArgsAppend = {"-XX:ObjectAlignmentInBytes=64"})
+  public long scalar() {
+    return VectorWidthKernels.withoutVectors(vector);
+  }
+
   @Benchmark
   @Fork(value = 1, jvmArgsAppend = {"-XX:ObjectAlignmentInBytes=64", "-Dsirix.bench.pinnedBits=128"})
   public long pinned128() {
@@ -138,6 +145,9 @@ public class VectorWidthBenchmark {
   /** The forms of a case that this processor can run. */
   private static List<String> forms(final String name, final int nativeBits) {
     final List<String> forms = new ArrayList<>(List.of("loop"));
+    if (VectorWidthKernels.hasOwnLoop(name)) {
+      forms.add("scalar");
+    }
     final boolean pinned = VectorWidthKernels.pinnedCases().contains(name);
     for (int bits = 128; bits <= nativeBits; bits <<= 1) {
       forms.add("width" + bits);
@@ -208,9 +218,15 @@ public class VectorWidthBenchmark {
           continue;
         }
         final VectorWidthKernels.Case built = VectorWidthKernels.create(name, arena);
-        final LongSupplier kernel = form.equals("loop")
-            ? built.loop()
-            : built.vector();
+        if (form.equals("scalar") && !VectorWidthKernels.hasOwnLoop(name)) {
+          continue;
+        }
+        final LongSupplier vector = built.vector();
+        final LongSupplier kernel = switch (form) {
+          case "loop" -> built.loop();
+          case "scalar" -> () -> VectorWidthKernels.withoutVectors(vector);
+          default -> vector;
+        };
         final long warmUpEnd = System.nanoTime() + WARM_UP_NANOS;
         for (int i = 0; i < WARM_UP_ROUNDS && System.nanoTime() < warmUpEnd; i++) {
           sink += call(kernel, CALLS);
