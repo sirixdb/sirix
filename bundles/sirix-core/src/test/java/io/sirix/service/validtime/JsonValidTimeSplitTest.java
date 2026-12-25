@@ -370,6 +370,24 @@ final class JsonValidTimeSplitTest {
     }
   }
 
+  /** A container has a lower key than its records, or a higher one after a record was moved into it. */
+  @Test
+  @Verifies("VTP-101")
+  void aContainerThatIsNoRecordIsRefusedForThat() {
+    try (JsonRecords records = store(R1 + ",{'l':[]}")) {
+      final long list = StoredJson.key(records.wtx, 1, "/1/l");
+      records.wtx.moveTo(list);
+      records.wtx.moveSubtreeToFirstChild(2);
+      records.wtx.commit();
+      for (final long container : new long[] {1, list}) {
+        final ValidTimeSplitException refusal =
+            assertRefused(records, ValidTimeSplitError.VTP0004, () -> delete(records, "Jan", null, 2, container));
+        assertEquals("VTP0004: the node with node key " + container + " is not an object in an array",
+            refusal.getMessage());
+      }
+    }
+  }
+
   @ParameterizedTest
   @CsvSource({"meta.validFrom,validTo", "validFrom,meta.validTo", "$.a.b,$.c", "'',validTo"})
   @Verifies("VTP-101")
