@@ -158,7 +158,7 @@ RevisionRootPage (one per revision)
   transaction intent log (`page/PageUtils.java#createHOTTree`). The root becomes an indirect page on the
   first split (§4.5.3).
 - **Two key spaces.** A HOT page header carries a *logical page key* issued by the per-index
-  allocator (`hot/AbstractHOTIndexWriter.java#createPageKeyAllocator`; rationale `#prepareLeafOfTree`, comment "The page key comes from the allocator"). The `PageReference`
+  allocator (`hot/AbstractHOTIndexWriter.java#createPageKeyAllocator`; rationale `#plantLeafInEmptySlot`, comment "The page key comes from the allocator"). The `PageReference`
   that points at the page carries the *disk key*, a byte offset into `sirix.data`
   (`docs/DISK_FORMAT.md#sirixdata-file_channel-the-default`). They are unrelated numbers.
 - **Page references and fragments.** A `PageReference` holds the disk key of the newest physical
@@ -670,7 +670,7 @@ the writer's local guard `AbstractHOTIndexWriter.nodeStructurallyMalformed`.
 | I5 | leaf constancy: every key K in child i's subtree satisfies `(p_i & ~dense(K)) == 0` for its partial key `p_i`, tombstones included | detector `firstConstancyViolation` and `findI5FailingKey` (not in the writer's local guard) |
 | leaf order | entries of a leaf are sorted by unsigned key order and unique | `hot/page/HOTLeafPage.java#insertAtSuffix`, `#insertAtSuffixRange`, `#insertAtSuffixSegmentRange`; `put` rejects an existing key (`#put`) |
 | leaf bounds | ≤ 512 entries; suffix and value ≤ 65535 bytes | `hot/page/HOTLeafPage.java#MAX_ENTRIES`, `#MAX_KEY_VALUE_LENGTH`, `#requireStorableLengths`, `#insertAtSuffix` |
-| height | ≤ 64 levels | `hot/reader/HOTTrieReader.java#MAX_TREE_HEIGHT`, `#pushPath`; `hot/AbstractHOTIndexWriter.java#MAX_PATH_DEPTH`, `#prepareLeafOfTree` ("HOT tree depth exceeds MAX_PATH_DEPTH") |
+| height | ≤ 64 levels | `hot/reader/HOTTrieReader.java#MAX_TREE_HEIGHT`, `#pushPath`; `hot/AbstractHOTIndexWriter.java#MAX_PATH_DEPTH`, `#walkToLeaf` ("HOT tree depth exceeds MAX_PATH_DEPTH") |
 
 One-child indirect pages are illegal in every layout and representation. SpanNodes have 2–16
 children and MultiNodes have 2–32 children; BiNodes have exactly two. A single subtree is represented
