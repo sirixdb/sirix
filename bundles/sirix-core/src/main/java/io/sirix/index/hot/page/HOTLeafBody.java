@@ -74,6 +74,11 @@ public final class HOTLeafBody {
 
   private static final VarHandle ARRAY_LONG_BE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle ARRAY_LONG_LE =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+  private static final VarHandle ARRAY_INT_BE = MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle ARRAY_SHORT_BE =
+      MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.BIG_ENDIAN);
   private static final VarHandle ARRAY_SHORT_LE =
       MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN);
   private static final ValueLayout.OfLong SEGMENT_LONG_BE =
@@ -610,35 +615,27 @@ public final class HOTLeafBody {
       MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base + from, destination, at, length);
       return;
     }
-    int pos = 0;
-    for (; pos <= length - Long.BYTES; pos += Long.BYTES) {
-      ARRAY_LONG_BE.set(destination, at + pos, bitWord(index, pos >>> 3));
-    }
-    if (pos < length) {
+    int to = at;
+    for (int pos = 0; pos < length; pos += Long.BYTES) {
       long word = bitWord(index, pos >>> 3);
-      for (; pos < length; pos++) {
-        destination[at + pos] = (byte) (word >>> (Long.SIZE - Byte.SIZE));
-        word <<= Byte.SIZE;
+      if (length - pos >= Long.BYTES) {
+        ARRAY_LONG_BE.set(destination, to, word);
+        to += Long.BYTES;
+        continue;
       }
-    }
-  }
-
-  /** Copy a key tail into the ordinary slots of a leaf. */
-  void copyKeyTail(final int index, final int length, final MemorySegment destination, final long at) {
-    if (!bitKeys) {
-      copyRange(keyPool + (int) (span(index, leastKey, keyTotal, keyColumn, keyWidth) >>> Integer.SIZE), destination,
-          at, length);
-      return;
-    }
-    int pos = 0;
-    for (; pos <= length - Long.BYTES; pos += Long.BYTES) {
-      destination.set(SEGMENT_LONG_BE, at + pos, bitWord(index, pos >>> 3));
-    }
-    if (pos < length) {
-      long word = bitWord(index, pos >>> 3);
-      for (; pos < length; pos++) {
-        destination.set(ValueLayout.JAVA_BYTE, at + pos, (byte) (word >>> (Long.SIZE - Byte.SIZE)));
-        word <<= Byte.SIZE;
+      // One to seven bytes at the end, in at most three stores.
+      if ((length & Integer.BYTES) != 0) {
+        ARRAY_INT_BE.set(destination, to, (int) (word >>> Integer.SIZE));
+        word <<= Integer.SIZE;
+        to += Integer.BYTES;
+      }
+      if ((length & Short.BYTES) != 0) {
+        ARRAY_SHORT_BE.set(destination, to, (short) (word >>> Long.SIZE - Short.SIZE));
+        word <<= Short.SIZE;
+        to += Short.BYTES;
+      }
+      if ((length & 1) != 0) {
+        destination[to] = (byte) (word >>> Long.SIZE - Byte.SIZE);
       }
     }
   }
@@ -1005,6 +1002,156 @@ public final class HOTLeafBody {
     destination.set(ValueLayout.JAVA_BYTE, at + 1, (byte) ordinals);
     for (int i = 0; i < ordinals; i++) {
       destination.set(SEGMENT_LONG_BE, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, ordinal(ref, i));
+    }
+  }
+
+  // ------------------------------------------------------------------ ordinary slots
+
+  /**
+   * Decode all entries to ordinary slots, one behind the other, and note where each starts.
+   *
+   * <p>
+   * This is the first change of a stored leaf, so it is written for few instructions per entry: it
+   * works on a heap copy of the sections, which {@code sections} takes together with a word behind
+   * it, so that every value is one load. Lengths and values are decoded entry by entry, the words of
+   * keys column by column behind them. {@code slots} has a word more than a slot region as well.
+   *
+   * @return the bytes of the slots, or -1 when they do not fit a slot region
+   */
+  int writeOrdinarySlots(final byte[] sections, final byte[] slots, final char[] offsets) {
+    MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base, sections, 0, size);
+    final int entries = count;
+    final int keyBits = keyWidth;
+    final int valueBits = valueWidth;
+    int keyEnd = 0;
+    int valueEnd = 0;
+    int start = 0;
+    for (int i = 0; i < entries; i++) {
+      final int residual = field(sections, keyColumn, keyBits, i);
+      final int keyLength;
+      if (bitKeys) {
+        keyLength = leastKey + residual;
+        if (keyLength > longestKey) {
+          throw malformed("suffix length " + keyLength);
+        }
+      } else {
+        final int end = (i + 1) * leastKey + residual;
+        keyLength = requireSpan(i, keyEnd, end, keyTotal);
+      }
+      final int end = (i + 1) * leastValue + field(sections, valueColumn, valueBits, i);
+      final int span = requireSpan(i, valueEnd, end, valueTotal);
+      final long ref;
+      final int length;
+      if (!postings) {
+        ref = 0;
+        length = span;
+      } else if (span == 0) {
+        ref = carriedRef(i);
+        length = (int) ref;
+      } else if (span <= MAX_POSTING_COUNT) {
+        ref = 0;
+        length = POSTING_HEADER_BYTES + span * Long.BYTES;
+      } else {
+        throw malformed("posting of " + span + " ordinals");
+      }
+      if (2 * Short.BYTES + keyLength + length > HOTLeafPage.DEFAULT_SIZE - start) {
+        return -1;
+      }
+      offsets[i] = (char) start;
+      ARRAY_SHORT_LE.set(slots, start, (short) keyLength);
+      final int key = start + Short.BYTES;
+      if (!bitKeys) {
+        System.arraycopy(sections, keyPool + keyEnd, slots, key, keyLength);
+        keyEnd += keyLength;
+      }
+      ARRAY_SHORT_LE.set(slots, key + keyLength, (short) length);
+      final int to = key + keyLength + Short.BYTES;
+      if (!postings) {
+        System.arraycopy(sections, valuePool + valueEnd, slots, to, length);
+      } else if (span != 0) {
+        writePosting(sections, valueEnd, span, slots, to);
+      } else if (isPostingRef(ref)) {
+        slots[to] = TOMBSTONE;
+      } else {
+        System.arraycopy(sections, (int) (ref >>> Integer.SIZE), slots, to, length);
+      }
+      valueEnd = end;
+      start = to + length;
+    }
+    if (bitKeys) {
+      for (int word = 0; word < words; word++) {
+        writeKeyWords(sections, word, slots, offsets);
+      }
+    }
+    return start;
+  }
+
+  /** Value {@code index} of a column of 0 to 16 bits in a copy with a word behind the sections. */
+  private static int field(final byte[] sections, final int column, final int width, final int index) {
+    if (width == 0) {
+      return 0;
+    }
+    final int bit = index * width;
+    return (int) ((long) ARRAY_LONG_LE.get(sections, column + (bit >>> 3)) >>> (bit & 7)) & (1 << width) - 1;
+  }
+
+  private static int requireSpan(final int index, final int begin, final int end, final int total) {
+    if (begin > end || end > total) {
+      throw malformed("span of entry " + index);
+    }
+    return end - begin;
+  }
+
+  /** Write one word of every key; what lies behind the end of a key stays as it is. */
+  private void writeKeyWords(final byte[] sections, final int word, final byte[] slots, final char[] offsets) {
+    final int from = WORD_LONGS * word;
+    final long high = wordCodes[from];
+    final long low = wordCodes[from + 1];
+    final long constant = wordCodes[from + 2];
+    final long place = wordCodes[from + 3];
+    final int bits = (int) place >>> WORD_BITS;
+    final int highShift = (int) (place >>> HIGH_SHIFT);
+    final int lowShift = (int) (place >>> LOW_SHIFT);
+    final int width = (int) place & WIDTH_MASK;
+    final int pos = word << 3;
+    final int least = leastKey;
+    final int lengthBits = keyWidth;
+    final int entries = count;
+    int position = (int) (place >>> Integer.SIZE);
+    for (int i = 0; i < entries; i++, position += width) {
+      final int left = least - pos + field(sections, keyColumn, lengthBits, i);
+      if (left <= 0) {
+        continue;
+      }
+      long value = constant;
+      if (bits != 0) {
+        final int shift = position & 7;
+        long code = (long) ARRAY_LONG_LE.get(sections, position >>> 3) >>> shift;
+        if (bits > ONE_LOAD_BITS && bits > Long.SIZE - shift) {
+          code |= (long) sections[(position >>> 3) + Long.BYTES] << Long.SIZE - shift;
+        }
+        value |= code << highShift & high | code << lowShift & low;
+      }
+      final int to = offsets[i] + Short.BYTES + pos;
+      if (left < Long.BYTES) {
+        final long behind = -1L >>> (left << 3);
+        value = value & ~behind | (long) ARRAY_LONG_BE.get(slots, to) & behind;
+      }
+      ARRAY_LONG_BE.set(slots, to, value);
+    }
+  }
+
+  private void writePosting(final byte[] sections, final int from, final int ordinals, final byte[] slots,
+      final int to) {
+    slots[to] = POSTING_TAG;
+    slots[to + 1] = (byte) ordinals;
+    int at = to + POSTING_HEADER_BYTES;
+    for (int i = from; i < from + ordinals; i++, at += Long.BYTES) {
+      final int ordinal = ordinalBase + field(sections, valuePool, ordinalWidth, i);
+      if (ordinal > MAX_ORDINAL) {
+        throw malformed("ordinal " + ordinal);
+      }
+      ARRAY_LONG_BE.set(slots, at, (long) ordinal);
     }
   }
 

@@ -535,6 +535,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private static final int DIRTY_BITMAP_WORDS = MAX_ENTRIES >>> 6;
   /** Empty for a stored leaf: it is never changed, so none of its entries can be marked. */
   private final long[] dirtyBitmap;
+
+  /** Where a fragment merge expects the next key of the older fragment; checked before it is used. */
+  private int nextFill;
   private static final long[] NO_DIRTY_WORDS = new long[0];
   private static final int NO_ROOM = -1;
 
@@ -1053,8 +1056,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (key == null) {
       throw new IllegalStateException("Cannot read HOT fragment key " + row);
     }
-    final int position = findEntry(key, key.length, false);
+    final int position = findBehindLastFill(key);
     if (position >= 0) {
+      nextFill = position + 1;
       return true;
     }
     final long value = older.valueRef(row);
@@ -1066,7 +1070,29 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return false;
     }
     // The caller guards the older image. Emit each value directly into the private result.
-    return insertAtSuffixSegmentRange(-position - 1, key, commonPrefixLen, key.length - commonPrefixLen, older, value);
+    final int inserted = -position - 1;
+    nextFill = inserted + 1;
+    return insertAtSuffixSegmentRange(inserted, key, commonPrefixLen, key.length - commonPrefixLen, older, value);
+  }
+
+  /**
+   * {@link #findEntry} for the keys of an older fragment, which come in ascending order: most of them
+   * belong right behind the one before. Both neighbours of that place are compared, so a key that
+   * comes in any other order is searched as usual.
+   */
+  private int findBehindLastFill(final byte[] key) {
+    final int at = nextFill;
+    if (at > 0 && at <= entryCount && compareKeyWithBound(at - 1, key) < 0) {
+      final int next = at == entryCount
+          ? 1
+          : compareKeyWithBound(at, key);
+      if (next >= 0) {
+        return next == 0
+            ? at
+            : -at - 1;
+      }
+    }
+    return findEntry(key, key.length, false);
   }
 
   /**
@@ -3636,28 +3662,15 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   private int writeOrdinarySlots(final MemorySegment destination, final char[] offsets) {
-    int used = 0;
-    for (int index = 0; index < entryCount; index++) {
-      final int keyLength = packedBody.keyTailLength(index);
-      final long value = packedBody.valueRef(index);
-      if (2 * Short.BYTES + keyLength + refLength(value) > DEFAULT_SIZE - used) {
-        throw new IllegalStateException(
-            "HOT leaf " + recordPageKey + " does not fit " + DEFAULT_SIZE + " bytes of ordinary slots");
-      }
-      offsets[index] = slotStart(used);
-      used += writeOrdinarySlot(index, keyLength, value, destination, used);
+    final byte[] slots = HOTLeafBodyWriter.slotScratch();
+    final int used =
+        packedBody.writeOrdinarySlots(HOTLeafBodyWriter.sectionScratch(packedBody.byteSize()), slots, offsets);
+    if (used < 0) {
+      throw new IllegalStateException(
+          "HOT leaf " + recordPageKey + " does not fit " + DEFAULT_SIZE + " bytes of ordinary slots");
     }
+    MemorySegment.copy(slots, 0, destination, ValueLayout.JAVA_BYTE, 0, used);
     return used;
-  }
-
-  private int writeOrdinarySlot(final int index, final int keyLength, final long value, final MemorySegment destination,
-      final int start) {
-    destination.set(JAVA_SHORT_UNALIGNED, start, (short) keyLength);
-    packedBody.copyKeyTail(index, keyLength, destination, start + (long) Short.BYTES);
-    final int to = start + 2 * Short.BYTES + keyLength;
-    destination.set(JAVA_SHORT_UNALIGNED, to - (long) Short.BYTES, (short) refLength(value));
-    copyRefInto(value, destination, to);
-    return to + refLength(value) - start;
   }
 
   /**
@@ -5008,8 +5021,14 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return null;
     }
     if (packedBody != null) {
-      final MemorySegment ordinary = MemorySegment.ofArray(new byte[getSlotSize(slotNumber)]);
-      writeOrdinarySlot(slotNumber, packedBody.keyTailLength(slotNumber), packedBody.valueRef(slotNumber), ordinary, 0);
+      final int keyLength = packedBody.keyTailLength(slotNumber);
+      final long value = packedBody.valueRef(slotNumber);
+      final byte[] slot = new byte[2 * Short.BYTES + keyLength + refLength(value)];
+      final MemorySegment ordinary = MemorySegment.ofArray(slot);
+      ordinary.set(JAVA_SHORT_UNALIGNED, 0, (short) keyLength);
+      packedBody.copyKeyTail(slotNumber, keyLength, slot, Short.BYTES);
+      ordinary.set(JAVA_SHORT_UNALIGNED, Short.BYTES + (long) keyLength, (short) refLength(value));
+      copyRefInto(value, 0, slot, 2 * Short.BYTES + keyLength, refLength(value));
       return ordinary;
     }
     final int offset = slotOffsets[slotNumber];
@@ -5565,6 +5584,19 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public boolean isEntryDirty(final int index) {
     return index >>> 6 < dirtyBitmap.length && (dirtyBitmap[index >>> 6] & (1L << (index & 63))) != 0;
+  }
+
+  /** The first dirty entry index from {@code from} on, or {@link #MAX_ENTRIES}. */
+  int nextDirtyEntry(final int from) {
+    for (int word = from >>> 6; word < dirtyBitmap.length; word++) {
+      final long rest = word == from >>> 6
+          ? dirtyBitmap[word] & -1L << from
+          : dirtyBitmap[word];
+      if (rest != 0) {
+        return (word << 6) + Long.numberOfTrailingZeros(rest);
+      }
+    }
+    return MAX_ENTRIES;
   }
 
   /**

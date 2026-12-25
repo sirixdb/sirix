@@ -6536,7 +6536,7 @@ public enum PageKind {
         ? emittedEntryCount | Integer.MIN_VALUE
         : emittedEntryCount);
     if (sections != null) {
-      sections.write(sink, hotLeaf);
+      sections.write(sink);
     }
     if (hasSegmentRefs) {
       serializeSegmentRefs(sink, hotLeaf);
