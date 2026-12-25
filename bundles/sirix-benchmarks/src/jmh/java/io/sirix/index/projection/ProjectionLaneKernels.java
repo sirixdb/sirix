@@ -4,6 +4,7 @@
 package io.sirix.index.projection;
 
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec.EncodedRowGroup;
+import io.sirix.index.projection.ProjectionIndexRowGroupCodec.Cursor;
 import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.index.projection.ProjectionIndexScan.Op;
 
@@ -29,17 +30,23 @@ public final class ProjectionLaneKernels {
 
   private ProjectionLaneKernels() {}
 
+  private static Cursor atLane(final Cursor cursor) {
+    cursor.skip(LANE - cursor.position());
+    return cursor;
+  }
+
   /** {@code operation} over {@link #GROUPS} row groups of {@code rows} rows of {@code shape}. */
   public static LongSupplier operation(final String shape, final int rows, final String operation) {
     final List<EncodedRowGroup> groups = new ArrayList<>(GROUPS);
     final ProjectionIndexRowGroupPage[] pages = new ProjectionIndexRowGroupPage[GROUPS];
-    final byte[][] bodies = new byte[GROUPS][];
+    // Made once: whether the JIT gets by without a cursor made for each lane varies with the process.
+    final Cursor[] cursors = new Cursor[GROUPS];
     long[] sorted = null;
     for (int group = 0; group < GROUPS; group++) {
       final long[] values = values(shape, rows, group + 7L);
       pages[group] = page(values);
       groups.add(ProjectionIndexColumnSegmentCodec.encode(page(values).serialize()));
-      bodies[group] = body(groups.get(group));
+      cursors[group] = new Cursor(body(groups.get(group)), LANE);
       if (group == 0) {
         sorted = values;
         Arrays.sort(sorted);
@@ -60,9 +67,8 @@ public final class ProjectionLaneKernels {
       case "decode" -> {
         final long[] target = new long[rows];
         yield () -> {
-          for (final byte[] body : bodies) {
-            ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(
-                new ProjectionIndexRowGroupCodec.Cursor(body, LANE), rows, target);
+          for (final Cursor cursor : cursors) {
+            ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(atLane(cursor), rows, target);
           }
           return target[rows - 1];
         };
@@ -70,9 +76,8 @@ public final class ProjectionLaneKernels {
       case "slab" -> {
         final MemorySegment target = Arena.global().allocate((long) Long.BYTES * rows, 64);
         yield () -> {
-          for (final byte[] body : bodies) {
-            ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(
-                new ProjectionIndexRowGroupCodec.Cursor(body, LANE), rows, target, 0L);
+          for (final Cursor cursor : cursors) {
+            ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(atLane(cursor), rows, target, 0L);
           }
           return target.byteSize();
         };
