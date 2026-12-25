@@ -30,6 +30,12 @@ public final class RevisionListCodec {
   /** How many gaps at the end of a group decide which periods are looked at one by one. */
   private static final int CHECKED_GAPS = 4;
 
+  /**
+   * The shortest list that vectors decode. Shorter ones do not gain, and a process whose lists are
+   * all short then does not pay for compiling them.
+   */
+  private static final int LEAST_FOR_VECTORS = 64;
+
   /** The widest gaps of which a word holds four behind up to seven other bits. */
   private static final int WIDEST_OF_FOUR = 14;
 
@@ -358,7 +364,8 @@ public final class RevisionListCodec {
     at += varintBytes(first);
     final int[] revisions = new int[count];
     revisions[0] = (int) first;
-    final boolean vectors = BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.supported();
+    final boolean vectors =
+        count >= LEAST_FOR_VECTORS && BitUnpackSimd.vectorProfitable(count) && RevisionGapVectors.supported();
     long revision = first;
     for (int block = 1; block < count;) {
       final int rest = count - block;
@@ -410,11 +417,15 @@ public final class RevisionListCodec {
         }
       }
       if (vectors && held == BLOCK && width <= RevisionGapVectors.WIDEST) {
-        RevisionGapVectors.addGaps(source, lane, width, revisions, block, BLOCK, (int) revision);
+        if (width <= RevisionGapVectors.WIDEST_OF_EIGHT) {
+          RevisionGapVectors.addGaps(source, lane, width, revisions, block, BLOCK, (int) revision);
+        } else {
+          RevisionGapVectors.addWideGaps(source, lane, width, revisions, block, BLOCK, (int) revision);
+        }
         // The gaps add less than 2^32, so the lower half of the sum says all of it.
         revision += revisions[block + BLOCK - 1] - (int) revision & 0xFFFF_FFFFL;
-      } else if (head <= Byte.SIZE && held == BLOCK) {
-        revision = addFullBlock(source, lane, width, revisions, block, revision);
+      } else if (head <= Byte.SIZE) {
+        revision = addNarrowGaps(source, lane, width, revisions, block, held, revision);
       } else {
         revision = addGaps(source, lane, width, revisions, block, held, revision);
       }
@@ -480,7 +491,34 @@ public final class RevisionListCodec {
     final long mask = (1L << width) - 1;
     long last = revision;
     int i = 0;
-    if (width <= WIDEST_OF_FOUR) {
+    if (width <= Byte.SIZE) {
+      for (; i <= size - 8; i += 8) {
+        final long gaps = source.get(LE.LONG, lane + (long) (i >>> 3) * width);
+        final int at = from + i;
+        last += (gaps & mask) + revisions[at] + 1;
+        revisions[at] = (int) last;
+        last += (gaps >>> width & mask) + revisions[at + 1] + 1;
+        revisions[at + 1] = (int) last;
+        last += (gaps >>> 2 * width & mask) + revisions[at + 2] + 1;
+        revisions[at + 2] = (int) last;
+        last += (gaps >>> 3 * width & mask) + revisions[at + 3] + 1;
+        revisions[at + 3] = (int) last;
+        last += (gaps >>> 4 * width & mask) + revisions[at + 4] + 1;
+        revisions[at + 4] = (int) last;
+        last += (gaps >>> 5 * width & mask) + revisions[at + 5] + 1;
+        revisions[at + 5] = (int) last;
+        last += (gaps >>> 6 * width & mask) + revisions[at + 6] + 1;
+        revisions[at + 6] = (int) last;
+        last += (gaps >>> 7 * width & mask) + revisions[at + 7] + 1;
+        revisions[at + 7] = (int) last;
+      }
+      if (i < size) {
+        for (long gaps = source.get(LE.LONG, lane + (long) (i >>> 3) * width); i < size; i++, gaps >>>= width) {
+          last += (gaps & mask) + revisions[from + i] + 1;
+          revisions[from + i] = (int) last;
+        }
+      }
+    } else if (width <= WIDEST_OF_FOUR) {
       for (; i <= size - 4; i += 4) {
         final int bit = i * width;
         final long gaps = source.get(LE.LONG, lane + (bit >>> 3)) >>> (bit & 7);
@@ -503,33 +541,40 @@ public final class RevisionListCodec {
   }
 
   /**
-   * {@link #addGaps} for a whole block without outliers whose gaps have at most 8 bits: the usual
-   * one.
+   * {@link #addGaps} for a block without outliers whose gaps have at most 8 bits: the usual one.
    */
-  private static long addFullBlock(final MemorySegment source, final long lane, final int width, final int[] revisions,
-      final int from, final long revision) {
+  private static long addNarrowGaps(final MemorySegment source, final long lane, final int width, final int[] revisions,
+      final int from, final int size, final long revision) {
     final long mask = (1L << width) - 1;
     long last = revision;
     // Eight gaps take whole bytes: as many as a gap has bits.
-    for (int i = 0; i < BLOCK; i += 8) {
-      final long gaps = source.get(LE.LONG, lane + (i >>> 3) * width);
-      final int at = from + i;
+    long at = lane;
+    int i = from;
+    for (final int stop = from + (size & -8); i < stop; i += 8, at += width) {
+      final long gaps = source.get(LE.LONG, at);
       last += (gaps & mask) + 1;
-      revisions[at] = (int) last;
+      revisions[i] = (int) last;
       last += (gaps >>> width & mask) + 1;
-      revisions[at + 1] = (int) last;
+      revisions[i + 1] = (int) last;
       last += (gaps >>> 2 * width & mask) + 1;
-      revisions[at + 2] = (int) last;
+      revisions[i + 2] = (int) last;
       last += (gaps >>> 3 * width & mask) + 1;
-      revisions[at + 3] = (int) last;
+      revisions[i + 3] = (int) last;
       last += (gaps >>> 4 * width & mask) + 1;
-      revisions[at + 4] = (int) last;
+      revisions[i + 4] = (int) last;
       last += (gaps >>> 5 * width & mask) + 1;
-      revisions[at + 5] = (int) last;
+      revisions[i + 5] = (int) last;
       last += (gaps >>> 6 * width & mask) + 1;
-      revisions[at + 6] = (int) last;
+      revisions[i + 6] = (int) last;
       last += (gaps >>> 7 * width & mask) + 1;
-      revisions[at + 7] = (int) last;
+      revisions[i + 7] = (int) last;
+    }
+    final int end = from + size;
+    if (i < end) {
+      for (long gaps = source.get(LE.LONG, at); i < end; i++, gaps >>>= width) {
+        last += (gaps & mask) + 1;
+        revisions[i] = (int) last;
+      }
     }
     return last;
   }

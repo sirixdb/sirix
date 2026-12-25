@@ -145,6 +145,25 @@ final class RevisionListCodecConformanceTest {
     }
   }
 
+  /** Gaps of every width that follow no rule, in blocks that are whole and in one that is not. */
+  @ParameterizedTest
+  @ValueSource(ints = {33, 63, 64, 96, 111, 380})
+  void irregularGapsOfEveryWidthArePackedAndRead(final int gaps) {
+    final Random random = new Random(20_261_225);
+    for (int width = 1; width < 22; width++) {
+      final long[] irregular = new long[gaps];
+      Arrays.setAll(irregular, i -> random.nextLong());
+      for (int i = 0; i < gaps; i++) {
+        irregular[i] &= (1L << width) - 1;
+      }
+      assertPacked(list(7, irregular));
+      for (int i = random.nextInt(9); i < gaps; i += 9 + random.nextInt(9)) {
+        irregular[i] |= 1L << width + random.nextInt(4);
+      }
+      assertPacked(list(7, irregular));
+    }
+  }
+
   @Test
   void theLargestRevisionIsPackedAndRead() {
     final long[] gaps = new long[10];
