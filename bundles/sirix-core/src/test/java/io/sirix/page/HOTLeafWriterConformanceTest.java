@@ -146,6 +146,19 @@ final class HOTLeafWriterConformanceTest {
     refuse(region, region.length, 21, 7);
   }
 
+  /** The same for suffixes of more than 64 bytes, which are not compared as words. */
+  @Test
+  @Verifies("FMT-217")
+  void longEntriesOutOfOrderAreRefused() {
+    final byte[] key = new byte[70];
+    final byte[] next = key.clone();
+    next[69] = 1;
+    final byte[] region = concat(slot(key, 2), slot(next, 2), slot(next, 2));
+    assertTrue(HOTLeafFrames.write(HOTLeafFrames.FULL, source(region, region.length, 0, 76)).length > FORMS);
+    refuse(region, region.length, 76, 0);
+    refuse(region, region.length, 0, 76, 152);
+  }
+
   @Test
   @Verifies("FMT-217")
   void slotsOutsideTheUsedRegionAreRefused() {

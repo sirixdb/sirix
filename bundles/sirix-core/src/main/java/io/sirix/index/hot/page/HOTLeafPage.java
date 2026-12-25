@@ -1057,8 +1057,11 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       throw new IllegalStateException("Cannot read HOT fragment key " + row);
     }
     final int position = findBehindLastFill(key);
+    final int place = position < 0
+        ? -position - 1
+        : position;
+    nextFill = (short) (place + 1);
     if (position >= 0) {
-      nextFill = (short) (position + 1);
       return true;
     }
     final long value = older.valueRef(row);
@@ -1070,9 +1073,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       return false;
     }
     // The caller guards the older image. Emit each value directly into the private result.
-    final int inserted = -position - 1;
-    nextFill = (short) (inserted + 1);
-    return insertAtSuffixSegmentRange(inserted, key, commonPrefixLen, key.length - commonPrefixLen, older, value);
+    return insertAtSuffixSegmentRange(place, key, commonPrefixLen, key.length - commonPrefixLen, older, value);
   }
 
   /**
@@ -1082,10 +1083,10 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   private int findBehindLastFill(final byte[] key) {
     final int at = nextFill;
-    if (at > 0 && at <= entryCount && compareKeyWithBound(at - 1, key) < 0) {
+    if (at > 0 && at <= entryCount && compareNeighbour(at - 1, key) < 0) {
       final int next = at == entryCount
           ? 1
-          : compareKeyWithBound(at, key);
+          : compareNeighbour(at, key);
       if (next >= 0) {
         return next == 0
             ? at
@@ -1093,6 +1094,11 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       }
     }
     return findEntry(key, key.length, false);
+  }
+
+  private int compareNeighbour(final int index, final byte[] key) {
+    countSuffixProbe();
+    return compareKeyWithBound(index, key);
   }
 
   /**
@@ -1690,7 +1696,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    */
   public void copyKeyPrefix(final int index, final byte[] target) {
     Objects.checkIndex(index, entryCount);
-    if (!isKeyLongerThan(index, target.length - 1)) {
+    if (keyLength(index) < target.length) {
       throw new IllegalArgumentException("key of entry " + index + " is shorter than " + target.length + " bytes");
     }
     final int shared = Math.min(commonPrefixLen, target.length);
@@ -1806,13 +1812,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public int getKeyLength(final int index) {
     Objects.checkIndex(index, entryCount);
     return keyLength(index);
-  }
-
-  /** Whether the key at {@code index} has more than {@code bytes} bytes. */
-  public boolean isKeyLongerThan(final int index, final int bytes) {
-    Objects.checkIndex(index, entryCount);
-    // The shortest key of a stored leaf answers this without a look at the entry.
-    return packedBody != null && commonPrefixLen + packedBody.shortestTail() > bytes || keyLength(index) > bytes;
   }
 
   private int keyLength(final int index) {
@@ -3698,7 +3697,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   private int writeOrdinarySlots(final MemorySegment destination, final char[] offsets) {
     final byte[] slots = HOTLeafBodyWriter.slotScratch();
     final int used =
-        packedBody.writeOrdinarySlots(HOTLeafBodyWriter.sectionScratch(packedBody.byteSize()), slots, offsets);
+        packedBody.writeOrdinarySlots(HOTLeafBodyWriter.sectionScratch(), slots, offsets);
     if (used < 0) {
       throw new IllegalStateException(
           "HOT leaf " + recordPageKey + " does not fit " + DEFAULT_SIZE + " bytes of ordinary slots");

@@ -29,6 +29,7 @@ import java.util.SplittableRandom;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
@@ -145,8 +146,9 @@ final class HOTLeafSectionsPropertyTest {
         final byte[] image = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 0, entries, true, new long[0],
             KeyForm.BIT_COLUMNS);
         for (final Reader reader : List.of(Reader.HEAP, Reader.FRAGMENT)) {
-          try (HOTLeafPage leaf = reader.read(image)) {
+          try (HOTLeafPage leaf = reader.read(image); HOTLeafPage slots = leaf.copy()) {
             HOTLeafFrames.assertReads(leaf, entries, "width " + width);
+            HOTLeafFrames.assertReads(slots, entries, "slots of width " + width);
             HOTLeafFrames.assertProbes(leaf, entries, HOTLeafFrames.nearMisses(entries), "width " + width);
           }
         }
@@ -558,6 +560,44 @@ final class HOTLeafSectionsPropertyTest {
             column.toNodeReferencesAndReset().getNodeKeys().toArray());
       }
     }
+  }
+
+  /** A collector is used for one group after the other. */
+  @Example
+  @Verifies("FMT-235")
+  void aCollectorForgetsTheGroupBefore() throws Exception {
+    final List<Entry> entries =
+        List.of(new Entry(bytes(1), posting(IntStream.range(0, 64).toArray())), new Entry(bytes(2), posting(5, 9)));
+    try (HOTLeafPage leaf = Reader.HEAP.read(
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0, entries, true, new long[0], KeyForm.CHOSEN))) {
+      final ChunkAccumulator collector = new ChunkAccumulator();
+      for (long chunk = 100; chunk < 104; chunk++) {
+        collector.addChunk(leaf, leaf.valueRef(0), chunk << 16);
+      }
+      collector.reset();
+      collector.addChunk(leaf, leaf.valueRef(0), 3L << 16);
+      // Not in order any more, so the group becomes a bitmap.
+      collector.addChunk(leaf, leaf.valueRef(1), 1L << 16);
+      assertArrayEquals(
+          LongStream.concat(LongStream.of((1L << 16) + 5, (1L << 16) + 9), LongStream.range(3L << 16, (3L << 16) + 64))
+                    .toArray(),
+          collector.toNodeReferencesAndReset().getNodeKeys().toArray());
+    }
+  }
+
+  /** Ordinals close to the largest one, in front of a list of carried values. */
+  @Example
+  @Verifies("FMT-235")
+  void theLastPostingEndsWhereItsColumnEnds() throws Exception {
+    final List<Entry> entries = new ArrayList<>();
+    for (int i = 0; i < 203; i++) {
+      entries.add(new Entry(bytes(i), i == 201
+          ? bytes(0xff, 1, 2)
+          : i == 0
+              ? posting(65_000, 65_535)
+              : posting(65_000)));
+    }
+    assertRoundTrip(IndexType.CAS, entries);
   }
 
   @Example

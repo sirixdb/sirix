@@ -42,8 +42,9 @@
 #   MAX_BUSY_PERCENT  processor time in use that rejects a pair (default 5)
 #   READS, REVISIONS, CHANGES, SHAPES, OPERATIONS
 #                     subsets, separated by spaces, of what the stages run
-#   COUNTER           perf (default) or valgrind, which counts instructions only and works in a
-#                     virtual machine without processor counters; it needs gcc and valgrind.h
+#   COUNTER           perf (default) or valgrind, which works in a virtual machine without processor
+#                     counters: it counts instructions, simulates the caches, leaves out the JIT
+#                     compiler and is about fifty times slower; it needs gcc and valgrind.h
 #   PERF              the perf binary (default perf)
 #   MIN_DISK_GB, MIN_MEMORY_GB
 #                     free disk below the output directory and free memory the kit asks for
@@ -53,15 +54,16 @@
 #   GRADLE_ARGS       extra arguments of the two builds
 #   JAVA_HOME         the JDK 25 that every process runs on, unless `java` on the path is one
 #
-set -euo pipefail
+set -Eeuo pipefail
 
 if (($# < 3)); then
-  sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"
+  sed -n '2,/^set -E/{/^set -E/d;s/^# \{0,1\}//;p}' "$0"
   exit 2
 fi
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 # shellcheck source=/dev/null
 . "$root/bundles/sirix-query/bench/common/bench-common.sh"
+trap 'die "a command failed in line $LINENO"' ERR
 
 old=$1
 new=$2
@@ -223,13 +225,18 @@ count_one() { # <arm> <subject> <operation> <repetitions> <warm-up calls>
       -cp "$out/$arm.jar" "${arguments[@]}" > "$count/$name.log" 2>&1 || die "$name failed, see $count/$name.log"
   else
     # The JVM reads registers in its signal handler, and compiles code while it runs.
-    valgrind --tool=callgrind --separate-threads=yes --instr-atstart=no --callgrind-out-file="$out/tmp/$name" --smc-check=all \
+    valgrind --tool=callgrind --cache-sim=yes --separate-threads=yes --instr-atstart=no --callgrind-out-file="$out/tmp/$name" --smc-check=all \
       --vex-iropt-register-updates=allregs-at-mem-access "${command[@]}" -XX:UseAVX=2 -Xms512m -Xmx1g \
       "-Dsirix.count.valgrind=$out/tmp/libcount.so" -cp "$out/$arm.jar" "${arguments[@]}" \
       > "$count/$name.log" 2>&1 || die "$name failed, see $count/$name.log"
-    # Every thread has a file of its own. Those of the JIT compiler are left out.
-    grep -L 'CompileBroker::' "$out/tmp/$name".1* \
-      | xargs awk '/^totals:/ {sum += $2} END {printf "%d,,instructions:u\n", sum}' > "$count/$name.perf"
+    # The calling thread wrote its part when the counter stopped, the others wrote theirs at the end.
+    # Those of the JIT compiler are left out. Columns of `totals`: instructions, data reads and
+    # writes, then misses of the first and of the last cache, each for code, reads and writes.
+    # The status of grep -L says whether some file did match, which is no failure.
+    { grep -L 'C2Compiler::compile_method\|Compile::Compile\|[^2]Compiler::compile_method' "$out/tmp/$name"* || true; } \
+      | xargs awk '/^totals:/ {i += $2; first += $6 + $7; last += $9 + $10}
+          END {printf "%d,,instructions:u\n%d,,cache-misses:u\n%d,,L1-dcache-load-misses:u\n", i, last, first}' \
+        > "$count/$name.perf"
     rm -f "$out/tmp/$name"*
   fi
 }

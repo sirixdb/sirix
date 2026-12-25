@@ -345,6 +345,28 @@ final class HOTLeafEnvelopeTest {
     }
   }
 
+  /** A merge may use the last byte of a leaf and no more. */
+  @ParameterizedTest
+  @EnumSource(Reader.class)
+  @Verifies("FMT-211")
+  void aMergedPostingMayFillTheLeaf(final Reader reader) throws Exception {
+    final Entry last = new Entry(bytes(2), posting(1, 2, 3));
+    try (HOTLeafPage fragment = reader.read(
+        HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0, List.of(last), true, new long[0], KeyForm.CHOSEN))) {
+      for (int over = 0; over < 2; over++) {
+        final byte[] large = new byte[HOTLeafPage.DEFAULT_SIZE - 5 - 31 + over];
+        large[0] = (byte) 0xff;
+        try (HOTLeafPage newest = new HOTLeafPage(7, 4, IndexType.CAS)) {
+          assertTrue(newest.put(bytes(1), large));
+          assertEquals(over == 0, newest.fillPostingEntry(fragment, 0), over + " bytes too many");
+          HOTLeafFrames.assertReads(newest, over == 0
+              ? List.of(new Entry(bytes(1), large), last)
+              : List.of(new Entry(bytes(1), large)), reader.name());
+        }
+      }
+    }
+  }
+
   /** Only a posting has a first ordinal. */
   @Test
   @Verifies("FMT-235")

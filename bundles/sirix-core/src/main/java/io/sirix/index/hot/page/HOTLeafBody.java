@@ -524,16 +524,16 @@ public final class HOTLeafBody {
         : (int) span(index, leastKey, keyTotal, keyColumn, keyWidth);
   }
 
-  /** Length that no key tail falls below. */
-  int shortestTail() {
-    return leastKey;
-  }
-
   /** Common length of every key tail, or -1. */
   int uniformSuffixLength() {
     return keyWidth == 0
         ? leastKey
         : -1;
+  }
+
+  /** Position in the key tails from which on all of them have the same bytes, as far as they reach. */
+  int constantFrom() {
+    return constantFrom;
   }
 
   /** Eight key bytes from {@code word * 8} on, continued by zeros behind the key. */
@@ -685,6 +685,7 @@ public final class HOTLeafBody {
   }
 
   private int compareWord(final int index, final int word, final byte[] key, final int keyStart, final int length) {
+    HOTLeafPage.countSuffixProbe();
     final int pos = word << 3;
     final int behind = Math.max(0, pos + Long.BYTES - length) << 3;
     return Long.compareUnsigned(bitWord(index, word) >>> behind,
@@ -1039,6 +1040,9 @@ public final class HOTLeafBody {
    * @return the bytes of the slots, or -1 when they do not fit a slot region
    */
   int writeOrdinarySlots(final byte[] sections, final byte[] slots, final char[] offsets) {
+    if (size > HOTLeafBodyWriter.MAX_SECTION_BYTES) {
+      return -1;
+    }
     MemorySegment.copy(image, ValueLayout.JAVA_BYTE, base, sections, 0, size);
     final int entries = count;
     final int keyBits = keyWidth;

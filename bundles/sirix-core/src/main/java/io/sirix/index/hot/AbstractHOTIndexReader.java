@@ -998,10 +998,7 @@ public abstract class AbstractHOTIndexReader<K> {
           final int idx = cursor.currentEntryIndex();
           final boolean skip;
           try {
-            // <=, not <: a composite of exactly CHUNK_IDX_BYTES carries a ZERO-length logical key, which
-            // would emit an entry whose deserializeKey reads past the buffer. Such a slot is not a
-            // well-formed chunk composite either way.
-            skip = !leaf.isKeyLongerThan(idx, HOTKeySerializer.CHUNK_IDX_BYTES) || !slotWithinBounds(leaf, idx);
+            skip = !slotWithinBounds(leaf, idx);
           } catch (RuntimeException e) {
             if (cursor.validateLeaf()) {
               throw e; // stable bytes — genuine corruption, not a torn read
@@ -1053,6 +1050,13 @@ public abstract class AbstractHOTIndexReader<K> {
                 "HOT leaf slot " + cursor.currentEntryIndex() + " does not address a readable key");
           }
           groupComposite = candidate;
+        }
+        if (groupComposite.length <= HOTKeySerializer.CHUNK_IDX_BYTES) {
+          // <=, not <: a composite of exactly CHUNK_IDX_BYTES carries a ZERO-length logical key, which
+          // would emit an entry whose deserializeKey reads past the buffer. Such a slot is not a
+          // well-formed chunk composite either way.
+          cursor.advance();
+          continue;
         }
         final int prefixLen = logicalKeyLength(groupComposite);
         final int compositeLen = prefixLen + HOTKeySerializer.CHUNK_IDX_BYTES;

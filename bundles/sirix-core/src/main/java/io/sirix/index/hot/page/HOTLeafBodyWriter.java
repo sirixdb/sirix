@@ -22,7 +22,11 @@ public final class HOTLeafBodyWriter {
   private static final int MAX_ORDINALS = HOTLeafPage.DEFAULT_SIZE / Long.BYTES;
   /** Least count, ordinal total, least ordinal, ordinal width, carried count (FMT-235). */
   private static final int POSTING_SECTION_HEADER_BYTES = 8;
-  private static final int MAX_COLUMN_BYTES = MAX_ENTRIES * Long.BYTES;
+  /**
+   * Bytes no stored leaf exceeds that fits a slot region: its suffixes and values as bytes, the masks
+   * and columns of at most 64 bits a word and entry in front of them, and the ends and lengths.
+   */
+  static final int MAX_SECTION_BYTES = 2 * HOTLeafPage.DEFAULT_SIZE;
   private static final VarHandle LONG_BE =
       MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();
   private static final VarHandle SHORT_LE =
@@ -36,7 +40,9 @@ public final class HOTLeafBodyWriter {
    * array and one bulk copy take a fraction of the instructions of single accesses to a segment.
    */
   private final byte[] source = new byte[HOTLeafPage.DEFAULT_SIZE + Long.BYTES];
-  private byte[] sections = new byte[HOTLeafPage.DEFAULT_SIZE / 4];
+  /** The sections being decoded, or on their way to the sink, which costs more than an array. */
+  private final byte[] sections = new byte[MAX_SECTION_BYTES + Long.BYTES];
+  private int sectionsEnd;
   private final int[] keys = new int[MAX_ENTRIES];
   private final int[] keyLengths = new int[MAX_ENTRIES];
   private final int[] values = new int[MAX_ENTRIES];
@@ -52,9 +58,6 @@ public final class HOTLeafBodyWriter {
   private final char[] ordinals = new char[MAX_ORDINALS];
   /** One column, or a run of a longer one: 512 values of any width are whole bytes. */
   private final long[] column = new long[MAX_ENTRIES];
-  /** Section bytes on their way to the sink: single writes to a sink cost more than the bytes. */
-  private final byte[] output = new byte[4 * MAX_COLUMN_BYTES];
-  private int outputEnd;
 
   private int count;
   private boolean bitKeys;
@@ -80,15 +83,11 @@ public final class HOTLeafBodyWriter {
   }
 
   /**
-   * This thread's array for the stored sections of one leaf and a word behind them. It grows to the
-   * largest leaf the thread has decoded.
+   * This thread's array for {@link #MAX_SECTION_BYTES} of the stored sections of one leaf and a word
+   * behind them, valid as long as {@link #slotScratch()}.
    */
-  static byte[] sectionScratch(final int size) {
-    final HOTLeafBodyWriter writer = WRITER.get();
-    if (writer.sections.length < size + Long.BYTES) {
-      writer.sections = new byte[size + size / 2 + Long.BYTES];
-    }
-    return writer.sections;
+  static byte[] sectionScratch() {
+    return WRITER.get().sections;
   }
 
   /**
@@ -359,67 +358,48 @@ public final class HOTLeafBodyWriter {
     final int valueForm = postings
         ? HOTLeafBody.VALUE_POSTINGS
         : HOTLeafBody.VALUE_OPAQUE;
-    outputEnd = 0;
+    sectionsEnd = 0;
     putByte(keyForm | valueForm << HOTLeafBody.VALUE_FORM_SHIFT);
     if (bitKeys) {
-      writeBitColumns(sink);
+      writeBitColumns();
     } else {
       putShort(leastKey);
       putShort(keyTotal);
-      writeSpans(sink, keyLengths, leastKey, keyTotal);
-      writeRanges(sink, keys, keyLengths);
+      writeSpans(keyLengths, leastKey, keyTotal);
+      writeRanges(keys, keyLengths);
     }
     if (postings) {
-      writePostings(sink);
+      writePostings();
     } else {
-      reserve(sink, 2 * Short.BYTES);
       putShort(leastValue);
       putShort(valueTotal);
-      writeSpans(sink, valueLengths, leastValue, valueTotal);
-      writeRanges(sink, values, valueLengths);
+      writeSpans(valueLengths, leastValue, valueTotal);
+      writeRanges(values, valueLengths);
     }
-    flush(sink);
+    sink.write(sections, 0, sectionsEnd);
   }
 
-  private void writeRanges(final BytesOut<?> sink, final int[] starts, final int[] lengths) {
+  private void writeRanges(final int[] starts, final int[] lengths) {
     for (int i = 0; i < count; i++) {
-      writeRange(sink, starts[i], lengths[i]);
+      writeRange(starts[i], lengths[i]);
     }
   }
 
-  private void writeRange(final BytesOut<?> sink, final int start, final int length) {
-    if (length > MAX_COLUMN_BYTES) {
-      flush(sink);
-      sink.write(source, start, length);
-      return;
-    }
-    reserve(sink, length);
-    System.arraycopy(source, start, output, outputEnd, length);
-    outputEnd += length;
+  private void writeRange(final int start, final int length) {
+    System.arraycopy(source, start, sections, sectionsEnd, length);
+    sectionsEnd += length;
   }
 
   private void putByte(final int value) {
-    output[outputEnd++] = (byte) value;
+    sections[sectionsEnd++] = (byte) value;
   }
 
   private void putShort(final int value) {
-    SHORT_LE.set(output, outputEnd, (short) value);
-    outputEnd += Short.BYTES;
+    SHORT_LE.set(sections, sectionsEnd, (short) value);
+    sectionsEnd += Short.BYTES;
   }
 
-  /** Make room for {@code bytes} more bytes, at most one column. */
-  private void reserve(final BytesOut<?> sink, final int bytes) {
-    if (bytes > output.length - outputEnd) {
-      flush(sink);
-    }
-  }
-
-  private void flush(final BytesOut<?> sink) {
-    sink.write(output, 0, outputEnd);
-    outputEnd = 0;
-  }
-
-  private void writeBitColumns(final BytesOut<?> sink) {
+  private void writeBitColumns() {
     putByte(leastKey);
     putByte(longestKey);
     writeMask(stored);
@@ -427,12 +407,12 @@ public final class HOTLeafBodyWriter {
     for (int i = 0; i < count; i++) {
       column[i] = keyLengths[i];
     }
-    writeColumn(sink, count, leastKey, width(longestKey - leastKey));
+    writeColumn(count, leastKey, width(longestKey - leastKey));
     int bits = 0;
     for (int word = 0; word < words(); word++) {
       final int more = Long.bitCount(stored[word]);
       if (opensGroup[word]) {
-        writeColumn(sink, count, 0, bits);
+        writeColumn(count, 0, bits);
         bits = 0;
       }
       if (more != 0) {
@@ -440,7 +420,7 @@ public final class HOTLeafBodyWriter {
         bits += more;
       }
     }
-    writeColumn(sink, count, 0, bits);
+    writeColumn(count, 0, bits);
   }
 
   /** Join the codes of one suffix word to the group in {@link #column}, below its {@code bits}. */
@@ -469,39 +449,36 @@ public final class HOTLeafBodyWriter {
   }
 
   /** The ends of the spans of {@code lengths} without their least part (FMT-233). */
-  private void writeSpans(final BytesOut<?> sink, final int[] lengths, final int least, final int total) {
+  private void writeSpans(final int[] lengths, final int least, final int total) {
     long end = 0;
     for (int i = 0; i < count; i++) {
       end += lengths[i] - least;
       column[i] = end;
     }
-    writeColumn(sink, count, 0, width(total - count * least));
+    writeColumn(count, 0, width(total - count * least));
   }
 
-  private void writeColumn(final BytesOut<?> sink, final int length, final long base, final int width) {
+  private void writeColumn(final int length, final long base, final int width) {
     if (width != 0) {
-      reserve(sink, BitUnpackSimd.packedBytes(length, width));
-      outputEnd = BitUnpackSimd.pack(output, outputEnd, column, 0, length, base, width);
+      sectionsEnd = BitUnpackSimd.pack(sections, sectionsEnd, column, 0, length, base, width);
     }
   }
 
-  private void writePostings(final BytesOut<?> sink) {
+  private void writePostings() {
     final int ordinalWidth = width(mostOrdinal - leastOrdinal);
-    reserve(sink, POSTING_SECTION_HEADER_BYTES);
     putByte(leastValue);
     putShort(valueTotal);
     putShort(leastOrdinal);
     putByte(ordinalWidth);
     putShort(carriedCount);
-    writeSpans(sink, ordinalCounts, leastValue, valueTotal);
+    writeSpans(ordinalCounts, leastValue, valueTotal);
     for (int from = 0; from < valueTotal; from += MAX_ENTRIES) {
       final int run = Math.min(MAX_ENTRIES, valueTotal - from);
       for (int i = 0; i < run; i++) {
         column[i] = ordinals[from + i];
       }
-      writeColumn(sink, run, leastOrdinal, ordinalWidth);
+      writeColumn(run, leastOrdinal, ordinalWidth);
     }
-    reserve(sink, 2 * Short.BYTES * carriedCount);
     for (int i = 0; i < carriedCount; i++) {
       putShort(carried[i]);
     }
@@ -511,7 +488,7 @@ public final class HOTLeafBodyWriter {
       putShort(carriedEnd);
     }
     for (int i = 0; i < carriedCount; i++) {
-      writeRange(sink, values[carried[i]], valueLengths[carried[i]]);
+      writeRange(values[carried[i]], valueLengths[carried[i]]);
     }
   }
 }

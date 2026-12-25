@@ -143,6 +143,15 @@ public final class HOTLeafFrames {
       }
       final int index = i;
       assertThrows(IllegalArgumentException.class, () -> page.copyKeyPrefix(index, new byte[key.length + 1]), at);
+      final int suffix = key.length - page.getCommonPrefixLen();
+      assertArrayEquals(ByteBuffer.allocate(4 + suffix + value.length)
+                                  .order(ByteOrder.LITTLE_ENDIAN)
+                                  .putShort((short) suffix)
+                                  .put(key, key.length - suffix, suffix)
+                                  .putShort((short) value.length)
+                                  .put(value)
+                                  .array(),
+          page.getSlot(i).toArray(ValueLayout.JAVA_BYTE), at);
       if (key.length == Long.BYTES) {
         assertEquals(ByteBuffer.wrap(key).getLong(), page.decodeKey8BE(i), at);
       }

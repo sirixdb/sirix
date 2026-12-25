@@ -8,6 +8,7 @@ import io.sirix.page.HOTLeafFrames;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
+import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import io.sirix.settings.VersioningType;
@@ -68,6 +69,61 @@ final class HOTLeafPageRoutingIndexWorkTest {
               ? 0
               : steps, HOTLeafPage.suffixProbeReads() - before, "absent key among " + count);
         }
+      }
+    }
+  }
+
+  /**
+   * Work budget of reading a leaf from two fragments: a key of the older one is compared with the two
+   * entries around the place behind the key before it, and only the first key is searched.
+   */
+  @Test
+  @Verifies("FMT-211")
+  void anOlderFragmentIsMergedWithoutASearchPerKey() throws Exception {
+    assumeTrue(VersioningType.hotMergeDiagEnabled(), "suffix probes are counted with sirix.hot.mergeDiag");
+    try (HOTLeafPage older = new HOTLeafPage(9, 1, IndexType.PROJECTION);
+        HOTLeafPage newer = new HOTLeafPage(9, 2, IndexType.PROJECTION)) {
+      for (int row = 0; row < 96; row++) {
+        assertTrue(older.put(key(row), new byte[] {(byte) row, 1}));
+      }
+      for (int row = 0; row < 64; row += 8) {
+        assertTrue(newer.put(key(row), new byte[] {(byte) row, 2}));
+      }
+      assertTrue(newer.fillProjectionEntry(older, 0));
+      final long before = HOTLeafPage.suffixProbeReads();
+      for (int row = 1; row < 96; row++) {
+        assertTrue(newer.fillProjectionEntry(older, row));
+      }
+      // Up to the last key of the newer fragment two comparisons each, behind it one.
+      assertEquals(2 * 56 + 39, HOTLeafPage.suffixProbeReads() - before);
+      for (int row = 0; row < 96; row++) {
+        assertEquals(row, newer.findEntry(key(row)));
+        assertEquals(row < 64 && row % 8 == 0
+            ? 2
+            : 1, newer.getValue(row)[1]);
+      }
+    }
+  }
+
+  /** What makes reading the chunk number at the end of a key cheap: it is known not to vary. */
+  @Test
+  @Verifies("FMT-234")
+  void theConstantEndOfTheKeysStartsBehindTheLastByteThatDiffers() {
+    for (int bit = 0; bit < 80; bit++) {
+      final byte[] low = key(1);
+      final byte[] high = low.clone();
+      low[bit >>> 3] &= (byte) ~(0x80 >>> (bit & 7));
+      high[bit >>> 3] |= (byte) (0x80 >>> (bit & 7));
+      try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.PROJECTION)) {
+        assertTrue(leaf.put(low, new byte[1]));
+        assertTrue(leaf.put(high, new byte[1]));
+        final byte[] sections;
+        try (MemorySegmentBytesOut sink = new MemorySegmentBytesOut(1024)) {
+          HOTLeafBodyWriter.prepare(leaf, 2, false).write(sink);
+          sections = sink.toByteArray();
+        }
+        final HOTLeafBody body = HOTLeafBody.read(new ByteArrayBytesIn(sections), IndexType.PROJECTION, 2);
+        assertEquals((bit >>> 3) + 1 - leaf.getCommonPrefixLen(), body.constantFrom(), "bit " + bit);
       }
     }
   }
