@@ -256,7 +256,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       if (change != null) {
         return change.length == 0
             ? null
-            : ChangeLogFlagBlock.decodeRow(change, 0, columns, held.lane);
+            : ChangeLogFlagBlock.decodeRow(change, 0, columns);
       }
     }
     if (exceptionalRows == 0) {
@@ -267,7 +267,7 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
       return null;
     }
     readFlags(record, row);
-    return ChangeLogFlagBlock.decodeRow(flagWork().row, 0, columns, flagWork().lane);
+    return ChangeLogFlagBlock.decodeRow(flagWork().row, 0, columns);
   }
 
   /** The number of the flag row of {@code record}, or {@link ChangeLogFlagBlock#ABSENT}. */

@@ -247,13 +247,20 @@ counted() { # <operation>: how many times it runs, and how many times before tha
   echo "$n $warm"
 }
 
-# The leaf counters are the same work in both arms; the timed stages run without them.
-counting_flags=(-Xbatch -XX:+UseSerialGC -XX:CICompilerCount=2 -Dsirix.hot.mergeDiag=true)
+counting_flags=(-Xbatch -XX:+UseSerialGC -XX:CICompilerCount=2)
+
+leaf_counters() { # <operation>: the option that counts leaves, for operations of a millisecond and more
+  # It changes what the compiler makes of a lookup, by a quarter of its CPU time in one of the arms.
+  case $1 in
+    encode-* | decode-* | flags-* | rows-*) echo -Dsirix.hot.mergeDiag=false ;;
+    *) echo -Dsirix.hot.mergeDiag=true ;;
+  esac
+}
 
 under_perf() { # <arm> <operation> <operations> <warm-up>: a line of figures per operation
   local arm=$1 stat=$out/count/$1-$2.stat
   "$perf" stat -x, -e "$events" -o "$stat" --delay=-1 --control="fifo:$out/tmp/control,$out/tmp/ack" -- \
-    "${pin[@]}" "$java" "${flags[@]}" "${counting_flags[@]}" "-Xms$heap" "-Xmx$heap" \
+    "${pin[@]}" "$java" "${flags[@]}" "${counting_flags[@]}" "$(leaf_counters "$2")" "-Xms$heap" "-Xmx$heap" \
     "-Dsirix.changeLog.perfControl=$out/tmp/control" "-Dsirix.changeLog.perfAck=$out/tmp/ack" \
     -cp "$out/$arm.jar" io.sirix.benchmark.ChangeLogKitMain count "$out/store-$arm" "$2" "$3" "$4" \
     > "$out/count/$arm-$2.out" 2> "$out/count/$arm-$2.log" || die "counting $2 failed, see $out/count/$arm-$2.log"
@@ -266,7 +273,7 @@ under_cachegrind() { # the difference of a run and one with twice as many operat
   for n in "$3" $((3 * $3)); do
     valgrind --tool=cachegrind --cache-sim=yes --cachegrind-out-file=/dev/null --smc-check=all-non-file \
       --vex-iropt-register-updates=allregs-at-mem-access \
-      "$java" "${flags[@]}" "${counting_flags[@]}" -XX:UseAVX=2 "-Xms$heap" "-Xmx$heap" -cp "$out/$arm.jar" \
+      "$java" "${flags[@]}" "${counting_flags[@]}" "$(leaf_counters "$2")" -XX:UseAVX=2 "-Xms$heap" "-Xmx$heap" -cp "$out/$arm.jar" \
       io.sirix.benchmark.ChangeLogKitMain count "$out/store-$arm" "$2" "$n" "$4" \
       > "$out/count/$arm-$2.out" 2> "$out/count/$arm-$2.log" || die "counting $2 failed, see $out/count/$arm-$2.log"
     runs+=("$(awk '/ I +refs:/ {i = $4} / D1 +misses:/ {d = $4} / LL misses:/ {l = $4}

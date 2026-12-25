@@ -284,21 +284,17 @@ final class ChangeLogFlagBlock {
     return bytes;
   }
 
-  /** Expand the flag row stored at {@code from}. {@code lane} holds {@link #LANE} values. */
-  static byte[] decodeRow(final byte[] packed, final int from, final int columns, final long[] lane) {
+  /** Expand the flag row stored at {@code from}. */
+  static byte[] decodeRow(final byte[] packed, final int from, final int columns) {
     final byte[] row = new byte[columns + 1];
-    int at = from;
-    for (int column = 0; column <= columns; column += LANE, at += LANE * FLAG_BITS / Byte.SIZE) {
-      final int count = Math.min(LANE, columns + 1 - column);
-      BitUnpackSimd.unpack(packed, at, FLAG_BITS, lane, 0, count);
-      final int cells = Math.min(count, columns - column);
-      for (int i = 0; i < cells; i++) {
-        row[column + i + 1] = (byte) (lane[i] << 1);
-      }
-    }
-    final long kind = lane[columns % LANE];
+    BitUnpackSimd.unpackBytes(packed, from, FLAG_BITS, row, 0, columns + 1);
+    final byte kind = row[columns];
     if (kind > 1) {
       throw damaged();
+    }
+    System.arraycopy(row, 0, row, 1, columns);
+    for (int column = 1; column <= columns; column++) {
+      row[column] <<= 1;
     }
     row[0] = kind == 0
         ? OBJECT

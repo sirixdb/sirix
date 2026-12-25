@@ -139,13 +139,12 @@ final class ChangeLogFlagBlockPropertyTest {
     if (row == ChangeLogFlagBlock.ABSENT) {
       return null;
     }
-    final long[] lane = new long[ChangeLogFlagBlock.LANE];
     if (index.rowsInside()) {
-      return ChangeLogFlagBlock.decodeRow(slots, index.rowAt(row), columns, lane);
+      return ChangeLogFlagBlock.decodeRow(slots, index.rowAt(row), columns);
     }
     return ChangeLogFlagBlock.decodeRow(ChangeLogFlagBlock.readGroup((part, _) -> part < stored.length
         ? stored[part]
-        : null, row, index.rows(), columns), ChangeLogFlagBlock.rowInGroup(row, columns), columns, lane);
+        : null, row, index.rows(), columns), ChangeLogFlagBlock.rowInGroup(row, columns), columns);
   }
 
   /** The stored form of an expanded row. */
