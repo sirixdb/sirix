@@ -22,6 +22,9 @@ import java.lang.foreign.MemorySegment;
  * page images and position on changed or unresolved slots.
  */
 final class DiffReadPageCandidates {
+  /** The page loads REST-310 counts for reaching one record page: its trie path and its fragments. */
+  private static final int PAGES_PER_RECORD = 16;
+
   private final StorageEngineReader oldStorage;
   private final StorageEngineReader newStorage;
   private final DiffReadWork work;
@@ -92,6 +95,7 @@ final class DiffReadPageCandidates {
     final IndirectPage newPage = after == null
         ? null
         : newStorage.dereferenceIndirectPageReference(after);
+    work.pageLoads(2);
     for (int i = 0; i < Constants.INP_REFERENCE_COUNT; i++) {
       final PageReference oldChild = oldPage == null
           ? null
@@ -130,6 +134,7 @@ final class DiffReadPageCandidates {
         final long base = pageKey << Constants.NDP_NODE_COUNT_EXPONENT;
         final KeyValueLeafPage before = leaf(oldStorage, oldKey.setRecordPageKey(pageKey));
         final KeyValueLeafPage after = leaf(newStorage, newKey.setRecordPageKey(pageKey));
+        work.pageLoads(2 * PAGES_PER_RECORD);
         for (int word = 0; word < Constants.NDP_NODE_COUNT / Long.SIZE; word++) {
           final long previous = before == null
               ? 0

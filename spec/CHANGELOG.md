@@ -3,8 +3,8 @@
 ## 1.0.0 (unreleased)
 
 - Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
-  must not wait for each other either, and a request whose client left before its worker started must
-  not start its computation.
+  must not wait for each other either, a request whose client left before its worker started must not
+  start its computation, and a record read counts as 16 page loads after a close.
 
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
