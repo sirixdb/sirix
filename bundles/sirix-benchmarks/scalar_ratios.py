@@ -7,7 +7,9 @@ Each argument is one JMH result file (``-rf json``) of one round on one machine.
 is named ``<kernel>_<form>``, and ``<kernel>_scalar`` of the same round and parameters is the
 baseline. The output is a Markdown table: the ratio of every round, below 1 where the form is
 faster, and the bytes a call allocates if the run had ``-prof gc``. A shared machine is noisy, so
-only the ratios of one run compare, and no time is printed.
+only the ratios of one run compare, and no time is printed. A round that measured a form but not its
+kernel's scalar form contributes no ratio, so a selection of benchmarks without a baseline is still
+reported with its allocations.
 """
 
 import json
@@ -37,11 +39,11 @@ def table(rounds):
         for count in entries:
             measured = [results for results in rounds if (kernel, form, count) in results]
             ratios = [f"{results[kernel, form, count][0] / results[kernel, 'scalar', count][0]:.2f}"
-                      for results in measured]
+                      for results in measured if (kernel, "scalar", count) in results]
             allocated = [results[kernel, form, count][1] for results in measured]
             bytes_per_call = max((figure for figure in allocated if figure is not None), default=None)
-            cells.append(" ".join(ratios)
-                         + ("" if bytes_per_call is None or bytes_per_call < 0.5 else f" ({bytes_per_call:.0f} B)"))
+            cells.append(" ".join(ratios + ([] if bytes_per_call is None or bytes_per_call < 0.5
+                                            else [f"({bytes_per_call:.0f} B)"])))
         lines.append(f"| {kernel} | {form} | " + " | ".join(cells) + " |")
     return lines
 

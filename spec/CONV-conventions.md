@@ -1111,13 +1111,20 @@ anything else exits 2 naming the option and the value, before git runs.
 - **Evidence class:** code+test
 - **Gap/note:** Added on 2026-12-25 from a measured failure: with 16-byte vectors a lookup allocated
   304 bytes for each indirect HOT page it passed
-  ([write-up](../docs/postmortems/2026-12-25-hot-node-vector-width.md)). Partial for one reason: on a
+  ([write-up](../docs/postmortems/2026-12-25-hot-node-vector-width.md)). Partial for this reason: on a
   processor with 256-bit vectors, HotSpot's C2 may leave the method that assembles a gathered word as a
   call and pass it the vector as an object (64 bytes per lookup), as it did before this requirement. It
   does so for a node whose discriminative bits lie in nine or more key bytes. For a node of more than
   eight discriminative bits in fewer key bytes it depends on what the JVM compiled earlier. The machine
   code of that path was left as it is, so clause 3 is kept there for nodes of at most eight
-  discriminative bits only.
+  discriminative bits only. A second note, on the reach of clause 2: it holds for the gather over
+  every extraction layout a writer builds, and not over a layout no writer builds. An extraction
+  mask bit in a chunk lane that no extraction byte fills is read as the key byte at the load
+  window's first position by the vector form and as zero by the scalar one, so such a page would
+  route a key by the width of the processor. `createFoldedNode` and `HOTBulkBuilder` set mask bits
+  below the extraction count only, and the page reader accepts the masks of a stored page without
+  checking them, so only a page assembled by hand through the multi-mask factories, or a corrupt
+  one, can carry such a bit.
 
 A **pinned species** has a width that the source fixes, such as `ByteVector.SPECIES_256`. It reports
 the same number of lanes on every machine. Where the processor's vectors are narrower, the Vector API

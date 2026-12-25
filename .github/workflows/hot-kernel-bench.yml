@@ -64,6 +64,8 @@ jobs:
             python3 bundles/sirix-benchmarks/scalar_ratios.py round-*.json
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload the rounds
+        # A round is an hour of a shared machine; keep it when the report or a later round fails.
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hot-kernels-${{ matrix.id }}
