@@ -264,8 +264,9 @@ record itself, of about 97,000 bytes in both forms, that is 7 % more. Over the f
 narrow form stores less there too: 20,554 against 22,343 bytes per commit at 1,500 rows, and 19,840
 against 26,863 at 300 rows.
 
-It was not removed. That would need another split rule for index leaves, which all indexes share, or
-another order of the slots, which is a different layout. The instructions of such a publication did not
+This part alone does not remove it. TXN-313 and the leaf sections remove the case of 20,000 rows and most of the
+others; [what is left, and the one line that would remove it](FORMAT_INTEGRATION.md#small-aggregate-trees), is
+counted with the joined format. The instructions of such a publication did not
 grow (5.11 to 5.00 million at 1,500 rows), and it runs after the commit has returned. The kit times this
 case as `commit/1500/1` and `publish/1500/1`; 1,500 rows are the worst size of the table.
 

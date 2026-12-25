@@ -1,0 +1,275 @@
+# The 1.0 format as one: seven parts on one branch
+
+Seven branches each built one part of the 1.0 on-disk format. This page records how they were joined, where
+they met, what the whole stores and costs against `main`, and what has to be done to take a part out again.
+The layouts are owned by the [format chapter](../spec/FMT-disk-format.md); what a part costs alone is in its
+own document. Everything here is counted. No time was measured: that needs the
+[driver](#counting-and-timing-it) on a quiet machine.
+
+## Parts
+
+`Main` is the merge base `ac48cdf65`. Each part is one merge commit, in this order. "Later commits" are those
+that change the same files under `src/main`.
+
+| # | Part | Requirements | Head | Merge | Later commits that touch the same code |
+|---:|---|---|---|---|---|
+| 1 | A commit stores no index page that did not change | TXN-313 | `62401eceb` | `9287246cc` | parts 2 and 6 and `fb6c6a9e3` (`AbstractHOTIndexWriter`, `HOTLeafPage`), 3 (`ProjectionIndexHOTStorage`), 5, 6 and 7 (`PageKind`) |
+| 2 | Change log as columns and flag blocks | FMT-237 to FMT-239 | `85a0a181e` | `e00cd8c2c` | `9cf1ab90d` (`BitUnpackSimd`, `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`), parts 5 and 6 (`BitUnpackSimd`, `NodeStorageEngineReader`) |
+| 3 | Integer forms of projection columns | FMT-240 | `8e501d3dc` | `237ff0ff3` | none |
+| 4 | Temporal aggregates in narrow columns | FMT-601 to FMT-605 | `61163601b` | `081d9df35` | part 6 (`HeapBits`) |
+| 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), `606ade684` (`VersioningType`) |
+| 6 | Index leaves in sections | FMT-233 to FMT-236 | `7b19d5e93` | `f90ae8c14` | part 7 (`PageKind`), `fb6c6a9e3` |
+| 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-617 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
+
+Part 7 waits for its timing, so it came last. It is the easiest to take out.
+
+### Taking a part out
+
+`git revert -m 1 <merge>` conflicts in these files. Every removal changes the bytes of a page, so both fixture
+archives must be written again afterwards ([VERIFICATION.md](VERIFICATION.md) names the tool). The two
+registries under `.github/` and the format chapter conflict nearly always; there the entries of the part go
+and all others stay.
+
+| Part | Conflicts besides the registries and the format chapter |
+|---:|---|
+| 7 | `SerializationType` (keep the strict checks of `b481b64d1` for the older form), `FragmentChainRulesTest`, the chapter VER |
+| 6 | `HOTLeafSectionsPropertyTest`. FMT-239 depends on this part and then lacks its key form |
+| 5 | `BitUnpackSimd`, `HeapBitsTest`, the two history conformance tests, `node-history-timing.sh`, its study |
+| 4 | `HeapBitsTest`. Slab format number 5 and the shared group keys (`ChangeLogGroupKey`) are also those of part 2 |
+| 3 | none |
+| 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `BitUnpackSimd`, four change-log tests |
+| 1 | `AbstractHOTIndexWriter`, `PageKind`, two tests. Part 2 then needs its stopgap back: without either, a small commit stores leaves it only passed |
+
+## Decisions where the parts met
+
+* **The stopgap of the change log is gone.** `storePassedLeafAsFragment`, its paragraph in FMT-237 and its
+  tests are removed. TXN-313 does it for every index. The limits on leaf bytes (16,512, and 33,024 for one
+  slab) live on in the writer of part 1.
+* **"Ordinary size" is what those limits measure**, not the smaller bytes a leaf takes on disk in sections.
+  A leaf therefore splits at the same place as before part 6, and no read opens more leaves.
+* **One slab format number, 5**, for the narrow group keys of part 4 and the columns of part 2.
+* **One set of functions for packed values.** `HeapBits` packs and unpacks heap arrays, `BitUnpackSimd` keeps
+  what reads memory segments with vectors. The first use of `BitUnpackSimd` starts the Vector API, 29 to 38 ms
+  in a new process; `HeapBits` does not touch it. Instructions for 64 values: unpack 858 (3 to 20 bits) and
+  1,650 (40 to 60 bits) against 1,777 and 2,401 to 4,449 of the functions it replaces; pack 751 to 1,253
+  against 864 to 1,293.
+* **The projection codec keeps its own loops.** They read byte by byte on purpose: `sirix.projection.manualLE`
+  is main's decision for cold queries. The shared functions would be two to three times as fast when warm.
+  Changing that is a decision about cold queries, not about the format.
+* **Leaves without a change.** Part 6 encodes a leaf when it is written, and part 1 forbids one that did not
+  change. The check of TXN-313 refuses such a leaf. Its own branch is about to turn the check into an
+  assertion and to store such a page as a complete image; `HOTLeafSectionsPropertyTest`, which expects the
+  refusal, must follow in the merge that brings it.
+* **Two readers were lenient and are now strict.** A slot bitmap with zero bytes at its end and a negative
+  count of references are refused as damage (`b481b64d1`).
+
+### Errors the joined tests found
+
+| Error | On main too | Where |
+|---|---|---|
+| A restore window of one listed an older fragment nobody reads | yes | `606ade684` |
+| Vectors added by a later commit were lost | yes | `3d66dd2cc` |
+| A projection kept in memory outlived a truncate | yes | `3d66dd2cc` |
+| Node history was wrong after some reverts | yes | part 5 |
+| An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
+
+`WholeFormatHistoryDifferentialTest` compares random histories of a store with a plain model: all four
+versioning types, windows of 1, 3 and 8, every index kind, revert, truncate and reopen, reads of every
+revision.
+
+## Bytes
+
+Counted with [PageKindCensus.java](../bundles/sirix-query/bench/format-bytes/PageKindCensus.java), which reads
+the frames of `sirix.data`. SH1 is the repository's bitemporal generator. *Orders* is a JSON store of 100,000
+orders with times of day to the second, written in 20 commits behind the load.
+
+| Store | Main | Joined | Share |
+|---|---:|---:|---:|
+| SH1 100k, all pages | 458,674,615 | 240,544,189 | 52.4 % |
+| SH1 100k, files | 473,686,016 | 255,582,208 | 54.0 % |
+| SH1 25k, all pages | 120,211,887 | 61,226,058 | 50.9 % |
+| SH1 25k, files | 132,653,056 | 71,188,480 | 53.7 % |
+| Orders, all pages | 103,899,085 | 54,266,093 | 52.2 % |
+| Orders, files | 109,445,120 | 59,113,472 | 54.0 % |
+
+By page kind, SH1 100k (155,401 pages on main, 148,465 joined) and orders:
+
+| Pages | SH1 100k main | Joined | Orders main | Joined |
+|---|---:|---:|---:|---:|
+| Leaves: value index | 58,599,158 | 15,200,331 | 72,938,608 | 31,784,489 |
+| Leaves: change log | 54,621,118 | 14,327,234 | | |
+| Leaves: temporal aggregates | 111,649,092 | 22,488,908 | | |
+| Leaves: valid time | 23,548,375 | 6,440,740 | 8,713,990 | 2,084,190 |
+| Leaves: projection | 14,741,303 | 9,688,121 | 2,112,158 | 1,293,229 |
+| Overflow (projection segments) | 51,163,001 | 41,174,374 | | |
+| Node history | 14,284,009 | 3,889,814 | 270,762 | 27,554 |
+| Parents of index leaves | 1,470,603 | 525,124 | | |
+| Parents of record pages | 3,624,728 | 1,858,180 | | |
+| Document records | 124,832,312 | 124,832,312 | | |
+
+Document records are now half of the store. No part touches them.
+
+Bytes of one commit to the store of orders, mean of four:
+
+| Records changed | Main | Joined | Share |
+|---:|---:|---:|---:|
+| 1 | 398,919 | 376,870 | 94.5 % |
+| 200 | 1,630,080 | 940,884 | 57.7 % |
+| 5,000 | 5,682,339 | 2,996,064 | 52.7 % |
+
+### The sum of the parts
+
+Alone, the parts save in the files of SH1 100k: 1 and 2 together 50.3 MB, 3 about 10 MB, 4 85.5 MB, 5 10.4 MB,
+6 83.9 MB, 7 about 2.7 MB. That is about 243 MB; together they save 218.1 MB. The missing 25 MB were promised
+twice: the sections of part 6 and the columns of parts 2 and 4 both remove the slot directories, lengths and
+repeated key bytes of the same leaves. No part stores more in the joined format than alone.
+
+| Lane | Its part alone | Joined |
+|---|---:|---:|
+| Change log | 15,713,869 | 14,327,234 |
+| Temporal aggregates | 26,117,312 | 22,488,908 |
+
+## Work of reads
+
+Orders with 100,000 records and 20 commits, main → joined, per call. Instructions come from callgrind (the container
+has no processor counters), without the JIT compiler's threads. Bytes are allocated by the calling thread at the last
+revision. The last column is read calls and bytes of a read with empty caches at the last revision; it contains the
+classes the JVM loads for it, a few calls more or less.
+
+| Read | Instructions, first revision | Instructions, last revision | Allocated | Empty cache: calls / bytes |
+|---|---:|---:|---:|---:|
+| Point read of a number | 15,244 → 15,314 (+0.5 %) | 15,319 → 15,513 (+1.3 %) | 4,419 → 4,419 | 15.6 / 21,624 → 15.6 / 11,565 |
+| Point read of a text | 19,093 → 20,179 (+5.7 %) | 19,598 → 20,006 (+2.1 %) | 4,789 → 4,796 | 17.7 / 25,410 → 17.7 / 17,537 |
+| Range of 1,000 records | 3.630 → 3.562 million (−1.9 %) | 3.604 → 3.694 million (+2.5 %) | 405,054 → 405,054 | 20.0 / 47,346 → 19.8 / 16,450 |
+| Scan of a value index | 277.593 → 261.715 million (-5.7 %) | 298.337 → 259.619 million (-13.0 %) | 34,323,560 → 34,323,560 | 964 / 3,649,653 → 964 / 1,866,780 |
+| Range over valid times | 74.285 → 48.148 million (-35.2 %) | 74.235 → 48.885 million (-34.1 %) | 712,886 → 711,284 | 263 / 894,516 → 265 / 268,235 |
+| Grouping over a projection | 15.073 → 15.129 million (+0.4 %) | 16.510 → 16.509 million (-0.0 %) | 88,877 → 88,954 | 165 / 472,366 → 155 / 449,571 |
+| All revisions of one record (query) | not counted | 19.70 → 19.85 million (+0.7 %) | 134,734 → 134,527 | 161 / 557,308 → 155 / 425,928 |
+| Commit of 1 record | | 35.12 → 34.71 million (-1.2 %) | 3,913,966 → 3,807,711 | |
+| Commit of 200 records | | 844.2 → 841.5 million (-0.3 %) | 78,594,747 → 75,787,118 | |
+
+Alone, part 6 made a commit 1.3 to 1.6 % more expensive. In the joined format that is gone, because part 1 leaves out
+the leaves that did not change, and part 6 has fewer to encode. One process per figure: a point read has compiled forms
+that differ by some percent, in both arms.
+
+## What costs more than on main
+
+The lists of single operations are in the documents of the parts:
+[change log](CHANGE_LOG_ENCODING.md#what-costs-more-than-before),
+[projections](PROJECTION_INTEGER_FORMS.md#what-costs-more-than-before),
+[aggregates](TEMPORAL_AGGREGATE_BYTES.md#work-compared-with-main),
+[node history](NODE_HISTORY_LAYOUT_STUDY.md#cost-against-main),
+[index leaves](HOT_LEAF_SECTIONS.md#what-costs-more-than-on-main). The joined format has these on whole
+operations:
+
+| Operation | Main | Joined | Remark |
+|---|---:|---:|---|
+| Point read of a text, first revision, instructions | 19,093 | 20,179 | Part 6: keys lie in packed sections. With part 6 alone +4.5 % |
+| The same, last revision | 19,598 | 20,006 | as above |
+| Range of 1,000 records, last revision, instructions | 3.604 million | 3.694 million | Part 6. The first revision needs 1.9 % fewer |
+| Point read of a number, last revision, instructions | 15,319 | 15,513 | Part 6 |
+| Extrema of all groups, empty cache, last revision, bytes read | 13,866,275 | 14,892,242 | Part 4: fuller leaves. 18 % fewer read calls, 61 % fewer bytes allocated |
+| Publication of one record, 1,500 rows, commits 201 to 400, bytes | 16,653 | 22,713 | [below](#small-aggregate-trees) |
+| Commit to nodes with common irregular changes, 200 changes, bytes | 17,215 | 42,012 | [below](#nodes-that-change-together) |
+| Leaves of the path and name index, commit of one record, bytes | 148,916 | 148,940 | 3 bytes for each leaf |
+| Pages written by a commit of 5,000 records to 10,000 orders | 669 | 674 | 11 more valid-time leaves, in fewer bytes |
+
+### Small aggregate trees
+
+A leaf of an index is stored again as a whole when its last whole image leaves the versioning window. In a small
+aggregate tree the leaf that every publication touches also holds data that did not change. Narrow parts let such a
+leaf hold more of it, so alone part 4 stored 13,050 → 22,212 bytes per publication at 1,500 rows and
+373 → 444 kB for 24 commits at 20,000 rows.
+
+Parts 1 and 6 settle the second case: those 24 commits now store 46 kB. They do not fully settle the first. Mean
+bytes per publication of one record, by hundreds of commits:
+
+| Rows | Format | 1 to 100 | 101 to 200 | 201 to 300 | 301 to 400 | 401 to 500 | 501 to 600 | 601 to 1,600 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,500 | main | 14,282 | 18,104 | 16,104 | 17,202 | 18,167 | 18,974 | 29,135 |
+| | joined | **18,128** | 17,286 | **24,466** | **20,954** | 16,735 | 12,204 | 18,946 |
+| | joined, leaves of at most 33,024 bytes | 9,378 | 13,836 | 14,856 | 17,513 | 14,314 | 10,715 | 12,381 |
+| | joined, leaves of at most 16,512 bytes | 3,512 | 10,581 | 10,588 | 11,803 | 8,879 | 7,586 | 8,476 |
+| 3,000 | main | 17,266 | 17,213 | 15,966 | 15,877 | 20,833 | 34,870 | 30,784 |
+| | joined | 14,633 | **21,552** | **22,500** | **19,051** | 19,042 | 11,288 | 17,557 |
+| | joined, leaves of at most 33,024 bytes | 3,944 | 11,471 | 15,397 | 16,195 | 15,992 | 12,178 | 13,484 |
+| | joined, leaves of at most 16,512 bytes | 3,806 | 9,181 | 10,076 | 9,933 | 8,158 | 8,677 | 7,556 |
+
+So a tree of 1,500 to 3,000 rows stores up to 1.5 × of main's bytes in some of its first 500 commits and about
+two thirds afterwards. In the order log used here the commit of the record itself stores 76,000 bytes, 19,000 fewer
+than on main, which covers the difference. Where the commit is small it does not: in the change-log kit's store of
+2,000 records, after twelve commits of 200 records, commit and publication of one record store 13,053 → 23,075 bytes,
+and a publication after a change that touches no aggregated value 1,456 → 16,678. A real store passes through this
+range once while it grows, but one that stays small and changes rarely stays in it. The publication runs after the
+commit has returned.
+
+**The smallest change that removes it** is one line in the constructor of `TemporalAggregateStorage`:
+`limitLeaves((key, shared) -> 33_024)`, the rule the change log already has. It is a rule of the writer: no byte of
+any page gets another meaning, a reader accepts every split, and it can also change after the format is frozen. SH1 25k
+gets 0.2 % smaller. Counted with 33,024 and with 16,512 bytes:
+
+| Bytes stored | Main | Joined | 33,024 | 16,512 |
+|---|---:|---:|---:|---:|
+| Publication, 1,500 rows, kit | 16,653 | 22,713 | 16,187 | not counted |
+| Publication, change-log kit | 4,784 | 16,953 | 2,868 | 2,868 |
+| The same, no aggregated value changed | 1,456 | 16,678 | 944 | 944 |
+| 24 publications, 1,500 rows, mean | 17,826 | 10,379 | 9,890 | 1,774 |
+| 200 publications, 20,000 rows, mean | 39,157 | 12,398 | 11,606 | 11,651 |
+
+| Read in an empty cache, read calls / bytes | Main | Joined | 33,024 | 16,512 |
+|---|---:|---:|---:|---:|
+| Sums, first revision, one point | 8 / 84,896 | 5 / 60,928 | 9 / 58,393 | 10 / 41,602 |
+| Many deltas, last revision, one point | 21 / 81,374 | 13 / 67,413 | 19 / 32,698 | 22 / 33,867 |
+| Many deltas, last revision, all groups | 111 / 574,276 | 20 / 170,162 | 81 / 185,316 | 97 / 176,668 |
+| Extrema, last revision, all groups | 1,781 / 13,866,275 | 1,459 / 14,892,242 | 1,839 / 13,102,489 | 1,778 / 7,810,108 |
+
+It is **not built in**, because it is a trade: the joined format opens the fewest pages in an empty cache, and the limit
+gives that back, down to one read call more than main at a point and 3 % more over all groups. 33,024 is the better of
+the two. A limit only for leaves that mix kinds of keys, such as the one with the header, changes nothing: what is
+stored again lies in leaves of parts.
+
+### Nodes that change together
+
+Main's compression finds common ends of revision lists; the node-history page stores one list for all nodes that
+share the whole of it. Nodes that joined at different times and then change in the same commits share only the
+end. The kit's store `SHARED`, 20,000 nodes, is made of such nodes:
+
+| | Main | Joined |
+|---|---:|---:|
+| Commit of one change | 5,216 | 7,091 |
+| Commit of 200 changes | 17,215 | 42,012 |
+| of these, node history | 11,747 | 36,737 |
+
+No measured data set has the shape: none of the 42,197 history pages of SH1 is larger than on main, and none in the
+meter log. It is not far-fetched either. A price list whose articles are added one by one and whose prices
+all change in the same, irregular commits has it. Such a store with 1,000 commits:
+
+| Share of commits that change all prices | Node history, main → joined | All pages | One of the last 100 commits |
+|---|---:|---:|---:|
+| A tenth (about 100 common changes) | 1,167,696 → 1,307,200 | 7,811,660 → 7,670,475 | 7,975 → 7,487 |
+| Half (about 500 common changes) | 4,735,473 → 9,123,938 | 11,814,732 → 15,988,098 | 20,730 → 34,226 |
+
+It therefore takes twenty or more such nodes on one page, some hundred common changes, and no rule in the
+commits that a block could repeat. Common changes in every commit or at regular intervals are smaller than on main.
+
+**A repair changes the format** and was not started: a list would say "my own beginning, then the end of list
+*n*". That is a third kind of list in FMT-242, a second list to open in a lookup of such a node, and a
+search for common ends in the encoder at each changed page. It must be decided before the freeze or left as it is.
+
+## Counting and timing it
+
+```
+bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> [stage...]
+```
+
+It builds main and this branch once and runs the kits of the parts on these two builds: `build`, `count`, `warm`,
+`cold`, `write`, or a phase and a kit such as `write-hot-leaf`. Its header lists the stages, how long each took,
+and the variables. Start with `count`, which needs no quiet machine.
+
+## Left for a pull request
+
+* The evidence manifest of part 5 (`.github/evidence/revert-history.json`) names the commit it was recorded on. Its
+  11 entries are stale on every later head and have to be recorded again on the last one
+  ([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)).
+* Part 1 will get later commits. They replace the refusal of TXN-313, see [above](#decisions-where-the-parts-met).
+* The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.

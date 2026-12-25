@@ -52,6 +52,7 @@
 #   COUNT_ROUNDS       processes per arm and operation of `count` (default 3; the median is shown)
 #   COUNT_SCALE        percent of the operations that `count` runs (default 100); with much less the
 #                      warm-up is too short, and what the first operations allocate shows as a change
+#   PERF               the perf binary (default perf)
 #   COUNT_EVENTS       perf events (default "instructions:u,cycles:u,cache-misses:u")
 #   GRADLE_USER_HOME   default <output>/gradle, which downloads the dependencies again
 #   GRADLE_ARGS        extra arguments of the two builds
@@ -105,6 +106,7 @@ pairs=${PAIRS:-}
 read -r -a jmh_args <<< "${JMH_ARGS:-}"
 rounds=${COUNT_ROUNDS:-3}
 scale=${COUNT_SCALE:-100}
+perf=${PERF:-perf}
 events=${COUNT_EVENTS:-instructions:u,cycles:u,cache-misses:u}
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
 common=$root/bundles/sirix-query/bench/common
@@ -270,9 +272,9 @@ answers() {
 }
 
 perf_works() {
-  command -v perf > /dev/null || fail "stage count needs perf (package linux-tools or linux-perf)"
+  command -v "$perf" > /dev/null || fail "stage count needs perf (package linux-tools or linux-perf)"
   local report
-  report=$(perf stat -x, -e "$events" true 2>&1) ||
+  report=$("$perf" stat -x, -e "$events" true 2>&1) ||
     fail "perf cannot count '$events'; /proc/sys/kernel/perf_event_paranoid must be 2 or less: $report"
   if grep -q '<not supported>' <<< "$report"; then
     fail "this machine has no counter for one of '$events' (a virtual machine?): $report"
@@ -297,7 +299,7 @@ count_one() { # <arm> <operation> <shape> <warm-up> <operations> <file without e
   rm -f "$control" "$acknowledgement"
   mkfifo "$control" "$acknowledgement"
   # Compilation in the foreground and one collector thread: the counts of two runs then agree.
-  perf stat -x, -o "$6.perf" -e "$events" -D -1 --control "fifo:$control,$acknowledgement" -- \
+  "$perf" stat -x, -o "$6.perf" -e "$events" -D -1 --control "fifo:$control,$acknowledgement" -- \
     "${measured[@]}" "$java" "${flags[@]}" "-Dsirix.historyBench.dir=$out/stores-$1" -Xbatch -XX:+UseSerialGC \
     "-Xms$heap" "-Xmx$heap" -cp "$out/$1.jar" io.sirix.benchmark.NodeHistoryCountMain \
     "$2" "$3" "$size" "$4" "$5" "$control" "$acknowledgement" > "$6.log" 2>&1 ||

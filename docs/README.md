@@ -56,6 +56,7 @@ reports help readers understand and use those contracts.
 | [COMPACT_REFERENCE_BLOCK.md](COMPACT_REFERENCE_BLOCK.md) | Reference | A candidate layout for parent pages (issue 1395), not decided: what changes, the requirements and invariants, counted bytes against `main`, the timing plan that decides, and the open choices. |
 | [NODE_HISTORY_LAYOUT_STUDY.md](NODE_HISTORY_LAYOUT_STUDY.md) | Report | The counts behind the node-history page: sizes and work before and after, what costs more than before and why, and the accepted choices. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
+| [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
 | [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |
 | [TEMPORAL_AGGREGATE_INDEX.md](TEMPORAL_AGGREGATE_INDEX.md) | Guide | Declaring and maintaining versioned grouped point aggregates over a covering projection, with admission and fallback rules. |

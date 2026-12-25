@@ -319,7 +319,8 @@ and of 40 larger ones after 100 others:
 | Long lists with wide gaps among narrow ones (`BURSTS`) | 41,726 → 30,568 | 97,230 → 74,933 |
 
 `SHARED` is the worst case found: a commit of one change writes 2.2 × and one of 200 changes 2.9 × the
-bytes of main. The store is made for the case, and no data set at hand has it. It does not take more
+bytes of main. The store is made for the case, and no data set at hand has it;
+[a price list whose prices change together would](FORMAT_INTEGRATION.md#nodes-that-change-together). It does not take more
 processor time: 1.02 × for one change (six rounds) and 1.01 × for 200 (three rounds after 600 commits;
 before that the compiler still works, longer for the new code). What is left is to write the additional
 8 KB and 27 KB. Whether that makes such a commit measurably slower is what the stage `commit` of the

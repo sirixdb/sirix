@@ -58,6 +58,7 @@
 #   THREADS           scan threads (default 1, so that the lanes are not hidden by the scheduling)
 #   DERIVED_CACHE     bytes of decoded columns the executor may keep (default 0: with a cache a
 #                     repeated grouping would not decode)
+#   PAIRS             a fixed number of pairs: a control run without verdicts, for trying the kit out
 #   MAX_ATTEMPTS      pairs per timed stage at most (default 40; the stop rule usually ends earlier)
 #   MAX_BUSY_PERCENT  foreign load that rejects a pair (default 5)
 #   COUNT_PROCESSES   processes per case of `count`, of which the median is shown (default 3: the
@@ -105,7 +106,8 @@ heap=${HEAP:-6g}
 page_memory=${PAGE_MEMORY:-8g}
 threads=${THREADS:-1}
 derived_cache=${DERIVED_CACHE:-0}
-max_attempts=${MAX_ATTEMPTS:-40}
+pairs=${PAIRS:-}
+max_attempts=${pairs:-${MAX_ATTEMPTS:-40}}
 max_busy=${MAX_BUSY_PERCENT:-5}
 count_processes=${COUNT_PROCESSES:-3}
 count_events=${COUNT_EVENTS:-instructions:u,cycles:u,cache-misses:u}
@@ -458,7 +460,7 @@ campaign() { # <lane|warm|cold|commit|load>
   run=$out/$name
   [[ ! -e $run ]] || die "$run holds a judged or an interrupted run; move it away to measure again"
   mkdir "$run"
-  "${ledger[@]}" begin --out "$run" --tier gate --kit jmh ${RUNNER:+--runner "$RUNNER"} \
+  "${ledger[@]}" begin --out "$run" --tier "$([[ -n $pairs ]] && echo control || echo gate)" --kit jmh ${RUNNER:+--runner "$RUNNER"} \
     --arm "baseline,commit=$old,binary=jvm,java=$java" --arm "candidate,commit=$new,binary=jvm,java=$java"
   for ((pair = 1; pair <= max_attempts; pair++)); do
     if ((pair % 2)); then first=baseline second=candidate; else first=candidate second=baseline; fi
@@ -473,13 +475,17 @@ campaign() { # <lane|warm|cold|commit|load>
       --position 1 --process "$pair" "${rejected[@]}"
     "${ledger[@]}" import-jmh --run "$run" --json "$run/$pair-$second.json" --arm "$second" --pair "$pair" \
       --position 2 --process "$pair" "${rejected[@]}"
-    [[ $("${ledger[@]}" stop --run "$run" | tail -1) == stop ]] && break
+    [[ -z $pairs && $("${ledger[@]}" stop --run "$run" | tail -1) == stop ]] && break
   done
   if [[ $name == lane ]]; then
     for arm in baseline candidate; do
       allocation "$arm" "$run/alloc-$arm.json"
       "${ledger[@]}" import-jmh --run "$run" --json "$run/alloc-$arm.json" --arm "$arm" --process 1 --allocation-leg
     done
+  fi
+  if [[ -n $pairs ]]; then
+    "${ledger[@]}" commit --run "$run"
+    return
   fi
   # A regression, or a run the ledger refuses to judge, fails the kit after its last stage.
   "${ledger[@]}" judge --run "$run" || status=$?

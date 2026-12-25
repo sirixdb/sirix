@@ -175,14 +175,15 @@ small() { # <kit>
   case $1 in
     change-log) echo RECORDS=2000 REVISIONS=12 HEAP=1g PAIRS=1 QUICK=1 ;;
     temporal-aggregate)
-      echo TIER=development SIZES=1500 HEAP=2g MIN_PAIRS=1 MAX_PAIRS=1 COUNT_SECONDS=2 COUNT_SCALE=20 MIN_FREE_GIB=8
+      # Each commit of 200 changes removes 25 records for good: a smaller store runs out of them.
+      echo TIER=development SIZES=10000 HEAP=2g MIN_PAIRS=1 MAX_PAIRS=1 COUNT_SECONDS=2 COUNT_SCALE=20 MIN_FREE_GIB=8
       ;;
     projection-forms)
-      echo ROWS=20000 LOAD_ROWS=5000 HEAP=1g PAGE_MEMORY=2g MAX_ATTEMPTS=1 COUNT_PROCESSES=1 COUNT_WARMUP=1
+      echo ROWS=20000 LOAD_ROWS=5000 HEAP=1g PAGE_MEMORY=2g PAIRS=1 COUNT_PROCESSES=1 COUNT_WARMUP=1
       ;;
     hot-leaf) echo RECORDS=2000 COMMITS=2 HEAP=1g PAIRS=1 COUNT_RUNS=1 MIN_MEMORY_GB=2 ;;
     node-history) echo SIZE=20000 HEAP=1g PAIRS=1 COUNT_ROUNDS=1 COUNT_SCALE=10 ;;
-    parent-page) echo OBJECTS=20000 WINDOWS=3 HEAP=1g MAX_ATTEMPTS=1 ;;
+    parent-page) echo OBJECTS=20000 WINDOWS=3 HEAP=1g PAIRS=1 ;;
   esac
 }
 
@@ -246,6 +247,21 @@ count_bytes() {
   } | tee "$out/bytes.txt"
 }
 
+# A kit that starts and is then refused by the ledger leaves a directory that blocks its next start, so
+# the driver asks before the first one.
+require_conditions() {
+  local record=${SIRIX_BENCH_CONDITIONS:-$root/docs/bench/CONDITIONS.md} fingerprint
+  # The ledger accepts a hosted runner by its class.
+  [[ ${RUNNER:-} != *kind=hosted* ]] || return 0
+  fingerprint=$(python3 "$scripts/../../sirix-query/bench/common/bench_ledger.py" fingerprint \
+    ${RUNNER:+--runner "$RUNNER"} | head -1)
+  grep -q "$fingerprint" "$record" ||
+    die "timed stages need an entry of this machine in $record; its fingerprint is $fingerprint (CONV-303)"
+}
+for stage in "${stages[@]}"; do
+  case $stage in warm* | cold* | write*) require_conditions && break ;; esac
+done
+
 failed=()
 run() { # <stage> <command...>: a stage in a process of its own, so that it can fail alone
   local stage=$1 started=$SECONDS state=done
@@ -268,21 +284,22 @@ run() { # <stage> <command...>: a stage in a process of its own, so that it can 
 
 run_stage() { # <phase>-<kit>
   local kit=${1#*-}
+  # Nothing is timed before both builds gave the same answers: most kits refuse it otherwise.
   case $1 in
     count-bytes) run "$1" count_bytes ;;
     count-parent-page) run "$1" run_kit "$kit" count ;;
     count-*) run "$1" run_kit "$kit" build stores answers count ;;
-    warm-change-log) run "$1" run_kit "$kit" build stores steps reads ;;
+    warm-change-log) run "$1" run_kit "$kit" build stores answers steps reads ;;
     warm-projection-forms) run "$1" run_kit "$kit" build stores lane warm ;;
-    warm-hot-leaf) run "$1" run_kit "$kit" build stores warm page ;;
+    warm-hot-leaf) run "$1" run_kit "$kit" build stores answers warm page ;;
     warm-parent-page) run "$1" run_kit "$kit" warm ;;
-    warm-*) run "$1" run_kit "$kit" build stores warm ;;
+    warm-*) run "$1" run_kit "$kit" build stores answers warm ;;
     cold-parent-page) run "$1" run_kit "$kit" cold ;;
-    cold-*) run "$1" run_kit "$kit" build stores cold ;;
-    write-change-log) run "$1" run_kit "$kit" build stores writes ;;
-    write-temporal-aggregate) run "$1" run_kit "$kit" build stores write ;;
+    cold-*) run "$1" run_kit "$kit" build stores answers cold ;;
+    write-change-log) run "$1" run_kit "$kit" build stores answers writes ;;
+    write-temporal-aggregate) run "$1" run_kit "$kit" build stores answers write ;;
     write-node-history) run "$1" run_kit "$kit" build stores commit ;;
-    write-*) run "$1" run_kit "$kit" build stores commit load ;;
+    write-*) run "$1" run_kit "$kit" build stores answers commit load ;;
   esac
 }
 

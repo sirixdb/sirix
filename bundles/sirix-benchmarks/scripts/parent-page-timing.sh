@@ -21,12 +21,13 @@
 #
 # Environment: OBJECTS (default 360000), WINDOWS (default "3 32"), HEAP (default 4g, both arms),
 # MAX_BUSY_PERCENT (default 5), MAX_ATTEMPTS (default 40 pairs per campaign), CAMPAIGNS (default
-# "cold warm"), GRADLE_ARGS (extra arguments of the two builds). JAVA_HOME, when set, has to be the
+# "cold warm"), PAIRS (a fixed number of pairs: a control run without verdicts, for trying the kit out),
+# GRADLE_ARGS (extra arguments of the two builds). JAVA_HOME, when set, has to be the
 # JDK the build targets: the benchmark processes run on it.
 set -euo pipefail
 
 if (($# != 3)); then
-  sed -n '2,25p' "$0"
+  sed -n '2,26p' "$0"
   exit 2
 fi
 : "${SIRIX_BENCH_LEDGER:?name the results ledger (bundles/sirix-query/bench/common/README.md)}"
@@ -37,7 +38,8 @@ root=$(git rev-parse --show-toplevel)
 objects=${OBJECTS:-360000}
 read -r -a windows <<< "${WINDOWS:-3 32}"
 max_busy=${MAX_BUSY_PERCENT:-5}
-max_attempts=${MAX_ATTEMPTS:-40}
+pairs=${PAIRS:-}
+max_attempts=${pairs:-${MAX_ATTEMPTS:-40}}
 heap=${HEAP:-4g}
 window_list=$(IFS=,; echo "${windows[*]}")
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
@@ -121,7 +123,7 @@ campaign() { # <cold|warm>
   local name=$1 pair first second load rejected
   run=$out/$name
   mkdir "$run"
-  "${ledger[@]}" begin --out "$run" --tier gate --kit jmh ${RUNNER:+--runner "$RUNNER"} \
+  "${ledger[@]}" begin --out "$run" --tier "$([[ -n $pairs ]] && echo control || echo gate)" --kit jmh ${RUNNER:+--runner "$RUNNER"} \
     --arm "baseline,commit=$old,binary=jvm,java=$java" --arm "candidate,commit=$new,binary=jvm,java=$java"
   for ((pair = 1; pair <= max_attempts; pair++)); do
     if ((pair % 2)); then first=baseline second=candidate; else first=candidate second=baseline; fi
@@ -136,7 +138,7 @@ campaign() { # <cold|warm>
       --position 1 --process "$pair" "${rejected[@]}"
     "${ledger[@]}" import-jmh --run "$run" --json "$run/$pair-$second.json" --arm "$second" --pair "$pair" \
       --position 2 --process "$pair" "${rejected[@]}"
-    [[ $("${ledger[@]}" stop --run "$run" | tail -1) == stop ]] && break
+    [[ -z $pairs && $("${ledger[@]}" stop --run "$run" | tail -1) == stop ]] && break
   done
   if [[ $name == warm ]]; then
     # The allocation legs: one fresh process per arm and benchmark with the allocation profiler and no
@@ -150,6 +152,10 @@ campaign() { # <cold|warm>
       merge "$run/alloc-$arm.json" "$run/alloc-$arm-store.json" "$run/alloc-$arm-page.json"
       "${ledger[@]}" import-jmh --run "$run" --json "$run/alloc-$arm.json" --arm "$arm" --process 1 --allocation-leg
     done
+  fi
+  if [[ -n $pairs ]]; then
+    "${ledger[@]}" commit --run "$run"
+    return
   fi
   # A regression, or a run the ledger refuses to judge, fails the script after both campaigns ran.
   "${ledger[@]}" judge --run "$run" || status=$?
