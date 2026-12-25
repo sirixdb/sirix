@@ -7,16 +7,16 @@ log was stored as columns and flag blocks. It contains counts only, no timings.
 ## Decision
 
 The maintainer accepted recommendations 1 to 15 under [Choices](#choices) on 2026-12-24 and
-recommendation 16 on 2026-12-25: the rule "one slot for a passed leaf" stays limited to the change log for
-now. All can still be changed until the 1.0 format is frozen.
+recommendations 16 and 17 on 2026-12-25. By 16 the rule "one slot for a passed leaf" stays limited to the
+change log for now. By 17 a change-log leaf takes at most 16,512 bytes, or 33,024 if all its slots belong to
+one slab. All can still be changed until the 1.0 format is frozen, and all are subject to the condition below.
 
 On 2026-12-25 the maintainer set a condition for every part of the 1.0 format: **no measurable slowdown,
 for reads and for commits.** A part that is measurably slower than main does not go in as it is, however
 much smaller it is. [What costs more than before](#what-costs-more-than-before) lists every operation that
 does more work than on main. Whether any of it can be measured decides
 [`change-log-timing.sh`](../bundles/sirix-benchmarks/scripts/change-log-timing.sh) on the measuring
-machine; that has not run yet. Counting for this list led to recommendation 17, which the maintainer has
-**not** decided on yet.
+machine; that has not run yet. Counting for this list led to recommendation 17.
 
 ## Who pays and who gains
 
@@ -262,7 +262,7 @@ The limits are eight and sixteen full chunks with their keys and lengths.
 
 The list the condition of 2026-12-25 asks for. Every number is counted; none is an elapsed time. Where
 user CPU time is given, it was measured on a busy container with the steps of the kit. "Main" is
-1ca9f8879, the merge base. Three sources:
+1ca9f8879, the merge base at the time. Three sources:
 
 * the stage `count` of [`change-log-timing.sh`](../bundles/sirix-benchmarks/scripts/change-log-timing.sh),
   which runs the same operation with both arms: bytes allocated, slots and bytes stored, leaves and older
@@ -314,9 +314,9 @@ collection falls into the counted window and the heap is touched for the first t
 
 ## Choices
 
-Each line is a decision a maintainer could take differently. Choices 1 to 15 were accepted on 2026-12-24, choice 16
-on 2026-12-25. Choice 17 waits for the maintainer. All are open to change until the 1.0 format is frozen. The specification says and the code does what the third
-column names.
+Each line is a decision a maintainer could take differently. Choices 1 to 15 were accepted on 2026-12-24,
+choices 16 and 17 on 2026-12-25. All are open to change until the 1.0 format is frozen, on the condition of no
+measurable slowdown. The specification says and the code does what the third column names.
 
 | # | Question | Accepted recommendation | What the other choice costs |
 |---:|---|---|---|
@@ -336,4 +336,4 @@ column names.
 | 14 | Changed-cell bits beyond the last column | dropped | Keeping them costs up to 63 bits per shape for bits that nothing reads |
 | 15 | Flag changes of a single record | rewrite the first part of its block | It has at most 2,048 bytes, 67 on average on SH1 100k. Two slots per record write about 37 and cost 25.7 MB instead of 1.1 MB on SH1 100k. The 700 to 900 bytes of allocation it took more when this was accepted are gone |
 | 16 | Leaves a new slot passes | one slot, for the change log only for now | The full image: 0.5 MB more in the `text` log of 26 revisions. The rule for every HOT index: its effect is counted in a separate task |
-| 17 | Bytes in a change-log leaf (**not accepted yet**) | at most 16,512, or 33,024 if all slots belong to one slab | Counted under [size of a leaf](#size-of-a-leaf): with one limit for all leaves either a small commit or the read of a slab that hardly packs does more than on main |
+| 17 | Bytes in a change-log leaf | at most 16,512, or 33,024 if all slots belong to one slab | Counted under [size of a leaf](#size-of-a-leaf): with one limit for all leaves either a small commit or the read of a slab that hardly packs does more than on main |
