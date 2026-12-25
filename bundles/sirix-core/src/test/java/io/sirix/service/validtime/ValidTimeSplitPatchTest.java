@@ -265,7 +265,7 @@ final class ValidTimeSplitPatchTest {
           """)
   void anOperationThatDoesNotApplyIsRefused(final String record, final String patch, final String message) {
     final ValidTimeSplitException refusal = refusal(VTP0007, () -> patched(record, patch));
-    assertTrue(refusal.getMessage().contains(message), refusal.getMessage());
+    assertTrue(String.valueOf(refusal.getMessage()).contains(message), refusal.getMessage());
   }
 
   @Test
@@ -323,7 +323,7 @@ final class ValidTimeSplitPatchTest {
   void aMalformedPatchIsRefused(final String patch, final String message) {
     final ValidTimeSplitException refusal =
         refusal(VTP0006, () -> ValidTimeSplitPatch.forJson(patch.replace('\'', '"')));
-    assertTrue(refusal.getMessage().startsWith("VTP0006: " + message), refusal.getMessage());
+    assertTrue(String.valueOf(refusal.getMessage()).startsWith("VTP0006: " + message), refusal.getMessage());
   }
 
   @ParameterizedTest
@@ -334,6 +334,7 @@ final class ValidTimeSplitPatchTest {
   }
 
   @Test
+  @SuppressWarnings("NullAway") // null on purpose
   void aMissingPatchIsAnArgumentError() {
     assertThrows(NullPointerException.class, () -> ValidTimeSplitPatch.forJson(null));
   }
@@ -345,7 +346,8 @@ final class ValidTimeSplitPatchTest {
   void aPatchThatNamesABoundIsRefused(final String operation) {
     final ValidTimeSplitPatch patch =
         ValidTimeSplitPatch.forJson(json("[{'op':'remove','path':'/a'}," + operation + "]"));
-    final String message = refusal(VTP0006, () -> patch.refuseBounds("validFrom", "validTo")).getMessage();
+    final String message =
+        String.valueOf(refusal(VTP0006, () -> patch.refuseBounds("validFrom", "validTo")).getMessage());
     assertTrue(message.contains("operation 2 of the patch names a bound: /valid"), message);
   }
 

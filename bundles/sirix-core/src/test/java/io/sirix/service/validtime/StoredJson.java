@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -42,7 +43,7 @@ final class StoredJson {
 
   /** The value below {@code nodeKey}, with the node key of everything in it added to {@code keys}. */
   static JsonNode read(final JsonNodeReadOnlyTrx rtx, final long nodeKey, final String pointer,
-      final Map<String, Long> keys) {
+      final @Nullable Map<String, Long> keys) {
     if (!rtx.moveTo(nodeKey)) {
       throw new IllegalArgumentException("no node " + nodeKey);
     }
@@ -84,7 +85,11 @@ final class StoredJson {
   static long key(final JsonNodeReadOnlyTrx rtx, final long nodeKey, final String pointer) {
     final Map<String, Long> keys = new HashMap<>();
     read(rtx, nodeKey, "", keys);
-    return keys.get(pointer);
+    final Long key = keys.get(pointer);
+    if (key == null) {
+      throw new IllegalArgumentException("nothing at " + pointer);
+    }
+    return key;
   }
 
   /** The node keys of the children of {@code nodeKey}, in order. */

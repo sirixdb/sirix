@@ -1,5 +1,6 @@
 package io.sirix.service.validtime;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,7 +37,10 @@ final class XmlValidTimeSplitPatchProperty {
   private static final List<String> NAMES = List.of("a", "b", "p:a");
   private static final List<String> VALUES = List.of("", "x", "y", "1 2");
   private static final List<String> OPERATIONS = List.of("add", "add", "replace", "remove", "test");
+  // jqwik calls open() before the properties; NullAway does not recognize that lifecycle.
+  @SuppressWarnings("NullAway.Init")
   private static Path directory;
+  @SuppressWarnings("NullAway.Init")
   private static XmlRecords records;
 
   @BeforeContainer
@@ -264,7 +268,7 @@ final class XmlValidTimeSplitPatchProperty {
         final ValidTimeSplitException refusal =
             assertThrows(ValidTimeSplitException.class, () -> patch.applyTo(wtx, record));
         assertEquals(ValidTimeSplitError.VTP0007, refusal.getCode());
-        assertTrue(refusal.getMessage().contains("operation " + number + " "), refusal.getMessage());
+        assertTrue(String.valueOf(refusal.getMessage()).contains("operation " + number + " "), refusal.getMessage());
       }
 
       final Map<Element, Long> keysAfter = new IdentityHashMap<>();
@@ -283,7 +287,7 @@ final class XmlValidTimeSplitPatchProperty {
     if (before.containsKey(model)) {
       assertEquals(before.get(model), after.get(stored), model::toString);
     } else {
-      assertTrue(after.get(stored) > Collections.max(before.values()), "a new element has a new key");
+      assertTrue(requireNonNull(after.get(stored)) > Collections.max(before.values()), "a new element has a new key");
     }
     for (int i = 0; i < model.children.size(); i++) {
       if (model.children.get(i) instanceof final Element child) {
