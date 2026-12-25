@@ -5187,25 +5187,25 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
     }
     final byte[] keyBuf = KEY_BUFFER.get();
     final int keyLen = PathKeySerializer.INSTANCE.serialize(ownerSlotKey, keyBuf, 0);
-    final LeafNavigationResult navResult = prepareLeafOfTree(rootReference, keyBuf, keyLen);
     // The owner slot MUST already exist on the leaf: split routing
     // (HOTLeafPage#moveOverflowPageRefsAfterSplit) and read navigation both key off owner-slot
     // residency, so a ref attached without its owning slot would be permanently orphaned on
     // whichever leaf covers the key at attach time — durably committed but unreachable after
     // the next split. Callers write the owning slot (descriptor/chunk) before its segments.
-    if (navResult.leaf().findEntry(keyBuf) < 0) {
+    final HOTLeafPage leaf = prepareLeafOfEntry(rootReference, keyBuf, keyLen);
+    if (leaf == null) {
       throw new IllegalStateException("putSegmentPage: owner slot " + ownerSlotKey + " does not exist (indexNumber="
           + indexNumber + ") — write the owning slot before"
           + " attaching its segments, or the reference cannot follow it across splits.");
     }
-    final PageReference previousReference = navResult.leaf().getPageReference(refKey);
+    final PageReference previousReference = leaf.getPageReference(refKey);
     if (previousReference != null && previousReference.hasPendingPageWrite()) {
       throw pendingSidePageMutation("replace", ownerSlotKey, columnSegmentId);
     }
     final PageReference ref = new PageReference();
     ref.setPage(OverflowPage.forProjectionPayload(bytes));
     try {
-      navResult.leaf().setPageReference(refKey, ref);
+      leaf.setPageReference(refKey, ref);
 
       // Projection row groups are immutable once emitted. Keeping every referenced segment byte[]
       // reachable through transaction-long pinned HOT leaves made the live set grow with the corpus

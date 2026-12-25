@@ -1,0 +1,52 @@
+# Bug: a commit stored HOT index pages that did not change
+
+- Fix / issue: fixed by the commit that adds this file; no issue. Requirement:
+  [TXN-313](../../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
+- Symptom: a commit wrote leaf pages and indirect pages of a HOT index whose content was the one
+  already stored. Such a leaf was written as a full image under every versioning type, also under
+  INCREMENTAL, DIFFERENTIAL and SLIDING_SNAPSHOT, and its fragment chain got one entry longer. In 40
+  commits of 4 inserts each, 15 to 32 of 174 to 231 stored leaves had not changed, which was 7 to 44
+  percent of the bytes stored for the index. Every read was right; the store grew for nothing, and a
+  chain that moves without a change loses its older fragments sooner. Expected: the new revision
+  names the stored page.
+- Trigger: open a store whose HOT index has more than one leaf, insert a key that differs from the
+  keys of the leaf its search ends at in a bit above that leaf's own, and commit.
+- Root cause: `AbstractHOTIndexWriter.prepareLeafOfTree` copied the index page, every indirect page
+  on the route and the leaf into the transaction log, and only then did `dispatchInsert` find out
+  whether the key belongs into that leaf. In the branch case it gets a leaf beside it or a branch
+  higher up, but whatever is in the log is stored at the commit. `PageKind.serializeHOTLeaf` could
+  not notice: "no changed entry" is also what a new leaf looks like, and it answered with a full
+  image. The same order, copy first and decide later, was in more places:
+  - an equal value put again, and a posting the index already holds;
+  - a segment page put for an owner slot that does not exist, which copied the route and then failed;
+  - the second descent before a consolidation that then merges nothing;
+  - `subInsertAt`, which copied the route inside its subtree before it dispatched the insert;
+  - a node wrapped whole under a new parent, and the leaf that a new pair kept, which were stored
+    again under the same or a new page key;
+  - a full leaf split so that the new key alone parts from it, as an ascending append does: the other
+    half was an equal copy under a new page key;
+  - a canonical frontier rebuild, which rebuilt every leaf of the frontier, also those it reproduced
+    entry for entry.
+- Found with it: a frontier split cut a node off the key's route into halves that shared the stored
+  node's child references. Putting a page into the log changes its reference, and a reader of the
+  older revision could hold the same node. The halves are now built from a private copy.
+- Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
+  which pages a commit may store, so nothing counted them.
+- Regression test: `HOTUnchangedPageCommitTest` walks the committed trie before and after each
+  commit, takes a digest of each page's content without asking the writer, and requires that no page
+  stored by the commit equals one it replaced. `HOTUnchangedPageEdgeCaseTest` covers the restore
+  windows, automatic commits, rollback, revert, truncation, a crash and eviction;
+  `HOTUnchangedPagePropertyTest` runs random operations against a model. Before the fix 28 of 28, 209
+  of 287 and 1 of 1 fail; with it all pass:
+
+  ```sh
+  ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTUnchangedPage*Test'
+  ```
+
+- Prevention: the serializer refuses a copied leaf without a changed entry unless the versioning type
+  asked for a full image or a segment reference changed, so a caller that copies too early fails its
+  first commit instead of growing the store. `HOTLeafUnchangedImageTest` covers the check.
+- Not fixed here: a projection value that lives on a segment page and is put again with equal bytes
+  is stored again, since comparing it would cost a page read. A leaf that is changed and changed back
+  within one transaction is stored.
+- Lesson: decide first, then copy; see [Lessons](../LESSONS.md).

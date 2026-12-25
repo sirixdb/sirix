@@ -105,6 +105,8 @@ final class HOTIndexWriterLeafRetentionTest {
     sweepStrikePoints("consolidation-swizzled", HOTIndexWriterLeafRetentionTest::consolidationShape, fixture -> {
       // The first put adds a child for group 0xC0. Its structural check resolves every child of the
       // root, and those leaves stay swizzled on the root's references when the put lets go of them.
+      // The leaf of group 0x80, where the put ended before it found the key a place of its own, is
+      // one of them: the put did not change it, so it is still the committed page (TXN-313).
       // The cadence fires on the second put, which finds them resolved and held by nobody.
       fixture.put(slot(0xC0, 1), HOTConstructedShapeIntegrationTest.payload(3));
       final HOTIndirectPage root =
@@ -117,7 +119,8 @@ final class HOTIndexWriterLeafRetentionTest {
           swizzledCommittedLeaves++;
         }
       }
-      assertEquals(3, swizzledCommittedLeaves, "groups 0x00, 0x20 and 0x40 must be resolved before the second put");
+      assertEquals(4, swizzledCommittedLeaves,
+          "groups 0x00, 0x20, 0x40 and 0x80 must be resolved before the second put");
     }, slot(0x80, 3), HOTIndexWriterLeafRetentionTest::assertConsolidated);
   }
 
