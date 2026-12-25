@@ -187,8 +187,8 @@ public final class VectorNode implements DataRecord {
   }
 
   /**
-   * Marks this vector node as tombstone-deleted. Once deleted, the node is excluded
-   * from search results but remains in the graph for neighbor traversal continuity.
+   * Marks this vector node as tombstone-deleted. The record stays; the links to it are taken out of
+   * the graph by {@link io.sirix.index.vector.hnsw.HnswGraph#delete}.
    */
   public void markDeleted() {
     this.deleted = true;

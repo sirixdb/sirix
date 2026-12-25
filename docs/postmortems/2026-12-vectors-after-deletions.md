@@ -20,6 +20,11 @@
 - Regression test: `HnswGraphDeletionPropertyTest` and `VectorIndexHistoryPropertyTest` compare random
   histories with a map, `VectorIndexDeletionTest` names the cases above,
   `VectorIndexRecallAfterChangesTest` measures the recall after each kind of change and
-  `VectorIndexWorkBudgetTest` counts the work. The runs before and after the change are in the
-  [evidence](../../.github/evidence/vectors-after-deletions.json).
+  `VectorIndexWorkBudgetTest` counts the work. Against the state before the change (`fa69365`) 30 of
+  these 33 tests fail: 9 of 9 in `VectorIndexDeletionTest`, both properties, 2 of 3 in
+  `VectorIndexWorkBudgetTest` and 17 of 19 in `VectorIndexRecallAfterChangesTest`; with the change all pass.
+  This run was made by hand with `HnswGraph.delete`, which did not exist, replaced by the former
+  `VectorStore.markDeleted`: a test source that does not compile at the base cannot be proven by
+  `fail_before.py`
+  ([CONV-308](../../spec/CONV-conventions.md)).
 - Lesson: see the fragment `vectors-after-deletions.md` in [lessons.d](../lessons.d/README.md).
