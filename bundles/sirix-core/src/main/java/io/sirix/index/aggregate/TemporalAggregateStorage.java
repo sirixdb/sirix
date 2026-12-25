@@ -209,8 +209,14 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
                                                                                       .unsigned(base)
                                                                                       .octet(width);
       final BitUnpackSimd.Appender packed = out.packed();
-      for (int index = 0; index < parts.length; index++) {
-        packed.append(parts[index] - base, width).append(tiers[index], TIER_BITS);
+      if (width + TIER_BITS <= Long.SIZE) {
+        for (int index = 0; index < parts.length; index++) {
+          packed.append(parts[index] - base | (long) tiers[index] << width, width + TIER_BITS);
+        }
+      } else {
+        for (int index = 0; index < parts.length; index++) {
+          packed.append(parts[index] - base, width).append(tiers[index], TIER_BITS);
+        }
       }
       packed.finish();
       return out.bytes();
