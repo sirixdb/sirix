@@ -273,6 +273,7 @@ sirix-cli -l /tmp/mydb update -r myresource '{"team": "engineering"}' -im as-fir
 sirix-cli -l /tmp/mydb query  -r myresource '$$.name'   # $$ is the document root
 sirix-cli -l /tmp/mydb query  -r myresource -rev 1      # query a previous revision
 sirix-cli -l /tmp/mydb resource-history myresource
+sirix-cli -l /tmp/mydb export history.jsonl             # every revision as text, see docs/EXPORT_IMPORT.md
 ```
 
 `sirix-shell` is a JSONiq/XQuery REPL over the same data (`jn:store(...)`, `jn:doc(...)` —

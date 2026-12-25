@@ -37,7 +37,9 @@ fun parseArgs(args: Array<String>): CliCommand? {
         QuerySubCommand(),
         UpdateSubCommand(),
         BackupSubCommand(),
-        RestoreSubCommand()
+        RestoreSubCommand(),
+        ExportSubCommand(),
+        ImportSubCommand()
     )
     argParser.subcommands(*subCommandList)
     argParser.parse(args)
