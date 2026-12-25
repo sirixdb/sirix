@@ -30,10 +30,11 @@
 # HOW LONG IT TOOK where the kit was tried, a virtual machine with four cores, on a store of 2,000
 # records (RECORDS=2000 COMMITS=2) with one pair, READS="NUMBER RANGE", SHAPES=NUMBERS and
 # OPERATIONS="FIND WRITE_ALL": build 175 s for both arms with a filled Gradle home, stores 12 s,
-# answers 6 s, count 91 s, commit 46 s, cold 25 s, warm 69 s, load 16 s and page 35 s for the pair.
-# COUNTER=valgrind took up to seven minutes for the commits of one arm. That is no forecast for the
-# default sizes: there are ten reads at two revisions, eleven operations on four leaves and up to
-# MAX_ATTEMPTS pairs a stage, so run `count` first and look at the time of one pair of `commit`.
+# answers 6 s, count 35 min (32 of them for the commits), commit 46 s, cold 25 s, warm 69 s, load 16 s
+# and page 35 s for the pair. COUNTER=valgrind took up to seven minutes for the commits of one arm.
+# That is no forecast for the default sizes: there are ten reads at two revisions, eleven operations on
+# four leaves and up to MAX_ATTEMPTS pairs a stage, so run `count` first and look at the time of one
+# pair of `commit`.
 #
 # This is a measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet
 # machine. A pair whose machine was busy before either of its processes is rejected and replaced.
