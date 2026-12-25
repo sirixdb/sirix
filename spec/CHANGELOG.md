@@ -17,6 +17,9 @@
 - Amend [CONV-403](CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test): a matrix list
   computed at run time adds no lane.
 
+- Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
+  for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
+  that allocates nothing and returns the same result.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
