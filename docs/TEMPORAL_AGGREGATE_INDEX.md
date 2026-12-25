@@ -195,6 +195,11 @@ revert discontinuities, poisoned maintenance and unavailable derived snapshots. 
 validated snapshot remains exact for its immutable source view. The route never serves a stale
 summary. Declaration-free admission remains before any derived lookup.
 
+Before each publication, aggregate fold and rewind the maintainer waits for the commits of the
+database that are in progress, so that its syncs do not slow them down. It waits for no later commit,
+and not at all while 8 or more revisions are pending or while a caller waits for a derived resource
+([TXN-617](../spec/TXN-transactions-durability.md#txn-617--derived-maintenance-yields-to-commits-in-progress)).
+
 `jn:await-derived($document, $revision [, $timeoutMillis])` waits for the durable maintained
 frontier to reach or exceed a committed revision. The default timeout is 30,000 milliseconds;
 zero polls without waiting. It returns `true` when reached and `false` on timeout or when no

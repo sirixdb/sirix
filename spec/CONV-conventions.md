@@ -898,6 +898,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `XmlHashFoldAllocationBudgetTest` | XML rolling import fold and inverse carry on writable records | no top tier |
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
+| `sirix-core` `CommitsInProgressAllocationBudgetTest` | announcement and withdrawal of a commit | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
 | `sirix-core` `ValidTimeSplitAllocationBudgetTest` | reading the stored bounds of a record and planning its valid-time split | no top tier |
 | `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |

@@ -339,7 +339,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           resourceSessions.removeObject(source.getResourcePath(), source);
           resourceSessions.removeObject(derived.getResourcePath(), derived);
           if (derivedMaintainer == null) {
-            derivedMaintainer = new DerivedIndexMaintainer(getName());
+            derivedMaintainer = new DerivedIndexMaintainer(getName(), notifications.getCommitsInProgress());
           }
           shared.setDerivedResource(derivedMaintainer.register(source, derived));
         }

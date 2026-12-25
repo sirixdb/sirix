@@ -38,6 +38,7 @@ public final class DatabaseNotifications implements AutoCloseable {
   }
 
   private final Object progress = new Object();
+  private final CommitsInProgress commitsInProgress = new CommitsInProgress();
   private int retirements;
   private final ThreadPoolExecutor executor;
   private final int capacity;
@@ -65,6 +66,11 @@ public final class DatabaseNotifications implements AutoCloseable {
       thread.setDaemon(true);
       return thread;
     });
+  }
+
+  /** The commits in progress of every resource of the database (TXN-617). */
+  public CommitsInProgress getCommitsInProgress() {
+    return commitsInProgress;
   }
 
   void bindDatabase(final Path path) {

@@ -920,6 +920,47 @@ Failed resource creation MUST retire its partial directory through the durable t
 
 An ordinary commit that writes no catalogue MUST NOT add a directory barrier. Transient files that no open or recovery relies on (the database `.lock`, write-spill and projection-spill files, native-library extraction, serializer exports, temporary files) are outside this requirement.
 
+### TXN-617 — Derived maintenance yields to commits in progress
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [CommitsInProgress.java](../bundles/sirix-core/src/main/java/io/sirix/access/CommitsInProgress.java):`announce`, `release`, `awaitAnnounced`; [DatabaseNotifications.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseNotifications.java):`getCommitsInProgress`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`enableDerivedIndexes`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`, `asyncCommitInternal`, `hardenAndPublish`; [DerivedIndexMaintainer.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/DerivedIndexMaintainer.java):`publishBatch`, `fold`, `rewindToFrontier`, `awaitRevision`, `lockHistory`, `tryLockHistory`, `pause`
+- **Verified by:** [DerivedMaintenanceYieldTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedMaintenanceYieldTest.java): clauses 1 to 5 on real commits whose syncs the test holds and orders; [CommitsInProgressPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CommitsInProgressPropertyTest.java): random announcements, releases and waits against a set of the commits in progress (clauses 2 and 3); [CommitsInProgressTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CommitsInProgressTest.java): fixed cases of the same clauses; [CommitsInProgressAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/CommitsInProgressAllocationBudgetTest.java): clause 1; [DerivedIndexCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedIndexCrashRecoveryTest.java) and [BackupDerivedResourceTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupDerivedResourceTest.java): clause 6
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added for [issue 1568](https://github.com/sirixdb/sirix/issues/1568) ([write-up](../docs/postmortems/2026-12-derived-sync-meets-commit-sync.md), which compares the alternatives). Partial until the tests have passed in a default CI lane and a CONV-302 comparison has been run. Not covered: a commit that announces itself after a derived commit began can still meet its syncs, because the commit does not wait; the commits of another database or another process on the same disk; the syncs of creating, truncating, replacing and removing a resource. The wait has no limit in time: a derived resource less than a full batch behind stays so until the commits in progress end, and a query answers from the base it has and the change log, as it does for any lag.
+
+A sync of the derived maintainer that is in flight while a commit of the same database syncs makes
+that commit slower. The maintainer's work can wait and the commit's cannot, so the maintainer gives
+way.
+
+1. **A commit announces itself and never waits.** Every commit of a resource, explicit, automatic or
+   pipelined, MUST announce itself to its database after its pre-commit hooks returned and before its
+   index maintenance, its page write and its syncs, and MUST withdraw the announcement when its
+   hardening has ended or when it has failed, on every path. Announcing and withdrawing MUST take a
+   constant number of steps, MUST NOT allocate, take a lock or touch a file, and MUST NOT wait for
+   derived maintenance.
+2. **The maintainer waits for the commits it finds.** Before the durable step of a publication, an
+   aggregate fold or a rewind, the maintainer MUST wait until every commit announced at that moment
+   has withdrawn its announcement.
+3. **It waits for no later commit.** A commit announced after the wait began MUST NOT extend it, with
+   one exception: when clause 4 or 5 ended the previous wait early, the next one MAY also wait for
+   commits announced before the last commit of that earlier wait has ended. So under back-to-back
+   commits, from any number of writers, every durable step has a bounded set of commits to wait for,
+   and the maintainer cannot starve.
+4. **A full batch does not wait.** The maintainer MUST NOT wait, and a wait MUST end, while a derived
+   resource of the database that it still maintains is 8 or more revisions behind its source, the
+   number one derived commit covers at most. From that lag on maintenance runs as if this requirement
+   did not exist, so it keeps up with every load it kept up with before.
+5. **Nobody who needs the maintainer waits longer for it.** The maintainer MUST NOT wait, and a wait
+   MUST end, while it is paused or closed, or while a caller waits for a derived resource of the
+   database: for a revision (`awaitRevision`), for its files to be at rest (a backup, TXN-613), to
+   truncate or to remove it.
+6. **Durability is unchanged.** The order, the number and the content of the syncs of a commit, and
+   the durability and recovery of the derived resource (TXN-302, TXN-612, TXN-613), MUST be the same
+   as without the wait. A derived commit MUST NOT be acknowledged earlier, joined with another sync or
+   left unsynced.
+
 ### TXN-701 — Async flush semantics
 
 - **Level:** MUST

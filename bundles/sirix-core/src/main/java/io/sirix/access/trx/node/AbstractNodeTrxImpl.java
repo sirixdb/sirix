@@ -763,6 +763,19 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   private volatile @Nullable Throwable asyncCommitFailure;
 
+  /** The announcement of a commit that failed before it announced itself (TXN-617). */
+  private static final int NOT_ANNOUNCED = -1;
+
+  private int announceCommit() {
+    return resourceSession.getNotifications().getCommitsInProgress().announce();
+  }
+
+  private void releaseCommit(final int announcement) {
+    if (announcement != NOT_ANNOUNCED) {
+      resourceSession.getNotifications().getCommitsInProgress().release(announcement);
+    }
+  }
+
   private @Nullable Indexes pendingIndexCatalogue;
 
   @Nullable
@@ -832,6 +845,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
       state = State.COMMITTING;
 
+      int announced = NOT_ANNOUNCED;
       try {
         notifyAsyncCommitTestHook("attempt");
         notifyAsyncCommitTestHook("predecessor-wait");
@@ -842,6 +856,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           pathSummaryWriter.flushPendingStats();
         }
         invokePreCommitHooks();
+        announced = announceCommit();
 
         // Apply commit-time index maintenance (incremental projection
         // updates) while index writes can still ride this commit.
@@ -850,6 +865,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // Drain any pending async flush of THIS writer before serializing.
         storageEngineWriter.awaitPendingAsyncFlush();
       } catch (final RuntimeException | Error e) {
+        releaseCommit(announced);
         state = State.RUNNING;
         throw e;
       }
@@ -857,6 +873,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // Freeze presentation data while the committing writer still owns readable pages. Page
       // serialization retires those buffers. Publish the immutable cache only after hardening.
       final Runnable publishUpdateDiffs = prepareAsyncUpdateDiffs(preCommitRevision);
+      final int announcement = announced;
       final List<PostCommitHook> committingHooks = List.copyOf(postCommitHooks);
       asyncCommitPermit.acquireUninterruptibly();
 
@@ -866,6 +883,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       try {
         pendingUberPage = committingWriter.commitWritePages(commitMessage, null, true);
       } catch (final RuntimeException | Error e) {
+        releaseCommit(announcement);
         asyncCommitPermit.release();
         // Nothing is durable yet — keep the transaction usable, mirroring commitInternal.
         state = State.RUNNING;
@@ -885,7 +903,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         state = State.RUNNING;
       } catch (final RuntimeException | Error failure) {
         try {
-          hardenAfterForegroundFailure(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks, failure);
+          hardenAfterForegroundFailure(committingWriter, pendingUberPage, announcement, publishUpdateDiffs,
+              committingHooks, failure);
         } finally {
           asyncCommitPermit.release();
           state = State.COMMITTED;
@@ -897,7 +916,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         notifyAsyncCommitTestHook("before-submission");
         CompletableFuture.runAsync(() -> {
           try {
-            hardenAndPublish(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks);
+            hardenAndPublish(committingWriter, pendingUberPage, announcement, publishUpdateDiffs, committingHooks);
           } catch (final Throwable failure) {
             asyncCommitFailure = failure;
             state = State.COMMITTED;
@@ -907,7 +926,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         });
       } catch (final RuntimeException | Error failure) {
         try {
-          hardenAfterForegroundFailure(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks, failure);
+          hardenAfterForegroundFailure(committingWriter, pendingUberPage, announcement, publishUpdateDiffs,
+              committingHooks, failure);
         } finally {
           asyncCommitPermit.release();
         }
@@ -918,9 +938,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   private void hardenAfterForegroundFailure(final StorageEngineWriter writer, final UberPage pending,
-      final @Nullable Runnable publish, final List<PostCommitHook> hooks, final Throwable failure) {
+      final int announcement, final @Nullable Runnable publish, final List<PostCommitHook> hooks,
+      final Throwable failure) {
     try {
-      hardenAndPublish(writer, pending, publish, hooks);
+      hardenAndPublish(writer, pending, announcement, publish, hooks);
     } catch (final RuntimeException | Error hardeningFailure) {
       ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
       asyncCommitFailure = failure;
@@ -938,13 +959,17 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   // Keep retirement inside writer ownership and preserve the first failure, including Error.
   @SuppressWarnings("java:S1181")
   private void hardenAndPublish(final StorageEngineWriter committingWriter, final UberPage pendingUberPage,
-      final @Nullable Runnable publishUpdateDiffs, final List<PostCommitHook> hooks) {
+      final int announcement, final @Nullable Runnable publishUpdateDiffs, final List<PostCommitHook> hooks) {
     boolean durable = false;
     try (committingWriter) {
       Throwable failure = null;
       try {
-        notifyAsyncCommitTestHook("before-harden");
-        committingWriter.hardenCommit(pendingUberPage, true);
+        try {
+          notifyAsyncCommitTestHook("before-harden");
+          committingWriter.hardenCommit(pendingUberPage, true);
+        } finally {
+          releaseCommit(announcement);
+        }
         durable = true;
         failure = committingWriter.postCommitCleanupFailure();
         resourceSession.setLastCommittedUberPage(pendingUberPage);
@@ -1047,6 +1072,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
       final UberPage uberPage;
       boolean storageCommitStarted = false;
+      int announcement = NOT_ANNOUNCED;
       try {
         // Flush deferred PathSummary statistics into real PathNodes before
         // commit. Each recordValue() call during the transaction buffered its
@@ -1061,6 +1087,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
         // Execute pre-commit hooks.
         invokePreCommitHooks();
+        announcement = announceCommit();
 
         // Apply commit-time index maintenance (incremental projection
         // updates) while index writes can still ride this commit. A final
@@ -1083,6 +1110,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           throw new PrePublicationCommitFailure(e);
         }
         throw e;
+      } finally {
+        releaseCommit(announcement);
       }
 
       // The revision is durable from this point on. Clear the dirty counter only now: resetting

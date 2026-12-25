@@ -2,6 +2,7 @@ package io.sirix.index.aggregate;
 
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.CommitsInProgress;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -33,6 +34,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
@@ -42,13 +44,22 @@ import java.util.function.IntConsumer;
 public final class DerivedIndexMaintainer implements AutoCloseable {
   public static final String SUFFIX = "$derived";
   private static final Logger LOGGER = LoggerFactory.getLogger(DerivedIndexMaintainer.class);
+  /**
+   * The lag from which on the maintainer yields to nobody: one full batch of
+   * {@code Resource.advance}.
+   */
+  private static final int BATCH_REVISIONS = 8;
   private static final DerivedIndex AGGREGATE = new TemporalAggregateDerivedIndex();
   private final ConcurrentHashMap<Path, Resource> resources = new ConcurrentHashMap<>();
   private final Thread worker;
+  private final CommitsInProgress commitsInProgress;
+  /** Callers that wait for the maintenance of any resource: the one worker serves them all. */
+  private final AtomicInteger callersWaiting = new AtomicInteger();
   private volatile boolean stopped;
   private volatile boolean paused;
 
-  public DerivedIndexMaintainer(final String databaseName) {
+  public DerivedIndexMaintainer(final String databaseName, final CommitsInProgress commitsInProgress) {
+    this.commitsInProgress = Objects.requireNonNull(commitsInProgress);
     worker = Thread.ofPlatform().daemon().name("sirix-derived-" + databaseName).unstarted(this::run);
     worker.start();
   }
@@ -122,6 +133,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
   /** Deterministic control for embedded operators and tests; publication continues while paused. */
   public void pause() {
     paused = true;
+    LockSupport.unpark(worker);
     for (final Resource resource : resources.values()) {
       resource.historyLock.lock();
       try {
@@ -152,6 +164,36 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
         LockSupport.parkNanos(this, Duration.ofSeconds(1).toNanos());
       }
     }
+  }
+
+  /**
+   * Ends a wait of the worker for commits in progress, and keeps it from starting one, until undone.
+   */
+  private void hurryWorker() {
+    callersWaiting.incrementAndGet();
+    LockSupport.unpark(worker);
+  }
+
+  /**
+   * Keeps the syncs of the next durable step out of the commits in progress (TXN-617). A summary fold
+   * does not call it: it runs only while a full batch is pending.
+   */
+  private void yieldToCommitsInProgress() {
+    if (!endsYield()) {
+      commitsInProgress.awaitAnnounced(this::endsYield);
+    }
+  }
+
+  private boolean endsYield() {
+    if (stopped || paused || callersWaiting.get() != 0) {
+      return true;
+    }
+    for (final Resource resource : resources.values()) {
+      if (resource.failure == null && resource.lag() >= BATCH_REVISIONS) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override
@@ -229,6 +271,15 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
         throw new IllegalArgumentException("Await timeout exceeds the supported nanosecond range", overflow);
       }
       final long start = System.nanoTime();
+      hurryWorker();
+      try {
+        return awaitFrontier(revision, budget, start);
+      } finally {
+        callersWaiting.decrementAndGet();
+      }
+    }
+
+    private boolean awaitFrontier(final int revision, final long budget, final long start) throws InterruptedException {
       if (!historyLock.tryLock(budget, TimeUnit.NANOSECONDS)) {
         return false;
       }
@@ -278,7 +329,12 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
 
     /** Used only by truncation and by a backup copier, never by normal source commits. */
     public void lockHistory() {
-      historyLock.lock();
+      hurryWorker();
+      try {
+        historyLock.lock();
+      } finally {
+        callersWaiting.decrementAndGet();
+      }
     }
 
     /**
@@ -303,7 +359,12 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
       } catch (final ArithmeticException overflow) {
         throw new IllegalArgumentException("Quiescence timeout exceeds the supported nanosecond range", overflow);
       }
-      return historyLock.tryLock(budget, TimeUnit.NANOSECONDS);
+      hurryWorker();
+      try {
+        return historyLock.tryLock(budget, TimeUnit.NANOSECONDS);
+      } finally {
+        callersWaiting.decrementAndGet();
+      }
     }
 
     public boolean hasPendingTruncate() {
@@ -607,6 +668,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
         if (writer == null) {
           writer = derived.beginNodeTrx();
         }
+        yieldToCommitsInProgress();
         writer.truncateTo(indexRevision);
         writer.close();
         writer = null;
@@ -653,6 +715,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
             DerivedRevisionMapping.of(reader.getStorageEngineReader(), transaction.getRevisionNumber(), projection);
         mapping.write(transaction.getStorageEngineWriter());
         recordDocumentPages(transaction.getStorageEngineWriter());
+        yieldToCommitsInProgress();
         transaction.commit(first == last
             ? "src=" + last
             : "src=" + first + ".." + last);
@@ -819,6 +882,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
             transaction.getRevisionNumber(), previous.projection());
         mapping.write(transaction.getStorageEngineWriter());
         recordDocumentPages(transaction.getStorageEngineWriter());
+        yieldToCommitsInProgress();
         transaction.commit("fold src=" + maintained);
         mappings.put(maintained, mapping);
         while (mappings.size() > DerivedRevisionMapping.CACHE_CAPACITY) {
@@ -833,7 +897,7 @@ public final class DerivedIndexMaintainer implements AutoCloseable {
 
     @Override
     public void close() {
-      historyLock.lock();
+      lockHistory();
       try {
         closed = true;
         progress.signalAll();

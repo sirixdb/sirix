@@ -49,10 +49,25 @@ import io.sirix.io.fault.FaultInjectingWriter.SimulatedCrashException;
  */
 public final class FaultInjectingStorage implements IOStorage {
 
-  private final IOStorage delegate;
+  /**
+   * Runs the calls that sync a resource's files: the publication of a commit and a truncation. An
+   * observer can record their order, hold one back, or throw in place of it.
+   */
+  @FunctionalInterface
+  public interface SyncObserver {
+    /**
+     * @param resource the directory of the resource whose files are synced
+     * @param sync the call that syncs them; the observer runs it on the calling thread
+     */
+    void aroundSync(Path resource, Runnable sync);
+  }
 
-  private FaultInjectingStorage(final IOStorage delegate) {
+  private final IOStorage delegate;
+  private final Path resource;
+
+  private FaultInjectingStorage(final IOStorage delegate, final Path resource) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+    this.resource = Objects.requireNonNull(resource, "resource");
   }
 
   @Override
@@ -65,9 +80,18 @@ public final class FaultInjectingStorage implements IOStorage {
     if (FAIL_NEXT_WRITER.compareAndSet(true, false)) {
       throw new SimulatedCrashException("successor writer creation");
     }
-    final FaultInjectingWriter writer = new FaultInjectingWriter(delegate.createWriter());
+    final FaultInjectingWriter writer = new FaultInjectingWriter(delegate.createWriter(), this::sync);
     LAST_WRITER.set(writer);
     return writer;
+  }
+
+  private void sync(final Runnable sync) {
+    final SyncObserver observer = SYNC_OBSERVER.get();
+    if (observer == null) {
+      sync.run();
+    } else {
+      observer.aroundSync(resource, sync);
+    }
   }
 
   @Override
@@ -102,6 +126,15 @@ public final class FaultInjectingStorage implements IOStorage {
 
   public static boolean isWriterCreationFailureArmed() {
     return FAIL_NEXT_WRITER.get();
+  }
+
+  private static final AtomicReference<SyncObserver> SYNC_OBSERVER = new AtomicReference<>();
+
+  /**
+   * Hands every later sync of an injecting storage to {@code observer} until {@link #uninstall()}.
+   */
+  public static void observeSyncs(final SyncObserver observer) {
+    SYNC_OBSERVER.set(Objects.requireNonNull(observer, "observer"));
   }
 
   private static final AtomicReference<Path> INJECTING_ROOT = new AtomicReference<>();
@@ -139,7 +172,7 @@ public final class FaultInjectingStorage implements IOStorage {
         final Path root = INJECTING_ROOT.get();
         final IOStorage builtIn = StorageType.FILE_CHANNEL.getInstance(resourceConfig);
         if (root != null && resolveReal(resourceConfig.resourcePath).startsWith(root)) {
-          return new FaultInjectingStorage(builtIn);
+          return new FaultInjectingStorage(builtIn, resourceConfig.resourcePath);
         }
         return builtIn;
       }
@@ -161,6 +194,7 @@ public final class FaultInjectingStorage implements IOStorage {
       providersMap().remove(PROVIDER_NAME, installed);
     }
     FAIL_NEXT_WRITER.set(false);
+    SYNC_OBSERVER.set(null);
     INJECTING_ROOT.set(null);
     LAST_WRITER.set(null);
   }
