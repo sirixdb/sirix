@@ -8,7 +8,6 @@ import io.brackit.query.jdm.Stream;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.Database;
 import io.sirix.exception.SirixIOException;
-import io.sirix.exception.SirixException;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import java.util.concurrent.atomic.AtomicReference;
 import io.sirix.query.SirixCompileChain;
@@ -170,11 +169,14 @@ class XmlCollectionQueryRegressionTest {
     }
   }
 
-  /** The collection ownership contract releases failed sessions and evicts both historical caches. */
+  /**
+   * A failed write into a resource releases its session and evicts both historical caches. A failed
+   * lookup is not one: QRY-801 leaves the session and the cached documents, as FailedLookupTest
+   * shows.
+   */
   @ParameterizedTest
-  @ValueSource(
-      strings = {"revision", "enumeration-io", "enumeration-runtime", "enumeration-engine", "writer-open", "parser"})
-  void failedOperationsReleaseReadersAndAllowAFreshHistoricalRead(final String operation) {
+  @ValueSource(strings = {"writer-open", "parser"})
+  void failedWritesReleaseReadersAndAllowAFreshHistoricalRead(final String operation) {
     try (final BasicXmlDBStore store = openStore(VersioningType.SLIDING_SNAPSHOT)) {
       final XmlDBCollection original = store.create("collection", new DocumentParser("<value>seed</value>"));
       final Database<XmlResourceSession> database = original.getDatabase();
@@ -188,17 +190,6 @@ class XmlCollectionQueryRegressionTest {
       final XmlResourceSession failingSession = mock(XmlResourceSession.class, delegatesTo(session));
       doReturn(failingSession).when(boundary).beginResourceSession("resource1");
       switch (operation) {
-        case "revision" -> assertThrows(RuntimeException.class, () -> collection.getDocument("resource1", 99));
-        case "enumeration-io", "enumeration-runtime", "enumeration-engine" -> {
-          final RuntimeException failure = switch (operation) {
-            case "enumeration-io" -> new SirixIOException("reader unavailable");
-            case "enumeration-engine" -> new SirixException(new IllegalStateException("reader unavailable"));
-            default -> new IllegalStateException("reader unavailable");
-          };
-          // The documents open the store's implicit revision by number (QRY-801).
-          doThrow(failure).when(failingSession).beginNodeReadOnlyTrx(anyInt());
-          assertThrows(RuntimeException.class, collection::getDocuments);
-        }
         case "writer-open" -> {
           doThrow(new IllegalStateException("writer unavailable")).when(failingSession).beginNodeTrx(anyInt());
           assertThrows(RuntimeException.class,
@@ -209,7 +200,7 @@ class XmlCollectionQueryRegressionTest {
         }, null, null));
         default -> throw new AssertionError(operation);
       }
-      assertTrue(session.isClosed(), "failed operations release their resource session");
+      assertTrue(session.isClosed(), "failed writes release their resource session");
       assertTrue(revision.getTrx().isClosed());
       assertTrue(timed.getTrx().isClosed());
       doReturn(database.beginResourceSession("resource1")).when(boundary).beginResourceSession("resource1");

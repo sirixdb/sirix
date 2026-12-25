@@ -61,6 +61,8 @@ import io.sirix.node.SirixDeweyID;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -127,11 +129,15 @@ public final class Diff extends AbstractFunction {
     }
     final var startNodeKey = FunUtil.getInt(args, 4, "startNodeKey", 0, null, false);
     final var maxLevel = FunUtil.getInt(args, 5, "maxLevel", 0, null, false);
-    final var document = collection.getDocument(resourceName);
+    // QRY-803: the session is borrowed from the database, not reached through a document. QRY-801:
+    // the collection owns the rule for a resource whose implicit revision holds no document, and
+    // the reader of a document this call does not hand out is the call's to release (QRY-804).
+    final JsonResourceSession resourceSession = collection.getDatabase().beginResourceSession(resourceName);
+    final JsonDBItem document = collection.getDocument(resourceName);
     if (document == null) {
       throw new QueryException(new QNm("Resource not found: " + resourceName));
     }
-    final var resourceSession = document.getResourceSession();
+    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
 
     // The Dewey-ID fast path reads the pre-computed per-revision diff sidecar. Its core reader does
     // the strict single read plus identity, integrity, Unicode, schema, and fragment-node checks;
@@ -157,8 +163,7 @@ public final class Diff extends AbstractFunction {
     }
 
     final JsonDiff jsonDiff = new BasicJsonDiff(collection.getDatabase().getName());
-    final String diffJson =
-        jsonDiff.generateDiff(document.getResourceSession(), oldRevision, newRevision, startNodeKey, maxLevel);
+    final String diffJson = jsonDiff.generateDiff(resourceSession, oldRevision, newRevision, startNodeKey, maxLevel);
 
     return parseJsonToBrackitItem(diffJson);
   }
