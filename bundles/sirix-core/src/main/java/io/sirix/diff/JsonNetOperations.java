@@ -117,6 +117,9 @@ final class JsonNetOperations {
 
     /** Whether a proper ancestor of {@code key} is taken away or brought in with its subtree. */
     private boolean isInsideChanged(final long key) {
+      if (changed.isEmpty()) {
+        return false;
+      }
       moveTo(key);
       path.clear();
       boolean result = false;
@@ -351,15 +354,14 @@ final class JsonNetOperations {
 
   /**
    * Says whether an update changes a name or a value. An earlier build recorded a number that only
-   * got another notation (JAPI-307); such a value is removed from the update.
+   * got another notation (JAPI-307); such a value is removed from the update. Both revisions are
+   * positioned on the node, so an update naming a node a revision lacks is refused.
    */
   private boolean changes(final JsonObject update, final long key) {
-    if (update.has("type")) {
-      moveBothTo(key);
-      if (hasSameValue()) {
-        update.remove("type");
-        update.remove("value");
-      }
+    moveBothTo(key);
+    if (update.has("type") && hasSameValue()) {
+      update.remove("type");
+      update.remove("value");
     }
     return update.has("name") || update.has("type");
   }

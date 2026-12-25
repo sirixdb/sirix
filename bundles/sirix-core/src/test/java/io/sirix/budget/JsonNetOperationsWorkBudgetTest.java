@@ -145,7 +145,11 @@ final class JsonNetOperationsWorkBudgetTest {
           final long positions = edit == Edit.REPLACE_AND_MOVE
               ? 2L * width
               : 0;
-          final long bound = 8L * operations * (4 + 2) + 16 + positions;
+          // A commit that only updates nodes takes nothing away and brings nothing in, so no
+          // ancestor is walked: each operation compares its value in the two revisions, no more.
+          final long bound = edit == Edit.UPDATE
+              ? 2L * operations + 16
+              : 8L * operations * (4 + 2) + 16 + positions;
           assertTrue(work > 0, "inactive record counter");
           assertTrue(work <= bound,
               edit + ": " + work + " record reads for " + operations + " operations, allowed " + bound);

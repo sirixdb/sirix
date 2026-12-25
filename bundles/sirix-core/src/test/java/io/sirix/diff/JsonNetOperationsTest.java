@@ -387,4 +387,19 @@ class JsonNetOperationsTest {
       assertThrows(IllegalStateException.class, () -> serializer(session).netOperations(recorded));
     });
   }
+
+  /** A rename carries no value to compare, and is refused for an absent node all the same. */
+  @Test
+  void aRenameOfANodeTheRevisionLacksIsRefused() throws IOException {
+    afterCommit("{\"a\":1}", writer -> {
+      writer.moveTo(2);
+      writer.setObjectKeyName("b");
+    }, (session, recorded) -> {
+      final var update = recorded.get(0).getAsJsonObject().getAsJsonObject("update");
+      assertEquals("b", update.get("name").getAsString());
+      assertTrue(!update.has("type"), "a rename carries no value: " + update);
+      update.addProperty("nodeKey", 99);
+      assertThrows(IllegalStateException.class, () -> serializer(session).netOperations(recorded));
+    });
+  }
 }
