@@ -25,11 +25,11 @@ import static org.junit.platform.commons.support.AnnotationSupport.findAnnotatio
  * requirement and the step, and {@link CountSteps} enables it.
  *
  * <p>
- * The repository has no {@code @Verifies} annotation yet (CONV-104 lists it as planned work), so
- * the requirement IDs of this annotation, of the class Javadoc and of the {@code @DisplayName}s are
- * the traceability link. Put the mark on plain {@code @Test} methods of a class that a dedicated
- * Gradle task runs alone: a fork whose only method is a skipped parameterized container reports "No
- * tests found".
+ * A planned test is no evidence, so it carries no {@code @Verifies} (CONV-401). Until its step
+ * lands, the requirement IDs of this annotation, of the class Javadoc and of the
+ * {@code @DisplayName}s are the traceability link. Put the mark on plain {@code @Test} methods of a
+ * class that a dedicated Gradle task runs alone: a fork whose only method is a skipped
+ * parameterized container reports "No tests found".
  */
 @Documented
 @Retention(RetentionPolicy.RUNTIME)

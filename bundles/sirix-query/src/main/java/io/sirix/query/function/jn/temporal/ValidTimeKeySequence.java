@@ -14,6 +14,7 @@ import io.sirix.index.interval.IntervalDomain;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex.Evidence;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonDBObject;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import org.jspecify.annotations.Nullable;
@@ -122,6 +123,11 @@ final class ValidTimeKeySequence extends AbstractSequence {
 
   int revision() {
     return document.getTrx().getRevisionNumber();
+  }
+
+  /** Close the reader of the document; for a caller that took the keys and drops the sequence. */
+  void releaseDocument() {
+    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
   }
 
   long[] matchingKeys() {

@@ -58,6 +58,7 @@ import io.sirix.exception.SirixIOException;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.Locale;
 import io.sirix.node.Utils;
 import io.sirix.node.Bytes;
 import io.sirix.node.interfaces.RecordSerializer;
@@ -9364,7 +9365,7 @@ public enum PageKind {
   private static final int FSST_SYMBOL_TABLE_REFERENCE_MARKER = -1;
 
   private static FFILz4Compressor.CompressionMode resolveHeapLz4Mode() {
-    final String prop = System.getProperty("sirix.heapLz4.mode", "hc").toLowerCase();
+    final String prop = System.getProperty("sirix.heapLz4.mode", "hc").toLowerCase(Locale.ROOT);
     return switch (prop) {
       case "fast" -> FFILz4Compressor.CompressionMode.FAST;
       case "hc", "high", "high_compression", "highcompression" -> FFILz4Compressor.CompressionMode.HIGH_COMPRESSION;

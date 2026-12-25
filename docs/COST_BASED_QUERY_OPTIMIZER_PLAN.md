@@ -494,9 +494,9 @@ public final class SirixStatisticsProvider implements StatisticsProvider, AutoCl
     // Fastutil primitive cache — zero boxing on hot path
     private final Object2LongOpenHashMap<PathCacheKey> pathCardinalityCache;
 
-    // Session cache: avoids opening/closing resource sessions on every statistics call.
-    // Key = "dbName:resourceName", Value = cached ResourceSession.
-    // Sessions are opened lazily and closed when the provider is closed or cleared.
+    // Session cache: avoids looking a resource session up on every statistics call.
+    // Key = "dbName:resourceName", Value = the session the database hands out.
+    // The session is borrowed, never owned: the provider forgets it, the database closes it.
     private final Object2ObjectOpenHashMap<String, ResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx>>
         sessionCache;
 
@@ -509,7 +509,7 @@ public final class SirixStatisticsProvider implements StatisticsProvider, AutoCl
 
     /**
      * Get or create a cached resource session. Avoids the overhead of
-     * beginResourceSession()/close() on every statistics call.
+     * beginResourceSession() on every statistics call.
      * Does NOT cache null — transient failures will be retried on next call.
      */
     private ResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> getSession(
@@ -529,16 +529,12 @@ public final class SirixStatisticsProvider implements StatisticsProvider, AutoCl
     }
 
     /**
-     * Clear all caches and close cached sessions. Call between queries
-     * to prevent stale statistics and resource leaks.
+     * Clear all caches. Call between queries to prevent stale statistics. The cached
+     * sessions are borrowed from their database, which closes them: they are forgotten,
+     * not closed — see QRY-804 in spec/QRY-query-execution.md.
      */
     public void clearCaches() {
         pathCardinalityCache.clear();
-        for (var session : sessionCache.values()) {
-            if (session != null) {
-                try { session.close(); } catch (Exception ignored) {}
-            }
-        }
         sessionCache.clear();
     }
 

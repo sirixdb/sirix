@@ -379,6 +379,14 @@ public final class ResourceConfiguration {
   private final boolean descendantCounts;
 
   /**
+   * Whether interfaces that carry request-level preconditions refuse a mutating request without one
+   * (CONF-109). A policy, not a format choice, so it is the one persisted setting a later rewrite may
+   * change; volatile because {@link #publishRequirePreconditions(boolean)} changes it under open
+   * sessions.
+   */
+  private volatile boolean requirePreconditions;
+
+  /**
    * Determines if diffs are going to be stored or not.
    */
   private final boolean storeDiffs;
@@ -535,6 +543,7 @@ public final class ResourceConfiguration {
     nodeHashFunction = builder.hashFunction;
     storeChildCount = builder.storeChildCount;
     descendantCounts = builder.descendantCounts;
+    requirePreconditions = builder.requirePreconditions;
     storeDiffs = builder.storeDiffs;
     customCommitTimestamps = builder.customCommitTimestamps;
     storeNodeHistory = builder.storeNodeHistory;
@@ -621,15 +630,89 @@ public final class ResourceConfiguration {
   private static void writeIncarnationId(final Path resourceDirectory, final long incarnationId,
       final @Nullable ResourceConfiguration configuration) {
     final Path configFile = resourceDirectory.resolve(ResourcePaths.CONFIG_BINARY.getPath());
+    final JsonObject settings = readSettings(configFile);
+    // The member already exists, so the replacement keeps its position in the document.
+    settings.addProperty(INCARNATION_ID_NAME, formatIncarnationId(incarnationId));
+    replaceSettings(resourceDirectory, configFile, settings, "cannot publish a new incarnation id",
+        () -> adopt(configuration, incarnationId));
+  }
+
+  /**
+   * Durably rewrites the persisted {@code requirePreconditions} policy of this resource (CONF-109)
+   * and adopts it: the member is written when {@code required} and removed otherwise, and every other
+   * setting, the resource id, the UUID and the incarnation id included, is kept as written. A failure
+   * before the rename leaves the settings and this configuration unchanged.
+   *
+   * @param required whether a mutating request without a precondition is refused
+   * @throws SirixIOException if the settings are not a valid 1.0 settings document or cannot be
+   *         durably rewritten
+   */
+  public void publishRequirePreconditions(final boolean required) {
+    writeRequirePreconditions(resourcePath, required, this);
+  }
+
+  /**
+   * Durably rewrites the persisted {@code requirePreconditions} policy of the resource in
+   * {@code resourceDirectory} (CONF-109), as {@link #publishRequirePreconditions(boolean)} does for a
+   * live configuration. A session opened afterwards reads the new value.
+   *
+   * @param resourceDirectory the resource directory holding {@code ressetting.obj}
+   * @param required whether a mutating request without a precondition is refused
+   * @throws SirixIOException if the settings are not a valid 1.0 settings document or cannot be
+   *         durably rewritten
+   */
+  public static void publishRequirePreconditions(final Path resourceDirectory, final boolean required) {
+    writeRequirePreconditions(requireNonNull(resourceDirectory), required, null);
+  }
+
+  private static void writeRequirePreconditions(final Path resourceDirectory, final boolean required,
+      final @Nullable ResourceConfiguration configuration) {
+    final Path configFile = resourceDirectory.resolve(ResourcePaths.CONFIG_BINARY.getPath());
+    final JsonObject settings = readSettings(configFile);
+    final JsonElement persisted = settings.get(REQUIRE_PRECONDITIONS_NAME);
+    if (persisted != null && !(persisted.isJsonPrimitive() && persisted.getAsJsonPrimitive().isBoolean())) {
+      throw nonBooleanRequirePreconditions(configFile);
+    }
+    if (required) {
+      settings.addProperty(REQUIRE_PRECONDITIONS_NAME, true);
+    } else {
+      // Omitted when false, so the document returns to the bytes of a resource that never set it.
+      settings.remove(REQUIRE_PRECONDITIONS_NAME);
+    }
+    replaceSettings(resourceDirectory, configFile, settings, "cannot publish the requirePreconditions setting", () -> {
+      if (configuration != null) {
+        configuration.requirePreconditions = required;
+      }
+    });
+  }
+
+  private static SirixIOException nonBooleanRequirePreconditions(final Path configFile) {
+    return new SirixIOException(
+        configFile + ": settings field '" + REQUIRE_PRECONDITIONS_NAME + "' must be the boolean true or false");
+  }
+
+  /**
+   * Reads the settings document for a single-member rewrite, refusing one without a valid incarnation
+   * id.
+   */
+  private static JsonObject readSettings(final Path configFile) {
     final JsonObject settings;
     try {
       settings = JsonParser.parseString(Files.readString(configFile, StandardCharsets.UTF_8)).getAsJsonObject();
     } catch (final IOException | RuntimeException e) {
       throw new SirixIOException(configFile + ": cannot read the resource settings", e);
     }
-    // The member already exists, so the replacement keeps its position in the document.
     validateIncarnationId(settings.get(INCARNATION_ID_NAME), configFile);
-    settings.addProperty(INCARNATION_ID_NAME, formatIncarnationId(incarnationId));
+    return settings;
+  }
+
+  /**
+   * Replaces the settings document with {@code settings}: write a sibling temporary file, force it
+   * and move it into place through {@code DurableFiles} (TXN-616). {@code installed} runs once the
+   * file holds the new document, also when making its directory entry durable then fails.
+   */
+  private static void replaceSettings(final Path resourceDirectory, final Path configFile, final JsonObject settings,
+      final String failure, final Runnable installed) {
     Path tmpFile = null;
     try {
       tmpFile = Files.createTempFile(resourceDirectory, "ressetting", ".tmp");
@@ -646,15 +729,15 @@ public final class ResourceConfiguration {
         DatabaseConfiguration.moveIntoPlace(tmpFile, configFile);
       } catch (final SirixIOException notDurable) {
         // The replacement happened but its directory entry could not be made durable: the file
-        // already holds the new id, so the live configuration adopts it before the failure propagates.
+        // already holds the new value, so the live configuration adopts it before the failure propagates.
         tmpFile = null;
-        adopt(configuration, incarnationId);
+        installed.run();
         throw notDurable;
       }
       tmpFile = null;
-      adopt(configuration, incarnationId);
+      installed.run();
     } catch (final IOException e) {
-      throw new SirixIOException(configFile + ": cannot publish a new incarnation id", e);
+      throw new SirixIOException(configFile + ": " + failure, e);
     } finally {
       if (tmpFile != null) {
         try {
@@ -862,6 +945,18 @@ public final class ResourceConfiguration {
     return descendantCounts;
   }
 
+  /**
+   * Whether this resource refuses a mutating request that carries no precondition (CONF-109): the
+   * persisted {@code requirePreconditions} policy. It binds the interfaces that carry request-level
+   * preconditions, REST among them. It never binds the embedded Java API, whose caller holds the
+   * writer and is the trust boundary, nor internal maintenance writes.
+   *
+   * @return {@code true} if a request-level precondition is required for a mutation
+   */
+  public boolean requiresPreconditions() {
+    return requirePreconditions;
+  }
+
   /** Whether this internal resource runs the aggregate kernel directly. */
   public boolean aggregateKernel() {
     return aggregateKernel;
@@ -897,13 +992,17 @@ public final class ResourceConfiguration {
       "pathSummary", "resourceID", "deweyIDsStored", "persistenter", "storeDiffs", "customCommitTimestamps",
       "storeNodeHistory", "storeChildCount", "stringCompressionType", "deweyIdSiblingDistance", "verifyChecksumsOnRead",
       "hashAlgorithm", "validTimeConfig", "validFromPath", "validToPath", "pathStatistics", "repairBulkInsertHashes",
-      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages", "incarnationId", "descendantCounts"};
+      "resourceUuid", "regionCompression", "aggregateKernel", "saltRecordPages", "incarnationId", "descendantCounts",
+      "requirePreconditions"};
 
   /** CONF-102 / FMT-209 member name. */
   private static final String INCARNATION_ID_NAME = JSONNAMES[30];
 
   /** The required boolean member of CONF-110, written immediately after the incarnation id. */
   private static final String DESCENDANT_COUNTS_NAME = JSONNAMES[31];
+
+  /** The optional boolean member of CONF-109, written last and only when true. */
+  private static final String REQUIRE_PRECONDITIONS_NAME = JSONNAMES[32];
 
   /**
    * Serialize the configuration, preserving the installed resource incarnation.
@@ -997,6 +1096,10 @@ public final class ResourceConfiguration {
       jsonWriter.name(INCARNATION_ID_NAME).value(formatIncarnationId(incarnationId));
       // Always written, also when false: the reader has no default for it (CONF-110).
       jsonWriter.name(DESCENDANT_COUNTS_NAME).value(config.descendantCounts);
+      // Omitted when false: a resource that never enables it keeps its settings bytes (CONF-109).
+      if (config.requirePreconditions) {
+        jsonWriter.name(REQUIRE_PRECONDITIONS_NAME).value(true);
+      }
       jsonWriter.endObject();
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -1153,6 +1256,8 @@ public final class ResourceConfiguration {
       long incarnationId = 0L;
       boolean hasDescendantCounts = false;
       boolean descendantCounts = false;
+      boolean hasRequirePreconditions = false;
+      boolean requirePreconditions = false;
       while (jsonReader.hasNext()) {
         name = jsonReader.nextName();
         if (name.equals(JSONNAMES[17])) {
@@ -1215,6 +1320,16 @@ public final class ResourceConfiguration {
           }
           descendantCounts = jsonReader.nextBoolean();
           hasDescendantCounts = true;
+        } else if (name.equals(REQUIRE_PRECONDITIONS_NAME)) {
+          if (hasRequirePreconditions) {
+            throw new SirixIOException(configFile + ": duplicate settings field '" + REQUIRE_PRECONDITIONS_NAME + "'");
+          }
+          // peek first: nextBoolean() would accept the strings "true" and "false".
+          if (jsonReader.peek() != JsonToken.BOOLEAN) {
+            throw nonBooleanRequirePreconditions(configFile);
+          }
+          requirePreconditions = jsonReader.nextBoolean();
+          hasRequirePreconditions = true;
         } else if (name.equals("extensions")) {
           if (jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
             throw new SirixIOException(configFile + ": settings field 'extensions' must be an object");
@@ -1261,6 +1376,7 @@ public final class ResourceConfiguration {
              .storeDiffs(storeDiffs)
              .storeChildCount(storeChildCount)
              .descendantCounts(descendantCounts)
+             .requirePreconditions(requirePreconditions)
              .customCommitTimestamps(customCommitTimestamps)
              .storeNodeHistory(storeNodeHistory)
              .stringCompressionType(stringCompressionType)
@@ -1447,6 +1563,9 @@ public final class ResourceConfiguration {
     /** Descendant counts are on unless the creator switches them off (CONF-110). */
     private boolean descendantCounts = true;
 
+    /** Request-level preconditions are optional unless the creator requires them (CONF-109). */
+    private boolean requirePreconditions;
+
     /**
      * Determines if custom commit timestamps should be stored or not.
      */
@@ -1524,7 +1643,7 @@ public final class ResourceConfiguration {
     // White-box per-region encoders keep scans SARGable, so outer block compression is off by
     // default; set -Dsirix.compression=lz4 for storage-size A/Bs that re-enable the legacy pipeline.
     private ByteHandlerPipeline selectDefaultByteHandler() {
-      final String choice = System.getProperty("sirix.compression", "none").toLowerCase();
+      final String choice = System.getProperty("sirix.compression", "none").toLowerCase(Locale.ROOT);
       switch (choice) {
         case "none":
           return new ByteHandlerPipeline();
@@ -1580,8 +1699,8 @@ public final class ResourceConfiguration {
      * back on every open.
      *
      * <p>
-     * A resource without node hashes has no hash-based {@code ETag} on the REST API, and no
-     * {@code If-Match} precondition can be checked against a node hash.
+     * The REST API's {@code ETag} and {@code If-Match} do not depend on this choice: they carry the
+     * revision token on every resource, and a node hash is never a precondition.
      *
      * <p>
      * See {@link #DEFAULT_HASH_TYPE} for configuration and privacy consequences.
@@ -1610,6 +1729,19 @@ public final class ResourceConfiguration {
      */
     public Builder descendantCounts(final boolean descendantCounts) {
       this.descendantCounts = descendantCounts;
+      return this;
+    }
+
+    /**
+     * Require a precondition on every mutating request of an interface that carries request-level
+     * preconditions (CONF-109); {@code false}, the default, leaves them optional. The embedded Java API
+     * is never bound by it.
+     *
+     * @param requirePreconditions {@code true} to refuse a mutating request without a precondition
+     * @return reference to the builder object
+     */
+    public Builder requirePreconditions(final boolean requirePreconditions) {
+      this.requirePreconditions = requirePreconditions;
       return this;
     }
 

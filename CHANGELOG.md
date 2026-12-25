@@ -126,8 +126,8 @@ A pull request does not write its entry here: it adds one fragment file under
 
 - **Node hashes are off by default.** Newly created Java, query-store and CLI resources now
   match REST's `NONE` default. Existing resources retain their persisted hash kind and need no
-  migration. Callers relying on subtree hashes, stored descendant counts, hash-optimized diffs or
-  REST `ETag`/`If-Match` must explicitly enable hashing; see
+  migration. Callers relying on subtree hashes, stored descendant counts or hash-optimized diffs
+  must explicitly enable hashing; REST `ETag`/`If-Match` do not need them. See
   [configuration, capabilities and erasure consequences](docs/ERASURE_PREPARATION.md).
 
 - **The hash-based diff shortcut is the resource's decision.** `DiffFactory.Builder.hashKind`

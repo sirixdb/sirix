@@ -703,6 +703,9 @@ and `GlobalValueDictionaryRadix.append` lays values into id-ordered blocks. **Fe
 the existing writer therefore produces `id == rank` with no change to the minting code.** That much of the first
 draft stands.
 
+(`flushStreamingDictionaryGeneration`, named below, is now `endStreamingDictionaryEpoch` and `finishStreamingDictionaries`;
+the resident probe front it builds is unchanged.)
+
 **What does not stand is reusing `flushStreamingDictionaryGeneration` verbatim.** The review is right: that method
 (`ProjectionIndexBuilder:1711-1745`) promotes a raw `GlobalValueDictionaryWriter` into a `StreamingGlobalDictionary`
 on its first call, and that constructor **builds the resident probe front and seeds it with every entry**

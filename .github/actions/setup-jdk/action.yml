@@ -1,0 +1,29 @@
+name: Install JDK
+description: >-
+  Installs Eclipse Temurin, or Amazon Corretto of the same Java version when Temurin cannot be
+  installed. For jobs whose runner image carries no JDK of that version, so that one vendor's
+  outage does not stop them. Needs a checkout first.
+inputs:
+  java-version:
+    description: Java major version. Corretto accepts no other form.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install Temurin
+      id: temurin
+      continue-on-error: true
+      uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}
+    # Not continue-on-error: without either JDK the job fails here.
+    - name: Install Corretto (Temurin could not be installed)
+      if: steps.temurin.outcome == 'failure'
+      uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+      with:
+        distribution: corretto
+        java-version: ${{ inputs.java-version }}
+    - name: Show the JDK in use
+      shell: bash
+      run: java -version

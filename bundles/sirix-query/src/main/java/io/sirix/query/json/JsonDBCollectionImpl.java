@@ -13,6 +13,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.access.MutationGate;
 import io.sirix.api.Database;
+import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -169,7 +170,6 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final int last = session.getRevisionNumber(to, ceiling);
     final JsonDBItem[] documents = new JsonDBItem[last - first + 1];
     int opened = 0;
-    boolean transferred = false;
     try {
       for (int revision = first; revision <= last; revision++) {
         final JsonDBItem document = openDocument(session, revision);
@@ -177,17 +177,15 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
           documents[opened++] = document;
         }
       }
-      final var result = new ItemSequence(opened == documents.length
+      return new ItemSequence(opened == documents.length
           ? documents
           : Arrays.copyOf(documents, opened));
-      transferred = true;
-      return result;
-    } finally {
-      if (!transferred) {
-        for (int i = 0; i < opened; i++) {
-          documents[i].getTrx().close();
-        }
+    } catch (final RuntimeException | Error failure) {
+      for (int i = 0; i < opened; i++) {
+        final JsonDBItem document = documents[i];
+        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
       }
+      throw failure;
     }
   }
 
@@ -200,15 +198,9 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
 
   private JsonDBItem getDocumentInternal(final String resName, final int revision) {
     final JsonResourceSession resource = database.beginResourceSession(resName);
-    final int version = revision == -1
+    return openDocument(resource, revision == -1
         ? implicitRevision(resource)
-        : revision;
-    try {
-      return openDocument(resource, version);
-    } catch (final Exception e) {
-      resource.close();
-      throw e;
-    }
+        : revision);
   }
 
   @Override
@@ -240,11 +232,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     try {
       return openDocument(resourceSession, version);
     } catch (final SirixException e) {
-      resourceSession.close();
       throw new DocumentException(e.getCause());
-    } catch (final Exception e) {
-      resourceSession.close();
-      throw e;
     }
   }
 
@@ -268,7 +256,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
    *
    * <p>
    * QRY-801: revision 0 is the internal empty state a resource is created with, so no reader is
-   * opened for it.
+   * opened for it. A reader that cannot be opened leaves nothing behind (TXN-205), and the borrowed
+   * session stays open for everybody else who uses it.
    * </p>
    */
   private @Nullable JsonDBItem openDocument(final JsonResourceSession session, final int revision) {
@@ -279,18 +268,20 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   }
 
   private JsonDBItem getItem(final JsonNodeReadOnlyTrx rtx) {
-    boolean transferred = false;
+    final JsonDBItem item;
     try {
       final JsonNodeReadOnlyTrx proxy = new ThreadSafeJsonReadOnlyTrx(rtx);
-      if (!proxy.moveToFirstChild())
-        return null;
-      final JsonDBItem item = (JsonDBItem) JsonItemFactory.INSTANCE.getSequence(proxy, this);
-      transferred = true;
-      return item;
-    } finally {
-      if (!transferred)
-        rtx.close();
+      item = proxy.moveToFirstChild()
+          ? (JsonDBItem) JsonItemFactory.INSTANCE.getSequence(proxy, this)
+          : null;
+    } catch (final RuntimeException | Error failure) {
+      FailedLookupCleanup.closeAfter(failure, rtx::close);
+      throw failure;
     }
+    if (item == null) {
+      rtx.close();
+    }
+    return item;
   }
 
   public JsonDBItem add(final String resourceName, final JsonReader reader, final Object options) {
@@ -309,7 +300,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final Options resourceOptions = OptionsFactory.createOptions(requireNonNull(options), jsonDbStore.options());
     final JsonDBItem result = createAndWriteResource(resourceName, reader, resourceOptions, true);
     if (result != null) {
-      result.getTrx().close();
+      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
     }
   }
 
@@ -359,7 +350,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     for (final JsonReader reader : readers) {
       final JsonDBItem result = writeUnderFreeName(next, reader, resourceOptions, true);
       if (result != null) {
-        result.getTrx().close();
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
       }
     }
   }
@@ -434,14 +425,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       resourceSession.close();
       throw e;
     }
-    try {
-      final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx();
-      rtx.moveToDocumentRoot();
-      return getItem(rtx);
-    } catch (final Exception e) {
-      resourceSession.close();
-      throw e;
-    }
+    // The write is committed: from here on this is a lookup, which never closes the session (QRY-801).
+    return getItem(resourceSession.beginNodeReadOnlyTrx());
   }
 
   public JsonDBItem add(final String resourceName, final JsonReader reader) {
@@ -478,23 +463,27 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
   public Stream<JsonDBItem> getDocuments() {
     final List<Path> resources = database.listResources();
     final List<JsonDBItem> documents = new ArrayList<>(resources.size());
-
-    resources.forEach(resourcePath -> {
-      final String resourceName = resourcePath.getFileName().toString();
-      final JsonResourceSession resource = database.beginResourceSession(resourceName);
-      final int version = implicitRevision(resource);
-      try {
-        final JsonDBItem item = openDocument(resource, version);
-        if (item != null)
+    try {
+      for (final Path resourcePath : resources) {
+        final JsonResourceSession resource = database.beginResourceSession(resourcePath.getFileName().toString());
+        // A refusal of the resolver reaches the caller unchanged; only a failed open is translated.
+        final int version = implicitRevision(resource);
+        final JsonDBItem item;
+        try {
+          item = openDocument(resource, version);
+        } catch (final SirixException e) {
+          throw new DocumentException(e.getCause());
+        }
+        if (item != null) {
           documents.add(item);
-      } catch (final SirixException e) {
-        resource.close();
-        throw new DocumentException(e.getCause());
-      } catch (final Exception e) {
-        resource.close();
-        throw e;
+        }
       }
-    });
+    } catch (final RuntimeException | Error failure) {
+      for (final JsonDBItem document : documents) {
+        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+      }
+      throw failure;
+    }
 
     return new ArrayStream<>(documents.toArray(new JsonDBItem[0]));
   }

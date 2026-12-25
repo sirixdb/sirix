@@ -2003,7 +2003,22 @@ public final class ProjectionIndexBuilder {
     }
   }
 
-  long @Nullable [] flushStreamingDictionaryGeneration(final StorageEngineWriter storageEngineWriter) {
+  /** End a storage epoch. The dictionaries keep what they hold and write nothing (FMT-308). */
+  void endStreamingDictionaryEpoch(final StorageEngineWriter storageEngineWriter) {
+    forEachStreamingDictionary(storageEngineWriter, false);
+  }
+
+  /**
+   * Write everything the dictionaries still hold: their last values and their whole lookup index.
+   *
+   * @return the header key per column, or {@code null} when no column has a global dictionary
+   */
+  long @Nullable [] finishStreamingDictionaries(final StorageEngineWriter storageEngineWriter) {
+    return forEachStreamingDictionary(storageEngineWriter, true);
+  }
+
+  private long @Nullable [] forEachStreamingDictionary(final StorageEngineWriter storageEngineWriter,
+      final boolean finish) {
     if (!streaming) {
       throw new IllegalStateException("dictionary generations are only available to a streaming builder");
     }
@@ -2034,7 +2049,11 @@ public final class ProjectionIndexBuilder {
       if (headerKeys == null) {
         headerKeys = new long[encoders.length];
       }
-      headerKeys[column] = dictionary.flush();
+      if (finish) {
+        headerKeys[column] = dictionary.finish();
+      } else {
+        dictionary.endEpoch();
+      }
     }
     return headerKeys;
   }
@@ -2056,10 +2075,10 @@ public final class ProjectionIndexBuilder {
      * reachable from {@link #headerKey} is present in {@link #residentFront}. Holds by construction
      * today — (i) with {@code headerKey == 0} there are no durable generations; (ii) the constructor
      * seeds the election writer's entries; (iii) every mint and every probe-resolved id is put into the
-     * front before it is returned; (iv) {@code flush()} moves additions to durable without changing the
-     * value set; and {@code headerKey} only ever becomes non-zero through our OWN flush. While it
-     * holds, a front miss PROVES a value is new, so minting without consulting the persistent radix
-     * cannot double-assign an id. Any future path that adopts a durable header this front did not
+     * front before it is returned; (iv) writing a generation moves additions to durable without
+     * changing the value set; and {@code headerKey} only ever becomes non-zero through our OWN write.
+     * While it holds, a front miss PROVES a value is new, so minting without consulting the persistent
+     * radix cannot double-assign an id. Any future path that adopts a durable header this front did not
      * witness (resume-into-existing-dictionary) must clear this flag, which re-arms the guarded probe
      * below.
      */
@@ -2072,13 +2091,16 @@ public final class ProjectionIndexBuilder {
     private long persistentProbeCount;
 
     StreamingGlobalDictionary(final int column, final GlobalValueDictionaryWriter initialGeneration) {
+      if (!initialGeneration.isDecodeOnly()) {
+        throw new IllegalArgumentException("a streaming dictionary writes its lookup index itself");
+      }
       this.column = column;
       this.budgetBytes = initialGeneration.budgetBytes();
       this.admissionPolicy = initialGeneration.admissionPolicy();
       this.additions = initialGeneration;
       this.residentFront = new GlobalValueDictionaryProbeFront(column, this.budgetBytes);
       // The initial generation already holds entries (election seeded the sample's distincts before
-      // this wrapper existed). The front must know them: the wrap happens AT the first flush, so a
+      // this wrapper existed). The front must know them: the wrap happens AT the first epoch end, so a
       // seeded value's first post-wrap occurrence would otherwise miss the front and walk the
       // persistent radix — one probe per seeded distinct, exactly the cost class this front removes.
       // Ids in the initial generation are the global ids (base 0). Copy directly between the two
@@ -2101,9 +2123,12 @@ public final class ProjectionIndexBuilder {
             "global dictionary column " + column + " is already bound to another storage epoch");
       }
       storageEngineWriter = writer;
-      if (headerKey == 0) {
-        return;
+      if (headerKey != 0) {
+        readBaseHeader(writer);
       }
+    }
+
+    private void readBaseHeader(final StorageEngineWriter writer) {
       final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
       if (header == null || !header.isDirectoryComplete()) {
         throw new IllegalStateException(
@@ -2163,8 +2188,13 @@ public final class ProjectionIndexBuilder {
         }
       }
       GlobalValueDictionaryWriter generation = additions;
+      if (generation != null && !generation.hasRoomFor(length)) {
+        writeGeneration(writer);
+        generation = null;
+      }
       if (generation == null) {
         generation = new GlobalValueDictionaryWriter(column, budgetBytes, admissionPolicy);
+        generation.markDecodeOnly();
         additions = generation;
       }
       final int localId = generation.intern(source, offset, length);
@@ -2208,39 +2238,62 @@ public final class ProjectionIndexBuilder {
       return residentFront.budgetBytesForTest();
     }
 
-    long flush() {
+    /** Leave the storage epoch. Nothing is written: the open generation goes on in the next one. */
+    void endEpoch() {
+      requireWriter();
+      unbind();
+    }
+
+    /**
+     * Write the open generation and then the lookup index of the whole load, in one pass over the
+     * entries the resident front holds anyway.
+     */
+    long finish() {
+      final StorageEngineWriter writer = requireWriter();
+      try {
+        if (additions != null) {
+          writeGeneration(writer);
+        }
+        final ValueDictionaryHeaderNode header = Objects.requireNonNull(baseHeader);
+        if (header.getEntryCount() != residentFront.entryCount()) {
+          throw new IllegalStateException("global dictionary column " + column + " holds " + residentFront.entryCount()
+              + " lookup entries for " + header.getEntryCount() + " values");
+        }
+        GlobalValueDictionaryHeldIndex.addLookup(headerKey, 0L, residentFront, 0, writer);
+        return headerKey;
+      } finally {
+        unbind();
+      }
+    }
+
+    private StorageEngineWriter requireWriter() {
       final StorageEngineWriter writer = storageEngineWriter;
       if (writer == null) {
         throw new IllegalStateException(
             "global dictionary column " + column + " is not bound to a streaming storage epoch");
       }
-      final GlobalValueDictionaryWriter generation = additions;
+      return writer;
+    }
+
+    private void unbind() {
+      baseHeader = null;
+      storageEngineWriter = null;
+    }
+
+    /** Write the open generation's values; its lookup entries stay in the resident front. */
+    private void writeGeneration(final StorageEngineWriter writer) {
+      final GlobalValueDictionaryWriter generation = Objects.requireNonNull(additions);
       try {
-        if (generation == null || generation.entryCount() == 0) {
-          if (headerKey == 0) {
-            throw new IllegalStateException("global dictionary column " + column + " has no values or durable header");
-          }
-          return headerKey;
-        }
         final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
         final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
         if (headerKey == 0) {
           headerKey = generation.flush(namePage, databaseType, writer, writer.getLog());
         } else {
-          final ValueDictionaryHeaderNode header = baseHeader;
-          if (header == null) {
-            throw new IllegalStateException("global dictionary column " + column + " has no base header for append");
-          }
-          generation.flushAppend(header, namePage, databaseType, writer, writer.getLog());
+          generation.flushAppend(Objects.requireNonNull(baseHeader), namePage, databaseType, writer, writer.getLog());
         }
-        return headerKey;
+        readBaseHeader(writer);
       } finally {
-        if (generation != null) {
-          generation.release();
-          additions = null;
-        }
-        baseHeader = null;
-        storageEngineWriter = null;
+        additions = null;
       }
     }
 
@@ -2526,6 +2579,10 @@ public final class ProjectionIndexBuilder {
                 ? GlobalValueDictionaryWriter.AdmissionPolicy.FAIL_CLOSED
                 : GlobalValueDictionaryWriter.AdmissionPolicy.DECLINE);
         try {
+          if (streaming) {
+            // The load holds the lookup entries back and writes them in one pass at its end.
+            dictionary.markDecodeOnly();
+          }
           // perLeafDictTotal is deliberately NOT an admission bound: the same value is counted once
           // per leaf, so it is not the resource-wide distinct count. Seed the real bounded writer
           // from dictionary ranges instead. It discovers the exact sample distinct set without a

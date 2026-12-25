@@ -7,19 +7,19 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof and the command-line input both accept (CONV-307 to CONV-309). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow; the proposed trace tool remains follow-up work. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
 ### CONV-101 — Normative statements and stable identity
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [CONTRIBUTING.md](../CONTRIBUTING.md); [VERIFICATION.md](../docs/VERIFICATION.md)
-- **Verified by:** No existing test mapped. **Planned:** SpecTraceContractTest: parse chapters; reject duplicate/malformed/retired IDs, missing metadata and dangling citations.
-- **Evidence class:** doc-only (unverified automation); decided target has unverified implementation gaps
-- **Gap/note:** The existing NATIVE chapter supplies the repository convention. Automated trace tooling is not delivered here.
+- **Code:** [CONTRIBUTING.md](../CONTRIBUTING.md); [VERIFICATION.md](../docs/VERIFICATION.md); [spec_trace.py](tools/spec_trace.py) `parse_chapter`, `parse_retired`
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `ChapterTest` (duplicate, malformed and retired IDs, missing metadata) and `FindingTest` (dangling citations).
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** The existing NATIVE chapter supplies the repository convention. `spec_trace.py` checks the IDs and the fields; that an ID keeps its meaning stays with review.
 
 Every normative requirement MUST have a unique `CHAPTER-NNN` ID, Level, Status, Since, Code, Verified by, Evidence class and Gap/note. IDs MUST NOT be reused or renumbered; retirement records the reason in `RETIRED.md`. Only uppercase RFC 2119/8174 keywords inside requirement blocks (and tables explicitly incorporated by them) are normative. Unresolved questions carry `open` and impose no chosen behavior.
 
@@ -31,7 +31,7 @@ Every normative requirement MUST have a unique `CHAPTER-NNN` ID, Level, Status, 
 - **Code:** [CONTRIBUTING.md](../CONTRIBUTING.md); [VERIFICATION.md](../docs/VERIFICATION.md)
 - **Verified by:** No existing test mapped. **Planned:** SpecTraceEvidenceTest: reject an enforced mapping with no passing JUnit result; accept it only with a default-lane result for the same baseline.
 - **Evidence class:** doc-only (unverified automation); decided target has unverified implementation gaps
-- **Gap/note:** No P0 requirement is promoted to enforced by source inspection in this change. CI result attribution remains follow-up work.
+- **Gap/note:** No P0 requirement is promoted to enforced by source inspection. `spec_trace.py` refuses an `enforced` claim without a test that a default lane runs (CONV-402). CI result attribution remains follow-up work.
 
 Conformance to an adopted chapter MUST satisfy every decided MUST, including requirements with incomplete implementation or verification. Status MUST NOT weaken the target. An `enforced` claim requires an implemented behavior and a mapped deterministic test that passed in a default CI lane; skipped, disabled and assumption-aborted tests do not count. A planned test MUST be labelled planned.
 
@@ -50,12 +50,12 @@ A feature or behavioral fix MUST state behavior, invariants and errors before pr
 ### CONV-104 — Traceability rollout
 
 - **Level:** MUST
-- **Status:** proposed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [CONTRIBUTING.md](../CONTRIBUTING.md); [VERIFICATION.md](../docs/VERIFICATION.md)
-- **Verified by:** No existing test mapped. **Planned:** SpecTraceContractTest plus fixtures for each failure, annotation discovery, default-lane versus opt-in evidence and PIT selection by requirement.
-- **Evidence class:** doc-only (unverified automation); decided target has unverified implementation gaps
-- **Gap/note:** The core crash harnesses use `@Verifies`. The repository-wide migration, spec_trace.py and traceability CI wiring remain planned.
+- **Code:** [CONTRIBUTING.md](../CONTRIBUTING.md); [VERIFICATION.md](../docs/VERIFICATION.md); [spec_trace.py](tools/spec_trace.py)
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) (a fixture for each failure, annotation discovery, default-lane versus opt-in evidence, selection by requirement).
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** CONV-401 to CONV-406 refine this requirement: `spec_trace.py` and its report-only CI job exist. Annotating the rest of the suite remains follow-up work, listed by the report.
 
 The traceability tool MUST report unmapped MUSTs, unknown or retired test IDs, stale generated mappings, skipped-only evidence, duplicate IDs and dangling citations. `@Verifies` MUST name the requirement and evidence kind. Initial rollout MUST be report-only; making checks blocking requires the staged adoption described below, without silently waiving old gaps.
 
@@ -173,10 +173,10 @@ The module's analysis MAY run in a job of its own with its own deadline. Coverag
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ChangedLineInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptor.java), [ChangedLineInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptorFactory.java), [ChangedLineMap.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineMap.java), [RestrictionCensus.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/RestrictionCensus.java), [KotlinGeneratedInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptor.java), [KotlinGeneratedShape.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedShape.java), [KotlinGeneratedInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptorFactory.java); [pr-mutation.gradle](../gradle/pr-mutation.gradle); [pr_mutation.py](../.github/scripts/pr_mutation.py) `write_changed_lines`, `java_tokens`, `is_comment_only`, `comment_only_sources`, `prepare_analysis`, `read_census`, `read_generated`, `attach_generated`, `format_generated`
-- **Verified by:** [ChangedLineInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineInterceptorTest.java) (every changed-line mutant kept and every other removed, for a source the map does not list and for lines between, before and after the mapped ones; a map the feature cannot read fails the analysis instead of filtering; the declared interceptor type sorts before the type the installed release gives `CLASSLIMIT`, and no `FILTER` of a compound pipeline ever sees an off-diff mutant; the installed PIT release's feature parser reads comma-separated parameters while the feature still declares only `file`; census contents, deduplication across passes and durability per class) and [ChangedLineMapTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineMapTest.java) (lookup by package and file name; absent, wrongly headed, empty, short, duplicate and non-positive records rejected); [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `CensusVerdictTest`; [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `LaneCommandTest` (map written and passed, census requested, no per-class limit, a single-use daemon with a bounded heap, one PIT invocation per module); `SelectionTest` (single-pass selection equals the former partition union, preserving individual source limits); `ReportingTest` (real single-use descendant termination during startup and analysis, before artifacts and later modules; models Gradle process topology without launching Gradle); [CompletionOrderAnalysisTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/CompletionOrderAnalysisTest.java) (interrupted waits propagate failure with cancellation still observable); [KotlinGeneratedInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/KotlinGeneratedInterceptorTest.java) (fixture sources compiled by the pinned Kotlin release and mutated by PIT's own engine: every shape removed, each control kept, no mutant of a class compiled from Java removed, one census record per removed mutant with its shape, the filter sorted after the restriction, the feature refusing a missing census path); [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `GeneratedCensusTest` (the lane asks for the census and a focused rerun does not; counts per shape; an absent census removes nothing; a record outside the table or a malformed one fails the run; the summary claims no score); [test_pr_mutation_comment_only.py](../.github/scripts/tests/test_pr_mutation_comment_only.py) (real Git histories: comment, white-space, line-terminator and escape-spelling edits select nothing, every token and token-boundary edit and every undecidable or Kotlin source stays selected, generated token sequences with fixed seeds, the other sources' targets and tests unchanged, the listing in `selection.json`, `results.json` and the lane summary, the scheduled report still mutating such a source, unchanged re-confirmation with no remap hint for an unmutated class).
+- **Code:** [ChangedLineInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptor.java), [ChangedLineInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineInterceptorFactory.java), [ChangedLineMap.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/ChangedLineMap.java), [RestrictionCensus.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/RestrictionCensus.java), [KotlinGeneratedInterceptor.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptor.java), [KotlinGeneratedShape.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedShape.java), [KotlinGeneratedInterceptorFactory.java](../tools/pit-changed-lines/src/main/java/io/sirix/pit/KotlinGeneratedInterceptorFactory.java); [pr-mutation.gradle](../gradle/pr-mutation.gradle); [pr_mutation.py](../.github/scripts/pr_mutation.py) `write_changed_lines`, `java_tokens`, `is_comment_only`, `comment_only_sources`, `built_bundles`, `select_sources`, `format_not_built`, `prepare_analysis`, `read_census`, `read_generated`, `attach_generated`, `format_generated`
+- **Verified by:** [ChangedLineInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineInterceptorTest.java) (every changed-line mutant kept and every other removed, for a source the map does not list and for lines between, before and after the mapped ones; a map the feature cannot read fails the analysis instead of filtering; the declared interceptor type sorts before the type the installed release gives `CLASSLIMIT`, and no `FILTER` of a compound pipeline ever sees an off-diff mutant; the installed PIT release's feature parser reads comma-separated parameters while the feature still declares only `file`; census contents, deduplication across passes and durability per class) and [ChangedLineMapTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/ChangedLineMapTest.java) (lookup by package and file name; absent, wrongly headed, empty, short, duplicate and non-positive records rejected); [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `CensusVerdictTest`; [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `LaneCommandTest` (map written and passed, census requested, no per-class limit, a single-use daemon with a bounded heap, one PIT invocation per module); `SelectionTest` (single-pass selection equals the former partition union, preserving individual source limits); `ReportingTest` (real single-use descendant termination during startup and analysis, before artifacts and later modules; models Gradle process topology without launching Gradle); [CompletionOrderAnalysisTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/CompletionOrderAnalysisTest.java) (interrupted waits propagate failure with cancellation still observable); [KotlinGeneratedInterceptorTest.java](../tools/pit-changed-lines/src/test/java/io/sirix/pit/KotlinGeneratedInterceptorTest.java) (fixture sources compiled by the pinned Kotlin release and mutated by PIT's own engine: every shape removed, each control kept, no mutant of a class compiled from Java removed, one census record per removed mutant with its shape, the filter sorted after the restriction, the feature refusing a missing census path); [test_pr_mutation.py](../.github/scripts/tests/test_pr_mutation.py) `GeneratedCensusTest` (the lane asks for the census and a focused rerun does not; counts per shape; an absent census removes nothing; a record outside the table or a malformed one fails the run; the summary claims no score); [test_pr_mutation_comment_only.py](../.github/scripts/tests/test_pr_mutation_comment_only.py) (real Git histories: comment, white-space, line-terminator and escape-spelling edits select nothing, every token and token-boundary edit and every undecidable or Kotlin source stays selected, generated token sequences with fixed seeds, the other sources' targets and tests unchanged, the listing in `selection.json`, `results.json` and the lane summary, the scheduled report still mutating such a source, unchanged re-confirmation with no remap hint for an unmutated class); [test_pr_mutation_not_built.py](../.github/scripts/tests/test_pr_mutation_not_built.py) (real Git histories: a source of a bundle `settings.gradle` does not include, or includes only in a comment, is listed in `selection.json`, `results.json` and the lane and scheduled summaries and analyses nothing, beside a built module that is analysed unchanged, already in the results of a run killed between modules; a built bundle the module table does not name, in every tested spelling of its project directory, and a missing, non-UTF-8 or bundle-less `settings.gradle`, fail selection; a bundle whose name is only part of a built name is not built).
 - **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
-- **Gap/note:** Replaces per-class sampling as the lane's cost control, measured on [PR 1353](https://github.com/sirixdb/sirix/pull/1353): 1,098 of 1,132 test-case executions served mutants that could not change the verdict, and three `SURVIVED` return-value mutants on the unchanged `commit()` default methods of `io.sirix.api.NodeTrx` and `io.sirix.api.xml.XmlNodeTrx` took 959 of them. Ordering is asserted against the installed PIT release because PIT documents no interceptor contract: 1.30.2 still sorts a compound pipeline by `InterceptorType` ordinal and runs `CLASSLIMIT` as a `FILTER`. The interceptor test pins that this release reads comma-separated feature parameters; the census still follows from the map, and the feature still declares only `file`. Removing the limit removes the lane's only bound on mutant count; the bound is now the diff itself, and a diff whose changed-line mutants still exceed the budget reports incomplete analysis rather than a silently narrowed scope. The commercial `+git(scope[line])` add-on provides the same restriction under a licence and is not used. Measured on PR 1552 (run 47611207777): 66 of the REST module's 123 undetected changed-line mutants have these shapes (K1 53, K2 3, K3 6, K4 4), and none of the core module's do. PIT 1.30.2 already filters javac's equivalents (`ImplicitNullCheckFilter`, `InlinedFinallyBlockFilter`, `TryWithResourcesFilter`). Its own Kotlin filter (`FKOTLIN`) removes only `.kt` mutants with no line number, so it reaches none of these shapes. A commercial Kotlin plugin that filters them exists; it is not used, for the same licence reason as `+git`. Decided by the maintainer on 2026-12-06 (PR 1552, survivors in the REST module's diff handlers): log-only calls leave the mutation domain under a narrow named shape (L1) with a census, instead of log-capture tests or deleting the log lines. The L1 filter is not yet implemented. Comment-only sources: on [PR 1352](https://github.com/sirixdb/sirix/pull/1352) a comment-only edit of `ScaleBenchMain` added 23 benchmark tests to the query analysis (21 to 44 patterns), which then exceeded its 941 s share. A comment edited on a code line made that line a changed line, so its mutants were judged; they no longer are when no token of the file changed, because such an edit cannot introduce a surviving mutant.
+- **Gap/note:** Sources outside the build: before this clause a pull request touching `bundles/sirix-gui` or `bundles/sirix-distributed`, which `settings.gradle` does not include, failed the job with "Unknown module for changed source", a red check for the lane's own fault. Replaces per-class sampling as the lane's cost control, measured on [PR 1353](https://github.com/sirixdb/sirix/pull/1353): 1,098 of 1,132 test-case executions served mutants that could not change the verdict, and three `SURVIVED` return-value mutants on the unchanged `commit()` default methods of `io.sirix.api.NodeTrx` and `io.sirix.api.xml.XmlNodeTrx` took 959 of them. Ordering is asserted against the installed PIT release because PIT documents no interceptor contract: 1.30.2 still sorts a compound pipeline by `InterceptorType` ordinal and runs `CLASSLIMIT` as a `FILTER`. The interceptor test pins that this release reads comma-separated feature parameters; the census still follows from the map, and the feature still declares only `file`. Removing the limit removes the lane's only bound on mutant count; the bound is now the diff itself, and a diff whose changed-line mutants still exceed the budget reports incomplete analysis rather than a silently narrowed scope. The commercial `+git(scope[line])` add-on provides the same restriction under a licence and is not used. Measured on PR 1552 (run 47611207777): 66 of the REST module's 123 undetected changed-line mutants have these shapes (K1 53, K2 3, K3 6, K4 4), and none of the core module's do. PIT 1.30.2 already filters javac's equivalents (`ImplicitNullCheckFilter`, `InlinedFinallyBlockFilter`, `TryWithResourcesFilter`). Its own Kotlin filter (`FKOTLIN`) removes only `.kt` mutants with no line number, so it reaches none of these shapes. A commercial Kotlin plugin that filters them exists; it is not used, for the same licence reason as `+git`. Decided by the maintainer on 2026-12-06 (PR 1552, survivors in the REST module's diff handlers): log-only calls leave the mutation domain under a narrow named shape (L1) with a census, instead of log-capture tests or deleting the log lines. The L1 filter is not yet implemented. Comment-only sources: on [PR 1352](https://github.com/sirixdb/sirix/pull/1352) a comment-only edit of `ScaleBenchMain` added 23 benchmark tests to the query analysis (21 to 44 patterns), which then exceeded its 941 s share. A comment edited on a code line made that line a changed line, so its mutants were judged; they no longer are when no token of the file changed, because such an edit cannot introduce a surviving mutant.
 
 The PR mutation lane MUST generate mutants only on the lines the PR changed. For every module it analyses, the lane MUST supply that module's changed-line map, as the blocking criterion defines it, to a mutant restriction on PIT's tool classpath. The restriction MUST keep a generated mutant exactly when the map lists its source file together with its line, and MUST remove every other mutant of the analysed classes, including every mutant of a source file the map does not list. A map that is absent, empty, unreadable or malformed MUST fail the analysis: keeping the whole mutant set would spend the budget on mutants no verdict reads, and keeping none would prove nothing while reporting success.
 
@@ -189,6 +189,8 @@ For every mutant it removes, the restriction MUST record that mutant's identity 
 The lane MUST treat every other changed source as changed code, and so MUST NOT call a source comment-only when any token was added, removed, altered or reordered, however small the edit. Whenever token equality is not established, the source is changed code: when it has no regular file at its own path at the merge base (an added, renamed or copied source), when either text is not valid UTF-8, when either text ends inside a comment or a literal, or when it is not a `.java` file. Kotlin sources are always changed code, because a line terminator can end a Kotlin statement.
 
 A comment-only source MUST stay visible: the selection manifest MUST keep its changed lines, and the lane's summary and `results.json` MUST list it per module with its number of changed lines, apart from the changed-line counts of the analysed sources and never as a mutant count or a score. The summary MAY stop listing after a fixed number when it says how many it left out; `results.json` MUST NOT. Excluding it MUST NOT change how CONV-202 judges a dispositions entry of its classes by changed method, and MUST NOT make such an entry's action claim that its mutant is gone or direct the author to remap or delete it: under CONV-202 rule 5 only a class this run mutated can show a mutant absent. This exclusion is the pull-request lane's alone; the scheduled full-scope report (CONV-206) mutates every source its window changed.
+
+**Sources outside the build.** A changed main source under `bundles/<directory>/` is *not built* when `<directory>` is not named in the lane's module table and no project of the repository's `settings.gradle` has `bundles/<directory>` as its project directory. The lane MUST take the built bundle directories from `settings.gradle` itself, ignoring its comments, and MUST NOT keep a second list of built or unbuilt bundles. Gradle accepts many spellings of a project directory, among them `file('bundles/x')`, `new File(settingsDir, 'bundles/x')`, `setProjectDir(...)` and `include 'bundles:x'` without an assignment. The lane MUST therefore count a directory as built whenever its name occurs in the file as a whole name, whatever the spelling: a mention that builds nothing then fails selection, and no spelling hides built code. `settings.gradle` MUST spell the directory name of every project it builds under `bundles/` and MUST NOT compute it, because the lane reads the file and does not run it. A not-built source is never compiled, so the lane MUST NOT mutate it, MUST NOT select a test for it and MUST NOT fail because of it. The selection manifest, the lane's summary and `results.json` MUST list its repository path as not built and not mutated, never as a mutant count or a score; the summary MAY stop listing after a fixed number when it says how many it left out, and MUST NOT say that no main source changed when it lists one. A changed main source of a bundle that `settings.gradle` builds but the module table does not name MUST still fail selection with a message naming its path, because leaving it out would leave built code unmeasured without a word. A `settings.gradle` that cannot be read, is not valid UTF-8 or names no directory under `bundles/` MUST fail selection whenever a changed main source lies outside the module table, rather than count that source as not built. The scheduled full-scope report (CONV-206) applies the same rule and lists the same paths.
 
 **Compiler-generated Kotlin instructions.** The lane MUST exclude from its mutation domain the mutants of the following instruction shapes, and only these. The Kotlin compiler emits them as null-safety and coroutine machinery, not as an expression of the program's behaviour:
 
@@ -212,7 +214,7 @@ Test selection for one invocation MUST equal the union of the per-source selecti
 Completed mutation analysis units MUST reach the result stream without waiting for earlier submitted units. A deadline that interrupts an unfinished unit MUST preserve the statuses of later units that already finished, without duplicating records or marking the module complete.
 If the completion adapter's wait is interrupted, it MUST propagate failure with the calling thread's interrupt status restored; a failed analysis unit MUST propagate failure without marking the run complete.
 
-Coverage MUST be collected at most once per module per run: the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
+Coverage MUST be collected at most once per module per run: the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
 
 ### CONV-206 — Scheduled full-scope mutation report
 
@@ -1079,6 +1081,210 @@ anything else exits 2 naming the option and the value, before git runs.
 5. **Heap.** `--heap` MUST be a positive decimal number of ASCII digits followed by `m` or `g`; the
    value passed to Gradle is rebuilt from that number and unit.
 
+### CONV-401 — Requirement references
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Verifies.java](../bundles/sirix-core/src/test/java/io/sirix/spec/Verifies.java); [spec_trace.py](tools/spec_trace.py) `scan_references`, `scan_jvm_tests`, `scan_python_tests`, `tests_of`, `marked`
+- **Verified by:** [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Added on 2026-12-22 (issue 1359). A handful of tests carry the annotation; annotating the rest of the suite is the backlog CONV-404 waives. The planned-test marks `@MemPlanned`, `@CountPlanned`, `@QryPlanned`, `@PlannedCoreDiffRead` and the jqwik forms `@MemPlannedProperty` and `@QryPlannedProperty` name requirements too but are not references: a planned test is no evidence (CONV-102).
+
+A test names the requirements it verifies, and code names the requirements it implements, in these
+forms and no others:
+
+| Where | Form |
+|---|---|
+| Java or Kotlin test type or test method | `@Verifies("<ID>")`, optionally `@Verifies(value = "<ID>", kind = "<kind>")` |
+| Python test class or test method | a comment line `# @Verifies("<ID>")` directly above it, among its decorators and other comments |
+| Java, Kotlin or Python source | `spec: <ID>` or `spec: <ID>, <ID>` inside a comment |
+
+`<ID>` is a CONV-101 requirement ID: uppercase letters, `-`, three digits. `@Verifies` MUST be
+retained at run time, MUST be repeatable, and MUST apply to test types and methods only. One
+annotation names one requirement, as a string literal; a test of several requirements repeats it.
+`kind` is the evidence kind, one lowercase word, `test` when absent. On a type, the annotation
+covers every test the type declares, its nested types and its supertypes included; on a method,
+that method. A reference MUST carry a test: an annotation on a method that is no test or that no
+type encloses, or on a type that covers none, MUST be reported as malformed, because an element no
+lane ever executes is no evidence. What counts as a test is read as CONV-403 reads a condition, so
+an annotation of the repository that carries `@Test` marks a test. Python inheritance is not
+resolved, so a Python class carries a reference through the tests it declares or nests. An
+annotation in a comment or a string literal is not a reference. An annotation whose arguments are
+not in the form above MUST be reported as malformed, never skipped.
+
+### CONV-402 — Traceability report
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [spec_trace.py](tools/spec_trace.py) `parse_chapter`, `parse_retired`, `document_findings`, `reference_findings`, `touched_requirements`, `format_report`, `check`; the `Specification traceability` job of [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `ChapterTest`, `FindingTest`, `TouchedTest`, `FailClosedTest`, `CommandLineTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ChapterPropertyTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Added on 2026-12-22 (issue 1359). The report reads sources and configuration, never test results, so it cannot promote a requirement to `enforced`; attributing passing results stays with CONV-102. It judges files and headings a document links, not a symbol the text names beside a link.
+
+`spec_trace.py check` reads every chapter, `RETIRED.md`, the references of CONV-401, the lanes of
+CONV-403 and the waivers of CONV-404, and writes one report. A chapter is a file
+`spec/<CHAPTER>-<name>.md` that holds at least one requirement heading. Every chapter is read,
+whatever its adoption status. The report MUST name, one line each:
+
+1. **Unmapped:** every requirement of level MUST that no `@Verifies` names, with its chapter and,
+   when waived, the waiver's issue. None may be summarised away by a count.
+2. **Partial:** every requirement whose tests all run in opt-in lanes only, or in no lane, with the
+   reason per test (CONV-403). Such a requirement MUST NOT be reported as verified in a default
+   lane, nor as `enforced`.
+3. **Defects**, each with its file and line:
+   - a reference, in a test or in code, to an ID that no chapter defines, or that is retired, or
+     that is malformed;
+   - a requirement ID defined twice, or defined and retired; a requirement heading that is not
+     `<CHAPTER>-NNN — <title>` with its own file's chapter; a missing CONV-101 field; a level that
+     is not MUST, SHOULD or MAY; a status that the status table below does not list;
+   - a document of `spec/` that links a file or a heading that does not exist, or a Markdown
+     document of the repository that cites an ID with a chapter's prefix that is neither defined nor
+     retired;
+   - a row of a chapter's *Traceability* table whose status contradicts the requirement's own, or
+     whose ID the chapter does not define. A row may refer to the requirement (`See requirement`)
+     instead of repeating its status;
+   - a requirement with status `enforced` that no test in a default lane verifies;
+   - an invalid, unnecessary or added waiver (CONV-404).
+4. **Touched requirements**, when a base commit is given: for every file the change adds, modifies,
+   renames or deletes between the merge base and the working tree, each requirement whose *Code*
+   field links the file or its directory, that the file names (CONV-401), or whose own text the
+   change edits, with the requirement's full normative text and the reason it is listed. When the
+   text does not fit the job summary, the summary MUST say how many requirements it leaves out; the
+   report file holds all of them.
+
+`check` exits 1 when the report holds a defect. An unmapped or partial requirement alone does not
+change the exit status unless `--blocking` is given (CONV-405). A file it cannot parse - a workflow
+or waiver file that is not valid YAML, a workflow shell line that starts Gradle but cannot be
+split, a base that is not a full commit ID of the clone - exits 2 naming the file and the cause:
+an unreadable input MUST NOT be read as an empty one. The order of the report depends on its input
+only, not on the file system or the time.
+
+### CONV-403 — Lane classification of a mapped test
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [spec_trace.py](tools/spec_trace.py) `read_lanes`, `read_build_script`, `classify_test`
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Added on 2026-12-22 (issue 1359). The classification is static. It does not see an assumption that is neither a system property nor an environment variable, one behind a helper method, a test that returns early instead of aborting (the bitemporal soak does), a test selection that a build script computes, or a workflow's path filter. Of an assumption it reads a closed list of spellings — `Boolean.getBoolean(p)`, `Boolean.parseBoolean(get(p, d))`, `"x".equals(get(p))` and `get(p, d).equals("x")` with their `IgnoreCase` forms, and `get(p) == null` or `!= null`, each alone, negated with `!`, or joined to others by a top-level `&&`, where `get` is `System.getProperty` or `System.getenv`. The access must stand at the top level of the condition — in no bracket but the one its own spelling opens, and with no `||` and no conditional `?` beside it there — and the assumption's message is no part of that condition, except that a message which itself reads a property or a variable is refused like any other unread spelling, so the test counts as not run. Every other spelling, a bracketed group, a parenthesised negation and a `||` mixed into an `&&` chain among them, is refused with its text rather than guessed, and the test counts as not run, because a guess can read the assumption inverted. An `excludeTags` behind a `hasProperty` guard that is written without a block is not tied to that guard and counts as excluded unconditionally; no branch written without a block is read, and the next block that follows it is taken for its body. A `systemProperty` inside an `if` or an `else` block of a task's configuration, and one whose value the build computes, leaves that property undecided, also where an earlier configuration of the task or of the project supplied a value, because the static reading does not decide the branch. An undecided property decides no condition in either direction: a test that needs it and a test that needs its absence both count as not run, until a later unconditional call or the lane's own `-D` decides the value. A `systemProperty` or an `excludeTags` whose first argument is no literal names nothing the reading can use and is skipped altogether, as the other selection filters already are: that property stays absent rather than undecided, so an assumption that it is absent still reads as running. The selection filters — `includeTestsMatching`, `include`, `exclude`, `includeTags` and `dependsOn` — are read inside such a block as outside one, as is a `systemProperty` whose branch encloses the task's whole configuration. A `tasks.withType(Test).configureEach` block is read like a `test` block, in the order of the script and for every test task of the projects it reaches, while every other `configureEach` on `tasks` that can reach one — `tasks.configureEach`, and a `matching` before or behind `withType(Test)` — is beyond the reading: every `systemProperty` in it leaves its property undecided, a test filter or a tag in it leaves the selection of those tasks undecided, so no test of theirs counts as run, and a `dependsOn` in it is not read at all; a `configureEach` of another task type or of another container, `configurations` and `sourceSets` among them, configures no test. Every other form of a task configuration is not read either and can be labelled wrongly in either direction: a branch whose condition itself opens a block, where that closure's brace is taken for the branch's, so a call in the branch's body keeps the value it would have outside and an `excludeTags` there loses its guard — no condition of that shape encloses a call the tool reads today; and a task configured through a closure's parameter, as the arena-policy and LZ4 ownership tasks of `sirix-core` are, whose calls are read for no task at all. A change that brings a form the reading does not cover into a task's configuration extends the reading with a test. Of an `if` only a comparison `github.event_name == '<event>'` is read; every other condition — `!=` on the same value, a job output, an input, a repository variable — counts as unconditional, so the step, job or called workflow it guards is read as a default lane although runs that the condition excludes, a pull request from a fork among them, never execute its tests. Whether a test ran and passed is CONV-102's result attribution.
+
+A mapped test is in exactly one class:
+
+| Class | Meaning |
+|---|---|
+| `default-lane` | some default lane runs it |
+| `opt-in` | no default lane runs it, and some other lane does |
+| `not-run` | no lane runs it |
+
+A **lane** is a job of `.github/workflows/` that runs tests: a Gradle test task named on a
+`gradlew` command line, or reached from a named task through the build scripts' `dependsOn`, less
+the tasks `-x` names; or a `unittest discover` command over a directory. A lane is a **default**
+lane when its workflow is triggered by pull requests or by pushes to a branch other than a release
+branch (`release/…`), and neither the job nor the step is restricted to other events; or when a
+default lane calls its workflow. Every other lane (scheduled, dispatched, release-only) is
+**opt-in**. A matrix job is one lane per combination.
+
+A lane runs a JUnit test only when all of the following hold; otherwise the reason is reported:
+
+1. the module's test task selects it: by `includeTestsMatching`, `--tests`, included tags, and not
+   by a path `exclude` or an excluded tag. Tags count when declared on the method, on an enclosing
+   type or on a supertype;
+2. it is not disabled: `@Disabled`, `@Ignore` or `@DisabledOnOs` for every system the lane uses;
+3. its conditions hold: a condition on a system property or environment variable
+   (`@EnabledIfSystemProperty`, `@EnabledIfEnvironmentVariable`, their `Disabled` forms, and
+   `assumeTrue` or `assumeFalse` over a property or variable in the test or in a set-up method of
+   its type) holds only when the lane's command, its environment or the build script's own default
+   supplies the value. A property the JVM itself defines is not a condition;
+4. no condition is left that a static reading cannot decide (`@EnabledIf`, `@DisabledIf`, an
+   `ExecutionCondition` of the repository). Such a test is `not-run` until it carries none, because
+   a test that may be skipped is not evidence.
+
+Conditions are inherited from the enclosing types, the supertypes and the annotations that carry
+them. A test annotation and a set-up annotation are read the same way: an annotation of the
+repository that carries `@Test` or `@BeforeEach` makes the element it marks one. A Python test is run by the lane that discovers its file, unless a `skip` decorator covers it.
+An annotation on a type is in the best class any of its tests is in.
+
+### CONV-404 — Waivers for unmapped requirements
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [waivers.yml](waivers.yml); [spec_trace.py](tools/spec_trace.py) `parse_waivers`, `waiver_findings`; [CODEOWNERS](../.github/CODEOWNERS)
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `WaiverTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `WaiverPropertyTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Added on 2026-12-22 (issue 1359). The file starts empty with `backlog: open`; entering the backlog is the step before CONV-405's switch.
+
+`spec/waivers.yml` names the MUSTs that are known to have no mapped test. It has exactly the keys
+`schema` (the integer 1), `backlog` (`open` or `closed`) and `waivers`, a list of entries with
+exactly the fields `id` and `issue`: the requirement, and the full URL of the issue of this
+repository that will close the gap. An ID MUST occur once, MUST name a defined requirement of level
+MUST, and MUST still be unmapped: the change that maps a waived requirement deletes its waiver.
+
+**The file may only shrink.** With `backlog: closed` on the base, a change MUST NOT add an ID.
+While it is `open`, entries may be added, so that the backlog can be entered; the change that enters
+the last of it sets `closed`. `closed` MUST NOT go back to `open`, and the file MUST NOT be
+deleted once it exists. A new requirement therefore arrives with its test, not with a waiver.
+A waiver is a visible debt, not evidence: the report lists each waived requirement as unmapped.
+`.github/CODEOWNERS` MUST cover `spec/`, so a change to the file or to a requirement asks its owner
+for review.
+
+### CONV-405 — Report-only rollout and the switch to blocking
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** the `Specification traceability` job of [gradle.yml](../.github/workflows/gradle.yml); [spec_trace.py](tools/spec_trace.py) `check`
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `BlockingTest`, `WorkflowTest`
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Added on 2026-12-22 (issue 1359). Setting the variable is the maintainer's decision and not part of that issue.
+
+The job runs for every pull request and every push to `main`. It MUST be report-only: a failing
+check is visible as a failed step and as annotations, and does not fail the job, unless the
+repository variable `SPEC_TRACE_BLOCKING` is `true`. That one variable is the switch. When it is
+set, the job fails with the check, and the check runs with `--blocking`, under which it also exits 1
+for every unmapped MUST without a waiver and while `backlog` is `open`.
+
+The switch MAY be set only when all of these hold:
+
+1. every MUST that is still unmapped is in `spec/waivers.yml`, each with the issue that closes it;
+2. `waivers.yml` on `main` says `backlog: closed`;
+3. `python3 spec/tools/spec_trace.py check --blocking` exits 0 on `main`;
+4. the maintainer has decided it, recorded in the changelog of this specification.
+
+A partial requirement does not block: its tests exist, and which lane they belong in is a cost
+decision (the crash harnesses run weekly and before a release). It stays in the report.
+
+### CONV-406 — Requirement-derived test selection
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [spec_trace.py](tools/spec_trace.py) `requirement_tests`; [pr_mutation.py](../.github/scripts/pr_mutation.py) `add_requirement_tests`; the mutation jobs of [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py) `RequirementTestsTest`, `ExcludedSourceTest` (a real Git history whose pull request changes a built source, a comment-only source and a source of a bundle outside the build, with one requirement test derived for each: the lane's Gradle command line runs the built source's derived test and neither other)
+- **Evidence class:** code+test (local execution; the CI job arrives with the same change)
+- **Gap/note:** Added on 2026-12-22 (issue 1359). It changes which tests the lane runs and nothing about which mutants the lane makes (CONV-205). A requirement's test in another module is not selected, because the lane analyses one module at a time (CONV-204).
+
+For every main source a pull request changes, the PR mutation lane MUST also run the tests that
+verify the source's requirements: those whose *Code* field links the source, and those the source
+names (CONV-401). A test is derived only when the standard `test` task of the source's own module
+runs it without a further condition (CONV-403), because the lane reproduces that task; a test that
+would be skipped there proves nothing about a mutant. A changed main source that CONV-205 keeps
+out of the lane's mutation — a source of a bundle the build does not include, or one whose changes
+are only comments and white space — selects no test here either, because the lane mutates none of
+its classes and so has no mutant for such a test to judge.
+
+Derived tests join the source's candidates exactly as CONV-204's associations do: they count toward
+the source's candidate limit, resolve a source no name-based rule matched, and never replace a
+name-based match; a union above the limit leaves the source unresolved and marked over-limit. The
+selection MUST be written before the analysis as `requirement-tests.json` in the lane's output
+directory, an object from top-level main class to its sorted test classes, so the artifact shows
+what was derived. A lane without the file derives nothing: the step that writes it MUST NOT fail or
+stop its lane, because the traceability check, not the mutation lane, owns the inputs it refuses
+(CONV-405). A file in another shape MUST fail the run.
+
 ## Status and terminology (CONV-101, CONV-102)
 
 | Status | Meaning |
@@ -1099,7 +1305,8 @@ Paths are repository-relative, with symbols rather than drifting line numbers.
 Trace rollout: report-only before 1.0; then unknown IDs, stale mappings, ID hygiene and dead
 citations become blocking, and unmapped MUSTs block new requirements. Passing-result evidence,
 test weakening and code/spec co-change checks become blocking only after annotation coverage.
-The future tool and its waivers are not present merely because this text describes them.
+`spec_trace.py` implements the check, still report-only. CONV-405 states when it may block, and
+CONV-404 what a waiver is.
 
 ## Official budget inventory (CONV-301)
 
@@ -1126,25 +1333,27 @@ The normal Work budgets selector also includes this cold-open discovery budget:
 |---|---|
 | [FormatDiscoveryWorkBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/FormatDiscoveryWorkBudgetTest.java) | During one cold normal open on FILE_CHANNEL or MEMORY_MAPPED, format discovery reads at most 17 revision records and 17 framed envelopes: the latest root and the FMT-106 16-entry window. Bytes are bounded by two FMT-102 64-byte identities, one FMT-107 4096-byte beacon, 17 32-byte records and the persisted framed sizes of those 17 roots. Scalar fixture roots are additionally capped at 512 payload bytes. The bound applies at 20 and 80 committed revisions; injected duplicate real discovery must fail each bound. This counts discovery only, excluding subsequent storage metadata preload, and makes no latency claim. Direct validation of a complete 16-record window must issue exactly one directory read on both persistent backends; two real validations are the excess-work positive control for this separate call-count bound. |
 
-One further budget is decided but not yet executable: TXN-311's conditional write check is bounded
-by its target, so `ConditionalWritePreconditionBudgetTest` must assert record-read counters of O(1)
-for a record-sized target and for an insertion point, and at most the head-revision subtree size for
-a subtree target, with no term in resource size, revision count or token age. It joins this inventory when it exists; naming it here does not make it
-a passing assertion.
+TXN-311's conditional write check is bounded by its target:
+[ConditionalWritePreconditionBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/ConditionalWritePreconditionBudgetTest.java)
+asserts a constant number of record visits for a record-sized target, for each insertion point and
+for the resource target, and visits proportional to the head-revision subtree size for a subtree
+target, in a resource with 1,000 siblings and 32 revisions, so no term in resource size, revision
+count or token age is admitted.
 
 ## Deferred work
 
-No new choice is needed to preserve the adopted process. Tool delivery and repository-wide
-annotation migration remain required follow-up work.
+No new choice is needed to preserve the adopted process. Repository-wide annotation migration,
+entering the backlog of unmapped MUSTs in `waivers.yml` and attributing passing results (CONV-102)
+remain required follow-up work.
 
 ## Traceability
 
 | Requirement | Existing or planned verification | Status |
 |---|---|---|
-| CONV-101 | No existing test mapped. **Planned:** SpecTraceContractTest: parse chapters; reject duplicate/malformed/retired IDs, missing metadata and dangling citations. | proposed |
+| CONV-101 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `ChapterTest`, `FindingTest`. | partial |
 | CONV-102 | No existing test mapped. **Planned:** SpecTraceEvidenceTest: reject an enforced mapping with no passing JUnit result; accept it only with a default-lane result for the same baseline. | proposed |
 | CONV-103 | No existing test mapped. **Planned:** Review acceptance: requirement-to-test-to-change mapping, PIT artifact with survivor dispositions; for docs-only changes, links, IDs, traceability and evidence audit instead of artificial application tests. | proposed |
-| CONV-104 | No existing test mapped. **Planned:** SpecTraceContractTest plus fixtures for each failure, annotation discovery, default-lane versus opt-in evidence and PIT selection by requirement. | proposed |
+| CONV-104 | [test_spec_trace.py](tools/tests/test_spec_trace.py): see CONV-401 to CONV-406. | partial |
 | CONV-105 | No existing test mapped. **Planned:** SpecChangeCompatibilityTest and release review: compare the frozen requirement corpus and API/format baselines, reject an unclassified incompatible change. | proposed |
 | CONV-201 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `DispositionRecordTest`. | partial |
 | CONV-202 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `VerdictTest`, `MergeBaseFileTest`, `CensusVerdictTest`, `PartialResultTest`, `ClassReaderTest`. | partial |
@@ -1161,3 +1370,9 @@ annotation migration remain required follow-up work.
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |
 | CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |
+| CONV-401 | [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`. | partial |
+| CONV-402 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest` (the fixture repository's three gaps), `ChapterTest`, `FindingTest`, `TouchedTest`, `FailClosedTest`, `CommandLineTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ChapterPropertyTest`. | partial |
+| CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`. | partial |
+| CONV-404 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `WaiverTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `WaiverPropertyTest`. | partial |
+| CONV-405 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `BlockingTest`, `WorkflowTest`. | partial |
+| CONV-406 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py) `RequirementTestsTest`, `ExcludedSourceTest`. | partial |

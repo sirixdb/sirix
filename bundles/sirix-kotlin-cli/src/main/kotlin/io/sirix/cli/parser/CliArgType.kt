@@ -19,7 +19,7 @@ internal const val HASH_TYPE_DESCRIPTION =
     "The node hashes the created resource(s) store: NONE or ROLLING. " +
         "The default is NONE unless the JVM property sirix.hashType names another type, " +
         "which this option overrides; fixed at creation. " +
-        "Without node hashes the REST API has no hash-based ETag and no hash-based If-Match."
+        "The REST API's ETag and If-Match do not depend on node hashes."
 
 abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(hasParameter) {
 
