@@ -1089,7 +1089,7 @@ anything else exits 2 naming the option and the value, before git runs.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ColumnLoad.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/ColumnLoad.java) `WIDE_VECTORS`, `isWide`;
-  [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java) `vectorProfitable`, `plainVectorProfitable`;
+  [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java) `vectorProfitable`, `plainVectorProfitable`, `wholeWords`, `decodeWhole`;
   [ProjectionVectorKernels.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionVectorKernels.java)
   `compareWord`, `compareWordLane`, `equalsIdWord`;
   [VectorWidthBenchmark.java](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/index/projection/VectorWidthBenchmark.java) and
@@ -1098,6 +1098,8 @@ anything else exits 2 naming the option and the value, before git runs.
   [MatchWordPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/MatchWordPropertyTest.java) and
   [ColumnKernelFuzzTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/ColumnKernelFuzzTest.java)
   (clause 3, in `test` and in `narrowVectorColumnTest`);
+  [WholeWordDecodePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/WholeWordDecodePropertyTest.java)
+  (clause 3, the bound a loop checks once);
   [NarrowVectorColumnAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NarrowVectorColumnAllocationTest.java) and
   [NarrowVectorMatchWordAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/NarrowVectorMatchWordAllocationTest.java)
   (clause 4, in the lane `narrowVectorColumnAllocationTest`);
@@ -1124,8 +1126,9 @@ the processor has. A kernel whose source fixes a width, such as those of the HOT
    measured as an exact-zero budget (CONV-306) in a JVM with 16-byte vectors.
 5. **How a width is judged.** A change of clause 1 or 2 MUST rest on a comparison of the forms on one machine
    in one job. A form wins a case only when it needs at most 0.90 of the other's time in every round of every
-   job on that kind of processor, over at least two jobs. Ratios of different jobs MUST NOT be compared, and
-   the report gives no times.
+   job on that kind of processor, over at least two jobs. Where the engine has a loop of its own, that loop is
+   the form that counts: constants folded into a loop written for the benchmark can make it several times
+   faster. Ratios of different jobs MUST NOT be compared, and the report gives no times.
 
 ### CONV-401 — Requirement references
 
@@ -1416,7 +1419,7 @@ remain required follow-up work.
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |
 | CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |
-| CONV-311 | `VectorWidthRuleTest`; `MatchWordPropertyTest` against a plain model and the column kernel suites, at the machine's width and with 16-byte vectors; `NarrowVectorColumnAllocationTest` and `NarrowVectorMatchWordAllocationTest` with 16-byte vectors; [test_vector_width_report.py](../.github/scripts/tests/test_vector_width_report.py): reference, verdicts, jobs, counts and output. | partial |
+| CONV-311 | `VectorWidthRuleTest`; `WholeWordDecodePropertyTest` and `MatchWordPropertyTest` against plain models and the column kernel suites, at the machine's width and with 16-byte vectors; `NarrowVectorColumnAllocationTest` and `NarrowVectorMatchWordAllocationTest` with 16-byte vectors; [test_vector_width_report.py](../.github/scripts/tests/test_vector_width_report.py): reference, verdicts, jobs, counts and output. | partial |
 | CONV-401 | [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`. | partial |
 | CONV-402 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest` (the fixture repository's three gaps), `ChapterTest`, `FindingTest`, `TouchedTest`, `FailClosedTest`, `CommandLineTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ChapterPropertyTest`. | partial |
 | CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`. | partial |

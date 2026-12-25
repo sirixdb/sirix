@@ -477,6 +477,11 @@ def narrowVectorColumnTest = tasks.register('narrowVectorColumnTest', Test) {
         includeTestsMatching 'io.sirix.page.pax.ColumnKernelEquivalenceTest'
         includeTestsMatching 'io.sirix.page.pax.ColumnKernelFuzzTest'
         includeTestsMatching 'io.sirix.page.pax.NumberRegionPerTagForTest'
+        includeTestsMatching 'io.sirix.page.pax.NumberRegionDeltaTest'
+        includeTestsMatching 'io.sirix.page.pax.DoubleRegionAlpTest'
+        includeTestsMatching 'io.sirix.page.pax.DoubleRegionSelectEquivalenceTest'
+        includeTestsMatching 'io.sirix.page.pax.StringRegionSimdTest'
+        includeTestsMatching 'io.sirix.page.pax.RecordOrdinalRegionTest'
         includeTestsMatching 'io.sirix.index.projection.MatchWordPropertyTest'
         includeTestsMatching 'io.sirix.index.projection.LaneScanKernelEquivalenceTest'
     }
