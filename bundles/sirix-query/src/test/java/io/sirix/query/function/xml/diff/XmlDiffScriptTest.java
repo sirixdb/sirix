@@ -259,6 +259,20 @@ final class XmlDiffScriptTest {
     }, "insert nodes <x/> before sdb:select-item($doc, 3)", "replace node sdb:select-item($doc, 3) with <z/>");
   }
 
+  /**
+   * A node whose right neighbour moved to another parent has no counterpart there: a replacement
+   * keeps the parent, so the new node is inserted and the old one deleted.
+   */
+  @Test
+  void aNodeInFrontOfAMovedNeighbourIsNotReplacedAcrossParents() {
+    assertScript("<r><a/><b/><c/></r>", writer -> {
+      at(2, w -> w.moveSubtreeToFirstChild(4)).accept(writer);
+      at(4, w -> w.insertElementAsLeftSibling(new QNm("x"))).accept(writer);
+      at(3, XmlNodeTrx::remove).accept(writer);
+    }, "insert nodes (<x/>, <c/>) as first into sdb:select-item($doc, 2)", "delete nodes sdb:select-item($doc, 3)",
+        "delete nodes sdb:select-item($doc, 4)");
+  }
+
   @Test
   void aMovedNodeIsInsertedAtItsNewPlaceAndDeletedAtItsOldOne() {
     assertScript("<r><a/><b/><c/></r>", writer -> {

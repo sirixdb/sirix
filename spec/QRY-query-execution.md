@@ -743,7 +743,7 @@ fails, or returns only what it read - a configuration, record keys, a count, ato
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java); [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java):`compareMovement`
-- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java); [XmlTopLevelNodeDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlTopLevelNodeDiffTest.java)
+- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlMovedNeighbourDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlMovedNeighbourDiffTest.java); [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java); [XmlTopLevelNodeDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlTopLevelNodeDiffTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Partial, because one case lies in how an update is applied, not in the script: an empty comment inside an inserted element is dropped (#1686).
 
@@ -762,6 +762,9 @@ nodes that stay. From the definition above it follows that:
 
 - every node an operation addresses MUST exist in `$rev1`. An insertion MUST be placed by a sibling
   that stays or is replaced, or by the parent, and never by a node that `$rev1` does not hold;
+- a node MUST be replaced only by a node under the same parent. One that stands under another parent
+  is inserted there, and the old one is deleted, also when both have the same right neighbour because
+  that one moved;
 - inserted siblings that stand next to each other MUST keep their order;
 - an attribute MUST be addressed by the node that holds its name in `$rev1`, because insertions are
   applied before renames and deletions. An attribute removed and set again is a new value;

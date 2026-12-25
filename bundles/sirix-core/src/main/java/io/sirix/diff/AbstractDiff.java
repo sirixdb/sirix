@@ -716,7 +716,8 @@ abstract class AbstractDiff<R extends NodeReadOnlyTrx & NodeCursor, W extends No
       final long oldKey = oldRtx.getNodeKey();
       boolean movedOldRtx = moveToRightSibling(oldRtx);
       if (movedNewRtx && movedOldRtx && newRtx.getNodeKey() == oldRtx.getNodeKey()) {
-        replaced = true;
+        // A right neighbour that moved to another parent is no sign of a replacement (QRY-901).
+        replaced = newRtx.getParentKey() == oldRtx.getParentKey();
       } else if (!movedNewRtx && !movedOldRtx && (diff == DiffType.SAME || diff == DiffType.SAMEHASH)) {
         movedNewRtx = moveToParent(newRtx);
         movedOldRtx = moveToParent(oldRtx);

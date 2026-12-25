@@ -11,7 +11,7 @@
 - Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
   a script replaces a root element that gives way to another one, and the nodes beside the root
   element are compared also when the first top-level node is unchanged. The exception for #1652 is
-  gone.
+  gone. A node is replaced only by a node under the same parent.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
