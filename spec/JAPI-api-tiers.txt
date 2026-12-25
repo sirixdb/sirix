@@ -1,0 +1,1197 @@
+# The tiers of the public Java API: the part of JAPI-stable-api-manifest.md that a person writes
+# (JAPI-109, JAPI-115 in JAPI-java-api.md). The declarations come from the compiled classes.
+# After a change run: ./gradlew :sirix-api-manifest:updateApiManifest
+#
+#   package <name>          a package whose public types are listed although it holds no listed type,
+#     why <reason>          because the documentation tells users to import from it
+#   type <name> <tier>      stable, expert or internal; a nested type has an entry of its own
+#     why <reason>
+#     <tier> <member>       name(ParameterType, ParameterType[]) or the name of a field or constant,
+#                           with simple type names; optionally followed by " -- <note>"
+#
+# A member may be weaker than its type and never stronger. The members of an internal type need no
+# line. A member of any other type without a line is shown as undecided: an open question to the
+# maintainer, which blocks the freeze (JAPI-116). A line for something that does not exist fails.
+
+package io.sirix.access.trx.node.json.objectvalue
+  why CreateVersionedJsonResource and JsonDocumentCreator in sirix-examples
+
+package io.sirix.axis
+  why QueryXmlResourceWithConcurrentAxis in sirix-examples
+
+package io.sirix.axis.concurrent
+  why QueryXmlResourceWithConcurrentAxis in sirix-examples
+
+package io.sirix.axis.filter
+  why QueryXmlResourceWithConcurrentAxis in sirix-examples
+
+package io.sirix.axis.filter.xml
+  why QueryXmlResourceWithConcurrentAxis in sirix-examples
+
+package io.sirix.axis.temporal
+  why CreateVersionedXmlResourceAndQuery in sirix-examples
+
+package io.sirix.axis.visitor
+  why CreateVersionedXmlResourceAndQuery in sirix-examples
+
+package io.sirix.index
+  why QueryUsage in sirix-examples
+
+package io.sirix.node.immutable.xml
+  why CreateVersionedXmlResourceAndQuery in sirix-examples
+
+package io.sirix.service
+  why XmlDocumentCreator in sirix-examples
+
+package io.sirix.service.json.serialize
+  why docs/AGENT_QUICKSTART.md and SerializeVersionedJsonResource in sirix-examples
+
+package io.sirix.service.json.shredder
+  why docs/AGENT_QUICKSTART.md and CreateJsonDatabase in sirix-examples
+
+package io.sirix.service.xml.serialize
+  why ResourceTransactionUsage in sirix-examples
+
+package io.sirix.service.xml.shredder
+  why ResourceTransactionUsage in sirix-examples
+
+type io.sirix.access.DatabaseConfiguration stable
+  why Configuration core: a database
+  stable DatabaseConfiguration(Path)
+  internal SEGMENT_ALLOCATION_SIZE_PROPERTY
+  internal deserialize(Path)
+  stable equals(Object)
+  internal getConfigFile()
+  stable getDatabaseFile()
+  internal getDatabaseId()
+  stable getDatabaseName()
+  stable getDatabaseType()
+  internal getMaxResourceID()
+  stable getMaxSegmentAllocationSize()
+  stable hashCode()
+  internal serialize(DatabaseConfiguration)
+  internal setDatabaseId(long)
+  stable setDatabaseType(DatabaseType)
+  stable setMaxSegmentAllocationSize(long)
+  internal setMaximumResourceID(long)
+  stable toString()
+
+type io.sirix.access.DatabaseConfiguration.DatabasePaths internal
+  why File layout of a database directory
+
+type io.sirix.access.DatabaseType stable
+  why Configuration core: JSON or XML
+  stable JSON
+  stable XML
+  internal createDatabase(DatabaseConfiguration, User)
+  internal fromString(String)
+  internal getDocumentNode(SirixDeweyID)
+  internal getStringType()
+
+type io.sirix.access.Databases stable
+  why Opening core: creates, opens and removes databases (JAPI-102)
+  internal PROP_PAGE_CACHE
+  internal PROP_RECORD_PAGE_CACHE
+  internal PROP_RECORD_PAGE_FRAGMENT_CACHE
+  internal PROP_REVISION_ROOT_CACHE_ENTRIES
+  internal clearCachesForDatabase(long)
+  internal clearCachesForResource(long, long)
+  internal clearGlobalCaches()
+  stable createJsonDatabase(DatabaseConfiguration)
+  stable createXmlDatabase(DatabaseConfiguration)
+  stable existsDatabase(Path)
+  internal freeAllocatedMemory()
+  stable getDatabaseType(Path)
+  internal getGlobalBufferManager()
+  internal getGlobalEpochTracker()
+  stable openJsonDatabase(Path)
+  stable openJsonDatabase(Path, User)
+  stable openXmlDatabase(Path)
+  stable openXmlDatabase(Path, User)
+  internal peekGlobalBufferManager()
+  internal reinitializeBufferManagerForTesting(long, long)
+  internal reinitializeBufferManagerForTesting(long, long, long)
+  stable removeDatabase(Path)
+
+type io.sirix.access.ResourceConfiguration stable
+  why Configuration core: a resource
+  internal BINARY_ENCODING_VERSION
+  internal NODE_HASH_FUNCTION_ID
+  internal areDeweyIDsStored
+  internal byteHandlePipeline
+  internal deweyIdSiblingDistance
+  internal hashAlgorithm
+  internal hashType
+  internal maxNumberOfRevisionsToRestore
+  internal nodeHashFunction
+  internal recordPersister
+  internal regionCompressionType
+  internal repairBulkInsertHashes
+  internal resourcePath
+  internal resourceUuid
+  internal saltRecordPages
+  internal storageType
+  internal stringCompressionType
+  internal useTextCompression
+  internal validTimeConfig
+  internal verifyChecksumsOnRead
+  internal versioningType
+  internal withPathStatistics
+  internal withPathSummary
+  stable aggregateKernel()
+  internal canonicalResourceName(String)
+  stable customCommitTimestamps()
+  internal deserialize(Path)
+  stable equals(Object)
+  internal formatIncarnationId(long)
+  internal getBinaryEncodingVersion()
+  internal getConfigFile()
+  stable getDatabaseId()
+  stable getID()
+  internal getIncarnationId()
+  stable getName()
+  stable getResource()
+  stable getStorageType()
+  stable getValidTimeConfig()
+  stable hasDescendantCounts()
+  stable hasValidTimeSupport()
+  stable hashCode()
+  stable newBuilder(String)
+  internal publishFreshIncarnationId()
+  internal publishFreshIncarnationId(Path)
+  stable publishRequirePreconditions(Path, boolean)
+  stable publishRequirePreconditions(boolean)
+  internal requireSupportedBinaryEncoding(Path)
+  stable requiresPreconditions()
+  internal serialize(ResourceConfiguration)
+  internal setID(long)
+  stable storeChildCount()
+  stable storeDiffs()
+  stable storeNodeHistory()
+  stable toString()
+
+type io.sirix.access.ResourceConfiguration.Builder stable
+  why Configuration core: the settings of a new resource
+  stable Builder(String)
+  internal storeDiffs
+  internal binaryEncodingVersion(BinaryEncodingVersion)
+  stable build()
+  stable buildPathStatistics(boolean)
+  stable buildPathSummary(boolean)
+  internal byteHandlerPipeline(ByteHandlerPipeline)
+  stable customCommitTimestamps(boolean)
+  stable descendantCounts(boolean)
+  stable deweyIdSiblingDistance(int)
+  stable hashAlgorithm(HashAlgorithm)
+  stable hashType(HashType)
+  stable maxNumberOfRevisionsToRestore(int)
+  internal persistenter(RecordSerializer)
+  stable regionCompressionType(RegionCompressionType)
+  internal repairBulkInsertHashes(boolean)
+  stable requirePreconditions(boolean)
+  internal resourceUuid(UUID)
+  stable saltRecordPages(boolean)
+  stable storageType(StorageType)
+  stable storeChildCount(boolean)
+  stable storeDiffs(boolean)
+  stable storeNodeHistory(boolean)
+  stable stringCompressionType(StringCompressionType)
+  stable toString()
+  stable useConventionalValidTimePaths()
+  stable useDeweyIDs(boolean)
+  stable useTextCompression(boolean)
+  stable validTimeConfig(ValidTimeConfig)
+  stable validTimePaths(String, String)
+  stable verifyChecksumsOnRead(boolean)
+  stable versioningApproach(VersioningType)
+
+type io.sirix.access.ResourceConfiguration.ResourcePaths internal
+  why File layout of a resource directory
+
+type io.sirix.access.User stable
+  why Support type: the author of a revision
+  stable User(String, UUID)
+  stable equals(Object)
+  stable getId()
+  stable getName()
+  stable hashCode()
+  stable toString()
+
+type io.sirix.access.trx.node.AfterCommitState stable
+  why Support type of ResourceSession.beginNodeTrx
+  stable CLOSE
+  stable KEEP_OPEN
+  stable KEEP_OPEN_ASYNC_COMMIT
+  stable KEEP_OPEN_ASYNC_FLUSH
+  stable MAX_ASYNC_FLUSH_NODE_COUNT
+
+type io.sirix.access.trx.node.HashType stable
+  why Configuration core: the node hashes of a resource (JAPI-113)
+  stable NONE
+  stable ROLLING
+  stable fromString(String)
+
+type io.sirix.api.Axis expert
+  why Extension point: a traversal that users can write themselves
+  expert asJsonNodeReadTrx()
+  expert asPathSummary()
+  expert asXmlNodeReadTrx()
+  expert foreach(XmlNodeVisitor)
+  expert getCursor()
+  expert getStartKey()
+  expert getTrx()
+  expert includeSelf()
+  expert nextNode()
+  expert peek()
+  expert reset(long)
+
+type io.sirix.api.Builder stable
+  why Configuration core: what every configuration builder implements
+  stable build()
+
+type io.sirix.api.Database stable
+  why Opening core: the handle that creates, opens and removes resources
+  stable beginResourceSession(String)
+  internal beginTransaction()
+  stable close()
+  stable createResource(ResourceConfiguration)
+  stable existsResource(String)
+  stable getDatabaseConfig()
+  stable getName()
+  stable getResourceID(String)
+  stable getResourceName(long)
+  stable isOpen()
+  stable listResources()
+  stable removeResource(String)
+
+type io.sirix.api.Expression internal
+  why Leftover of the XPath evaluator; no entry point takes it
+
+type io.sirix.api.Filter expert
+  why Extension point: a predicate of a traversal
+  expert filter()
+  expert getTrx()
+  expert setTrx(Object)
+
+type io.sirix.api.ItemList internal
+  why Backs the atomic values of the XPath evaluator
+
+type io.sirix.api.JsonDiff stable
+  why Diff core: the difference of two revisions as JSON
+  stable generateDiff(JsonResourceSession, int, int)
+  stable generateDiff(JsonResourceSession, int, int, long, long)
+
+type io.sirix.api.Movement stable
+  why Support type of the cursor contract
+  stable NONE
+  stable TOPARENT
+
+type io.sirix.api.NodeCursor stable
+  why Transaction core: navigation, the same for readers and writers
+  stable getFirstChildKey()
+  stable getFirstChildKind()
+  stable getKind()
+  stable getLastChildKey()
+  stable getLastChildKind()
+  stable getLeftSiblingKey()
+  stable getLeftSiblingKind()
+  internal getNode()
+  stable getNodeKey()
+  stable getParentKey()
+  stable getParentKind()
+  stable getRightSiblingKey()
+  stable getRightSiblingKind()
+  stable hasFirstChild()
+  stable hasLastChild()
+  stable hasLeftSibling()
+  stable hasNode(long)
+  stable hasParent()
+  stable hasRightSibling()
+  stable moveTo(long)
+  stable moveToDocumentRoot()
+  stable moveToFirstChild()
+  stable moveToLastChild()
+  stable moveToLeftSibling()
+  stable moveToNext()
+  stable moveToNextFollowing()
+  stable moveToParent()
+  stable moveToPrevious()
+  stable moveToRightSibling()
+
+type io.sirix.api.NodeReadOnlyTrx stable
+  why Transaction core: one revision, read
+  stable close()
+  stable getChildCount()
+  stable getCommitCredentials()
+  stable getDescendantCount()
+  internal getDeweyID()
+  stable getHash()
+  stable getId()
+  stable getLastModifiedRevisionNumber()
+  stable getMaxNodeKey()
+  stable getName()
+  stable getNodeKey()
+  internal getPathKind()
+  internal getPathNodeKey()
+  stable getPreviousRevisionNumber()
+  stable getResourceSession()
+  stable getRevisionNumber()
+  stable getRevisionTimestamp()
+  internal getStorageEngineReader()
+  stable getUser()
+  stable getValue()
+  stable getValueBytes()
+  stable hasChildren()
+  stable isClosed()
+  stable isDocumentRoot()
+  internal keyForName(String)
+  stable moveTo(long)
+  internal nameForKey(int)
+  internal storeDeweyIDs()
+  stable valueEquals(byte[])
+
+type io.sirix.api.NodeTrx stable
+  why Transaction core: commit, rollback, revert and conditional writes
+  expert addPostCommitHook(PostCommitHook)
+  expert addPreCommitHook(PreCommitHook)
+  expert awaitPendingAsyncCommit()
+  stable checkPrecondition(WritePrecondition)
+  stable close()
+  stable commit()
+  stable commit(String)
+  stable commit(String, Instant)
+  internal getMutationSequence()
+  internal getPathSummary()
+  internal getStorageEngineWriter()
+  internal getStructuralMutationSequence()
+  stable getUserOfRevisionToRepresent()
+  internal markRollbackOnly(Throwable)
+  stable remove()
+  stable revertTo(int)
+  stable rollback()
+  expert runLocked(Runnable)
+  stable truncateTo(int)
+
+type io.sirix.api.PostCommitHook expert
+  why Extension point: a callback after a commit (JAPI-201)
+  expert postCommit(NodeReadOnlyTrx)
+
+type io.sirix.api.PreCommitHook expert
+  why Extension point: a callback before a commit (JAPI-201)
+  expert preCommit(NodeReadOnlyTrx)
+
+type io.sirix.api.RecordHistoryVisitor expert
+  why Extension point: receives raw records of a history scan
+  expert visit(int, DataRecord)
+
+type io.sirix.api.RecordRunVisitor expert
+  why Extension point: receives raw records of a history scan by runs
+  expert visit(int, int, DataRecord)
+
+type io.sirix.api.ResourceSession stable
+  why Transaction and history core: opens transactions on any revision and lists the revisions
+  internal activeTrxCount()
+  stable beginNodeReadOnlyTrx()
+  stable beginNodeReadOnlyTrx(Instant)
+  stable beginNodeReadOnlyTrx(int)
+  stable beginNodeTrx()
+  stable beginNodeTrx(AfterCommitState)
+  stable beginNodeTrx(int)
+  stable beginNodeTrx(int, AfterCommitState)
+  stable beginNodeTrx(int, TimeUnit)
+  stable beginNodeTrx(int, TimeUnit, AfterCommitState)
+  stable beginNodeTrx(int, int, TimeUnit)
+  stable beginNodeTrx(int, int, TimeUnit, AfterCommitState)
+  internal beginStorageEngineReader()
+  internal beginStorageEngineReader(int)
+  internal beginStorageEngineWriter()
+  internal beginStorageEngineWriter(int)
+  stable close()
+  internal closeSharedReadOnlyTrxs(int)
+  stable getHistory()
+  stable getHistory(int)
+  stable getHistory(int, int)
+  stable getHistoryTimestampsMicros()
+  stable getHistoryTimestampsMicros(int, int)
+  stable getMostRecentRevisionNumber()
+  internal getNodeReadTrxByTrxId(Integer)
+  stable getNodeTrx()
+  internal getOrCreateSharedReadOnlyTrx(int)
+  stable getRecordChangeRevisions(long)
+  stable getResourceConfig()
+  stable getResourcePath()
+  stable getRevisionNumber(Instant)
+  stable getRevisionNumber(Instant, int)
+  internal getRtxIndexController(int)
+  stable getUser()
+  internal getValidTimeReadCache()
+  internal getWtxIndexController(int)
+  internal hasRunningNodeWriteTrx()
+  stable isClosed()
+  internal openDerivedIndexReader(StorageEngineReader)
+  internal openPathSummary()
+  internal openPathSummary(int)
+  expert scanRecordHistory(long, RecordHistoryVisitor)
+  expert scanValueRuns(long, RecordRunVisitor)
+
+type io.sirix.api.RevisionInfo stable
+  why History core: author, time and message of a revision
+  stable RevisionInfo(User, int, Instant, String)
+  stable equals(Object)
+  stable getCommitMessage()
+  stable getRevision()
+  stable getRevisionTimestamp()
+  stable getUser()
+  stable hashCode()
+  stable toString()
+
+type io.sirix.api.SirixAxis expert
+  why Extension point: the root of the traversals
+
+type io.sirix.api.StorageEngineReader internal
+  why Page access below the transactions
+
+type io.sirix.api.StorageEngineReader.RecordPageGuard internal
+  why Page access below the transactions
+
+type io.sirix.api.StorageEngineWriter internal
+  why Page access below the transactions
+
+type io.sirix.api.StorageEngineWriter.WriteSingletonBinder internal
+  why Page access below the transactions
+
+type io.sirix.api.Transaction internal
+  why Coordinator without a supported entry point (JAPI-108)
+
+type io.sirix.api.TransactionManager internal
+  why Coordinator without a supported entry point (JAPI-108)
+
+type io.sirix.api.WritePrecondition stable
+  why Transaction core: the precondition of a conditional write (JAPI-111)
+  stable incarnationId()
+  stable insertionPointUnchanged(long, int, long, long, InsertionSide)
+  stable nodeKey()
+  stable parentKey()
+  stable resourceUnchanged(long, int)
+  stable revision()
+  stable side()
+  stable subtreeUnchanged(long, int, long)
+  stable targetKind()
+  stable toString()
+
+type io.sirix.api.WritePrecondition.InsertionSide stable
+  why Support type of WritePrecondition
+  stable FIRST_CHILD
+  stable LAST_CHILD
+  stable LEFT_SIBLING
+  stable RIGHT_SIBLING
+  stable isChildSide()
+
+type io.sirix.api.WritePrecondition.TargetKind stable
+  why Support type of WritePrecondition
+  stable INSERTION_POINT
+  stable RESOURCE
+  stable SUBTREE
+
+type io.sirix.api.json.JsonNodeReadOnlyTrx stable
+  why Transaction core: one revision of a JSON resource, read
+  stable acceptVisitor(JsonNodeVisitor)
+  stable getBooleanValue()
+  stable getNameBytes()
+  internal getNameKey()
+  stable getNumberValue()
+  stable getResourceSession()
+  stable getUpdateOperations()
+  stable getUpdateOperationsInSubtreeOfNode(SirixDeweyID, long)
+  stable getValue()
+  stable isArray()
+  stable isBooleanValue()
+  internal isFusedSyntheticChild()
+  stable isNullValue()
+  stable isNumberValue()
+  stable isObject()
+  stable isObjectKey()
+  stable isStringValue()
+  stable moveTo(long)
+  stable moveToDocumentRoot()
+  stable moveToFirstChild()
+  stable moveToLastChild()
+  stable moveToLeftSibling()
+  stable moveToNext()
+  stable moveToNextFollowing()
+  stable moveToParent()
+  stable moveToPrevious()
+  stable moveToRightSibling()
+
+type io.sirix.api.json.JsonNodeTrx stable
+  why Transaction core: changes to a JSON resource
+  stable copyNodeWithKey(JsonNodeReadOnlyTrx, InsertPosition)
+  stable copySubtreeAsFirstChild(JsonNodeReadOnlyTrx)
+  stable copySubtreeAsLeftSibling(JsonNodeReadOnlyTrx)
+  stable copySubtreeAsRightSibling(JsonNodeReadOnlyTrx)
+  stable insertArrayAsFirstChild()
+  stable insertArrayAsLastChild()
+  stable insertArrayAsLeftSibling()
+  stable insertArrayAsRightSibling()
+  stable insertBooleanValueAsFirstChild(boolean)
+  stable insertBooleanValueAsLastChild(boolean)
+  stable insertBooleanValueAsLeftSibling(boolean)
+  stable insertBooleanValueAsRightSibling(boolean)
+  stable insertLdjsonAsFirstChild(JsonParser, Commit)
+  stable insertLdjsonAsLastChild(JsonParser, Commit)
+  stable insertNullValueAsFirstChild()
+  stable insertNullValueAsLastChild()
+  stable insertNullValueAsLeftSibling()
+  stable insertNullValueAsRightSibling()
+  stable insertNumberValueAsFirstChild(Number)
+  stable insertNumberValueAsLastChild(Number)
+  stable insertNumberValueAsLeftSibling(Number)
+  stable insertNumberValueAsRightSibling(Number)
+  stable insertObjectAsFirstChild()
+  stable insertObjectAsLastChild()
+  stable insertObjectAsLeftSibling()
+  stable insertObjectAsRightSibling()
+  stable insertObjectRecordAsFirstChild(String, ObjectRecordValue)
+  stable insertObjectRecordAsLastChild(String, ObjectRecordValue)
+  stable insertObjectRecordAsLeftSibling(String, ObjectRecordValue)
+  stable insertObjectRecordAsRightSibling(String, ObjectRecordValue)
+  stable insertObjectRecordWithPrimitiveAsFirstChild(String, ObjectRecordValue)
+  stable insertObjectRecordWithPrimitiveAsRightSibling(String, ObjectRecordValue)
+  stable insertStringValueAsFirstChild(String)
+  stable insertStringValueAsLastChild(String)
+  stable insertStringValueAsLeftSibling(String)
+  stable insertStringValueAsRightSibling(String)
+  stable insertSubtreeAsFirstChild(Item)
+  stable insertSubtreeAsFirstChild(Item, Commit)
+  stable insertSubtreeAsFirstChild(Item, Commit, CheckParentNode)
+  stable insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsFirstChild(JsonParser)
+  stable insertSubtreeAsFirstChild(JsonParser, Commit)
+  stable insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode)
+  stable insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsFirstChild(JsonReader)
+  stable insertSubtreeAsFirstChild(JsonReader, Commit)
+  stable insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode)
+  stable insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsLastChild(Item)
+  stable insertSubtreeAsLastChild(Item, Commit)
+  stable insertSubtreeAsLastChild(Item, Commit, CheckParentNode)
+  stable insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsLastChild(JsonParser)
+  stable insertSubtreeAsLastChild(JsonParser, Commit)
+  stable insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode)
+  stable insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsLastChild(JsonReader)
+  stable insertSubtreeAsLastChild(JsonReader, Commit)
+  stable insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode)
+  stable insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsLeftSibling(Item)
+  stable insertSubtreeAsLeftSibling(Item, Commit)
+  stable insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode)
+  stable insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsLeftSibling(JsonParser)
+  stable insertSubtreeAsLeftSibling(JsonParser, Commit)
+  stable insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode)
+  stable insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsLeftSibling(JsonReader)
+  stable insertSubtreeAsLeftSibling(JsonReader, Commit)
+  stable insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode)
+  stable insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsRightSibling(Item)
+  stable insertSubtreeAsRightSibling(Item, Commit)
+  stable insertSubtreeAsRightSibling(Item, Commit, CheckParentNode)
+  stable insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsRightSibling(JsonParser)
+  stable insertSubtreeAsRightSibling(JsonParser, Commit)
+  stable insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode)
+  stable insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)
+  stable insertSubtreeAsRightSibling(JsonReader)
+  stable insertSubtreeAsRightSibling(JsonReader, Commit)
+  stable insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode)
+  stable insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)
+  stable moveSubtreeToFirstChild(long)
+  stable moveSubtreeToLeftSibling(long)
+  stable moveSubtreeToRightSibling(long)
+  stable remove()
+  stable replaceObjectRecordValue(ObjectRecordValue)
+  stable setBooleanValue(boolean)
+  stable setNumberValue(Number)
+  stable setObjectKeyName(String)
+  stable setStringValue(String)
+
+type io.sirix.api.json.JsonNodeTrx.CheckParentNode internal
+  why Option of the internal bulk inserts
+
+type io.sirix.api.json.JsonNodeTrx.Commit internal
+  why Option of the bulk inserts
+
+type io.sirix.api.json.JsonNodeTrx.LdjsonResult internal
+  why Result of the bulk insert of JSON lines
+
+type io.sirix.api.json.JsonNodeTrx.SkipRootToken internal
+  why Option of the internal bulk inserts
+
+type io.sirix.api.json.JsonResourceSession stable
+  why Transaction core: the session of a JSON resource
+
+type io.sirix.api.visitor.JsonNodeVisitor expert
+  why Extension point: a callback per JSON node kind
+  expert visit(ImmutableArrayNode)
+  expert visit(ImmutableBooleanNode)
+  expert visit(ImmutableJsonDocumentRootNode)
+  expert visit(ImmutableNullNode)
+  expert visit(ImmutableNumberNode)
+  expert visit(ImmutableObjectNode)
+  expert visit(ImmutableStringNode)
+  expert visit(ObjectNamedArrayNode)
+  expert visit(ObjectNamedBooleanNode)
+  expert visit(ObjectNamedNullNode)
+  expert visit(ObjectNamedNumberNode)
+  expert visit(ObjectNamedObjectNode)
+  expert visit(ObjectNamedStringNode)
+
+type io.sirix.api.visitor.NodeVisitor expert
+  why Extension point: the root of the visitors
+
+type io.sirix.api.visitor.VisitResult expert
+  why Support type of the visitors
+
+type io.sirix.api.visitor.VisitResultType expert
+  why Support type of the visitors
+  expert CONTINUE
+  expert SKIPSIBLINGS
+  expert SKIPSUBTREE
+  expert TERMINATE
+
+type io.sirix.api.visitor.XmlNodeVisitor expert
+  why Extension point: a callback per XML node kind
+  expert visit(ImmutableAttributeNode)
+  expert visit(ImmutableComment)
+  expert visit(ImmutableElement)
+  expert visit(ImmutableNamespace)
+  expert visit(ImmutablePI)
+  expert visit(ImmutableText)
+  expert visit(ImmutableXmlDocumentRootNode)
+
+type io.sirix.api.xml.XmlNodeReadOnlyTrx stable
+  why Transaction core: one revision of an XML resource, read
+  stable acceptVisitor(XmlNodeVisitor)
+  stable getAttributeCount()
+  stable getAttributeKey(int)
+  stable getAttributeKeys()
+  stable getChildCount()
+  stable getDescendantCount()
+  internal getDeweyID()
+  internal getFirstChildDeweyID()
+  stable getHash()
+  internal getItemList()
+  internal getLeftSiblingDeweyID()
+  internal getLocalNameKey()
+  stable getName()
+  internal getNameCount(String, NodeKind)
+  internal getNameNode()
+  stable getNamespaceCount()
+  stable getNamespaceKeys()
+  stable getNamespaceURI()
+  internal getNode()
+  internal getParentDeweyID()
+  internal getPathKind()
+  internal getPathNodeKey()
+  internal getPrefixKey()
+  stable getRawValue()
+  stable getResourceSession()
+  internal getRightSiblingDeweyID()
+  internal getStorageEngineReader()
+  stable getType()
+  internal getTypeKey()
+  internal getURIKey()
+  stable getValue()
+  internal getValueNode()
+  stable hasAttributes()
+  stable hasChildren()
+  stable hasNamespaces()
+  stable isAttribute()
+  stable isClosed()
+  stable isComment()
+  stable isDocumentRoot()
+  stable isElement()
+  stable isNameNode()
+  stable isNamespace()
+  stable isPI()
+  stable isStructuralNode()
+  stable isText()
+  stable isValueNode()
+  stable moveTo(long)
+  stable moveToAttribute(int)
+  stable moveToAttributeByName(QNm)
+  stable moveToDocumentRoot()
+  stable moveToFirstChild()
+  stable moveToLastChild()
+  stable moveToLeftSibling()
+  stable moveToNamespace(int)
+  stable moveToNext()
+  stable moveToNextFollowing()
+  stable moveToParent()
+  stable moveToPrevious()
+  stable moveToRightSibling()
+  internal rawNameForKey(int)
+
+type io.sirix.api.xml.XmlNodeTrx stable
+  why Transaction core: changes to an XML resource
+  expert addPostCommitHook(PostCommitHook)
+  expert addPreCommitHook(PreCommitHook)
+  internal beginAtomicOperation()
+  stable close()
+  stable commit()
+  stable commit(String)
+  stable commit(String, Instant)
+  stable copySubtreeAsFirstChild(XmlNodeReadOnlyTrx)
+  stable copySubtreeAsLeftSibling(XmlNodeReadOnlyTrx)
+  stable copySubtreeAsRightSibling(XmlNodeReadOnlyTrx)
+  internal endAtomicOperation()
+  stable insertAttribute(QNm, String)
+  stable insertAttribute(QNm, String, Movement)
+  stable insertCommentAsFirstChild(String)
+  stable insertCommentAsLeftSibling(String)
+  stable insertCommentAsRightSibling(String)
+  stable insertElementAsFirstChild(QNm)
+  stable insertElementAsLeftSibling(QNm)
+  stable insertElementAsRightSibling(QNm)
+  stable insertNamespace(QNm)
+  stable insertNamespace(QNm, Movement)
+  stable insertPIAsFirstChild(String, String)
+  stable insertPIAsLeftSibling(String, String)
+  stable insertPIAsRightSibling(String, String)
+  stable insertSubtreeAsFirstChild(XMLEventReader)
+  stable insertSubtreeAsFirstChild(XMLEventReader, Commit)
+  stable insertSubtreeAsLeftSibling(XMLEventReader)
+  stable insertSubtreeAsLeftSibling(XMLEventReader, Commit)
+  stable insertSubtreeAsRightSibling(XMLEventReader)
+  stable insertSubtreeAsRightSibling(XMLEventReader, Commit)
+  stable insertTextAsFirstChild(String)
+  stable insertTextAsLeftSibling(String)
+  stable insertTextAsRightSibling(String)
+  stable moveSubtreeToFirstChild(long)
+  stable moveSubtreeToLeftSibling(long)
+  stable moveSubtreeToRightSibling(long)
+  stable remove()
+  stable replaceNode(XMLEventReader)
+  stable replaceNode(XmlNodeReadOnlyTrx)
+  stable revertTo(int)
+  stable rollback()
+  stable setName(QNm)
+  stable setValue(String)
+  stable truncateTo(int)
+
+type io.sirix.api.xml.XmlNodeTrx.Commit internal
+  why Option of the bulk inserts
+
+type io.sirix.api.xml.XmlResourceSession stable
+  why Transaction core: the session of an XML resource
+
+type io.sirix.diff.DiffDepth stable
+  why Support type of DiffObserver
+  stable DiffDepth(int, int)
+  stable getNewDepth()
+  stable getOldDepth()
+
+type io.sirix.diff.DiffFactory stable
+  why Diff core: compares two revisions node by node
+  stable builder(XmlResourceSession, int, int, DiffOptimized, Set)
+  stable invokeFullXmlDiff(Builder)
+  stable invokeJsonDiff(Builder)
+  stable invokeStructuralXmlDiff(Builder)
+
+type io.sirix.diff.DiffFactory.Builder stable
+  why Diff core: the settings of a comparison
+  stable Builder(ResourceSession, int, int, DiffOptimized, Set)
+  internal diffAlgorithm(DiffAlgorithm)
+  stable hashKind(HashType)
+  internal isGUI(boolean)
+  stable newDepth(int)
+  stable newStartKey(long)
+  stable oldDepth(int)
+  stable oldMaxDepth(long)
+  stable oldStartKey(long)
+  internal requestWork(DiffReadWork)
+  stable skipSubtrees(boolean)
+
+type io.sirix.diff.DiffFactory.DiffOptimized stable
+  why Support type of DiffFactory: whether hashes prune the comparison
+  stable HASHED
+  stable NO
+
+type io.sirix.diff.DiffFactory.DiffType stable
+  why Support type of DiffFactory: what happened to a node
+  stable DELETED
+  stable INSERTED
+  stable MOVEDFROM
+  stable MOVEDTO
+  stable REPLACED
+  stable REPLACEDNEW
+  stable REPLACEDOLD
+  stable SAME
+  stable SAMEHASH
+  stable UPDATED
+
+type io.sirix.diff.DiffObserver stable
+  why Diff core: the callback users implement for a comparison
+  stable diffDone()
+  stable diffListener(DiffType, long, long, DiffDepth)
+
+type io.sirix.exception.SirixException stable
+  why Error contract (JAPI-106)
+  stable SirixException(String)
+  stable SirixException(String, Object[])
+  stable SirixException(String, Throwable)
+  stable SirixException(String[])
+  stable SirixException(Throwable)
+  stable SirixException(Throwable, String, Object[])
+  stable concat(String[])
+
+type io.sirix.exception.SirixIOException stable
+  why Error contract (JAPI-106): input or output failed
+  stable SirixIOException(String)
+  stable SirixIOException(String, Throwable)
+  stable SirixIOException(Throwable)
+
+type io.sirix.exception.SirixPreconditionFailedException stable
+  why Error contract (JAPI-111): a conditional write that was refused
+  stable SirixPreconditionFailedException(WritePrecondition, Failure, long, int)
+  stable getCurrentIncarnationId()
+  stable getFailure()
+  stable getHeadRevision()
+  stable getPrecondition()
+  stable getTargetKind()
+  stable getTokenIncarnationId()
+  stable getTokenRevision()
+
+type io.sirix.exception.SirixPreconditionFailedException.Failure stable
+  why Support type of SirixPreconditionFailedException
+  stable INCARNATION_MISMATCH
+  stable REVISION_AFTER_HEAD
+  stable REVISION_BEFORE_LAST_REVERT
+  stable TARGET_ABSENT
+  stable TARGET_CHANGED
+  stable description()
+
+type io.sirix.exception.SirixRevisionPrunedException stable
+  why Error contract (JAPI-106): a revision that retention removed
+  stable SirixRevisionPrunedException(int, Instant)
+  stable getRevision()
+  stable getTimestamp()
+
+type io.sirix.exception.SirixUsageException stable
+  why Error contract (JAPI-106): wrong use
+  stable SirixUsageException(String[])
+
+type io.sirix.exception.UnsupportedStoreFeatureException stable
+  why Error contract (JAPI-106): a store that needs an unknown feature
+  stable UnsupportedStoreFeatureException(String)
+
+type io.sirix.io.StorageType stable
+  why Configuration core: the storage backend of a resource
+  stable FILE
+  stable FILE_CHANNEL
+  stable IN_MEMORY
+  stable IO_URING
+  stable MEMORY_MAPPED
+  stable S3
+  internal CACHE_REPOSITORY
+  internal DEFAULT_REVISION_FILE_DATA_CACHE_MAX_SIZE
+  internal REVISION_FILE_DATA_CACHE_SIZE_PROPERTY
+  internal REVISION_INDEX_REPOSITORY
+  internal clearRevisionMetadataCaches()
+  internal fromString(String)
+  internal getInstance(ResourceConfiguration)
+  internal getInstance(ResourceConfiguration, Proof)
+  internal getRevisionIndexHolder(ResourceConfiguration)
+  internal getStorage(ResourceConfiguration)
+  internal getStorage(ResourceConfiguration, Proof)
+  internal isExternalProvider(String)
+
+type io.sirix.query.ImplicitRevisionResolver internal
+  why How a paged query pins the revisions it does not name (QRY-801)
+
+type io.sirix.query.SirixCompileChain stable
+  why Query core: compiles a query against the stores
+  internal SirixCompileChain(XmlDBStore, JsonDBStore)
+  internal SirixCompileChain(XmlDBStore, JsonDBStore, boolean, boolean)
+  internal SirixCompileChain(XmlDBStore, JsonDBStore, boolean, boolean, JsonResourceSession)
+  internal SirixCompileChain(XmlDBStore, JsonDBStore, boolean, boolean, JsonResourceSession, int)
+  internal OPTIMIZE
+  stable close()
+  internal collectPendingHistograms()
+  stable compile(String)
+  stable create()
+  internal createParallel(XmlDBStore, JsonDBStore)
+  internal createParallel(XmlDBStore, JsonDBStore, boolean)
+  internal createParallelWithMorsel(XmlDBStore, JsonDBStore)
+  stable createWithJsonStore(JsonDBStore)
+  stable createWithJsonStore(JsonDBStore, JsonResourceSession)
+  internal createWithJsonStoreWithoutAutoWiring(JsonDBStore)
+  internal createWithMorsel(XmlDBStore, JsonDBStore)
+  stable createWithNodeAndJsonStore(XmlDBStore, JsonDBStore)
+  stable createWithNodeAndJsonStore(XmlDBStore, JsonDBStore, JsonResourceSession, int)
+  stable createWithNodeStore(XmlDBStore)
+  internal getMesh()
+  internal getOptimizer(Map)
+  internal getTranslator(Map)
+  internal parse(String)
+
+type io.sirix.query.SirixQueryContext stable
+  why Query core: the context a query runs in
+  internal addPendingUpdate(UpdateOp)
+  stable applyUpdates()
+  stable bind(QNm, Sequence)
+  internal borrowDerivedAggregateCatchUp(StorageEngineReader)
+  internal borrowDerivedAggregateReader(StorageEngineReader)
+  stable close()
+  stable create()
+  stable createWithJsonStore(JsonDBStore)
+  stable createWithJsonStoreAndCommitStrategy(JsonDBStore, CommitStrategy)
+  stable createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy)
+  stable createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy, String, Instant)
+  stable createWithNodeStore(XmlDBStore)
+  stable createWithNodeStoreAndCommitStrategy(XmlDBStore, CommitStrategy)
+  stable getBaseUri()
+  stable getCommitMessage()
+  stable getContextItem()
+  stable getDate()
+  stable getDateTime()
+  stable getDefaultDocument()
+  stable getDefaultJsonCollection()
+  stable getDefaultNodeCollection()
+  stable getImplicitTimezone()
+  stable getItemType()
+  stable getJsonItemStore()
+  internal getNodeFactory()
+  stable getNodeStore()
+  stable getTime()
+  internal getUpdateList()
+  stable isBound(QNm)
+  stable resolve(QNm)
+  internal resolveRevision(JsonResourceSession, Instant)
+  stable setContextItem(Item)
+  stable setDefaultDocument(Node)
+  stable setDefaultJsonCollection(JsonCollection)
+  stable setDefaultNodeCollection(NodeCollection)
+  internal setUpdateList(UpdateList)
+
+type io.sirix.query.SirixQueryContext.CommitStrategy stable
+  why Support type of SirixQueryContext
+  stable AUTO
+  stable EXPLICIT
+
+type io.sirix.query.json.BasicJsonDBStore stable
+  why Query core: the JSON store users build
+  internal addDatabase(JsonDBCollection, Database)
+  stable close()
+  stable create(String)
+  stable create(String, Path)
+  stable create(String, Path, Object)
+  stable create(String, Set)
+  stable create(String, Set, Object)
+  stable create(String, String)
+  stable create(String, String, JsonParser)
+  stable create(String, String, JsonParser, ProjectionSpec)
+  stable create(String, String, JsonParser, ProjectionSpec, boolean)
+  stable create(String, String, JsonParser, boolean)
+  stable create(String, String, JsonReader)
+  stable create(String, String, JsonReader, Object)
+  stable create(String, String, JsonReader, ProjectionSpec)
+  stable create(String, String, Object)
+  stable create(String, String, Path)
+  stable create(String, String, Path, Object)
+  stable create(String, String, String)
+  stable create(String, String, String, Object)
+  stable createFromJsonStrings(String, Stream)
+  stable createFromJsonStrings(String, Stream, Object)
+  stable createFromPaths(String, Stream)
+  stable createFromUris(String, List, Object)
+  internal createParallel(String, String, InputStream)
+  internal createParallel(String, String, InputStream, ProjectionSpec)
+  internal createParallel(String, String, Reader)
+  internal createParallel(String, String, Reader, ProjectionSpec)
+  internal databaseDirectory(String)
+  stable drop(String)
+  stable drop(String, Path)
+  internal getCollectionClassificationCount()
+  internal getLocation()
+  internal hasOnlyStockCollections()
+  internal implicitRevisions()
+  stable lookup(String)
+  stable makeDir(String)
+  stable newBuilder()
+  internal options()
+  internal registerWriteSession(JsonResourceSession)
+  internal removeDatabase(Database)
+
+type io.sirix.query.json.BasicJsonDBStore.Builder stable
+  why Query core: the settings of the JSON store
+  stable build()
+  stable buildPathStatistics(boolean)
+  stable buildPathSummary(boolean)
+  stable hashType(HashType)
+  internal implicitRevisions(ImplicitRevisionResolver)
+  stable location(Path)
+  stable numberOfNodesBeforeAutoCommit(int)
+  stable storageType(StorageType)
+  stable storeDeweyIds(boolean)
+  stable storeNodeHistory(boolean)
+  internal useAsyncFlushForImports(boolean)
+  stable versioningType(VersioningType)
+
+type io.sirix.query.json.JsonDBCollection stable
+  why Query core: one JSON database as a collection
+  stable add(String, JsonReader)
+  stable add(String, JsonReader, Object)
+  internal addAll(List, Object)
+  internal addAllFromUris(List, Object)
+  stable close()
+  internal getDatabase()
+  internal getID()
+  internal getJsonDBStore()
+  internal setJsonDBStore(JsonDBStore)
+
+type io.sirix.query.json.JsonDBStore stable
+  why Query core: the databases a JSON query sees
+  internal addDatabase(JsonDBCollection, Database)
+  stable close()
+  stable create(String)
+  stable create(String, Path)
+  stable create(String, Path, Object)
+  stable create(String, Set)
+  stable create(String, Set, Object)
+  stable create(String, String)
+  stable create(String, String, JsonReader)
+  stable create(String, String, JsonReader, Object)
+  stable create(String, String, Object)
+  stable create(String, String, Path)
+  stable create(String, String, Path, Object)
+  stable create(String, String, String)
+  stable create(String, String, String, Object)
+  stable createFromJsonStrings(String, Stream)
+  stable createFromJsonStrings(String, Stream, Object)
+  stable createFromPaths(String, Stream)
+  stable createFromUris(String, List, Object)
+  internal databaseDirectory(String)
+  stable drop(String)
+  stable drop(String, Path)
+  internal implicitRevisions()
+  stable lookup(String)
+  stable makeDir(String)
+  internal options()
+  internal registerWriteSession(JsonResourceSession)
+  internal removeDatabase(Database)
+
+type io.sirix.query.node.BasicXmlDBStore stable
+  why Query core: the XML store users build
+  stable close()
+  stable create(String)
+  stable create(String, NodeSubtreeParser)
+  stable create(String, NodeSubtreeParser, String, Instant)
+  stable create(String, Stream)
+  stable create(String, String, NodeSubtreeParser)
+  stable create(String, String, NodeSubtreeParser, String, Instant)
+  internal databaseDirectory(String)
+  stable drop(String)
+  internal getLocation()
+  internal implicitRevisions()
+  stable lookup(String)
+  stable makeDir(String)
+  stable newBuilder()
+
+type io.sirix.query.node.BasicXmlDBStore.Builder stable
+  why Query core: the settings of the XML store
+  stable build()
+  stable buildPathStatistics(boolean)
+  stable buildPathSummary(boolean)
+  stable hashType(HashType)
+  internal implicitRevisions(ImplicitRevisionResolver)
+  stable location(Path)
+  stable numberOfNodesBeforeAutoCommit(int)
+  stable storageType(StorageType)
+  stable storeDeweyIds(boolean)
+  stable storeNodeHistory(boolean)
+  stable versioningType(VersioningType)
+
+type io.sirix.query.node.XmlDBCollection stable
+  why Query core: one XML database as a collection
+  stable add(NodeSubtreeParser)
+  stable add(String, NodeSubtreeParser)
+  stable add(String, NodeSubtreeParser, String, Instant)
+  internal addAll(List)
+  stable close()
+  internal getDatabase()
+  stable getDocument()
+  stable getDocument(Instant)
+  stable getDocument(String)
+  stable getDocument(String, Instant)
+  stable getDocument(String, int)
+  stable getDocument(int)
+  stable getDocuments()
+  internal getID()
+
+type io.sirix.query.node.XmlDBStore stable
+  why Query core: the databases an XML query sees
+  stable close()
+  stable create(String)
+  stable create(String, NodeSubtreeParser)
+  stable create(String, NodeSubtreeParser, String, Instant)
+  stable create(String, Stream)
+  stable create(String, String, NodeSubtreeParser)
+  stable create(String, String, NodeSubtreeParser, String, Instant)
+  internal databaseDirectory(String)
+  stable drop(String)
+  internal implicitRevisions()
+  stable lookup(String)
+  stable makeDir(String)
+
+type io.sirix.service.json.BasicJsonDiff stable
+  why Diff core: the JsonDiff users create
+  stable BasicJsonDiff(String)
+  internal BasicJsonDiff(String, DiffReadWork)
+  internal diffDone()
+  internal diffListener(DiffType, long, long, DiffDepth)
+  stable generateDiff(JsonResourceSession, int, int)
+  stable generateDiff(JsonResourceSession, int, int, long, long)
+  stable generateDiff(JsonResourceSession, int, int, long, long, boolean)
+  internal generateDiffForReplay(JsonResourceSession, int, int)
+
+type io.sirix.settings.VersioningType stable
+  why Configuration core: the versioning strategy of a resource
+  stable DIFFERENTIAL
+  stable FULL
+  stable INCREMENTAL
+  stable SLIDING_SNAPSHOT
+  internal bumpHOTPageFragmentChain(PageReference, int, int, int, long, long)
+  internal carryForwardAgingHOTEntries(List, HOTLeafPage)
+  internal carryForwardDifferentialDelta(HOTLeafPage, HOTLeafPage)
+  internal carryForwardEntriesReemitted()
+  internal carryForwardRotations()
+  internal combineHOTLeafPages(List, int, StorageEngineReader)
+  internal combineHOTLeafPagesForModification(HOTLeafPage, int, StorageEngineReader, PageReference)
+  internal combineOwnedRecordPagesForModification(List, int, StorageEngineReader, PageReference, TransactionIntentLog)
+  internal combineRecordPages(List, int, StorageEngineReader)
+  internal combineRecordPagesForModification(List, int, StorageEngineReader, PageReference, TransactionIntentLog)
+  internal combineRegionRebuildNanos()
+  internal combineSlotCopyNanos()
+  internal combineSlotsCopied()
+  internal completeDumpShortCircuits()
+  internal completeDumpsWalkedPast()
+  internal copySlotPreservingMetadata(KeyValueLeafPage, KeyValueLeafPage, int, int, FsstAwareSlotCopier)
+  internal fragmentsWalked()
+  internal fromString(String)
+  internal getRevisionRoots(int, int)
+  internal hotMergeDiagEnabled()
+  internal hotSlidingSnapshotEvicts(PageReference, int)
+  internal multiFragmentMerges()
+  internal ownedReplaysKeepingFsstBinding()
+  internal pointFragmentsWalked()
+  internal pointLeafReads()
+  internal propagateFsstSymbolTable(KeyValuePage, KeyValuePage)
+  internal recordHOTPointRead(int)
+  internal resetCombineDiag()
+  internal resetFragmentMergeCounters()
+  internal singleFragmentReads()

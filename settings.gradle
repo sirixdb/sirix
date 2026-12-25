@@ -22,6 +22,8 @@ include(':sirix-mcp')
 include(':sirix-native')
 // CI-only PIT plugins for the PR mutation lane (CONV-205); never published.
 include(':sirix-pit-changed-lines')
+// CI-only inventory of the public Java API (JAPI-115, JAPI-116); never published.
+include(':sirix-api-manifest')
 // Spell each project directory out literally, never compute it: the CONV-205 lane reads this text.
 project(':sirix-core').projectDir = file('bundles/sirix-core')
 project(':sirix-query').projectDir = file('bundles/sirix-query')
@@ -33,3 +35,4 @@ project(':sirix-benchmarks').projectDir = file('bundles/sirix-benchmarks')
 project(':sirix-mcp').projectDir = file('bundles/sirix-mcp')
 project(':sirix-native').projectDir = file('bundles/sirix-native')
 project(':sirix-pit-changed-lines').projectDir = file('tools/pit-changed-lines')
+project(':sirix-api-manifest').projectDir = file('tools/api-manifest')

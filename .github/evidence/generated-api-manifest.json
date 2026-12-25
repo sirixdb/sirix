@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "api-manifest-tool-mutation",
+      "kind": "command",
+      "commit": "7e18042b690b01ed4b440ee07333a9349ebab11a",
+      "argv": [
+        "bash",
+        "-c",
+        "./gradlew :sirix-api-manifest:classes && (cd tools/api-manifest/build/classes/java/main && find io -name '*.class' ! -name package-info.class | sed 's/[.]class$//;s#/#.#g' | sort) > build/api-manifest-targets.txt && ./gradlew :sirix-api-manifest:pitest --no-configuration-cache -PprMutationModule=sirix-api-manifest -PprMutationTargetsFile=build/api-manifest-targets.txt -PprMutationReportDir=build/api-manifest-pit -PprMutationTests=io.sirix.apimanifest.SignatureTest,io.sirix.apimanifest.ManifestTest,io.sirix.apimanifest.TiersTest,io.sirix.apimanifest.ApiBaselineTest,io.sirix.apimanifest.CompatibilityGateTest && ! grep -qE \"status='(SURVIVED|NO_COVERAGE)'\" build/api-manifest-pit/mutations.xml"
+      ],
+      "exit": 0,
+      "rerun": false
+    }
+  ]
+}

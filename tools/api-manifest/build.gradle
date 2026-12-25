@@ -1,0 +1,101 @@
+// ═══════════════════════════════════════════════════════════════════════════
+// The generated inventory of the public Java API and the comparison with a frozen release
+// (JAPI-110, JAPI-115, JAPI-116 in spec/JAPI-java-api.md):
+//   * test                — fails when spec/JAPI-stable-api-manifest.md differs from the compiled
+//     classes, and when the build breaks a release frozen in spec/api-baseline.
+//   * updateApiManifest   — writes the generated part of the manifest.
+//   * freezeApiBaseline   — freezes the current API: -PapiBaseline=<major.minor.patch>.
+// CI-only tooling: it ships with no Sirix artifact and is never published.
+// ═══════════════════════════════════════════════════════════════════════════
+
+import org.gradle.api.publish.maven.tasks.AbstractPublishToMaven
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.plugins.signing.Sign
+
+description = 'Inventory of the public Java API and its comparison with frozen releases (CI only).'
+
+configurations {
+    // The engine is input data here, no dependency: its classes are read and never loaded.
+    engineClasspath
+}
+
+dependencies {
+    implementation 'com.github.siom79.japicmp:japicmp:0.28.0'
+
+    engineClasspath project(':sirix-core')
+    engineClasspath project(':sirix-query')
+
+    // @Verifies only.
+    testImplementation(project(path: ':sirix-core', configuration: 'testArtifacts')) { transitive = false }
+    testImplementation testLibraries.junitJupiterApi
+    testImplementation testLibraries.junitJupiterParams
+    testImplementation testLibraries.jqwik
+    testRuntimeOnly testLibraries.junitJupiterEngine
+    testRuntimeOnly testLibraries.junitPlatformLauncher
+}
+
+// Source directory in the repository -> the classes compiled from it.
+def engineRoots = [':sirix-core': 'bundles/sirix-core', ':sirix-query': 'bundles/sirix-query']
+def engineClasses = files()
+def engineArguments = []
+engineRoots.each { path, directory ->
+    def classes = project(path).layout.buildDirectory.dir('classes/java/main')
+    engineClasses.from(classes)
+    engineClasses.builtBy("${path}:compileJava")
+    engineArguments.add("${directory}/src/main/java=${classes.get().asFile}".toString())
+}
+
+test {
+    useJUnitPlatform()
+    // No Sirix engine and no preview feature: class files are data for this module.
+    jvmArgs = []
+    minHeapSize = '64m'
+    maxHeapSize = '512m'
+    inputs.files(engineClasses).withPropertyName('engineClasses')
+    inputs.files(rootProject.file('spec/JAPI-stable-api-manifest.md'), rootProject.file('spec/JAPI-api-tiers.txt'))
+          .withPropertyName('manifest')
+    inputs.files(fileTree(rootProject.file('spec/api-baseline'))).withPropertyName('baselines')
+    systemProperty 'sirix.api.repository', rootDir.absolutePath
+    systemProperty 'sirix.api.roots', engineArguments.join(File.pathSeparator)
+    def libraries = configurations.engineClasspath
+    inputs.files(libraries).withPropertyName('engineClasspath')
+    doFirst {
+        systemProperty 'sirix.api.libraries', libraries.asPath
+    }
+}
+
+def launcher = javaToolchains.launcherFor(java.toolchain)
+
+tasks.register('updateApiManifest', JavaExec) {
+    group = 'documentation'
+    description = 'Writes the generated part of spec/JAPI-stable-api-manifest.md (JAPI-115).'
+    inputs.files(engineClasses)
+    javaLauncher = launcher
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'io.sirix.apimanifest.Main'
+    args(['update', rootDir.absolutePath] + engineArguments)
+}
+
+tasks.register('freezeApiBaseline', JavaExec) {
+    group = 'documentation'
+    description = 'Freezes the current API as release -PapiBaseline=<major.minor.patch> (JAPI-116).'
+    inputs.files(engineClasses)
+    javaLauncher = launcher
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'io.sirix.apimanifest.Main'
+    args(['freeze', providers.gradleProperty('apiBaseline').getOrElse(''), rootDir.absolutePath] + engineArguments)
+}
+
+// The class files run on an ordinary JVM; see tools/pit-changed-lines for the same choice.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs = options.compilerArgs.findAll {
+        it != '--enable-preview' && it != '--add-modules=jdk.incubator.vector'
+    }
+}
+
+tasks.withType(AbstractPublishToMaven).configureEach {
+    enabled = false
+}
+tasks.withType(Sign).configureEach {
+    enabled = false
+}
