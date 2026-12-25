@@ -8206,8 +8206,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     private final int[] pages;
     private final RoaringBitmap[] recordBuffers;
     private final long totalPages;
-    /** Where the bitmap goes: the handle of the content this scan reads. Set only when recording. */
-    private PageSkipRegistry.@Nullable Handle bitmaps;
+    /** Taken before the scan reads: with the revision, the content its bitmap describes (QRY-403). */
+    private final long incarnationId = session.getResourceConfig().getIncarnationId();
 
     PageScanSchedule(final int[] pages, final RoaringBitmap[] recordBuffers, final long totalPages) {
       this.pages = pages;
@@ -8256,7 +8256,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (final RoaringBitmap b : recordBuffers)
         merged.or(b);
       merged.runOptimize();
-      bitmaps.record(anchorNameKey, merged, totalPages);
+      PageSkipBitmaps.handleFor(projectionRegistryKey, incarnationId, revision)
+                     .record(anchorNameKey, merged, totalPages);
     }
   }
 
@@ -8311,9 +8312,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final RoaringBitmap[] buffers = new RoaringBitmap[eff];
     for (int i = 0; i < eff; i++)
       buffers[i] = new RoaringBitmap();
-    final PageScanSchedule recording = new PageScanSchedule(null, buffers, totalPages);
-    recording.bitmaps = handle;
-    return recording;
+    return new PageScanSchedule(null, buffers, totalPages);
   }
 
   /**

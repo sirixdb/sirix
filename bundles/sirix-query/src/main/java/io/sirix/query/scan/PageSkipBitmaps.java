@@ -27,8 +27,8 @@ final class PageSkipBitmaps {
   private PageSkipBitmaps() {}
 
   /**
-   * Called once per scan, before it reads. The scan records into the returned handle, also when a
-   * newer revision takes the registry over meanwhile.
+   * Called when a scan is planned and again when it publishes, with the incarnation read before it
+   * started.
    *
    * @return the registry's handle, emptied when it held another content; for a revision older than
    *         the newest one scanned a handle of its own, so that the newer bitmaps stay

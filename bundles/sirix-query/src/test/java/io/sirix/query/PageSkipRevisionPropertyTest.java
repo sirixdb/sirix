@@ -66,11 +66,29 @@ final class PageSkipRevisionPropertyTest {
       create(database, false);
       final List<List<Integer>> revisions = new ArrayList<>(List.of(List.of(5)));
       assertRevisions(directory, revisions);
-      assertArrayEquals(new int[] {0}, pagesWithTheField(database));
+      assertArrayEquals(new int[] {0}, pagesWithTheField(database, "b"));
 
       apply(database, new Step(Change.APPEND, 7), revisions);
       assertRevisions(directory, revisions);
-      assertArrayEquals(new int[] {0, 1}, pagesWithTheField(database));
+      assertArrayEquals(new int[] {0, 1}, pagesWithTheField(database, "b"));
+    } finally {
+      SirixFiles.recursiveRemove(directory);
+    }
+  }
+
+  /** A page list is reused only if the next scan of the same revision does not lose it. */
+  @Example
+  void aRevisionKeepsThePagesOfEveryFieldScanned() throws IOException {
+    final Path directory = Files.createTempDirectory("page-skip");
+    try {
+      final Path database = directory.resolve(DATABASE);
+      create(database, false);
+      assertRevisions(directory, List.of(List.of(5)));
+      assertEquals(String.valueOf(RECORDS_WITHOUT_THE_FIELD), evaluate(directory,
+          "count(for $r in jn:doc('" + DATABASE + "','" + RESOURCE + "',1)[] where $r.a ge 0 return $r)"));
+
+      assertArrayEquals(new int[] {0}, pagesWithTheField(database, "b"));
+      assertArrayEquals(new int[] {0, 1}, pagesWithTheField(database, "a"));
     } finally {
       SirixFiles.recursiveRemove(directory);
     }
@@ -89,12 +107,12 @@ final class PageSkipRevisionPropertyTest {
       apply(database, new Step(Change.APPEND, 7), revisions);
       apply(database, new Step(Change.APPEND, 8), revisions);
       assertRevisions(directory, revisions);
-      assertArrayEquals(new int[] {0, 1}, pagesWithTheField(database));
+      assertArrayEquals(new int[] {0, 1}, pagesWithTheField(database, "b"));
 
       apply(database, new Step(Change.TRUNCATE, 0), revisions);
       apply(database, new Step(Change.REMOVE_LAST, 0), revisions);
       assertRevisions(directory, revisions);
-      assertArrayEquals(new int[] {0}, pagesWithTheField(database));
+      assertArrayEquals(new int[] {0}, pagesWithTheField(database, "b"));
     } finally {
       SirixFiles.recursiveRemove(directory);
     }
@@ -134,11 +152,11 @@ final class PageSkipRevisionPropertyTest {
   }
 
   /** The pages later scans of the newest revision read. */
-  private static int[] pagesWithTheField(final Path path) {
+  private static int[] pagesWithTheField(final Path path, final String field) {
     try (final var database = Databases.openJsonDatabase(path);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
       return PageSkipRegistry.lookup(session.getResourceConfig().getResource().toString())
-                             .pagesForOrNull("b".hashCode());
+                             .pagesForOrNull(field.hashCode());
     }
   }
 
