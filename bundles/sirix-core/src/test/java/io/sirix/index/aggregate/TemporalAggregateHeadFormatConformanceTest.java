@@ -72,7 +72,7 @@ final class TemporalAggregateHeadFormatConformanceTest {
             : 1;
         final long[] ids = {base + largest, 1, Math.max(1, base + (largest >>> 1))};
         final GroupHead head =
-            new GroupHead(1, 6, Arrays.copyOf(ids, count), Arrays.copyOf(new byte[] {6, 5, 2}, count));
+            new GroupHead(1, 6, Arrays.copyOf(ids, count), Arrays.copyOf(new byte[] {6, 5, 4}, count));
         final byte[] bytes = head.encode();
         assertArrayEquals(model(head), bytes);
         assertArrayEquals(head.parts(), GroupHead.decode(bytes).parts());

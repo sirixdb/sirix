@@ -1162,8 +1162,8 @@ class = "io.sirix.index.changelog.ChangeLogGroupKey"
 tests = ["io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest"]
 
 [[association]]
-class = "io.sirix.page.pax.BitUnpackSimd"
-tests = ["io.sirix.page.pax.BitUnpackSimdHeapTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest", "io.sirix.page.pax.ColumnKernelFuzzTest"]
+class = "io.sirix.page.pax.HeapBits"
+tests = ["io.sirix.page.pax.HeapBitsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.TemporalAggregateRoute"

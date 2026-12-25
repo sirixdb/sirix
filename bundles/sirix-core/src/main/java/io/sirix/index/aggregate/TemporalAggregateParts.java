@@ -9,8 +9,8 @@ import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.longs.Long2LongRBTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectRBTreeMap;
 import io.sirix.index.aggregate.TemporalAggregatePacking.Output;
-import io.sirix.page.pax.BitUnpackSimd;
-import io.sirix.page.pax.BitUnpackSimd.Appender;
+import io.sirix.page.pax.HeapBits;
+import io.sirix.page.pax.HeapBits.Appender;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.ByteBuffer;
@@ -1602,7 +1602,7 @@ public final class TemporalAggregateParts {
         turnTo((int) Math.min((position >>> 3) / CHUNK_STRIDE, lastChunk));
         offset = position - windowStart;
       }
-      return BitUnpackSimd.decodeAt(window, offset, width);
+      return HeapBits.decodeAt(window, offset, width);
     }
 
     private void turnTo(final int chunk) {
@@ -1650,7 +1650,7 @@ public final class TemporalAggregateParts {
             : firstEndpoint(chunk + 1);
         turnTo(chunk);
       }
-      return from + BitUnpackSimd.countThrough(window, endpointsStart + (long) from * coordinateWidth - windowStart,
+      return from + HeapBits.countThrough(window, endpointsStart + (long) from * coordinateWidth - windowStart,
           coordinateWidth, to - from, target);
     }
 

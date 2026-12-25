@@ -1,12 +1,11 @@
 package io.sirix.index.aggregate;
 
-import io.sirix.page.pax.BitUnpackSimd;
+import io.sirix.page.pax.HeapBits;
 
 
 /**
  * The numbers around the packed fields of aggregate slots (FMT-601, FMT-602): shortest LEB128
- * numbers and an append-only output. The packed fields themselves are those of
- * {@link BitUnpackSimd}.
+ * numbers and an append-only output. The packed fields themselves are those of {@link HeapBits}.
  */
 final class TemporalAggregatePacking {
   /** The bit of every byte that says that the number goes on. */
@@ -42,8 +41,8 @@ final class TemporalAggregatePacking {
     if (first < 128) {
       return first;
     }
-    if (offset < bytes.length - Long.BYTES + 1) {
-      final long word = BitUnpackSimd.decodeAt(bytes, (long) offset << 3, Long.SIZE);
+    if (offset < bytes.length - (Long.BYTES - 1)) {
+      final long word = HeapBits.decodeAt(bytes, (long) offset << 3, Long.SIZE);
       final long ends = ~word & CONTINUATIONS;
       if (ends != 0) {
         return joined(word & (ends ^ ends - 1), ends);
@@ -136,8 +135,8 @@ final class TemporalAggregatePacking {
     /**
      * Ends the whole bytes. The packed fields follow in the returned appender, which must be finished.
      */
-    BitUnpackSimd.Appender packed() {
-      return new BitUnpackSimd.Appender(bytes, at);
+    HeapBits.Appender packed() {
+      return new HeapBits.Appender(bytes, at);
     }
 
     byte[] bytes() {
