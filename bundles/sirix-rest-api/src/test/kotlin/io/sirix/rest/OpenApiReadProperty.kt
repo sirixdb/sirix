@@ -72,8 +72,9 @@ class OpenApiReadProperty {
     }
 
     private companion object {
-        val endpoint = CompletableDeferred<Pair<WebClient, Int>>()
-        val finished = CompletableDeferred<Unit>()
+        // Set in startServer(): one JVM can run this class more than once, as the mutation lane does.
+        lateinit var endpoint: CompletableDeferred<Pair<WebClient, Int>>
+        lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
         lateinit var server: Deferred<Unit>
 
@@ -81,6 +82,8 @@ class OpenApiReadProperty {
         @JvmStatic
         @BeforeContainer
         fun startServer() {
+            endpoint = CompletableDeferred()
+            finished = CompletableDeferred()
             directory = Files.createTempDirectory("openapi-read")
             server = CoroutineScope(Dispatchers.IO).async {
                 OfflineRestServer.withHttp(directory) { client, port ->

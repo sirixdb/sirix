@@ -175,22 +175,27 @@ class RestPathSummaryProperty {
     }
 
     private companion object {
-        val endpoint = CompletableDeferred<Pair<WebClient, Int>>()
-        val finished = CompletableDeferred<Unit>()
         val parser: DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        // Set in start(): one JVM can run this class more than once, as the mutation lane does.
+        lateinit var endpoint: CompletableDeferred<Pair<WebClient, Int>>
+        lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
         lateinit var server: Deferred<Unit>
         lateinit var json: Database<JsonResourceSession>
         lateinit var xml: Database<XmlResourceSession>
 
         /** The expected classes per revision; bootstrap has none. */
-        val jsonHistory = mutableListOf<Map<List<JsonObject>, Int>>(emptyMap())
-        val xmlHistory = mutableListOf<Map<List<JsonObject>, Int>>(emptyMap())
+        lateinit var jsonHistory: MutableList<Map<List<JsonObject>, Int>>
+        lateinit var xmlHistory: MutableList<Map<List<JsonObject>, Int>>
 
         /** One server and one resource per format for all tries, so the history grows. */
         @JvmStatic
         @BeforeContainer
         fun start() {
+            endpoint = CompletableDeferred()
+            finished = CompletableDeferred()
+            jsonHistory = mutableListOf(emptyMap())
+            xmlHistory = mutableListOf(emptyMap())
             directory = Files.createTempDirectory("path-summary")
             val jsonPath = DescendantCountRestSupport.database(directory, "json")
             val xmlPath = DescendantCountRestSupport.database(directory, "xml")
