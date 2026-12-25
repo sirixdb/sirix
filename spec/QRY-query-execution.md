@@ -5,8 +5,9 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 `master` `e6515a9ffa0a9565db7baa024b1a9a9c42ec63c0` (28 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
-descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver, and
-QRY-802, which is `partial` since the failed-query release.
+descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
+QRY-802, which is `partial` since the failed-query release, and QRY-803 and QRY-804, which are
+`partial` since the reader-ownership fix.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
@@ -45,7 +46,8 @@ engine side of the REST snapshot (REST-403), and what the diff functions promise
 `xn:diff` and the session both diff functions borrow (QRY-901, QRY-902).
 
 Last, it covers what a failed query releases in a session that outlives it, and what survives the
-failure for the next query (QRY-802).
+failure for the next query (QRY-802), and who owns every reader a query opens: `jn:diff`
+(QRY-803) and the general rule behind it (QRY-804).
 
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
 giving it a membership column (a separate specification, decision D3), group-by, order-by, string or numeric literals
