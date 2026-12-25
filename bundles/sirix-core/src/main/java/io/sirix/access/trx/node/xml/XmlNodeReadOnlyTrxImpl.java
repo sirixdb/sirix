@@ -113,12 +113,10 @@ public final class XmlNodeReadOnlyTrxImpl extends
 
   @Override
   public ImmutableValueNode getValueNode() {
-    assertNotClosed();
-    final ValueNode valueNode = currentValueNodeOrNull();
-    if (valueNode == null) {
-      throw new IllegalStateException("Current node is no value node.");
+    if (getNode() instanceof ImmutableValueNode valueNode) {
+      return valueNode;
     }
-    return (ImmutableValueNode) valueNode;
+    throw new IllegalStateException("Current node is no value node.");
   }
 
   @Override
@@ -510,22 +508,11 @@ public final class XmlNodeReadOnlyTrxImpl extends
   }
 
   /**
-   * Live-view variant of {@link #currentValueNodeOrNull()} — no snapshot allocation. The returned
-   * node must be consumed before the next cursor move and never retained.
+   * Live view of a value-bearing node — no snapshot allocation. The returned node must be consumed
+   * before the next cursor move and never retained.
    */
   private ValueNode currentValueNodeViewOrNull() {
     return getCurrentNodeView() instanceof ValueNode valueNode
-        ? valueNode
-        : null;
-  }
-
-  /**
-   * Snapshot-based variant for callers whose result escapes the current cursor position
-   * ({@link #getValueNode()}); every value-bearing kind implements {@link ValueNode}, so a single
-   * instanceof covers all cases.
-   */
-  private ValueNode currentValueNodeOrNull() {
-    return takeCurrentNode() instanceof ValueNode valueNode
         ? valueNode
         : null;
   }

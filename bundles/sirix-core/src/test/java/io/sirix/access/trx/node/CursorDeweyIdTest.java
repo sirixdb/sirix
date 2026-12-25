@@ -26,7 +26,9 @@ import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
+import io.sirix.node.interfaces.immutable.ImmutableNameNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.node.interfaces.immutable.ImmutableValueNode;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -60,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -304,6 +307,67 @@ final class CursorDeweyIdTest {
       assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
       writer.commit();
       assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+    }
+  }
+
+  /** A value too large for its page is a record of its own, which a move has to renumber as well. */
+  @Test
+  void aSubtreeWithLargeValuesThatMovesGetsNewDeweyIds() {
+    final String large = "large ".repeat(Constants.MAX_RECORD_SIZE);
+    try (final Database<?> database = DeweyIdDocuments.XML.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true)) {
+      final int nodes;
+      try (final XmlNodeTrx writer = (XmlNodeTrx) beginWriter(session)) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r><a/><b x='" + large + "' y='" + large
+            + "'><c z='" + large + "'>" + large + "</c><!--" + large + "--></b></r>"), XmlNodeTrx.Commit.No);
+        nodes = assertEveryCursorPositionHasItsStoredDeweyId(writer);
+        for (final NodeKind moved : List.of(NodeKind.ELEMENT, NodeKind.TEXT, NodeKind.COMMENT)) {
+          for (int round = 0; round < 2; round++) {
+            // Once on a page of this transaction and once on a page it has to copy first.
+            moveToLast(writer, moved);
+            final SirixDeweyID before = writer.getDeweyID();
+            moveToFront(writer, writer.getNodeKey());
+            assertNotEquals(before, writer.getDeweyID());
+            assertCursorHasItsStoredDeweyId(writer);
+            assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+            writer.moveToFirstChild();
+            writer.commit();
+            assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+          }
+        }
+      }
+      for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+        try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+          assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(reader), "revision " + revision);
+        }
+      }
+    }
+  }
+
+  /** The name and the value of the cursor's position can be taken as nodes of their own type. */
+  @Test
+  void aTakenNameNodeOrValueNodeStaysAsItWas() {
+    try (final Database<?> database = DeweyIdDocuments.XML.open(directory.resolve("database"));
+        final ResourceSession<?, ?> session = createResource(database, true);
+        final XmlNodeTrx writer = (XmlNodeTrx) beginWriter(session)) {
+      DeweyIdDocuments.XML.insert(writer, FEW_GROUPS);
+      moveToLast(writer, NodeKind.TEXT);
+      writer.setValue("first");
+      final ImmutableValueNode value = writer.getValueNode();
+      writer.setValue("second");
+      assertEquals("first", value.getValue());
+      assertEquals("second", writer.getValueNode().getValue());
+      assertThrows(IllegalStateException.class, writer::getNameNode);
+
+      moveToLast(writer, NodeKind.ELEMENT);
+      writer.setName(new QNm("first"));
+      final ImmutableNameNode name = writer.getNameNode();
+      final int first = name.getLocalNameKey();
+      writer.setName(new QNm("second"));
+      assertEquals(first, name.getLocalNameKey());
+      assertNotEquals(first, writer.getNameNode().getLocalNameKey());
+      assertThrows(IllegalStateException.class, writer::getValueNode);
+      writer.rollback();
     }
   }
 

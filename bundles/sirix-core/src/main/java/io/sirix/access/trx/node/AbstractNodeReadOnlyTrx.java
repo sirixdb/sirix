@@ -321,10 +321,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (cachedWriter == null) {
       return getCurrentNode();
     }
-    if (currentNode == null && singletonMode && currentSingleton != null) {
-      return createSingletonSnapshot();
-    }
-    return (N) ((FlyweightNode) getCurrentNode()).toSnapshot();
+    final ImmutableNode live = currentNode != null
+        ? currentNode
+        : currentSingleton;
+    return (N) ((FlyweightNode) live).toSnapshot();
   }
 
   /**
