@@ -105,7 +105,8 @@ moves with its code, and a check can see that it is gone.
    constructor, field, constant, enum constant or record component that this file declares, the body
    of an enum constant included. A
    parenthesised list of parameter types picks an overload. A code span `#member` alone continues
-   the last Java file the document named. The file and the member MUST exist, and an overload MUST
+   the last Java file the document named, and is not looked up when a code span in between names a
+   member of anything else, as in `Trie#get`. The file and the member MUST exist, and an overload MUST
    have the listed parameter types. `File.java` stands for any file and is not looked up.
 4. **Code that is gone.** The form of clause 3 claims that the symbol exists now. A document about
    an earlier state MUST name removed code without it, as `HOTTrieWriter.addEntryWithPDep`.

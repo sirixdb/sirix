@@ -243,6 +243,11 @@ class SymbolReferenceTest(DocumentTest):
         self.accepted(f'| `TR` | `{SOURCE}` |\n\nSee `TR#get`.\n')
         self.refused(f'| `TR` | `{SOURCE}` |\n\nSee `TR#gone`.\n', 'unknown-symbol: TR#gone')
 
+    def test_a_bare_member_behind_a_member_of_something_else_is_not_looked_up(self):
+        self.accepted('See `Trie.java#get`, then `Writer#own`, `#gone`.\n')
+        self.refused('See `Writer#own`, `#one`, then `Trie.java#get`, `#gone`.\n',
+                     'unknown-symbol: Trie.java#gone')
+
     def test_what_is_no_citation_hides_no_later_one(self):
         for text in ('`b.md#get`', '`File.java#member`', '`other`'):
             with self.subTest(text=text):

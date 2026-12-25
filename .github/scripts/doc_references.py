@@ -244,7 +244,7 @@ def line_references(path, text, aliases):
 
 def symbol_references(documents, path, text, aliases):
     """CONV-106 clause 3: cited symbols that do not exist."""
-    last = PLACEHOLDER  # the Java file a bare `#member` continues
+    last = PLACEHOLDER  # the Java file a bare `#member` continues; the placeholder is never looked up
     for span in SPAN.finditer(text):
         cited = span[1]
         if JAVA_FILE.fullmatch(cited):
@@ -256,6 +256,7 @@ def symbol_references(documents, path, text, aliases):
         if file.endswith('.java') or file in aliases:
             last = file
         elif file:
+            last = PLACEHOLDER
             continue
         if posixpath.basename(last) == PLACEHOLDER:
             continue
