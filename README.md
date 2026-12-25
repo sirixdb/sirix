@@ -570,6 +570,19 @@ jn:open-bitemporal('mydb','myresource',
 `V` is included and a record ending at `V` is excluded. `jn:valid-at` and the explicit two-argument
 valid-time index scan retain closed containment.
 
+To change or delete a JSON record for a part of its valid time from Java, name the records and the
+range; what they say before and after it stays, as records of its own, all in one new revision:
+
+```java
+var march = ValidTimeRange.parse("2026-03-01T00:00:00Z", "2026-06-01T00:00:00Z");
+var patch = ValidTimeSplitPatch.forJson("[{\"op\": \"replace\", \"path\": \"/city\", \"value\": \"Munich\"}]");
+var result = ValidTimeSplit.update(wtx, nodeKeys, 0, nodeKeys.length, march, patch);
+wtx.commit();
+```
+
+At the instant where two pieces of a record meet, `jn:valid-at` returns both and `jn:open-bitemporal`
+only the later one. The [specification](spec/VTP-valid-time-split.md) has the table of all cases.
+
 For lazy key slices, strict endpoint predicates, and obsolete-index handling, see
 [Valid-time key slices](docs/VALID_TIME_KEY_SLICES.md).
 
