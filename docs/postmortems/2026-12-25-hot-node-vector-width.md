@@ -3,7 +3,7 @@
 - Fix / issue: part of [#1482](https://github.com/sirixdb/sirix/issues/1482);
   [CONV-310](../../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width).
 - Symptom: on a processor whose vectors have 128 bits (AArch64 NEON: Apple Silicon, Graviton), and on
-  x86-64 with `-XX:MaxVectorSize=16`, every indirect HOT page that a lookup passes allocated on the
+  x86-64 with `-XX:MaxVectorSize=16`, the indirect HOT pages that a lookup passes allocated on the
   heap. With one byte per partial key and nine or more children it was 304 bytes: three byte arrays,
   two boolean arrays, three vectors and a mask. With two bytes per key it was 272 or 480 bytes, with
   four bytes 256 to 832, for two children as well. A page that gathers its discriminative bits from
