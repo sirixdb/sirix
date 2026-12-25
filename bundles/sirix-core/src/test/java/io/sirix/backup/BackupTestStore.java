@@ -128,6 +128,15 @@ final class BackupTestStore implements AutoCloseable {
     }
   }
 
+  /** Commits the content of {@code revision} again as the next revision. */
+  void revert(final String name, final int revision) {
+    try (final ResourceSession<?, ?> session = database.beginResourceSession(name);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      writer.revertTo(revision);
+      writer.commit();
+    }
+  }
+
   /** Truncates {@code name} back to {@code revision}. */
   void truncate(final String name, final int revision) {
     try (final ResourceSession<?, ?> session = database.beginResourceSession(name);

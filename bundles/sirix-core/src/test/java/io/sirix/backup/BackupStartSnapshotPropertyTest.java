@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-614 as a model: over any interleaving of create, commit, truncate, drop and the steps of up
- * to two overlapping backups, a backup holds exactly the model state at its start, a drop is
+ * TXN-614 as a model: over any interleaving of create, commit, revert, truncate, drop and the steps
+ * of up to two overlapping backups, a backup holds exactly the model state at its start, a drop is
  * refused exactly while a running backup pins the resource, and a truncate exactly while one pins a
  * later revision of it (TXN-404).
  *
@@ -50,21 +50,21 @@ final class BackupStartSnapshotPropertyTest {
   private static final List<String> NAMES = List.of("a", "b", "c");
 
   enum Operation {
-    CREATE, COMMIT, TRUNCATE, DROP, STEP_BACKUP
+    CREATE, COMMIT, REVERT, TRUNCATE, DROP, STEP_BACKUP
   }
 
   /**
    * One operation; {@code target} selects the resource or, for a backup step, the backup, and
-   * {@code revision} the revision to truncate to.
+   * {@code revision} the revision to revert or truncate to.
    */
   record Step(Operation operation, int target, int revision) {
   }
 
   @Provide
   Arbitrary<List<Step>> histories() {
-    final Arbitrary<Operation> operations =
-        Arbitraries.frequency(weighted(2, Operation.CREATE), weighted(4, Operation.COMMIT),
-            weighted(2, Operation.TRUNCATE), weighted(3, Operation.DROP), weighted(5, Operation.STEP_BACKUP));
+    final Arbitrary<Operation> operations = Arbitraries.frequency(weighted(2, Operation.CREATE),
+        weighted(4, Operation.COMMIT), weighted(2, Operation.REVERT), weighted(2, Operation.TRUNCATE),
+        weighted(3, Operation.DROP), weighted(5, Operation.STEP_BACKUP));
     return Combinators.combine(operations, Arbitraries.integers().between(0, 5), Arbitraries.integers().between(0, 20))
                       .as(Step::new)
                       .list()
@@ -132,6 +132,15 @@ final class BackupStartSnapshotPropertyTest {
           if (model.containsKey(name)) {
             store.commit(name, "v" + counter++);
             model.get(name).add(store.history(name).getLast());
+          }
+        }
+        case REVERT -> {
+          if (model.containsKey(name) && !model.get(name).isEmpty()) {
+            final List<String> revisions = model.get(name);
+            final int revision = 1 + step.revision() % revisions.size();
+            store.revert(name, revision);
+            revisions.add(revisions.get(revision - 1));
+            assertEquals(revisions, store.history(name));
           }
         }
         case TRUNCATE -> {
