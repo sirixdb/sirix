@@ -8,8 +8,12 @@ import io.sirix.axis.IncludeSelf;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
+import io.sirix.index.interval.IntervalDomain;
+import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.summary.PathStats;
+import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.BasicJsonDiff;
@@ -64,6 +68,12 @@ final class SameAnswers {
         assertEquals(difference(source, other, revision), difference(copy, other, revision),
             "difference of " + other + " and " + revision);
       }
+    }
+  }
+
+  static void assertSameIndexes(final JsonResourceSession source, final JsonResourceSession copy, final int revision) {
+    try (var expected = source.beginNodeReadOnlyTrx(revision); var actual = copy.beginNodeReadOnlyTrx(revision)) {
+      assertIndexes(expected, actual);
     }
   }
 
@@ -293,7 +303,55 @@ final class SameAnswers {
       return collect(controller.openCASIndex(storage, definition,
           controller.createCASFilter(Set.of(), null, SearchMode.EQUAL, new JsonPCRCollector(rtx))));
     }
+    if (definition.getType() == IndexType.VALIDTIME) {
+      return validAtEveryBound(rtx, definition);
+    }
+    if (definition.getType() == IndexType.PROJECTION) {
+      return List.of(projectedRecords(rtx, definition));
+    }
+    // A temporal aggregate has no entries here: its data is a resource of its own.
     return List.of();
+  }
+
+  /** The records that are valid at the start and the end of every record. */
+  private static List<List<Long>> validAtEveryBound(final JsonNodeReadOnlyTrx rtx, final IndexDef definition) {
+    final var domain = new IntervalDomain();
+    final var intervals =
+        ValidTimeIntervalIndexFactory.createReaderTree(rtx.getStorageEngineReader(), definition.getID(), domain);
+    final List<List<Long>> entries = new ArrayList<>();
+    rtx.moveToDocumentRoot();
+    final var axis = new DescendantAxis(rtx);
+    while (axis.hasNext()) {
+      axis.nextLong();
+      if (rtx.getKind() == NodeKind.OBJECT_NAMED_STRING && rtx.getValue().endsWith("Z")) {
+        final List<Long> keys = new ArrayList<>();
+        intervals.stab(domain.point(Instant.parse(rtx.getValue())), keys::add);
+        keys.sort(null);
+        entries.add(keys);
+      }
+    }
+    return entries;
+  }
+
+  private static List<Long> projectedRecords(final JsonNodeReadOnlyTrx rtx, final IndexDef definition) {
+    final var session = rtx.getResourceSession();
+    final int revision = rtx.getRevisionNumber();
+    final var handle = ProjectionIndexCatalog.load(session, revision, definition);
+    assertTrue(handle != null, "projection " + definition.getID() + " in revision " + revision);
+    final List<Long> rows = new ArrayList<>();
+    for (final byte[] payload : handle.rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(session, revision,
+        definition.getID(), handle.rowGroupCount()))) {
+      final var page = ProjectionIndexRowGroupPage.deserialize(payload);
+      for (int row = 0; row < page.getRowCount(); row++) {
+        rows.add(page.recordKeys()[row]);
+        for (int column = 0; column < page.getColumnCount(); column++) {
+          if (ProjectionIndexRowGroupPage.isLongLaneKind(page.columnKind(column))) {
+            rows.add(page.numericColumn(column)[row]);
+          }
+        }
+      }
+    }
+    return rows;
   }
 
   private static List<List<Long>> collect(final Iterator<NodeReferences> references) {

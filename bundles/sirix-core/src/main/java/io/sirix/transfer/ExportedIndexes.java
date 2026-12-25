@@ -56,11 +56,12 @@ final class ExportedIndexes {
   /** Read the array at the current position. */
   static List<IndexDef> read(final ImportLines lines) {
     final var catalogue = new StringBuilder("<indexes>");
-    int count = 0;
+    final List<String> texts = new ArrayList<>();
     lines.beginArray();
     while (lines.element()) {
-      catalogue.append(lines.string());
-      count++;
+      final String text = lines.string();
+      catalogue.append(text);
+      texts.add(text);
     }
     catalogue.append("</indexes>");
     final var indexes = new Indexes();
@@ -70,9 +71,9 @@ final class ExportedIndexes {
       throw lines.refuse("The index definitions are not valid", e);
     }
     final List<IndexDef> definitions = List.copyOf(indexes.getIndexDefsInOrder());
-    if (definitions.size() != count) {
-      throw lines.refuse("The index definitions are not valid: " + count + " elements define " + definitions.size()
-          + " indexes", null);
+    // What was understood has to be what is written: nothing left out, repeated or in another order.
+    if (!texts(definitions).equals(texts)) {
+      throw lines.refuse("The index definitions are not in the form an export gives them", null);
     }
     return definitions;
   }
