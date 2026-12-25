@@ -6,7 +6,6 @@ package io.sirix.index.projection;
 import io.sirix.access.Databases;
 import io.sirix.index.projection.ProjectionOrderHistory.Layout;
 import io.sirix.index.projection.ProjectionOrderHistory.Setup;
-import io.sirix.index.projection.ProjectionStructuralOrderDirectory.Spread;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.node.json.ObjectNode;
@@ -22,12 +21,15 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -245,20 +247,31 @@ final class ProjectionOrderLabelTest {
     siblings.assertOrderedAndShort();
   }
 
-  /** The longest run between two labelled siblings: a division holds just under 2^30 odd values. */
+  /**
+   * The longest run between two labelled siblings: a division holds just under 2^30 odd values. So
+   * many siblings do not fit into a test, so it asks for their labels directly.
+   */
   @Test
-  void aRunThatNoDivisionCanHoldIsRefused() {
+  void aRunThatNoDivisionCanHoldIsRefused() throws ReflectiveOperationException {
     final long longest = (1L << 30) - 4L;
     final int[] fixed = {1, 8193};
-    final Spread spread = Spread.between(null, fixed, longest);
+    final Class<?> spreads = Class.forName(ProjectionStructuralOrderDirectory.class.getName() + "$Spread");
+    final Method between = spreads.getDeclaredMethod("between", int[].class, int[].class, long.class);
+    final Method at = spreads.getDeclaredMethod("at", long.class);
+    between.setAccessible(true);
+    at.setAccessible(true);
+
+    final Object spread = between.invoke(null, null, fixed, longest);
     SirixDeweyID previous = null;
     for (final long item : new long[] {0L, 1L, longest / 2L, longest / 2L + 1L, longest - 2L, longest - 1L}) {
-      final SirixDeweyID label = new SirixDeweyID(spread.at(item));
+      final SirixDeweyID label = new SirixDeweyID((int[]) at.invoke(spread, item));
       assertTrue(previous == null || previous.compareTo(label) < 0, previous + " comes before " + label);
       previous = label;
     }
     assertTrue(previous.compareTo(new SirixDeweyID(fixed)) < 0);
-    assertThrows(IllegalStateException.class, () -> Spread.between(null, fixed, longest + 1L));
+    final InvocationTargetException refused =
+        assertThrows(InvocationTargetException.class, () -> between.invoke(null, null, fixed, longest + 1L));
+    assertInstanceOf(IllegalStateException.class, refused.getCause());
   }
 
   /** Appending goes on when a division has no value left, whatever the last value was. */

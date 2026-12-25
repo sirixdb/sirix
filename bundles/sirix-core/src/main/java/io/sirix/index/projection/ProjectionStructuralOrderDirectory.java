@@ -879,7 +879,7 @@ final class ProjectionStructuralOrderDirectory {
    * prefix-free. Every descent either follows a division of a given label or opens a fresh division,
    * so there are at most as many as the labels have divisions, and one more.
    */
-  record Spread(int[] prefix, long firstOdd, long available, long count) {
+  private record Spread(int[] prefix, long firstOdd, long available, long count) {
 
     /**
      * A run in a division under {@code prefix} that no sibling uses yet, in its middle and at most
