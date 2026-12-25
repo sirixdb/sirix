@@ -30,14 +30,14 @@ import org.openjdk.jmh.annotations.Warmup;
  * kernel:
  *
  * <ul>
- * <li>{@code subsetByte}, {@code subsetShort}, {@code subsetInt}: the search over the children of an
- * indirect node, by width of the partial keys; {@code engine} is
+ * <li>{@code subsetByte}, {@code subsetShort}, {@code subsetInt}: the search over the children of
+ * an indirect node, by width of the partial keys; {@code engine} is
  * {@link SparsePartialKeys#search(int)} itself.</li>
  * <li>{@code equalByte}, {@code equalShort}, {@code equalInt}: the search over a leaf's routing
  * index.</li>
- * <li>{@code gather}: the key bytes of a multi-mask node; {@code entries} is the number of bytes and
- * {@code engine} is {@link HOTIndirectPage#computeDensePartialKey(byte[])}, which also compresses
- * them, so it compares only with itself on another build or vector width.</li>
+ * <li>{@code gather}: the key bytes of a multi-mask node; {@code entries} is the number of bytes
+ * and {@code engine} is {@link HOTIndirectPage#computeDensePartialKey(byte[])}, which also
+ * compresses them, so it compares only with itself on another build or vector width.</li>
  * </ul>
  *
  * <p>

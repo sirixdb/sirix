@@ -16,13 +16,13 @@ import jdk.incubator.vector.VectorSpecies;
 
 /**
  * The forms a partial-key kernel of the HOT index can take, side by side, for
- * {@link HotPartialKeyKernelBenchmark}: the plain loop, a loop without branches, eight byte lanes in
- * a {@code long}, 128-bit vectors and 256-bit vectors. Arrays hold 32 elements like the pages'.
+ * {@link HotPartialKeyKernelBenchmark}: the plain loop, a loop without branches, eight byte lanes
+ * in a {@code long}, 128-bit vectors and 256-bit vectors. Arrays hold 32 elements like the pages'.
  *
  * <p>
- * <em>subset</em> is the search of an indirect node ({@code (key & entry) == entry}), <em>equal</em>
- * the search of a leaf's routing index, <em>gather</em> the extraction of a multi-mask node's key
- * bytes.
+ * <em>subset</em> is the search of an indirect node ({@code (key & entry) == entry}),
+ * <em>equal</em> the search of a leaf's routing index, <em>gather</em> the extraction of a
+ * multi-mask node's key bytes.
  */
 final class HotPartialKeyKernels {
   static final int CAPACITY = 32;
@@ -77,7 +77,9 @@ final class HotPartialKeyKernels {
     return result & live(count);
   }
 
-  /** {@link #subsetWords} with the gather the engine's byte lanes use, for the question of its cost. */
+  /**
+   * {@link #subsetWords} with the gather the engine's byte lanes use, for the question of its cost.
+   */
   static int subsetWordsCompress(final byte[] entries, final int count, final byte key) {
     final long absent = (~key & 0xFFL) * REPEAT_BYTE;
     int result = 0;
@@ -337,9 +339,9 @@ final class HotPartialKeyKernels {
     final ByteVector gathered = ByteVector.fromArray(B256, key, 0).rearrange(shuffle);
     long folded = 0;
     for (int from = 0; from < positions.length; from += Long.BYTES) {
-      folded = folded * 31 + (lane(gathered, from) << 56 | lane(gathered, from + 1) << 48 | lane(gathered, from + 2) << 40
-          | lane(gathered, from + 3) << 32 | lane(gathered, from + 4) << 24 | lane(gathered, from + 5) << 16
-          | lane(gathered, from + 6) << 8 | lane(gathered, from + 7));
+      folded = folded * 31 + (lane(gathered, from) << 56 | lane(gathered, from + 1) << 48
+          | lane(gathered, from + 2) << 40 | lane(gathered, from + 3) << 32 | lane(gathered, from + 4) << 24
+          | lane(gathered, from + 5) << 16 | lane(gathered, from + 6) << 8 | lane(gathered, from + 7));
     }
     return folded;
   }
