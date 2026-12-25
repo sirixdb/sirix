@@ -82,6 +82,7 @@ internal class JsonReadCommandTest {
         } finally {
             System.setOut(console)
         }
-        return printed.toString(Charsets.UTF_8)
+        // The command ends its output with a line break that is not part of the answer.
+        return printed.toString(Charsets.UTF_8).removeSuffix(System.lineSeparator())
     }
 }
