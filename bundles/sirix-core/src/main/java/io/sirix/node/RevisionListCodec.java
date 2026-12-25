@@ -86,10 +86,10 @@ public final class RevisionListCodec {
     at = putVarint(revisions[0], at);
     for (int from = 1; from < count;) {
       final int size = Math.min(BLOCK, count - from);
-      final int repetition = repetition(revisions, from);
-      final int groups = repetition >>> GROUPS_SHIFT;
       final int alone = measureBlock(revisions, from, size);
+      final int repetition = repetition(revisions, from, size);
       if (repetition != 0) {
+        final int groups = repetition >>> GROUPS_SHIFT;
         final int held = (repetition & PERIOD_MASK) + (repetition >>> LEAD_SHIFT & 1);
         if (measureBlock(revisions, from, held) + 2 < alone + groups - 1) {
           at = writeBlock(held, repetition, at);
@@ -116,45 +116,77 @@ public final class RevisionListCodec {
   }
 
   /**
-   * The repetition that covers the most groups from a block on.
+   * The repetition that covers the most groups from a block on, and among these the shortest period.
+   * The gaps of the first group are the ones that were measured last.
    *
    * @param from the first revision of the block
+   * @param size the gaps of the first group
    * @return the byte that describes its period, and above {@link #GROUPS_SHIFT} its groups; 0 when no
    *         group repeats
    */
-  private static int repetition(final int[] revisions, final int from) {
-    final int base = from - 1;
-    final int rest = revisions.length - from;
-    final int limit = Math.min(rest, MAX_GROUPS * BLOCK);
-    final int maxLead = from == 1
-        ? 1
-        : 0;
+  private int repetition(final int[] revisions, final int from, final int size) {
+    final int last = size - 1;
+    final long lastGap = gaps[last];
+    final int limit = Math.min(revisions.length - from, MAX_GROUPS * BLOCK);
     int found = 0;
     int mostGroups = 0;
-    for (int lead = 0; lead <= maxLead; lead++) {
-      final int start = base + lead;
-      for (int period = 1; period + lead <= BLOCK && period + lead < rest; period++) {
-        // Gaps repeat with a period as long as revisions that far apart keep their distance.
-        final int distance = revisions[start + period] - revisions[start];
-        int next = start + period + 1;
-        while (next <= base + limit && revisions[next] - revisions[next - period] == distance) {
-          next++;
+    // Most lists do not repeat: only a period that the last gap of the group follows is looked at.
+    for (int source = last - 1; source >= 0; source--) {
+      if (gaps[source] == lastGap) {
+        final int period = last - source;
+        int unlike = source - 1;
+        while (unlike >= 0 && gaps[unlike] == gaps[unlike + period]) {
+          unlike--;
         }
-        final int reach = next - 1 - base;
-        final int groups = reach == limit
-            ? limit + BLOCK - 1 >>> BLOCK_SHIFT
-            : reach >>> BLOCK_SHIFT;
-        if (groups > mostGroups && groups << BLOCK_SHIFT > period + lead) {
-          mostGroups = groups;
-          found = groups << GROUPS_SHIFT | lead << LEAD_SHIFT | period;
-        }
-        // Two periods of up to a block that share two blocks end together: no other reaches further.
-        if (reach == limit || reach >= 2 * BLOCK) {
-          return found;
+        if (unlike < 0 || unlike == 0 && from == 1) {
+          final int reach = reach(revisions, from, period, size, limit);
+          final int groups = reach + BLOCK - 1 >>> BLOCK_SHIFT;
+          if (groups > mostGroups) {
+            mostGroups = groups;
+            found = groups << GROUPS_SHIFT | unlike + 1 << LEAD_SHIFT | period;
+          }
+          // Two periods of up to a group that share two groups end together: no other reaches further.
+          if (reach == limit || reach >= 2 * BLOCK) {
+            return found;
+          }
         }
       }
     }
+    if (limit > BLOCK) {
+      // What holds a whole group repeats in the next one at the earliest.
+      if (from == 1 && gaps[0] != lastGap) {
+        final int groups = reach(revisions, from, BLOCK - 1, BLOCK, limit) + BLOCK - 1 >>> BLOCK_SHIFT;
+        if (groups > Math.max(mostGroups, 1)) {
+          mostGroups = groups;
+          found = groups << GROUPS_SHIFT | 1 << LEAD_SHIFT | BLOCK - 1;
+        }
+      }
+      final int groups = reach(revisions, from, BLOCK, BLOCK, limit) + BLOCK - 1 >>> BLOCK_SHIFT;
+      if (groups > Math.max(mostGroups, 1)) {
+        found = groups << GROUPS_SHIFT | BLOCK;
+      }
+    }
     return found;
+  }
+
+  /**
+   * How many gaps from a block on repeat with a period that holds for the first {@code known} ones:
+   * up to {@code limit}, or whole groups.
+   */
+  private static int reach(final int[] revisions, final int from, final int period, final int known, final int limit) {
+    // Gaps repeat as long as revisions that are a period apart keep their distance.
+    int next = from + known;
+    final int end = from + limit;
+    if (next < end) {
+      final int distance = revisions[next - 1] - revisions[next - 1 - period];
+      while (next < end && revisions[next] - revisions[next - period] == distance) {
+        next++;
+      }
+    }
+    final int reach = next - from;
+    return reach == limit
+        ? reach
+        : reach & -BLOCK;
   }
 
   /**

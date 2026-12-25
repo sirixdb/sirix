@@ -1127,8 +1127,8 @@ A few long gaps among short ones therefore do not widen the others, and a node t
 intervals costs the same few bytes however often it changed. The width e MUST be the smallest that
 holds the outliers. Of all widths w the writer MUST take the one that makes the block shortest, and of
 several the largest. Of all repetitions that begin at a block the writer MUST look at the one that
-covers the most groups, among these at one without a gap standing alone if there is one, and then at
-the shortest period. It MUST write that repetition if it takes fewer bytes than the block of the first
+covers the most groups, among these at the one with the shortest period, and with a gap standing alone
+only if that period does not hold for it. It MUST write that repetition if it takes fewer bytes than the block of the first
 group alone would, plus one for each further group, and the block of one group otherwise. A repetition
 therefore never makes a list longer. A record of kind 35 with more than 10 revisions, which exists in overflow
 pages and in pages under modification, carries the same bytes behind its kind, a compression flag of

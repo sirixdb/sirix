@@ -193,10 +193,10 @@ final class NodeHistoryImage {
       int groups = 0;
       int period = 0;
       int standsAlone = 0;
-      for (int lead = 0; lead <= (from == 0
-          ? 1
-          : 0); lead++) {
-        for (int p = 1; lead + p <= 32; p++) {
+      for (int p = 1; p <= 32; p++) {
+        for (int lead = 0; lead <= (from == 0 && p < 32
+            ? 1
+            : 0); lead++) {
           final int covered = groupsThatRepeat(gaps, from, lead, p);
           if (covered > groups && Math.min(32 * covered, rest) > lead + p) {
             groups = covered;
