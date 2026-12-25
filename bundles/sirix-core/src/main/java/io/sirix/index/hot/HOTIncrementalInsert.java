@@ -1669,7 +1669,11 @@ public final class HOTIncrementalInsert {
       if (newChildren[j] == null) {
         newChildren[j] = node.getChildReference(oldIndex);
       }
-      newPartials[j] = reencodeWithNewBit(oldPartials[oldIndex], m, betaColumn, betaValue);
+      // The upper half leaves the slot's branches below beta; see upperHalfPartial.
+      final int inherited = betaValue == 0
+          ? oldPartials[oldIndex]
+          : oldPartials[oldIndex] & -(1 << (m - betaColumn));
+      newPartials[j] = reencodeWithNewBit(inherited, m, betaColumn, betaValue);
       final int h = heightOf(newChildren[j].getPage());
       if (h > maxChildHeight)
         maxChildHeight = h;
@@ -1722,6 +1726,22 @@ public final class HOTIncrementalInsert {
       return false; // a sibling would sort between the two halves of one key range
     }
     return true;
+  }
+
+  /**
+   * The partial of the upper half when the child under {@code slotPartial} is split at a bit the node
+   * has already, whose column has the weight {@code betaWeight}.
+   *
+   * <p>
+   * The slot can have one-bits below that column: the child's keys then differ at a bit more
+   * significant than the branch which parts it from its neighbour in front. That neighbour is below
+   * the split bit, and so is the lower half beside it. The upper half is not. It parts from both at
+   * the split bit and has no branch below it yet, so it must not carry their bits. A bit left there
+   * routes a key which parts from the half later to the half instead of to the key's own leaf.
+   * </p>
+   */
+  static int upperHalfPartial(final int slotPartial, final int betaWeight) {
+    return slotPartial & -(betaWeight << 1) | betaWeight;
   }
 
   /**
@@ -1880,12 +1900,17 @@ public final class HOTIncrementalInsert {
           + ") — a sibling sorts between the two halves of the split child");
     }
 
+    // No partial lies between the slot's and straddlePartial, which is the larger of the two.
+    final int insertedPartial = v == 0
+        ? upperHalfPartial(oldPartial, columnBit)
+        : straddlePartial;
+
     final int newN = n + 1;
     final int[] newPartials = new int[newN];
     final PageReference[] newChildren = new PageReference[newN];
 
     // Build new arrays: every old slot's partial stays (except affectedChildIndex's child, which
-    // is replaced with canonicalHalf), and (straddlePartial, straddleHalf) inserts at its I7
+    // is replaced with canonicalHalf), and (insertedPartial, straddleHalf) inserts at its I7
     // position. Walk both source and destination in lock-step.
     int srcIdx = 0;
     int dstIdx = 0;
@@ -1895,8 +1920,8 @@ public final class HOTIncrementalInsert {
       final int srcPartial = srcIdx < n
           ? oldPartials[srcIdx]
           : Integer.MAX_VALUE;
-      if (!straddleInserted && straddlePartial < srcPartial) {
-        newPartials[dstIdx] = straddlePartial;
+      if (!straddleInserted && insertedPartial < srcPartial) {
+        newPartials[dstIdx] = insertedPartial;
         newChildren[dstIdx] = straddleHalf;
         straddleInserted = true;
       } else {
@@ -2579,7 +2604,9 @@ public final class HOTIncrementalInsert {
       final PageReference straddleHalf = v == 0
           ? biNode.right()
           : biNode.left();
-      final int straddlePartial = oldPartial ^ columnBit;
+      final int straddlePartial = v == 0
+          ? upperHalfPartial(oldPartial, columnBit)
+          : oldPartial ^ columnBit;
       cascaded = splitIndirectWithSlotReplaceAndInsertion(parent, affectedChildIndex, canonicalHalf, straddlePartial,
           straddleHalf, revision, indexType, pageKeyAllocator);
     } else {

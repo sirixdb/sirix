@@ -5040,7 +5040,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       // = msdb(L ∪ {K})), but stay defensive.
       return OffPathOverflow.INTEGRATE;
     }
-    final int comboPartial = lPartial | betaBitWeight;
+    final int comboPartial = HOTIncrementalInsert.upperHalfPartial(lPartial, betaBitWeight);
     if (!HOTIncrementalInsert.canMergeBiNodeAtExistingDiscBit(parentN, beta, slotOfL)) {
       // comboPartial is taken (C2), or a sibling's partial sorts between L's slot and comboPartial.
       // L₁ holds keys of L's own range, so it may only ever land beside L₀ — never after a sibling
@@ -5430,10 +5430,10 @@ public abstract class AbstractHOTIndexWriter<K> {
           beforeIntegrateTestHook.run();
         }
       }
-      if (outcome != OffPathOverflow.FRONTIER
-          && (!leafSplitKeepsTrieCondition(navResult, biNode.discriminativeBitIndex(), biNode.height())
-              || integrateWouldFoldIntoParent(navResult, biNode) && !canIntegrateBiNodeCleanly(navResult.pathNodes(),
-                  navResult.pathChildIndices(), navResult.pathDepth(), biNode.discriminativeBitIndex()))) {
+      if (outcome != OffPathOverflow.FRONTIER && (integrateWouldFoldIntoParent(navResult, biNode)
+          && !canIntegrateBiNodeCleanly(navResult.pathNodes(), navResult.pathChildIndices(), navResult.pathDepth(),
+              biNode.discriminativeBitIndex())
+          || !leafSplitKeepsTrieCondition(navResult, biNode.discriminativeBitIndex()))) {
         // The cascade would refuse a fold — at L's parent, where the off-path handler declined its
         // placement and integrate would reach the same fold, or above it — or split a full level
         // into a half no guard can decide. Nothing is allocated yet, so route the whole overflow
@@ -5485,26 +5485,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    * below a node, {@link #subInsertKeepsTrieCondition} has asked about that node.
    * </p>
    */
-  private static boolean leafSplitKeepsTrieCondition(final LeafNavigationResult route, final int beta,
-      final int biNodeHeight) {
+  private static boolean leafSplitKeepsTrieCondition(final LeafNavigationResult route, final int beta) {
     final int depth = route.pathDepth();
-    if (depth == 0) {
-      return true;
-    }
-    final HOTIndirectPage parent = route.pathNodes()[depth - 1];
-    final int parentMsb = parent.getMostSignificantBitIndex();
-    if (parentMsb < beta) {
-      return true;
-    }
-    if (parent.getHeight() > biNodeHeight) {
-      return false; // the halves would get a node of their own below the parent
-    }
-    if (parentMsb == beta) {
-      return true; // folded at a bit the parent has: its MSB stays
-    }
-    // Folded, the bit becomes the parent's MSB. A full parent splits at its MSB, below this bit.
-    return parent.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES
-        && (depth == 1 || route.pathNodes()[depth - 2].getMostSignificantBitIndex() < beta);
+    return depth == 0 || route.pathNodes()[depth - 1].getMostSignificantBitIndex() < beta;
   }
 
   /**
@@ -5845,8 +5828,12 @@ public abstract class AbstractHOTIndexWriter<K> {
           comboLeaf.close();
           if (isDirectionOneI8Safe(navResult, insertDepth + 1, childEntryIndex, keySlice)
               && keyKeepsSpineOrder(navResult, insertDepth + 2, keySlice)) {
-            if (!subInsertKeepsTrieCondition(child, childEntryIndex, keySlice, valueSlice)) {
-              return false; // as above, below the boundary child
+            if (beta <= child.getMostSignificantBitIndex() && (navResult.pathDepth() != insertDepth + 2
+                || !leafTakesKeyInPlace(navResult.leaf(), keySlice, valueSlice))) {
+              // A local structural root at beta would repeat the containing child's MSB (I11).
+              // Commit can fold valid excess levels; this collision needs the existing outer
+              // frontier before publication. A certain in-place leaf write creates no such root.
+              return false;
             }
             lastDispatchHandler = "h:d1-subinsert";
             DIRECTION_ONE_SUBINSERT.incrementAndGet();
@@ -6180,15 +6167,6 @@ public abstract class AbstractHOTIndexWriter<K> {
       BRANCH_SPINE_ORDER_DELEGATED.incrementAndGet();
       return false; // K sorts into the half it does not join: complete frontier
     }
-    // Stranding guard: the affected children go on beta's (1-betaValue) side. A key among them with
-    // beta==betaValue would route to K's leaf without being in it.
-    final StrandVerdict strandVerdict = affectedKeyWithBitVerdict(node, info, beta, betaValue, keySlice);
-    if (strandVerdict != StrandVerdict.NONE) {
-      (strandVerdict == StrandVerdict.STRANDS
-          ? STRAND_COMPLETE_FRONTIER
-          : STRAND_GUARD_BUDGET_DECLINED).incrementAndGet();
-      return false; // a strand or an undecidable guard: complete structural frontier
-    }
     final HOTLeafPage keyLeaf = new HOTLeafPage(pageKeyAllocator.getAsLong(), revision, indexType);
     putFreshSingleEntryOrThrow(keyLeaf, keySlice, valueSlice);
     boolean published = false;
@@ -6202,6 +6180,13 @@ public abstract class AbstractHOTIndexWriter<K> {
         keyLeaf.close();
         BRANCH_COMPLETE_FRONTIER.incrementAndGet();
         return false;
+      }
+      // Stranding guard: the affected children are on beta's (1-betaValue) side. A key among them with
+      // beta==betaValue would route to K's leaf without being in it.
+      if (!affectedKeysPartFromKeyAt(node, info, beta, keySlice)) {
+        keyLeaf.close();
+        STRAND_COMPLETE_FRONTIER.incrementAndGet();
+        return false; // a strand, or keys which do not decide it: complete structural frontier
       }
       final HOTIncrementalInsert.IntegrationResult result = integrateAt(navResult, insertDepth, biNode);
       published = true;
@@ -6218,28 +6203,18 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * Whether a key under the affected children has bit {@code beta} equal to {@code bitValue}. The
-   * children are neighbours in key order, so the two outer keys of the group decide the ordinary case
-   * for all of them; only when one of them does not is every child asked.
+   * Whether every key under the affected children parts from {@code K} at {@code beta}. The children
+   * are neighbours in key order, so the first key of the first and the last key of the last decide it
+   * for all keys between: two root-to-leaf probes, whatever the size of the subtrees.
    */
-  private StrandVerdict affectedKeyWithBitVerdict(final HOTIndirectPage node,
-      final HOTIncrementalInsert.InsertInfo info, final int beta, final int bitValue, final byte[] keySlice) {
+  private boolean affectedKeysPartFromKeyAt(final HOTIndirectPage node, final HOTIncrementalInsert.InsertInfo info,
+      final int beta, final byte[] keySlice) {
     final int first = info.firstAffected();
-    final int end = first + info.affectedCount();
-    final Page firstChild = resolveHOTPageForTraversal(node.getChildReference(first));
-    final Page lastChild = resolveHOTPageForTraversal(node.getChildReference(end - 1));
-    if (firstChild != null && lastChild != null
-        && extremeRelationToKeyAtBit(firstChild, false, keySlice, beta) == EXTREME_RELATION_OPPOSITE_AT_BETA
-        && extremeRelationToKeyAtBit(lastChild, true, keySlice, beta) == EXTREME_RELATION_OPPOSITE_AT_BETA) {
-      return StrandVerdict.NONE;
-    }
-    for (int slot = first; slot < end; slot++) {
-      final StrandVerdict verdict = subtreeKeyWithBitVerdict(node.getChildReference(slot), beta, bitValue, keySlice);
-      if (verdict != StrandVerdict.NONE) {
-        return verdict;
-      }
-    }
-    return StrandVerdict.NONE;
+    final int last = first + info.affectedCount() - 1;
+    return extremeRelationToKeyAtBit(resolveHOTPageForTraversal(node.getChildReference(first)), false, keySlice,
+        beta) == EXTREME_RELATION_OPPOSITE_AT_BETA
+        && extremeRelationToKeyAtBit(resolveHOTPageForTraversal(node.getChildReference(last)), true, keySlice,
+            beta) == EXTREME_RELATION_OPPOSITE_AT_BETA;
   }
 
   /**
@@ -7020,8 +6995,8 @@ public abstract class AbstractHOTIndexWriter<K> {
       return false; // K sorts outside a boundary the leaf's slot would move: complete frontier
     }
     final int unionMsdb = HOTBulkBuilder.msdb(unionMin, unionMax);
-    if (!leafSplitKeepsTrieCondition(navResult, unionMsdb, 1) || !canIntegrateBiNodeCleanly(navResult.pathNodes(),
-        navResult.pathChildIndices(), navResult.pathDepth(), unionMsdb)) {
+    if (!canIntegrateBiNodeCleanly(navResult.pathNodes(), navResult.pathChildIndices(), navResult.pathDepth(),
+        unionMsdb) || !leafSplitKeepsTrieCondition(navResult, unionMsdb)) {
       return false;
     }
     // The split builds two new leaves and only reads this one, so a stored leaf never enters the log.
