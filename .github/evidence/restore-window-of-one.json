@@ -4,24 +4,24 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.settings.restorewindowconformancetest",
       "kind": "fail-before",
-      "commit": "3cd7a471c378c5f81aacf7d45d5ed7931500ecae",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "e49c3e274df886f0be1c89253da6602d91591d95",
+      "base": "ac48cdf6516c77a0482e436b6e8796f7c5dc0c17",
       "task": ":sirix-core:test",
       "filter": "io.sirix.settings.RestoreWindowConformanceTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 242,
+      "head_tests": 394,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 242,
-      "base_failed": 32
+      "base_tests": 394,
+      "base_failed": 96
     },
     {
       "id": "fail-before-sirix-core-test-io.sirix.settings.restorewindowpropertytest",
       "kind": "fail-before",
-      "commit": "3cd7a471c378c5f81aacf7d45d5ed7931500ecae",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "e49c3e274df886f0be1c89253da6602d91591d95",
+      "base": "ac48cdf6516c77a0482e436b6e8796f7c5dc0c17",
       "task": ":sirix-core:test",
       "filter": "io.sirix.settings.RestoreWindowPropertyTest",
       "verdict": "proven",
@@ -36,8 +36,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.page.asyncflushownedfragmentchaintest",
       "kind": "fail-before",
-      "commit": "3cd7a471c378c5f81aacf7d45d5ed7931500ecae",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "e49c3e274df886f0be1c89253da6602d91591d95",
+      "base": "ac48cdf6516c77a0482e436b6e8796f7c5dc0c17",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.page.AsyncFlushOwnedFragmentChainTest",
       "verdict": "proven",
@@ -48,6 +48,22 @@
       "head_skipped": 0,
       "base_tests": 8,
       "base_failed": 2
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.page.slotcopyrefusaltest",
+      "kind": "fail-before",
+      "commit": "e49c3e274df886f0be1c89253da6602d91591d95",
+      "base": "ac48cdf6516c77a0482e436b6e8796f7c5dc0c17",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.page.SlotCopyRefusalTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 3,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 3,
+      "base_failed": 3
     }
   ]
 }
