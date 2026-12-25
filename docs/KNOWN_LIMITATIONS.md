@@ -68,8 +68,9 @@ Categories used:
   the failed call is not tested. The explicit truncate is reworked under TXN-404
   ([#1620](https://github.com/sirixdb/sirix/issues/1620)). Use `FILE_CHANNEL` on Windows until
   then. `UnchangedContainerPagesTest` runs its reopen and revert phases there and skips the
-  truncation step, as `InterruptedFirstCommitRecoveryStoreFeaturesTest` already skips its
-  rollback case.
+  truncation step, and `UnchangedPagesHistoryPropertyTest` lets its truncation step only roll
+  back there while the rest of the generated history still runs, as
+  `InterruptedFirstCommitRecoveryStoreFeaturesTest` already skips its rollback case.
 
 ## Disabled-but-by-design
 
