@@ -3,26 +3,25 @@ package io.sirix.index.changelog;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.VarInt;
-import it.unimi.dsi.fastutil.ints.IntArrays;
-import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
+import java.util.Objects;
 
 /**
  * The flags of the exceptional records of one range of record keys (FMT-238).
  *
  * <p>
  * {@link Index} answers a lookup from the stored bytes in place. The block itself is the writer's
- * view: it holds the records of one block while a maintenance changes them.
+ * view: it holds the records of one block while a maintenance changes them. It keeps flag rows as
+ * they are stored and reads the ones outside part 0 only when a change needs them.
  *
  * <p>
- * A flag row in memory has one byte per column behind a kind byte, {@link #OBJECT} or
- * {@link #NOT_AN_OBJECT}, and never the presence flag.
+ * An expanded flag row, as {@link #decodeRow} returns it, has one byte per column behind a kind
+ * byte, {@link #OBJECT} or {@link #NOT_AN_OBJECT}, and never the presence flag. A packed row is the
+ * stored form.
  */
 final class ChangeLogFlagBlock {
   static final int SHIFT = 10;
@@ -32,8 +31,12 @@ final class ChangeLogFlagBlock {
   static final byte NOT_AN_OBJECT = 2;
   /** The row number of a record the block does not hold. */
   static final int ABSENT = -1;
+  /** Values packed at a time. A multiple of eight, so that every run but the last ends at a byte. */
+  static final int LANE = 64;
 
   private static final int SLOT = ChangeLogStorage.CHUNK_BYTES;
+  /** Rows outside part 0 share a part up to this size, which bounds what one changed row rewrites. */
+  private static final int SHARED_PART = 256;
   private static final int FLAG_BITS = 3;
   private static final int MAX_WIDTH = SHIFT;
   private static final int FLAGS =
@@ -47,7 +50,7 @@ final class ChangeLogFlagBlock {
 
   /** The fields of a stored part 0. Reused from lookup to lookup; nothing here allocates. */
   static final class Index {
-    private final int rowBytes;
+    private int rowBytes; // of the log it was reset for
     private int records;
     private int rows;
     private int base;
@@ -60,19 +63,31 @@ final class ChangeLogFlagBlock {
     /** Whether the rows lie in part 0, at {@link #rowsAt}, and not in parts of their own. */
     private boolean rowsInside;
 
-    Index(final int columns) {
+    void reset(final int columns) {
       rowBytes = rowBytes(columns);
     }
 
     /**
      * The number of the flag row of the record at {@code offset}, or {@link #ABSENT}. The row is at
-     * {@link #rowAt} if {@link #rowsInside}, else in the parts from
-     * {@link ChangeLogFlagBlock#firstPart}.
+     * {@link #rowAt} if {@link #rowsInside}, else in the group {@link ChangeLogFlagBlock#readGroup}
+     * returns.
      */
     int locate(final MemorySegment part0, final int offset) {
       parse(part0);
       int low = 0;
       int high = records - 1;
+      if (stride != 0) {
+        // offset = base + i * stride + residual with 0 <= residual < 2^width leaves few i to look at.
+        final int distance = offset - base;
+        if (distance < 0) {
+          return ABSENT;
+        }
+        high = Math.min(high, distance / stride);
+        final int least = distance - (1 << width);
+        if (least >= 0) {
+          low = least / stride + 1;
+        }
+      }
       while (low <= high) {
         final int middle = (low + high) >>> 1;
         final int found = offset(part0, middle);
@@ -89,6 +104,11 @@ final class ChangeLogFlagBlock {
 
     boolean rowsInside() {
       return rowsInside;
+    }
+
+    /** Flag rows of the block. */
+    int rows() {
+      return rows;
     }
 
     /** Where row {@code number} begins in part 0. */
@@ -158,31 +178,48 @@ final class ChangeLogFlagBlock {
     }
   }
 
-  private final int columns;
-  private final int rowBytes;
-  private final int rowParts;
-  private final Index stored;
-  private int[] offsets = {};
-  private int[] rowOf = {};
-  private int[] uses = {};
-  private final List<byte[]> rows = new ArrayList<>(2);
-  private long[] lane = {};
+  private int columns;
+  private int rowBytes;
+  private int rowsPerPart;
+  private int rowParts;
+  private final Index stored = new Index();
+  // Offsets, row numbers and counts are at most 1,024.
+  private final short[] offsets = new short[RECORDS];
+  private final short[] rowOf = new short[RECORDS];
+  private final short[] uses = new short[RECORDS];
+  /** The packed rows this block was given or has moved; null for a row that is as it was stored. */
+  private final byte @Nullable [][] own = new byte[RECORDS][];
+  private final int[] hashes = new int[RECORDS];
+  private int rows;
   private int records;
-  private byte @Nullable [] index;
+  /** Part 0 in {@link #indexLength} bytes, 0 after a change. {@link #rowsInside} belongs to it. */
+  private final byte[] index = new byte[SLOT];
+  private int indexLength;
   private boolean rowsInside;
+  private final long[] lane = new long[LANE];
 
-  private final List<byte[]> storedRows = new ArrayList<>(2);
-  private byte @Nullable [] storedIndex;
-  private int storedParts;
+  private final byte[] storedIndex = new byte[SLOT];
+  private int storedLength;
+  private int storedRecords;
+  /** Stored rows outside part 0 that were read, by {@code number / rowsPerPart}. */
+  private final byte @Nullable [][] groups = new byte[RECORDS][];
+  private @Nullable Parts parts;
 
   ChangeLogFlagBlock(final int columns) {
+    reset(columns);
+  }
+
+  /** Make this the empty block of a log with {@code columns} columns. */
+  void reset(final int columns) {
     if (columns < 1 || columns > 65_535) {
       throw new IllegalArgumentException("Invalid change-log column count");
     }
+    clear();
     this.columns = columns;
     rowBytes = rowBytes(columns);
+    rowsPerPart = rowsPerPart(columns);
     rowParts = rowParts(columns);
-    stored = new Index(columns);
+    stored.reset(columns);
   }
 
   /** Bytes of one stored flag row: three bits per column and three for the kind. */
@@ -190,42 +227,105 @@ final class ChangeLogFlagBlock {
     return NumberRegion.packedBytes(columns + 1, FLAG_BITS);
   }
 
+  /** Rows that share a part outside part 0. */
+  static int rowsPerPart(final int columns) {
+    return Math.max(1, SHARED_PART / rowBytes(columns));
+  }
+
   /** Parts of one flag row that lies outside part 0. */
   static int rowParts(final int columns) {
     return (rowBytes(columns) + SLOT - 1) / SLOT;
   }
 
-  /** The first part of row {@code number} if the rows lie outside part 0. */
-  static int firstPart(final int number, final int columns) {
-    return 1 + number * rowParts(columns);
+  /** Where row {@code number} begins in the bytes {@link #readGroup} returns for it. */
+  static int rowInGroup(final int number, final int columns) {
+    return number % rowsPerPart(columns) * rowBytes(columns);
   }
 
   /**
-   * The flag row stored at {@code from}, using {@code lane} of at least one more than the columns.
+   * The rows that share the parts of row {@code number} in a block of {@code rows} rows outside part
+   * 0.
    */
-  static byte[] decodeRow(final byte[] packed, final int from, final int columns, final long[] lane) {
-    BitUnpackSimd.unpack(packed, from, FLAG_BITS, lane, 0, columns + 1);
-    if (lane[columns] > 1) {
-      throw damaged();
+  static byte[] readGroup(final Parts parts, final int number, final int rows, final int columns) {
+    final int rowsPerPart = rowsPerPart(columns);
+    final int group = number / rowsPerPart;
+    final int length = Math.min(rowsPerPart, rows - group * rowsPerPart) * rowBytes(columns);
+    final int first = 1 + group * rowParts(columns);
+    if (length <= SLOT) {
+      return part(parts, first, length);
     }
-    final byte[] row = new byte[columns + 1];
-    row[0] = lane[columns] == 0
-        ? OBJECT
-        : NOT_AN_OBJECT;
-    for (int column = 0; column < columns; column++) {
-      row[column + 1] = (byte) (lane[column] << 1);
+    final byte[] row = new byte[length];
+    for (int from = 0, part = first; from < length; from += SLOT, part++) {
+      final int expected = Math.min(SLOT, length - from);
+      System.arraycopy(part(parts, part, expected), 0, row, from, expected);
     }
     return row;
+  }
+
+  private static byte[] part(final Parts parts, final int number, final int length) {
+    final byte[] bytes = parts.part(number);
+    if (bytes == null || bytes.length != length) {
+      throw damaged();
+    }
+    return bytes;
+  }
+
+  /** Expand the flag row stored at {@code from}. {@code lane} holds {@link #LANE} values. */
+  static byte[] decodeRow(final byte[] packed, final int from, final int columns, final long[] lane) {
+    final byte[] row = new byte[columns + 1];
+    int at = from;
+    for (int column = 0; column <= columns; column += LANE, at += LANE * FLAG_BITS / Byte.SIZE) {
+      final int count = Math.min(LANE, columns + 1 - column);
+      BitUnpackSimd.unpack(packed, at, FLAG_BITS, lane, 0, count);
+      final int cells = Math.min(count, columns - column);
+      for (int i = 0; i < cells; i++) {
+        row[column + i + 1] = (byte) (lane[i] << 1);
+      }
+    }
+    final long kind = lane[columns % LANE];
+    if (kind > 1) {
+      throw damaged();
+    }
+    row[0] = kind == 0
+        ? OBJECT
+        : NOT_AN_OBJECT;
+    return row;
+  }
+
+  /**
+   * Store a row with these cell flags, presence ignored, in {@code packed}. {@code lane} holds
+   * {@link #LANE} values.
+   */
+  static void packRow(final boolean object, final byte[] flags, final long[] lane, final byte[] packed) {
+    final int columns = flags.length;
+    int at = 0;
+    for (int column = 0; column <= columns; column += LANE, at += LANE * FLAG_BITS / Byte.SIZE) {
+      final int count = Math.min(LANE, columns + 1 - column);
+      final int cells = Math.min(count, columns - column);
+      for (int i = 0; i < cells; i++) {
+        lane[i] = (flags[column + i] & FLAGS) >> 1;
+      }
+      if (cells != count) {
+        lane[cells] = object
+            ? 0
+            : 1;
+      }
+      BitUnpackSimd.pack(lane, 0, count, FLAG_BITS, packed, at);
+    }
   }
 
   /** Forget everything, as for a block that is not stored. */
   void clear() {
     records = 0;
-    rows.clear();
-    index = null;
-    storedRows.clear();
-    storedIndex = null;
-    storedParts = 0;
+    Arrays.fill(own, 0, rows, null);
+    rows = 0;
+    indexLength = 0;
+    if (parts != null && !stored.rowsInside) {
+      Arrays.fill(groups, 0, (stored.rows - 1) / rowsPerPart + 1, null);
+    }
+    storedLength = 0;
+    storedRecords = 0;
+    parts = null;
   }
 
   /**
@@ -235,154 +335,139 @@ final class ChangeLogFlagBlock {
   void loadIndex(final MemorySegment part0) {
     clear();
     stored.parse(part0);
-    offsets = IntArrays.ensureCapacity(offsets, stored.records, 0);
-    rowOf = IntArrays.ensureCapacity(rowOf, stored.records, 0);
     int previous = -1;
     for (int record = 0; record < stored.records; record++) {
-      offsets[record] = stored.offset(part0, record);
-      rowOf[record] = stored.row(part0, record);
-      if (offsets[record] <= previous) {
+      final int offset = stored.offset(part0, record);
+      offsets[record] = (short) offset;
+      rowOf[record] = (short) stored.row(part0, record);
+      if (offset <= previous) {
         throw damaged();
       }
-      previous = offsets[record];
+      previous = offset;
     }
-    storedIndex = part0.toArray(ValueLayout.JAVA_BYTE);
+    storedLength = (int) part0.byteSize();
+    MemorySegment.copy(part0, ValueLayout.JAVA_BYTE, 0, storedIndex, 0, storedLength);
   }
 
-  /** Read the flag rows of the block whose index was loaded, from part 0 or from their own parts. */
+  /**
+   * Check the block whose index was loaded. Rows outside part 0 are read from {@code parts} later.
+   */
   void loadRows(final Parts parts) {
     final byte[] part0 = storedIndex;
-    if (part0 == null) {
+    if (storedLength == 0) {
       throw new IllegalStateException("No change-log flag block was loaded");
     }
     requireZeroTail(part0, stored.residualsAt, (long) stored.records * stored.width);
     requireZeroTail(part0, stored.numbersAt, (long) stored.records * stored.numberWidth);
-    uses = IntArrays.ensureCapacity(uses, stored.rows, 0);
-    Arrays.fill(uses, 0, stored.rows, 0);
+    Arrays.fill(uses, 0, stored.rows, (short) 0);
     for (int record = 0; record < stored.records; record++) {
       uses[rowOf[record]]++;
     }
-    final boolean inside = stored.rowsInside();
-    final byte[] packed = inside
-        ? part0
-        : new byte[rowBytes];
-    final long[] scratch = reserveLane(columns + 1);
     for (int number = 0; number < stored.rows; number++) {
-      int from = 0;
-      if (inside) {
-        from = stored.rowAt(number);
-      } else {
-        copyRow(parts, firstPart(number, columns), packed);
-      }
-      requireZeroTail(packed, from, (columns + 1L) * FLAG_BITS);
-      final byte[] row = decodeRow(packed, from, columns, scratch);
-      if (uses[number] == 0 || !exceptional(row) || number(row) >= 0) {
+      if (uses[number] == 0 || (stored.rowsInside && !legal(part0, stored.rowAt(number)))) {
         throw damaged();
       }
-      rows.add(row);
     }
+    this.parts = parts;
     records = stored.records;
-    storedRows.addAll(rows);
-    storedParts = inside
-        ? 1
-        : 1 + stored.rows * rowParts;
+    storedRecords = records;
+    rows = stored.rows;
+    System.arraycopy(part0, 0, index, 0, storedLength);
+    indexLength = storedLength;
+    rowsInside = stored.rowsInside;
   }
 
-  /** Assemble one row from the {@code parts} that begin at number {@code first}. */
-  static void copyRow(final Parts parts, final int first, final byte[] packed) {
-    for (int from = 0, part = first; from < packed.length; from += SLOT, part++) {
-      final byte[] bytes = parts.part(part);
-      final int expected = Math.min(SLOT, packed.length - from);
-      if (bytes == null || bytes.length != expected) {
-        throw damaged();
-      }
-      System.arraycopy(bytes, 0, packed, from, expected);
+  /**
+   * Whether the packed row at {@code from} belongs to an exceptional record and has no unused bit
+   * set.
+   */
+  private boolean legal(final byte[] packed, final int from) {
+    int any = 0;
+    for (int at = from; at < from + rowBytes; at++) {
+      any |= packed[at];
     }
+    // The kind is the last value: one bit, above it two of its own and the unused ones.
+    final long kindAt = (long) columns * FLAG_BITS;
+    final int last = from + rowBytes - 1;
+    int kind = (packed[from + (int) (kindAt >>> 3)] & 0xff) >>> (kindAt & 7);
+    if (from + (int) (kindAt >>> 3) != last) {
+      kind |= (packed[last] & 0xff) << (Byte.SIZE - (int) (kindAt & 7));
+    }
+    return any != 0 && kind <= 1;
   }
 
   int records() {
     return records;
   }
 
-  /** The flag row of the record at {@code offset}, not to be modified, or null. */
-  byte @Nullable [] row(final int offset) {
-    final int record = Arrays.binarySearch(offsets, 0, records, offset);
-    return record < 0
-        ? null
-        : rows.get(rowOf[record]);
+  private int find(final int offset) {
+    return Arrays.binarySearch(offsets, 0, records, (short) offset);
   }
 
   /**
-   * Set the flags of the record at {@code offset}, or remove it with null. Keeps a new {@code row}.
+   * Set the packed flags of the record at {@code offset}, or remove it with null. Keeps a new
+   * {@code row}.
    */
   void set(final int offset, final byte @Nullable [] row) {
     if (offset < 0 || offset >= RECORDS) {
       throw new IllegalArgumentException("Record offset " + offset + " outside a change-log flag block");
     }
-    final int found = Arrays.binarySearch(offsets, 0, records, offset);
+    final int found = find(offset);
     if (row == null) {
       if (found >= 0) {
-        final int old = rowOf[found];
-        System.arraycopy(offsets, found + 1, offsets, found, records - found - 1);
-        System.arraycopy(rowOf, found + 1, rowOf, found, records - found - 1);
-        records--;
-        index = null;
-        release(old);
+        remove(found);
       }
       return;
     }
-    if (row.length != columns + 1 || (row[0] != OBJECT && row[0] != NOT_AN_OBJECT) || !exceptional(row)) {
+    if (row.length != rowBytes || !legal(row, 0)) {
       throw new IllegalArgumentException("Not the flags of an exceptional change-log record");
     }
-    for (int column = 1; column <= columns; column++) {
-      if ((row[column] & ~FLAGS) != 0) {
-        throw new IllegalArgumentException("Unknown change-log cell flags");
+    final int old = found < 0
+        ? ABSENT
+        : rowOf[found];
+    if (old != ABSENT && same(old, row)) {
+      return;
+    }
+    final int hash = Arrays.hashCode(row);
+    int number = number(row, hash);
+    if (number < 0 && old != ABSENT && uses[old] == 1) {
+      // The new row takes the number of the old one, so that part 0 stays unless it holds the rows.
+      give(old, row, hash);
+      if (rowsInside) {
+        indexLength = 0;
       }
+      return;
     }
-    index = null;
-    final int number = acquire(row);
-    if (found >= 0) {
-      final int old = rowOf[found];
-      rowOf[found] = number;
-      release(old);
-    } else {
-      final int insert = -found - 1;
-      offsets = IntArrays.grow(offsets, records + 1);
-      rowOf = IntArrays.grow(rowOf, records + 1);
-      System.arraycopy(offsets, insert, offsets, insert + 1, records - insert);
-      System.arraycopy(rowOf, insert, rowOf, insert + 1, records - insert);
-      offsets[insert] = offset;
-      rowOf[insert] = number;
-      records++;
-    }
-  }
-
-  /** Rows of a block are few and mostly shared arrays, so a search beats a map. */
-  private int number(final byte[] row) {
-    for (int number = 0, count = rows.size(); number < count; number++) {
-      final byte[] candidate = rows.get(number);
-      if (Arrays.equals(candidate, row)) {
-        return number;
-      }
-    }
-    return -1;
-  }
-
-  private int acquire(final byte[] row) {
-    int number = number(row);
+    indexLength = 0;
     if (number < 0) {
-      number = rows.size();
-      rows.add(row);
-      uses = IntArrays.grow(uses, number + 1);
+      number = rows++;
       uses[number] = 0;
+      give(number, row, hash);
     }
     uses[number]++;
-    return number;
+    if (old != ABSENT) {
+      rowOf[found] = (short) number;
+      release(old);
+    } else {
+      insert(-found - 1, offset, number);
+    }
   }
 
-  private long[] reserveLane(final int values) {
-    lane = LongArrays.ensureCapacity(lane, values, 0);
-    return lane;
+  private void insert(final int at, final int offset, final int number) {
+    System.arraycopy(offsets, at, offsets, at + 1, records - at);
+    System.arraycopy(rowOf, at, rowOf, at + 1, records - at);
+    offsets[at] = (short) offset;
+    rowOf[at] = (short) number;
+    records++;
+  }
+
+  private void remove(final int record) {
+    final int old = rowOf[record];
+    System.arraycopy(offsets, record + 1, offsets, record, records - record - 1);
+    System.arraycopy(rowOf, record + 1, rowOf, record, records - record - 1);
+    records--;
+    indexLength = 0;
+    release(old);
   }
 
   /** Give up one use of a row. The last row takes the number of a row that nothing uses any more. */
@@ -390,17 +475,93 @@ final class ChangeLogFlagBlock {
     if (--uses[number] != 0) {
       return;
     }
-    final int last = rows.size() - 1;
-    final byte[] moved = rows.remove(last);
+    final int last = rows - 1;
     if (number != last) {
-      rows.set(number, moved);
+      final byte[] source = source(last);
+      final int from = from(last);
+      final byte[] moved = Arrays.copyOfRange(source, from, from + rowBytes);
+      give(number, moved, Arrays.hashCode(moved));
       uses[number] = uses[last];
       for (int record = 0; record < records; record++) {
         if (rowOf[record] == last) {
-          rowOf[record] = number;
+          rowOf[record] = (short) number;
         }
       }
     }
+    own[last] = null;
+    rows = last;
+  }
+
+  private void give(final int number, final byte[] row, final int hash) {
+    hashes[number] = hash;
+    own[number] = row;
+  }
+
+  /** The number of a row equal to {@code row} among those in memory, or a negative number. */
+  private int number(final byte[] row, final int hash) {
+    for (int number = 0; number < rows; number++) {
+      final byte[] candidate = own[number];
+      if (candidate != null
+          ? hashes[number] == hash && Arrays.equals(candidate, row)
+          : inMemory(number) && same(number, row)) {
+        return number;
+      }
+    }
+    return ABSENT;
+  }
+
+  /** Whether an unchanged stored row lies in part 0 or in a part that was read. */
+  private boolean inMemory(final int number) {
+    return stored.rowsInside || groups[number / rowsPerPart] != null;
+  }
+
+  private boolean same(final int number, final byte[] row) {
+    final byte[] source = source(number);
+    final int from = from(number);
+    return Arrays.equals(source, from, from + rowBytes, row, 0, rowBytes);
+  }
+
+  /** The bytes that hold row {@code number}, at {@link #from}. Reads its parts if necessary. */
+  private byte[] source(final int number) {
+    final byte[] given = own[number];
+    return given != null
+        ? given
+        : storedSource(number);
+  }
+
+  private int from(final int number) {
+    return own[number] != null
+        ? 0
+        : storedFrom(number);
+  }
+
+  private byte[] storedSource(final int number) {
+    if (stored.rowsInside) {
+      return storedIndex;
+    }
+    final int group = number / rowsPerPart;
+    byte[] read = groups[group];
+    if (read == null) {
+      read =
+          readGroup(Objects.requireNonNull(parts, "No change-log flag block was loaded"), number, stored.rows, columns);
+      for (int from = 0; from < read.length; from += rowBytes) {
+        if (!legal(read, from)) {
+          throw damaged();
+        }
+      }
+      groups[group] = read;
+    }
+    return read;
+  }
+
+  private int storedFrom(final int number) {
+    return stored.rowsInside
+        ? stored.rowAt(number)
+        : number % rowsPerPart * rowBytes;
+  }
+
+  private int parts(final int count) {
+    return 1 + (count + rowsPerPart - 1) / rowsPerPart * rowParts;
   }
 
   /** Parts the block has now: none without records, one if the rows fit part 0. */
@@ -411,57 +572,68 @@ final class ChangeLogFlagBlock {
     index();
     return rowsInside
         ? 1
-        : 1 + rows.size() * rowParts;
+        : parts(rows);
   }
 
   /** Parts the block had when it was loaded. */
   int storedParts() {
-    return storedParts;
+    if (storedRecords == 0) {
+      return 0;
+    }
+    return stored.rowsInside
+        ? 1
+        : parts(stored.rows);
   }
 
   /** Whether the bytes of a part differ from the ones that were loaded. */
   boolean changed(final int part) {
-    if (part >= storedParts) {
+    if (part >= storedParts()) {
       return true;
     }
     if (part == 0) {
-      return !Arrays.equals(index(), storedIndex);
+      index();
+      return !Arrays.equals(index, 0, indexLength, storedIndex, 0, storedLength);
     }
-    final byte[] before = storedRows.get((part - 1) / rowParts);
-    final byte[] now = rows.get((part - 1) / rowParts);
-    return !Arrays.equals(before, now) && !Arrays.equals(rowPart(before, part), rowPart(now, part));
-  }
-
-  /** The bytes of one part. */
-  byte[] part(final int number) {
-    return number == 0
-        ? index()
-        : rowPart(rows.get((number - 1) / rowParts), number);
-  }
-
-  private byte[] rowPart(final byte[] row, final int part) {
-    final byte[] packed = new byte[rowBytes];
-    packRow(row, packed, 0);
-    final int from = (part - 1) % rowParts * SLOT;
-    return Arrays.copyOfRange(packed, from, Math.min(rowBytes, from + SLOT));
-  }
-
-  private void packRow(final byte[] row, final byte[] packed, final int at) {
-    final long[] scratch = reserveLane(columns + 1);
-    for (int column = 0; column < columns; column++) {
-      scratch[column] = row[column + 1] >> 1;
+    final int first = (part - 1) / rowParts * rowsPerPart;
+    final int count = Math.min(rowsPerPart, rows - first);
+    if (count != Math.min(rowsPerPart, stored.rows - first)) {
+      return true;
     }
-    scratch[columns] = row[0] == OBJECT
-        ? 0
-        : 1;
-    BitUnpackSimd.pack(scratch, 0, columns + 1, FLAG_BITS, packed, at);
+    final int slice = (part - 1) % rowParts * SLOT;
+    final int length = Math.min(rowBytes - slice, SLOT);
+    for (int number = first; number < first + count; number++) {
+      final byte[] given = own[number];
+      if (given != null) {
+        final int from = storedFrom(number) + slice;
+        if (!Arrays.equals(storedSource(number), from, from + length, given, slice, slice + length)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
-  /** Part 0, written on first use after a change. */
-  private byte[] index() {
-    final byte[] present = index;
-    if (present != null) {
-      return present;
+  /** Write one part to the beginning of {@code target}, which holds a slot; returns its length. */
+  int part(final int number, final byte[] target) {
+    if (number == 0) {
+      index();
+      System.arraycopy(index, 0, target, 0, indexLength);
+      return indexLength;
+    }
+    final int first = (number - 1) / rowParts * rowsPerPart;
+    final int slice = (number - 1) % rowParts * SLOT;
+    final int length = Math.min(rowBytes - slice, SLOT);
+    final int count = Math.min(rowsPerPart, rows - first);
+    for (int row = 0; row < count; row++) {
+      System.arraycopy(source(first + row), from(first + row) + slice, target, row * length, length);
+    }
+    return count * length;
+  }
+
+  /** Write part 0 to {@link #index} unless it is there. */
+  private void index() {
+    if (indexLength != 0) {
+      return;
     }
     final int stride = records == 1
         ? 0
@@ -470,56 +642,47 @@ final class ChangeLogFlagBlock {
     for (int record = 0; record < records; record++) {
       base = Math.min(base, offsets[record] - record * stride);
     }
-    reserveLane(records);
     int residuals = 0;
     for (int record = 0; record < records; record++) {
-      lane[record] = (long) offsets[record] - (long) record * stride - base;
-      residuals |= (int) lane[record];
+      residuals |= offsets[record] - record * stride - base;
     }
     final int width = Integer.SIZE - Integer.numberOfLeadingZeros(residuals);
-    final int numberWidth = numberWidth(rows.size());
-    final int residualsAt = VarInt.sizeOfUnsigned(records) + VarInt.sizeOfUnsigned(rows.size())
-        + VarInt.sizeOfSigned(base) + VarInt.sizeOfUnsigned(stride) + 1;
+    final int numberWidth = numberWidth(rows);
+    final int residualsAt = VarInt.sizeOfUnsigned(records) + VarInt.sizeOfUnsigned(rows) + VarInt.sizeOfSigned(base)
+        + VarInt.sizeOfUnsigned(stride) + 1;
     final int numbersAt = residualsAt + NumberRegion.packedBytes(records, width);
     final int rowsAt = numbersAt + NumberRegion.packedBytes(records, numberWidth);
-    final long whole = rowsAt + (long) rows.size() * rowBytes;
+    final long whole = rowsAt + (long) rows * rowBytes;
     rowsInside = whole <= SLOT;
-    final byte[] bytes = new byte[rowsInside
-        ? (int) whole
-        : rowsAt];
+    final byte[] bytes = index;
     int at = VarInt.writeUnsigned(bytes, 0, records);
-    at = VarInt.writeUnsigned(bytes, at, rows.size());
+    at = VarInt.writeUnsigned(bytes, at, rows);
     at = VarInt.writeSigned(bytes, at, base);
     at = VarInt.writeUnsigned(bytes, at, stride);
     bytes[at] = (byte) width;
-    BitUnpackSimd.pack(lane, 0, records, width, bytes, residualsAt);
-    for (int record = 0; record < records; record++) {
-      lane[record] = rowOf[record];
+    for (int from = 0; from < records; from += LANE) {
+      final int count = Math.min(LANE, records - from);
+      for (int i = 0; i < count; i++) {
+        lane[i] = offsets[from + i] - (from + i) * stride - base;
+      }
+      BitUnpackSimd.pack(lane, 0, count, width, bytes, residualsAt + from / Byte.SIZE * width);
+      for (int i = 0; i < count; i++) {
+        lane[i] = rowOf[from + i];
+      }
+      BitUnpackSimd.pack(lane, 0, count, numberWidth, bytes, numbersAt + from / Byte.SIZE * numberWidth);
     }
-    BitUnpackSimd.pack(lane, 0, records, numberWidth, bytes, numbersAt);
     if (rowsInside) {
-      for (int number = 0; number < rows.size(); number++) {
-        packRow(rows.get(number), bytes, rowsAt + number * rowBytes);
+      for (int number = 0; number < rows; number++) {
+        System.arraycopy(source(number), from(number), bytes, rowsAt + number * rowBytes, rowBytes);
       }
     }
-    index = bytes;
-    return bytes;
+    indexLength = rowsInside
+        ? (int) whole
+        : rowsAt;
   }
 
   private static int numberWidth(final int rows) {
     return Integer.SIZE - Integer.numberOfLeadingZeros(rows - 1);
-  }
-
-  private static boolean exceptional(final byte[] row) {
-    if (row[0] != OBJECT) {
-      return true;
-    }
-    for (int column = 1; column < row.length; column++) {
-      if (row[column] != 0) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /** The bits behind a lane of {@code bits} bits, up to the next byte, must be zero. */

@@ -94,9 +94,7 @@ final class ChangeLogSlabEncoder {
         out.bytes(columns.bytes, columns.size);
       }
     }
-    return out.size == out.bytes.length
-        ? out.bytes
-        : Arrays.copyOf(out.bytes, out.size);
+    return out.written();
   }
 
   private void writeColumns(final Output columns) {
@@ -316,7 +314,17 @@ final class ChangeLogSlabEncoder {
       if (needed > limit) {
         throw new IllegalStateException("Change-log slab exceeds " + limit + " bytes");
       }
-      bytes = ByteArrays.grow(bytes, (int) needed, size);
+      if (needed > bytes.length) {
+        // Doubling copies and discards less than smaller steps would.
+        bytes = Arrays.copyOf(bytes, (int) Math.max(needed, Math.min(limit, 2L * bytes.length)));
+      }
+    }
+
+    /** Everything written so far. Nothing may be written afterwards. */
+    byte[] written() {
+      return size == bytes.length
+          ? bytes
+          : Arrays.copyOf(bytes, size);
     }
 
     /** Room for {@code count} zero bytes; returns where they begin. */
@@ -355,18 +363,31 @@ final class ChangeLogSlabEncoder {
       }
       long used = 0; // every bit that some value has
       long divisor = 0;
+      // With d = 2^shift * odd and inverse * odd = 1 modulo 2^64, rotateRight(n * inverse, shift) is n /
+      // d
+      // if d divides n and above limit = (2^64 - 1) / d otherwise. That takes the place of a division per
+      // value. Only a new divisor needs divisions, and there are at most 64 of them in a lane.
+      int shift = 0;
+      long inverse = 0;
+      long limit = 0;
       for (int i = 0; i < count; i++) {
         final long distance = values[i] - base;
         values[i] = distance;
         used |= distance;
-        if (divisor != 1) {
+        if (divisor != 1
+            && Long.compareUnsigned(Long.rotateRight(distance * inverse, shift), limit) > 0 | divisor == 0) {
           divisor = commonDivisor(distance, divisor);
+          if (divisor != 0) {
+            shift = Long.numberOfTrailingZeros(divisor);
+            inverse = inverse(divisor >>> shift);
+            limit = Long.divideUnsigned(-1L, divisor);
+          }
         }
       }
       if (divisor != 0 && divisor != 1) {
         used = 0;
         for (int i = 0; i < count; i++) {
-          final long quotient = Long.divideUnsigned(values[i], divisor);
+          final long quotient = Long.rotateRight(values[i] * inverse, shift);
           values[i] = quotient;
           used |= quotient;
         }
@@ -381,6 +402,15 @@ final class ChangeLogSlabEncoder {
             : divisor);
         packed(values, count, width);
       }
+    }
+
+    /** The number whose product with {@code odd} is 1 modulo 2^64. */
+    private static long inverse(final long odd) {
+      long inverse = odd * 3 ^ 2; // right in the low five bits; each step doubles them
+      for (int bits = 5; bits < Long.SIZE; bits <<= 1) {
+        inverse *= 2 - odd * inverse;
+      }
+      return inverse;
     }
 
     /** Of two unsigned numbers; that of 0 and any number is the number. */

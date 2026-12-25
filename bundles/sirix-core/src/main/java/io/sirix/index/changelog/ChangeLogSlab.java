@@ -97,6 +97,20 @@ public final class ChangeLogSlab {
 
   public ChangeLogSlab(final int projection, final int revision, final int baseRevision, final byte[] kinds,
       final List<Entry> entries) {
+    this(kinds.clone(), List.copyOf(entries), projection, revision, baseRevision);
+  }
+
+  /**
+   * A slab that keeps {@code kinds} and {@code entries} instead of copies. Nobody else may change
+   * them.
+   */
+  static ChangeLogSlab owning(final int projection, final int revision, final int baseRevision, final byte[] kinds,
+      final List<Entry> entries) {
+    return new ChangeLogSlab(kinds, entries, projection, revision, baseRevision);
+  }
+
+  private ChangeLogSlab(final byte[] kinds, final List<Entry> entries, final int projection, final int revision,
+      final int baseRevision) {
     if (projection < 0 || revision < 1 || baseRevision < 0 || baseRevision >= revision || kinds.length < 1
         || kinds.length > 65535) {
       throw new IllegalArgumentException("Invalid change-log header");
@@ -109,8 +123,8 @@ public final class ChangeLogSlab {
     this.projection = projection;
     this.revision = revision;
     this.baseRevision = baseRevision;
-    this.kinds = kinds.clone();
-    this.entries = List.copyOf(entries);
+    this.kinds = kinds;
+    this.entries = entries;
     long previous = -1;
     for (final Entry entry : entries) {
       if (entry.record <= previous || entry.changed.length != (kinds.length + 63) / 64

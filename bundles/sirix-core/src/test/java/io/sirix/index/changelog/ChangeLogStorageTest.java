@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.io.StorageType;
@@ -12,6 +13,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.ByteBuffer;
@@ -187,6 +189,65 @@ final class ChangeLogStorageTest {
     });
   }
 
+  /**
+   * FMT-238: what one record costs does not depend on the number of flag rows in its block. Every
+   * record has a row of its own here; 10 columns keep the rows of 200 records in part 0, 64 do not.
+   */
+  @ParameterizedTest
+  @CsvSource({"10,1", "64,2"})
+  void oneRecordCostsFewSlotsWhateverItsBlockHolds(final int columns, final int slotsPerLookup,
+      @TempDir final Path directory) {
+    inStorage(directory, columns, (writer, log) -> {
+      for (int record = 0; record < 200; record++) {
+        log.provenance(record * 3L, numbered(columns, record + 1));
+      }
+      log.close();
+      final StorageEngineWriter storage = writer.getStorageEngineWriter();
+      for (int record = 0; record < 200; record += 7) {
+        final ChangeLogStorage same = new ChangeLogStorage(storage, 0);
+        final long before = same.slotsRead();
+        same.provenance(record * 3L, numbered(columns, record + 1));
+        same.close();
+        assertEquals(slotsPerLookup, same.slotsRead() - before, "unchanged flags cost one lookup");
+        assertEquals(0, same.slotsWritten());
+
+        final ChangeLogStorage other = new ChangeLogStorage(storage, 0);
+        final long opened = other.slotsRead();
+        other.provenance(record * 3L, numbered(columns, 1000 + record));
+        other.close();
+        assertTrue(other.slotsRead() - opened <= 4, other.slotsRead() - opened + " lookups");
+        assertEquals(1, other.slotsWritten(), "the part that holds the row");
+
+        final ChangeLogStorage gone = new ChangeLogStorage(storage, 0);
+        final long begun = gone.slotsRead();
+        gone.provenance(record * 3L, null);
+        gone.close();
+        assertTrue(gone.slotsRead() - begun <= 4, gone.slotsRead() - begun + " lookups");
+        assertTrue(gone.slotsWritten() <= 3 + 1, gone.slotsWritten() + " slots with the header");
+        try (ChangeLogStorage restored = new ChangeLogStorage(storage, 0)) {
+          assertNull(restored.provenance(record * 3L));
+          restored.provenance(record * 3L, numbered(columns, record + 1));
+        }
+      }
+      try (ChangeLogStorage reader = new ChangeLogStorage(storage, 0)) {
+        for (int record = 0; record < 200; record++) {
+          final byte[] flags = Objects.requireNonNull(reader.provenance(record * 3L));
+          assertEquals((record + 1 & 3) << 1, flags[1]);
+          assertNull(reader.provenance(record * 3L + 1));
+        }
+      }
+    });
+  }
+
+  /** The columns' flags are the digits of {@code number} in base 4. */
+  private static ChangeLogSlab.Row numbered(final int columns, final int number) {
+    final ChangeLogSlab.Row row = flags(columns, (byte) 0);
+    for (int column = 0, rest = number; rest != 0; column++, rest >>>= 2) {
+      row.flags[column] |= (byte) ((rest & 3) << 1);
+    }
+    return row;
+  }
+
   @Test
   void aWideRecordChangesOnlyItsOwnRows(@TempDir final Path directory) {
     final int columns = 6000;
@@ -265,7 +326,7 @@ final class ChangeLogStorageTest {
   /** FMT-238: at most 1 MiB of flags is held; equal flags of neighbouring changes count once. */
   @Test
   void heldFlagsAreBounded(@TempDir final Path directory) {
-    final int columns = 4095; // 4,096 bytes of flags with the kind
+    final int columns = 10_921; // 4,096 packed bytes of flags with the kind
     inStorage(directory, columns, (writer, log) -> {
       final long before = log.slotsWritten();
       for (int record = 0; record < 600; record++) {
@@ -380,7 +441,7 @@ final class ChangeLogStorageTest {
         damaged.provenance(4, flags(2, ChangeLogSlab.UNREPRESENTABLE));
         final long readBefore = damaged.slotsRead();
         assertThrows(IllegalStateException.class, damaged::close);
-        assertEquals(1, damaged.slotsRead() - readBefore, "damaged bytes are not read again");
+        assertEquals(2, damaged.slotsRead() - readBefore, "one lookup and one attempt to expand the block");
         assertEquals(before, damaged.slotsWritten(), "a refused block is not written");
       }
     });

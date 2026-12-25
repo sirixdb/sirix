@@ -8,7 +8,7 @@ import it.unimi.dsi.fastutil.longs.LongArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -16,6 +16,8 @@ import java.util.Objects;
  * count is trusted for an allocation before the bytes that must follow it are known to be there.
  */
 final class ChangeLogSlabDecoder {
+  private static final String[] NO_STRINGS = {};
+
   private final byte[] bytes;
   private int at;
 
@@ -24,9 +26,8 @@ final class ChangeLogSlabDecoder {
   private int count;
 
   private int shapes;
+  /** The shape of each entry, then the number of entries of each shape. */
   private int[] shapeOf = {};
-  /** Entries by shape. */
-  private int[] uses = {};
   // The shapes are read where they are stored.
   private int rowKindsAt;
   private int flagsAt;
@@ -36,7 +37,7 @@ final class ChangeLogSlabDecoder {
   private Entry[] entries = {};
   /** What the rows of a slab without text columns share as their texts. */
   private Object @Nullable [] noText;
-  private String[] strings = {};
+  private String[] strings = NO_STRINGS;
   private int stringsUsed;
   private long[] lane = {};
 
@@ -73,7 +74,7 @@ final class ChangeLogSlabDecoder {
     if (remaining() != 0) {
       throw new IllegalStateException("Trailing change-log bytes");
     }
-    return new ChangeLogSlab(projection, revision, base, kinds, Arrays.asList(entries));
+    return ChangeLogSlab.owning(projection, revision, base, kinds, List.of(entries));
   }
 
   private void readKinds() {
@@ -81,15 +82,20 @@ final class ChangeLogSlabDecoder {
     if (columns == 0) {
       throw damaged();
     }
-    reserveLane(columns);
-    packed(lane, columns, 3);
+    final int from = lane(columns, 3);
     kinds = new byte[columns];
     boolean text = false;
     for (int column = 0; column < columns; column++) {
-      if (lane[column] == 0) {
+      final int bit = 3 * column;
+      final int first = from + (bit >>> 3);
+      int kind = (bytes[first] & 0xff) >>> (bit & 7);
+      if ((bit & 7) > 5) {
+        kind |= bytes[first + 1] << (Byte.SIZE - (bit & 7));
+      }
+      kinds[column] = (byte) (kind & 7);
+      if (kinds[column] == 0) {
         throw damaged();
       }
-      kinds[column] = (byte) lane[column];
       text |= kinds[column] == ChangeLogSlab.STRING || kinds[column] == ChangeLogSlab.STRING_SET;
     }
     if (!text) {
@@ -157,17 +163,17 @@ final class ChangeLogSlabDecoder {
   }
 
   private void readShapeNumbers() {
-    reserveLane(count);
+    // Most columns have a value before and after each change.
+    reserveLane(Math.multiplyExact(2, count));
     packed(lane, count, bits(shapes - 1L));
-    shapeOf = new int[count];
-    uses = new int[shapes];
+    shapeOf = new int[count + shapes];
     int used = 0;
     for (int i = 0; i < count; i++) {
       if (lane[i] > used || lane[i] >= shapes) {
         throw damaged();
       }
       shapeOf[i] = (int) lane[i];
-      uses[shapeOf[i]]++;
+      shapeOf[count + shapeOf[i]]++;
       used = Math.max(used, shapeOf[i] + 1);
     }
     if (used != shapes) {
@@ -180,18 +186,24 @@ final class ChangeLogSlabDecoder {
     final int behind = at;
     at = recordsAt;
     // Entries of one shape share its mask, which nobody changes in a stored slab.
-    final long[][] masks = new long[shapes][];
+    final long[] @Nullable [] masks = shapes == count
+        ? null
+        : new long[shapes][];
     entries = new Entry[count];
     long record = 0;
     for (int i = 0; i < count; i++) {
       final int shape = shapeOf[i];
-      long[] mask = masks[shape];
+      long[] mask = masks == null
+          ? null
+          : masks[shape];
       if (mask == null) {
         mask = new long[(columns + 63) >>> 6];
         for (int column = 0; column < columns; column++) {
           mask[column >>> 6] |= bit(changedAt, shape, column) << column;
         }
-        masks[shape] = mask;
+        if (masks != null) {
+          masks[shape] = mask;
+        }
       }
       record += unsigned();
       entries[i] = new Entry(record, mask, row(shape, 0), row(shape, 1));
@@ -215,10 +227,11 @@ final class ChangeLogSlabDecoder {
 
   private void readStrings() {
     // The lengths take at least two bytes, and only one string can be empty.
-    strings = new String[(int) unsigned(remaining())];
-    if (strings.length == 0) {
+    final int number = (int) unsigned(remaining());
+    if (number == 0) {
       return;
     }
+    strings = new String[number];
     numbers(strings.length, 0);
     for (int i = 0; i < strings.length; i++) {
       final long length = lane[i];
@@ -234,10 +247,10 @@ final class ChangeLogSlabDecoder {
     long values = 0;
     for (int shape = 0; shape < shapes; shape++) {
       if (carriesBefore(shape, column)) {
-        values += uses[shape];
+        values += shapeOf[count + shape];
       }
       if (storesAfter(shape, column)) {
-        values += uses[shape];
+        values += shapeOf[count + shape];
       }
     }
     if (values == 0) {

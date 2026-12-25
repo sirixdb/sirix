@@ -1153,7 +1153,7 @@ filled the window several times.
 - **Code:** [ChangeLogFlagBlock.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogFlagBlock.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`provenance`
 - **Verified by:** [ChangeLogFlagBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogFlagBlockPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogFlagBlockPropertyTest.java) (sequences of changes against a map); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java); [ChangeLogStorageTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogStorageTest.java) (wide rows, slots per maintenance, lookups per read)
 - **Evidence class:** code+test
-- **Gap/note:** The writer reads every flag row of a block whose rows do not fit its first slot. Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); accepted by the maintainer on 2026-12-24, open to change until the 1.0 format is frozen.
+- **Gap/note:** Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); accepted by the maintainer on 2026-12-24, open to change until the 1.0 format is frozen.
 
 A record is *exceptional* if it is not an object or one of its cells carries a flag other than
 presence. The change log MUST keep the kind and the flags of every exceptional record and nothing
@@ -1177,34 +1177,44 @@ Part 0 holds, in the notation of FMT-237:
 The offset of record `i` in its block is `base + i * stride + residual[i]`; offsets ascend strictly
 within 0 to 1,023. The writer MUST use `floor((last - first) / (n - 1))` as stride, 0 for one record.
 Value `c` of a flag row holds the flags of column `c`: unrepresentable is bit 0, non-integral bit 1,
-non-double bit 2. Value `C` is 0 for an object and 1 for anything else. Rows are distinct, each is
-used, and none is that of an unexceptional record.
+non-double bit 2. Value `C` is 0 for an object and 1 for anything else. Each row is used, and none is
+that of an unexceptional record. Two rows MAY be equal: a writer MUST use a row it has read in place of an
+equal new one, but MUST NOT read a part only to look for an equal row.
 
-If field 8 would exceed part 0, part 0 ends after field 7 and row `d` MUST occupy the parts
-`1 + d * R` to `d * R + R`, `R = ceil(row bytes / 2,048)`, each full except the last. Fields 1 to 7
-fit part 0 for every legal block, and part numbers stay below 12,289.
+If field 8 would exceed part 0, part 0 ends after field 7 and the rows follow in parts of their own. With
+`B` the bytes of a row, `K = max(1, floor(256 / B))` rows share a part and a row takes
+`R = ceil(B / 2,048)` parts. Row `d` MUST begin in part `1 + floor(d / K) * R` at byte `(d mod K) * B`, and
+every part is full except the last of a row and the last of the block. Fields 1 to 7 fit part 0 for every
+legal block, and part numbers stay below 12,289.
 
 A block without records has an empty part 0. Parts that a block no longer uses MUST be empty.
-A flag row keeps its number while a record uses it, so that a change of one record writes part 0 and
-at most the parts of two rows.
+A flag row keeps its number while a record uses it, except that the last row takes the number of a row
+that is no longer used. A new row takes the number of the row it replaces if nothing else uses that one.
+A change of one record therefore writes part 0 and at most the parts of two rows, and only one part if
+its row is replaced outside part 0.
 
 *Reads.* Looking up one record MUST read part 0 and, only if the rows lie outside it, the parts of that
 record's row. It MUST decode in place, without expanding the block, and MUST NOT need more slot
-lookups than one directory slot and one slot per 2,048 columns.
+lookups than one directory slot and one slot per 2,048 columns. It MUST search only the records that base,
+stride and width allow to have the offset: one record if the residuals have width 0.
 
 *Writes.* One maintenance MUST write each part at most once per 4,096 changed records or 1 MiB of
 changed flags, and only if its bytes change. It MUST NOT hold more than that in memory; equal flags of
 consecutive changes count once. Changes MUST be visible to reads of the same maintenance at once.
+A record whose flags stay as they are MUST cost no more slot lookups than a read of that record, and a
+block in which no flags change MUST NOT be expanded. A maintenance that changes one record MUST NOT look up
+more than four slots per 2,048 columns, whatever number of rows its block has.
 
 *Damage.* A lookup MUST refuse a part 0 whose fields 1 to 5 leave their limits, whose length is not
 the one these fields determine, or whose offset or row number met on the way leaves its limit, and
 a missing or shortened row part. A writer that changes a block MUST in addition refuse offsets that do
-not ascend, a row that no record uses, equal rows, a row without a flag and non-zero unused bits. It
-MUST NOT write a block it refuses. A lookup leaves those checks to the page checksum (FMT-202).
+not ascend, a row that no record uses, non-zero unused bits, and in the rows it reads a row without a flag
+and a kind above 1. It MUST NOT write a block it refuses. A lookup leaves those checks to the page checksum (FMT-202).
 
 **Acceptance criteria.** Generated sequences of insert, change and delete against a map, with reads
 between them; frozen bytes; every record count; blocks at the 2,048-byte boundary; 1 to 65,535
-columns; each rule under *Damage*; counts of slots written and looked up; commit, reopen, revert and
+columns; each rule under *Damage*; counts of slots written and looked up, for blocks in which every record
+has a row of its own too; commit, reopen, revert and
 an unfinished commit under every versioning strategy.
 
 ### FMT-239 — Change-log leaves as integer lanes

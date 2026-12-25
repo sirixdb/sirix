@@ -1,5 +1,6 @@
 package io.sirix.index.changelog;
 
+import io.sirix.page.pax.VarInt;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
@@ -33,6 +34,13 @@ final class ChangeLogFlagBlockPropertyTest {
     changes(new Random(seed), columns, distinct, size);
   }
 
+  /** Nearly every record has a row of its own, so that many rows share parts outside part 0. */
+  @Property(tries = 60)
+  void manyRowsReadBack(@ForAll final long seed, @ForAll @IntRange(min = 20, max = 800) final int columns,
+      @ForAll @IntRange(min = 50, max = 1024) final int size) {
+    changes(new Random(seed), columns, size, size);
+  }
+
   @Property(tries = 40)
   void rowsOutsideTheFirstPartReadBack(@ForAll final long seed,
       @ForAll @IntRange(min = 2000, max = 12_000) final int columns,
@@ -61,7 +69,9 @@ final class ChangeLogFlagBlockPropertyTest {
         final byte[] row = round > 0 && random.nextInt(2) == 0
             ? null
             : rows.get(random.nextInt(distinct));
-        block.set(offset, row);
+        block.set(offset, row == null
+            ? null
+            : packed(row));
         if (row == null) {
           model.remove(offset);
         } else {
@@ -73,7 +83,7 @@ final class ChangeLogFlagBlockPropertyTest {
         model.clear();
       }
       final byte[][] next = parts(block);
-      check(model, next, columns);
+      check(model, next, columns, round == 0);
       if (round > 0 && next.length > 1 && stored.length > 1) {
         assertTrue(changed(stored, next) <= 1 + 2 * changes * ChangeLogFlagBlock.rowParts(columns),
             "part 0 and at most two rows per changed record, " + before + " records before");
@@ -84,14 +94,13 @@ final class ChangeLogFlagBlockPropertyTest {
   }
 
   /** Reads {@code stored} back through the lookup and through the writer's reader. */
-  private static void check(final Map<Integer, byte[]> model, final byte[][] stored, final int columns) {
+  private static void check(final Map<Integer, byte[]> model, final byte[][] stored, final int columns,
+      final boolean built) {
     final Set<List<Byte>> distinct = new HashSet<>();
     model.values().forEach(row -> distinct.add(boxed(row)));
-    final ChangeLogFlagBlock block = load(stored, columns);
-    assertEquals(model.size(), block.records());
+    assertEquals(model.size(), load(stored, columns).records());
     for (int offset = 0; offset < ChangeLogFlagBlock.RECORDS; offset++) {
       final byte[] expected = model.get(offset);
-      assertArrayEquals(expected, block.row(offset));
       final byte[] actual = lookup(stored, columns, offset);
       if (expected == null) {
         assertNull(actual);
@@ -100,8 +109,14 @@ final class ChangeLogFlagBlockPropertyTest {
       }
     }
     if (stored.length > 1) {
-      assertEquals(1 + distinct.size() * ChangeLogFlagBlock.rowParts(columns), stored.length, "one row per flag set");
-      assertTrue(stored[0].length + distinct.size() * ChangeLogFlagBlock.rowBytes(columns) > SLOT,
+      final int rows =
+          (int) VarInt.readUnsigned(ChangeLogTestData.nativeCopy(stored[0]), VarInt.sizeOfUnsigned(model.size()));
+      assertTrue(built
+          ? rows == distinct.size()
+          : rows >= distinct.size() && rows <= model.size(), rows + " rows for " + distinct.size() + " flag sets");
+      final int perPart = ChangeLogFlagBlock.rowsPerPart(columns);
+      assertEquals(1 + (rows + perPart - 1) / perPart * ChangeLogFlagBlock.rowParts(columns), stored.length);
+      assertTrue(stored[0].length + rows * ChangeLogFlagBlock.rowBytes(columns) > SLOT,
           "rows leave part 0 only if they do not fit");
     }
     for (final byte[] part : stored) {
@@ -113,20 +128,27 @@ final class ChangeLogFlagBlockPropertyTest {
     if (stored.length == 0) {
       return null;
     }
-    final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index(columns);
+    final ChangeLogFlagBlock.Index index = new ChangeLogFlagBlock.Index();
+    index.reset(columns);
     final int row = index.locate(ChangeLogTestData.nativeCopy(stored[0]), offset);
     if (row == ChangeLogFlagBlock.ABSENT) {
       return null;
     }
-    final byte[] packed = new byte[ChangeLogFlagBlock.rowBytes(columns)];
+    final long[] lane = new long[ChangeLogFlagBlock.LANE];
     if (index.rowsInside()) {
-      System.arraycopy(stored[0], index.rowAt(row), packed, 0, packed.length);
-    } else {
-      ChangeLogFlagBlock.copyRow(part -> part < stored.length
-          ? stored[part]
-          : null, ChangeLogFlagBlock.firstPart(row, columns), packed);
+      return ChangeLogFlagBlock.decodeRow(stored[0], index.rowAt(row), columns, lane);
     }
-    return ChangeLogFlagBlock.decodeRow(packed, 0, columns, new long[columns + 1]);
+    return ChangeLogFlagBlock.decodeRow(ChangeLogFlagBlock.readGroup(part -> part < stored.length
+        ? stored[part]
+        : null, row, index.rows(), columns), ChangeLogFlagBlock.rowInGroup(row, columns), columns, lane);
+  }
+
+  /** The stored form of an expanded row. */
+  static byte[] packed(final byte[] row) {
+    final byte[] packed = new byte[ChangeLogFlagBlock.rowBytes(row.length - 1)];
+    ChangeLogFlagBlock.packRow(row[0] == ChangeLogFlagBlock.OBJECT, Arrays.copyOfRange(row, 1, row.length),
+        new long[ChangeLogFlagBlock.LANE], packed);
+    return packed;
   }
 
   static ChangeLogFlagBlock load(final byte[][] stored, final int columns) {
@@ -148,9 +170,15 @@ final class ChangeLogFlagBlockPropertyTest {
   static byte[][] parts(final ChangeLogFlagBlock block) {
     final byte[][] parts = new byte[block.parts()][];
     for (int part = 0; part < parts.length; part++) {
-      parts[part] = block.part(part);
+      parts[part] = part(block, part);
     }
     return parts;
+  }
+
+  static byte[] part(final ChangeLogFlagBlock block, final int number) {
+    final byte[] slot = new byte[SLOT];
+    Arrays.fill(slot, (byte) 0x5a); // the block must not rely on what the slot held before
+    return Arrays.copyOf(slot, block.part(number, slot));
   }
 
   private static int changed(final byte[][] before, final byte[][] after) {

@@ -7,12 +7,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Random;
 import java.util.Objects;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -371,6 +372,56 @@ final class ChangeLogSlabTest {
     assertRefused(head + "05" + "020001" + "01" + "04" + "10" + "01" + "00" + "010000" + "0201" + "feffffffffffffff7f"
         + "02" + "000101" + "00");
     assertEquals(0, members(set + "00" + "0000")); // no string, one empty set, nothing behind it
+  }
+
+  /**
+   * FMT-237: a lane stores the smallest value, the greatest common divisor of the distances from it,
+   * and the quotients. Divisors of every number of trailing zeros, odd ones above 2^63, and distances
+   * that take all 64 bits, against division.
+   */
+  @Test
+  void laneQuotientsAreThoseOfTheGreatestCommonDivisor() {
+    final Random random = new Random(7);
+    for (int round = 0; round < 20_000; round++) {
+      final int width = random.nextInt(64);
+      final long factor = random.nextInt(10) == 0
+          ? 1
+          : random.nextLong() >>> random.nextInt(64) << random.nextInt(64) | 1L << random.nextInt(64);
+      final long base = random.nextInt(4) == 0
+          ? Long.MIN_VALUE
+          : random.nextLong();
+      final long most = Long.divideUnsigned(Long.MAX_VALUE - base, factor);
+      final long[] values = new long[1 + random.nextInt(6)];
+      BigInteger divisor = BigInteger.ZERO;
+      long least = Long.MAX_VALUE;
+      for (int i = 0; i < values.length; i++) {
+        final long quotient = random.nextLong() >>> width;
+        values[i] = base + (Long.compareUnsigned(quotient, most) > 0
+            ? most
+            : quotient) * factor;
+        least = Math.min(least, values[i]);
+      }
+      for (final long value : values) {
+        divisor = divisor.gcd(BigInteger.valueOf(value).subtract(BigInteger.valueOf(least)));
+      }
+      final ChangeLogSlabEncoder.Output expected = new ChangeLogSlabEncoder.Output(16, 1000);
+      expected.unsigned(least << 1 ^ least >> 63);
+      final long[] quotients = new long[values.length];
+      int bits = 0;
+      for (int i = 0; i < values.length && divisor.signum() != 0; i++) {
+        final BigInteger distance = BigInteger.valueOf(values[i]).subtract(BigInteger.valueOf(least));
+        quotients[i] = distance.divideAndRemainder(divisor)[0].longValue();
+        bits = Math.max(bits, 64 - Long.numberOfLeadingZeros(quotients[i]));
+      }
+      expected.bytes(new byte[] {(byte) bits}, 1);
+      if (bits != 0) {
+        expected.unsigned(divisor.longValue());
+        expected.packed(quotients, quotients.length, bits);
+      }
+      final ChangeLogSlabEncoder.Output actual = new ChangeLogSlabEncoder.Output(16, 1000);
+      actual.numbers(values, values.length, 0);
+      assertArrayEquals(expected.written(), actual.written());
+    }
   }
 
   @Test
