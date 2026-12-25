@@ -187,13 +187,18 @@ final class HOTStraddlingLastChildTest {
    * matter that its keys span bit 5 (04), above the first bit of the node.
    */
   @ParameterizedTest
-  @CsvSource({"1, 1, true", "30000, 5518, true", "30000, 5519, false"})
-  void theLeafTakesAKeyInPlaceIfItHasRoom(final int residents, final int next, final boolean inPlace) {
+  @CsvSource({"'', 1, 1, true", "'', 30000, 5518, true", "'', 30000, 5519, false", "00, 30000, 5518, true",
+      "00, 30000, 5519, false"})
+  void theLeafTakesAKeyInPlaceIfItHasRoom(final String shared, final int residents, final int next,
+      final boolean inPlace) {
     try (HOTRawTrie trie = trie()) {
-      // Three entries of 6 bytes and their values fill the 65,536 bytes of a page with 5,518.
-      trie.install(trie.node(new int[] {8, 12}, new int[] {0b00, 0b01, 0b10}, trie.leaf(1, "0000"),
-          trie.leaf(1, "0008"), trie.leaf(residents, "0088", "0488")));
-      trie.put(key("0080"), value(next, 2));
+      // A leaf stores what its keys share once. The rest of a key has 2 bytes, an entry 4 more: three
+      // entries and their values fill the 65,536 bytes of a page if the new value has 5,518.
+      final int first = 4 * shared.length();
+      trie.install(
+          trie.node(new int[] {first + 8, first + 12}, new int[] {0b00, 0b01, 0b10}, trie.leaf(1, shared + "0000"),
+              trie.leaf(1, shared + "0008"), trie.leaf(residents, shared + "0088", shared + "0488")));
+      trie.put(key(shared + "0080"), value(next, 2));
       trie.check();
       assertEquals(inPlace, trie.leaves() == 3);
       trie.commit();

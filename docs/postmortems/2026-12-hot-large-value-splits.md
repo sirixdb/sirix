@@ -59,7 +59,7 @@
   existed, but no test put a leaf half of two pages below two levels of nodes. Fault 5 needs a full node of
   32 children beside leaves with keys on both sides of a bit, which neither kind of test had.
 - Regression test: `HOTLargeValueInsertTest`, `HOTStraddlingLastChildTest`, `HOTUpperHalfTest`,
-  `HOTNodeCutPropertyTest` and `HOTLargeValuePropertyTest`. Before the fix 51 of the 62 cases
+  `HOTNodeCutPropertyTest` and `HOTLargeValuePropertyTest`. Before the fix 52 of the 64 cases
   fail, both properties among them; with it all pass:
 
   ```sh
