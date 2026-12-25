@@ -17,6 +17,7 @@ SPEC.loader.exec_module(frozen_corpus)
 CORPUS = 'bundles/sirix-core/src/test/resources/format/corpus'
 
 
+# @Verifies("FMT-408")
 class FrozenCorpusTest(unittest.TestCase):
 
     def setUp(self):

@@ -1,5 +1,6 @@
 package io.sirix.format.corpus;
 
+import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.ForAll;
@@ -18,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * FMT-407: the file with the expected contents gives back exactly the contents it was written from.
  * The model is the plain list of lists.
  */
+@Verifies("FMT-407")
 final class ExpectedContentsPropertyTest {
 
   /**

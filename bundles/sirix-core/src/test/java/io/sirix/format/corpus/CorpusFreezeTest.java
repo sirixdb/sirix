@@ -1,5 +1,6 @@
 package io.sirix.format.corpus;
 
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * FMT-408: the freeze writes complete archives once, and nothing at all when something is wrong.
  */
+@Verifies("FMT-408")
 @DisplayName("Freeze of the corpus")
 final class CorpusFreezeTest {
 

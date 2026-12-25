@@ -1,5 +1,6 @@
 package io.sirix.format.corpus;
 
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 /**
  * FMT-405: every kind of contradiction between the code, the inventory and the stores is reported.
  */
+@Verifies("FMT-405")
 @DisplayName("Inventory of the frozen corpus")
 final class CorpusInventoryTest {
 

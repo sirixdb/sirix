@@ -1,5 +1,6 @@
 package io.sirix.format.corpus;
 
+import io.sirix.spec.Verifies;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -76,11 +77,13 @@ final class FrozenStoreCorpusConformanceTest {
 
   // ---------------------------------------------------------------------------------- inventory
 
+  @Verifies("FMT-405")
   @Test
   void everyDeclaredFormHasARowAndEveryRowIsDeclared() throws IOException {
     assertNone(CorpusInventory.ofRepository().check(DeclaredForms.ofRunningEngine().names(), stores.keySet()));
   }
 
+  @Verifies("FMT-405")
   @Test
   void everyMemberHoldsWhatTheInventorySays() throws IOException {
     final CorpusInventory inventory = CorpusInventory.ofRepository();
@@ -92,6 +95,7 @@ final class FrozenStoreCorpusConformanceTest {
     assertNone(problems);
   }
 
+  @Verifies("FMT-405")
   @Test
   void anUnlistedFormIsReported() throws IOException {
     final Set<String> declared = new HashSet<>(DeclaredForms.ofRunningEngine().names());
@@ -104,6 +108,8 @@ final class FrozenStoreCorpusConformanceTest {
 
   // ------------------------------------------------------------------------------------ answers
 
+  @Verifies("FMT-208")
+  @Verifies("FMT-407")
   @Test
   void everyAnswerIsTheRecordedOne() throws IOException {
     final List<String> problems = new ArrayList<>();
@@ -127,6 +133,7 @@ final class FrozenStoreCorpusConformanceTest {
     return pages;
   }
 
+  @Verifies("FMT-407")
   @Test
   void aReaderThatDiffersIsReported() throws IOException {
     final Path copy = copy("json-full-2");
@@ -153,6 +160,8 @@ final class FrozenStoreCorpusConformanceTest {
    * A store with a feature this reader does not know is a failure of the corpus and stays as it is.
    * The beacons are written by hand from FMT-107 and FMT-205.
    */
+  @Verifies("FMT-208")
+  @Verifies("FMT-407")
   @Test
   void aStoreThatIsRefusedIsReportedAndNotRepaired() throws IOException {
     final Path copy = copy("json-full-2");
@@ -195,6 +204,7 @@ final class FrozenStoreCorpusConformanceTest {
   }
 
   /** The same history gives the same answers whatever encodings its writer was told to use. */
+  @Verifies("FMT-407")
   @Test
   void everyEncodingGivesTheSameAnswers() throws IOException {
     final List<String> optional =
@@ -213,6 +223,7 @@ final class FrozenStoreCorpusConformanceTest {
 
   // ----------------------------------------------------------------------------- reproducibility
 
+  @Verifies("FMT-406")
   @Test
   void twoRunsWriteTheSameFiles() throws IOException {
     final List<String> first = new ArrayList<>();
@@ -239,6 +250,7 @@ final class FrozenStoreCorpusConformanceTest {
   /**
    * Empty until the freeze: then every release directory holds what its list says and nothing else.
    */
+  @Verifies("FMT-408")
   @Test
   void everyFrozenFileIsUnchanged() throws IOException {
     final Path releases = CorpusInventory.repository().resolve(CorpusFreeze.RELEASES);
