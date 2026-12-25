@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A pool's ceiling was taken from the heap while its permanent slabs were charged to another budget, so idle slabs could take the page frames' memory for the life of the process; and a pool that needed one block of one class asked every page of the cache for it. | A ceiling must be derived from the budget its bytes are charged to, and memory that is never given back needs one that leaves the other users of that budget their part. Test it with the engine's own ceiling, not one the test chose. When a refusal has to find a victim, record the owner on the resource when it is handed out, so that the search is over the resource that is short; bound the steps, go on where the last search stopped, and test with a cache many times larger than the bound. | [Compact-image pool ceiling and relief](postmortems/2026-12-compact-image-pool-ceiling-and-relief.md), `CompactImagePoolCeilingTest`, `CompactImageReliefProperty`, `CompactImageReliefWorkBudgetTest` |

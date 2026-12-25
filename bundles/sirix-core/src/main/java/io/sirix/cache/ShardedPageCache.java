@@ -53,6 +53,13 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /** Stripes of the load lock; a power of two. */
   private static final int LOAD_LOCKS = 4096;
 
+  /**
+   * Blocks one compact-image relief examines at most (MEM-304). Enough to pass the guarded fragment
+   * chains of several readers at once, few enough that a refused decode stays cheaper than the read it
+   * serves.
+   */
+  private static final int COMPACT_RELIEF_BLOCKS = 32;
+
   private final ConcurrentHashMap<PageReference, V> map = new ConcurrentHashMap<>();
   private final ConcurrentMap<PageReference, V> readOnlyMap = new ReadOnlyConcurrentMap<>(map);
   private final ReentrantLock evictionLock = new ReentrantLock();
@@ -88,6 +95,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   private long clockFreedBytes;
   private boolean clockProgress;
   private boolean clockIgnoresHotBits;
+  /** Preallocated callback + state guarded by evictionLock for allocation-free compact relief. */
+  private final BiFunction<PageReference, V, V> compactReliefFunction;
+  private int compactReliefClass;
+  /** Whether a recently used page is spared; the callback reports one it spared in the field below. */
+  private boolean compactReliefSpares;
+  private boolean compactReliefSpared;
   private final long maxWeightBytes;
   private final AtomicLong currentWeightBytes = new AtomicLong(0L);
 
@@ -643,6 +656,7 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     this.conditionalRemovalFunction = this::removeExpectedMapping;
     this.forgottenKeyConfirmation = this::confirmMappingWithoutCacheKey;
     this.clockEvictionFunction = this::evictAtClockHand;
+    this.compactReliefFunction = this::evictCompactImage;
     this.maxWeightBytes = maxWeightBytes;
     LOGGER.info("Created ShardedPageCache (simplified single-map design) with maxWeight={} bytes", maxWeightBytes);
   }
@@ -1658,48 +1672,28 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    *
    * @return whether a page was evicted
    */
-  public boolean evictOneFrameOfClass(final int classIdx) {
-    return evictOneOfClass(classIdx, false, "evictOneFrameOfClass");
-  }
-
-  /**
-   * Compact-image relief (MEM-301): evict one unguarded page holding a compact-image pool block of
-   * class {@code classIndex}, in the same clock order and with the same second-chance reprieve as
-   * {@link #evictOneFrameOfClass(int)}, so that a refused lease of that class finds the freed block.
-   * Runs only after the pool refused a lease.
-   *
-   * @return whether a page was evicted
-   */
-  public boolean evictOneCompactImageOfClass(final int classIndex) {
-    return evictOneOfClass(classIndex, true, "evictOneCompactImageOfClass");
-  }
-
   // The first pass clears hot bits, so the second call can evict after the first returns false.
   @SuppressWarnings("IdentityBinaryExpression")
-  private boolean evictOneOfClass(final int classIdx, final boolean compactBlock, final String operation) {
+  public boolean evictOneFrameOfClass(final int classIdx) {
     final DeferredRetirements failures = new DeferredRetirements();
     final boolean evicted;
     evictionLock.lock();
     try {
-      evicted = evictOneOfClassPass(classIdx, compactBlock, failures)
-          || evictOneOfClassPass(classIdx, compactBlock, failures);
+      evicted = evictOneFrameOfClassPass(classIdx, failures) || evictOneFrameOfClassPass(classIdx, failures);
     } finally {
       evictionLock.unlock();
     }
     failures.retirePending();
-    failures.logIfPresent(operation);
+    failures.logIfPresent("evictOneFrameOfClass");
     return evicted;
   }
 
-  private boolean evictOneOfClassPass(final int classIdx, final boolean compactBlock,
-      final DeferredRetirements failures) {
+  private boolean evictOneFrameOfClassPass(final int classIdx, final DeferredRetirements failures) {
     final boolean[] evicted = new boolean[1];
     final var iterator = map.entrySet().iterator();
     while (!evicted[0] && iterator.hasNext()) {
       map.compute(iterator.next().getKey(), (key, page) -> {
-        if (page == null || page.getGuardCount() > 0 || !(compactBlock
-            ? page.holdsCompactImageBlockOfClass(classIdx)
-            : page.holdsFrameOfClass(classIdx))) {
+        if (page == null || page.getGuardCount() > 0 || !page.holdsFrameOfClass(classIdx)) {
           return page;
         }
         if (page.isHot()) {
@@ -1712,6 +1706,78 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
       });
     }
     return evicted[0];
+  }
+
+  /**
+   * Compact-image relief (MEM-304): evict one unguarded page holding a block of class
+   * {@code classIndex} of the process allocator's compact-image pool, so that a refused lease of that
+   * class finds the freed block. Runs only after the pool refused a lease.
+   *
+   * @return whether a page was evicted
+   */
+  public boolean evictOneCompactImageOfClass(final int classIndex) {
+    return evictOneCompactImageOfClass(FrameSlotAllocator.getInstance().compactImages(), classIndex);
+  }
+
+  /**
+   * {@link #evictOneCompactImageOfClass(int)} for the images of {@code pool}.
+   *
+   * <p>
+   * It asks the pool for the next {@value #COMPACT_RELIEF_BLOCKS} blocks of the class instead of
+   * walking this cache, so its cost follows neither the size of the cache nor that of the class. A page
+   * used since the hand last passed is spared once; when nothing else among those blocks can go, the
+   * first page spared goes after all, or a class whose images are all in use would refuse every lease.
+   * It frees memory as every other eviction here does: detached under the eviction lock and the
+   * mapping's own lock, closed after both are released, by its last guard if a reader still holds one.
+   * </p>
+   */
+  boolean evictOneCompactImageOfClass(final CompactImagePool pool, final int classIndex) {
+    final int blocks = Math.min(pool.blocksOfClass(classIndex), COMPACT_RELIEF_BLOCKS);
+    final CacheablePage evicted;
+    final Throwable failure;
+    evictionLock.lock();
+    try {
+      compactReliefClass = classIndex;
+      compactReliefSpares = true;
+      PageReference spared = null;
+      for (int block = 0; block < blocks && clockFailures.pendingEvicted == null; block++) {
+        final PageReference key = pool.nextCachedKeyOfClass(classIndex);
+        if (key != null) {
+          compactReliefSpared = false;
+          map.computeIfPresent(key, compactReliefFunction);
+          if (compactReliefSpared && spared == null) {
+            spared = key;
+          }
+        }
+      }
+      if (spared != null && clockFailures.pendingEvicted == null) {
+        compactReliefSpares = false;
+        map.computeIfPresent(spared, compactReliefFunction);
+      }
+      evicted = clockFailures.pendingEvicted;
+      clockFailures.pendingEvicted = null;
+      failure = clockFailures.take();
+    } finally {
+      evictionLock.unlock();
+    }
+    logEvictionRetirementFailure("evictOneCompactImageOfClass", retireEvictedPage(evicted, failure));
+    return evicted != null;
+  }
+
+  /**
+   * Preallocated {@link ConcurrentHashMap#computeIfPresent} callback; state is guarded by evictionLock.
+   */
+  private V evictCompactImage(final PageReference reference, final V page) {
+    if (page.getGuardCount() > 0 || !page.holdsCompactImageBlockOfClass(compactReliefClass)) {
+      return page;
+    }
+    if (compactReliefSpares && page.isHot()) {
+      page.clearHot();
+      compactReliefSpared = true;
+      return page;
+    }
+    detachAndUnchargeEvictedPage(reference, page, clockFailures);
+    return null;
   }
 
   private void logGuardedPagesSample() {

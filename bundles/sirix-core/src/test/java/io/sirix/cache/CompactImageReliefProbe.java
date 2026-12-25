@@ -8,8 +8,6 @@ import io.sirix.budget.WorkProbe;
 import io.sirix.cache.CompactImagePool.Block;
 import io.sirix.cache.CompactImagePool.Relief;
 import io.sirix.cache.CompactImagePool.ScratchImage;
-import io.sirix.index.IndexType;
-import io.sirix.page.PageReference;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -22,10 +20,10 @@ import java.util.List;
  *
  * <p>
  * Both figures come from decorators of the real components, never from a model: the relief is the
- * real {@link ShardedPageCache#evictOneCompactImageOfClass(int)} of a real compact half, wrapped to
+ * real {@link ShardedPageCache#evictOneCompactImageOfClass(CompactImagePool, int)} of a real compact half, wrapped to
  * count the calls, and the entries are counted where the scan asks each page it visits for its
- * block class ({@link CacheablePage#holdsCompactImageBlockOfClass(int)}), which is one
- * {@code map.compute} of the scan. The lease itself goes through the pool entry the HOT-leaf decode
+ * block class ({@link CacheablePage#holdsCompactImageBlockOfClass(int)}), or finds it guarded and asks
+ * no further ({@link CompactImagePageStub}), which is one map operation of the scan. The lease itself goes through the pool entry the HOT-leaf decode
  * uses ({@code CompactImagePool.leaseImage}), with the same scratch fallback.
  *
  * <p>
@@ -51,6 +49,8 @@ public final class CompactImageReliefProbe implements WorkProbe {
 
   private final List<ScratchImage> fallbacks = new ArrayList<>();
 
+  private final List<CompactImagePageStub> cached = new ArrayList<>();
+
   private long reliefCalls;
 
   private long entriesVisited;
@@ -61,13 +61,14 @@ public final class CompactImageReliefProbe implements WorkProbe {
       "one call into the engine's compact-image relief after a refused pool lease", () -> reliefCalls);
 
   private final WorkCounter entriesCounter = WorkCounter.alwaysOn("compactHalfEntriesVisited",
-      "one cached page the relief's eviction scan asked for its compact-image block class", () -> entriesVisited);
+      "one cached page the relief's eviction scan found guarded or asked for its compact-image block class",
+      () -> entriesVisited);
 
   private CompactImageReliefProbe(final long shareBytes) {
     pool = new CompactImagePool(allocator, shareBytes);
     relief = classIndex -> {
       reliefCalls++;
-      return compactHalf.evictOneCompactImageOfClass(classIndex);
+      return compactHalf.evictOneCompactImageOfClass(pool, classIndex);
     };
   }
 
@@ -135,7 +136,6 @@ public final class CompactImageReliefProbe implements WorkProbe {
    * the account refused every compact image (the heap-resident images it keeps with them).
    */
   public void warmCompactHalf(final int pages, final long imageBytes, final boolean withBlocks) {
-    final int classIndex = CompactImagePool.classIndexFor((int) Math.max(1L, imageBytes));
     for (int page = 1; page <= pages; page++) {
       final Block block = withBlocks
           ? pool.lease(Math.max(1L, imageBytes))
@@ -143,10 +143,42 @@ public final class CompactImageReliefProbe implements WorkProbe {
       if (withBlocks && block == null) {
         throw new IllegalStateException("the share carves no block for a warm page of " + imageBytes + " bytes");
       }
-      final CachedImagePage image = new CachedImagePage(page, Math.max(1L, imageBytes), classIndex, block);
-      compactHalf.put(MemCachePageStub.keyOf(page), image);
-      // A cached compact page is hot from its first hit, which is what makes a scan take two passes.
-      image.markAccessed();
+      cacheWarmImage(imageBytes, block);
+    }
+  }
+
+  /**
+   * Cache warm images of the class that serves {@code imageBytes} until the pool refuses one more, so
+   * that cached images hold every block of the class and the next decode of it is refused.
+   *
+   * @return the images cached
+   */
+  public int warmCompactHalfUntilRefused(final long imageBytes) {
+    int images = 0;
+    Block block;
+    while ((block = pool.lease(Math.max(1L, imageBytes))) != null) {
+      cacheWarmImage(imageBytes, block);
+      images++;
+    }
+    return images;
+  }
+
+  private void cacheWarmImage(final long imageBytes, final @Nullable Block block) {
+    final long bytes = Math.max(1L, imageBytes);
+    final CompactImagePageStub image =
+        new CompactImagePageStub(cached.size() + 1L, bytes, block, _ -> entriesVisited++);
+    cached.add(image);
+    compactHalf.put(MemCachePageStub.keyOf(image.getPageKey()), image);
+    // A cached compact page is hot from its first hit, which is what makes a scan take two passes.
+    image.markAccessed();
+  }
+
+  /** Guard every cached image, as readers of all of them would. */
+  public void guardCachedImages() {
+    for (final CompactImagePageStub image : cached) {
+      if (!image.acquireGuard()) {
+        throw new IllegalStateException("cached image " + image.getPageKey() + " is closed");
+      }
     }
   }
 
@@ -186,134 +218,5 @@ public final class CompactImageReliefProbe implements WorkProbe {
     leased.clear();
     pool.shutdown();
     allocator.shutdown();
-  }
-
-  /**
-   * A cached compact image: it reports the block class the relief asks for, counts every such
-   * question the scan puts to it, and gives its block back when it is torn down.
-   */
-  private final class CachedImagePage implements CacheablePage {
-
-    private final long pageKey;
-
-    private final long imageBytes;
-
-    private final int classIndex;
-
-    private @Nullable Block block;
-
-    private boolean hot;
-
-    private int guards;
-
-    private boolean closed;
-
-    private volatile @Nullable PageReference cacheKey;
-
-    private CachedImagePage(final long pageKey, final long imageBytes, final int classIndex,
-        final @Nullable Block block) {
-      this.pageKey = pageKey;
-      this.imageBytes = imageBytes;
-      this.classIndex = classIndex;
-      this.block = block;
-    }
-
-    @Override
-    public long getActualMemorySize() {
-      return imageBytes;
-    }
-
-    @Override
-    public synchronized boolean holdsCompactImageBlockOfClass(final int asked) {
-      entriesVisited++;
-      return !closed && block != null && asked == classIndex;
-    }
-
-    @Override
-    public void markAccessed() {
-      hot = true;
-    }
-
-    @Override
-    public boolean isHot() {
-      return hot;
-    }
-
-    @Override
-    public void clearHot() {
-      hot = false;
-    }
-
-    @Override
-    public synchronized boolean acquireGuard() {
-      if (closed) {
-        return false;
-      }
-      guards++;
-      return true;
-    }
-
-    @Override
-    public synchronized void releaseGuard() {
-      guards--;
-    }
-
-    @Override
-    public synchronized int getGuardCount() {
-      return guards;
-    }
-
-    @Override
-    public synchronized boolean isClosed() {
-      return closed;
-    }
-
-    @Override
-    public void markOrphaned() {
-      // Teardown happens in close(); these pages are never guarded while the scan runs.
-    }
-
-    @Override
-    public synchronized void close() {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      final Block held = block;
-      block = null;
-      if (held != null) {
-        held.close();
-      }
-    }
-
-    @Override
-    public void incrementVersion() {
-      // No version-dependent readers in this fixture.
-    }
-
-    @Override
-    public long getPageKey() {
-      return pageKey;
-    }
-
-    @Override
-    public PageReference lastCacheKey() {
-      return cacheKey;
-    }
-
-    @Override
-    public void setLastCacheKey(final PageReference key) {
-      cacheKey = key;
-    }
-
-    @Override
-    public int getRevision() {
-      return 1;
-    }
-
-    @Override
-    public IndexType getIndexType() {
-      return IndexType.DOCUMENT;
-    }
   }
 }

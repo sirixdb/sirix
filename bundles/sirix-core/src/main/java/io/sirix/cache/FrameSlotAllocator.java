@@ -1217,9 +1217,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   }
 
   /**
-   * The compact-image pool charged to this allocator, with the {@code HOT_IMAGES} share of the
-   * process heap-cache budget as its ceiling. Handing the pool out initializes nothing; its first
-   * slab reservation initializes this allocator, like any allocation.
+   * The compact-image pool charged to this allocator. Its ceiling is the smaller of the
+   * {@code HOT_IMAGES} share of the process heap-cache budget and an eighth of this allocator's budget
+   * (MEM-301), so handing it out for the first time initializes this allocator, like any allocation.
    */
   CompactImagePool compactImages() {
     final CompactImagePool pool = compactImages;
@@ -1231,7 +1231,11 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
   private synchronized CompactImagePool createCompactImages() {
     CompactImagePool pool = compactImages;
     if (pool == null) {
-      pool = new CompactImagePool(this, HeapCacheBudget.global().bytes(HeapCacheBudget.Pool.HOT_IMAGES));
+      if (!terminated.get()) {
+        ensureInitialized();
+      }
+      pool = new CompactImagePool(this,
+          CompactImagePool.ceilingBytes(HeapCacheBudget.global().bytes(HeapCacheBudget.Pool.HOT_IMAGES), budgetBytes));
       compactImages = pool;
     }
     return pool;

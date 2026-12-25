@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Work budget for the compact-image relief on the HOT projection read path (MEM-301).
+ * Work budget for the compact-image relief on the HOT projection read path (MEM-301, MEM-304).
  *
  * <p>
  * The regression: every compact HOT-leaf decode that the compact-image account refuses asks the HOT
@@ -33,6 +33,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * five entries visited (four to clear the hot bits, one to evict), and the freed block serves the
  * decode. That second case is this budget's control: it is the same decode on the same fixture, and
  * it proves both counters see the work the first case must not do.
+ *
+ * <p>
+ * The other cases are MEM-304's bound on a class that did carve blocks: one relief examines at most 32
+ * blocks of the refused class and looks at one page twice at most, whatever the half holds. The walk
+ * over the whole half that it replaced visited 1,024 entries for one refused decode where readers held
+ * guards on all 512 images, 513 where all 512 were in use, and 473 where four images of the class stood
+ * beside 448 of another.
  */
 @Isolated
 final class CompactImageReliefWorkBudgetTest {
@@ -44,6 +51,14 @@ final class CompactImageReliefWorkBudgetTest {
   private static final long IMAGE_BYTES = 60_000L;
 
   private static final int BLOCKS_PER_UNIT = 4;
+
+  /** A 4,000-byte image takes a 4,096-byte block, so a few slab units hold several hundred of them. */
+  private static final long SMALL_IMAGE_BYTES = 4_000L;
+
+  private static final int UNITS = 8;
+
+  /** MEM-304: the blocks one relief examines at most. */
+  private static final int EXAMINED_BLOCKS = 32;
 
   @Test
   @DisplayName("MEM-301: a decode refused by a class that carved no block scans no compact-half entry")
@@ -90,5 +105,79 @@ final class CompactImageReliefWorkBudgetTest {
     } finally {
       probe.dispose();
     }
+  }
+
+  @Test
+  @DisplayName("MEM-304: a decode refused while readers hold every image of the class looks at 32 of them")
+  void aRefusedDecodeBesideGuardedImagesLooksAtABoundedNumberOfThem() throws Exception {
+    final CompactImageReliefProbe probe =
+        CompactImageReliefProbe.withShare(UNITS * CompactImageReliefProbe.slabUnitBytes());
+    try {
+      final int images = warmUntilRefused(probe);
+      probe.guardCachedImages();
+
+      final WorkCapture.Captured<Boolean> decode =
+          WorkCapture.of().with(probe).call(() -> probe.decodeFallsBackToScratch(SMALL_IMAGE_BYTES));
+
+      assertTrue(decode.result(), "no image could go, so the decode reads through scratch");
+      assertEquals(images, probe.cachedPages(), "a guarded image stays");
+      decode.work()
+            .assertExactly(probe.reliefCalls(), 1, "a refused lease asks for relief once")
+            .assertBetween(probe.entriesVisited(), 1L, EXAMINED_BLOCKS,
+                "guarded images must not make a refused decode walk the cached " + images);
+    } finally {
+      probe.dispose();
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-304: a decode refused while every image of the class is in use looks at 33 at most, and gets one")
+  void aRefusedDecodeBesideRecentlyUsedImagesLooksAtABoundedNumberOfThem() throws Exception {
+    final CompactImageReliefProbe probe =
+        CompactImageReliefProbe.withShare(UNITS * CompactImageReliefProbe.slabUnitBytes());
+    try {
+      final int images = warmUntilRefused(probe);
+
+      final WorkCapture.Captured<Boolean> decode =
+          WorkCapture.of().with(probe).call(() -> probe.decodeFallsBackToScratch(SMALL_IMAGE_BYTES));
+
+      assertFalse(decode.result(), "the evicted image's block serves the decode");
+      assertEquals(images - 1L, probe.cachedPages(), "exactly one cached image was evicted");
+      decode.work()
+            .assertExactly(probe.reliefCalls(), 1, "a refused lease asks for relief once")
+            .assertBetween(probe.entriesVisited(), 1L, EXAMINED_BLOCKS + 1L,
+                "images in use must not make a refused decode walk the cached " + images);
+    } finally {
+      probe.dispose();
+    }
+  }
+
+  @Test
+  @DisplayName("MEM-304: a decode refused beside many images of another class looks only at those of its own")
+  void aRefusedDecodeLooksAtNoImageOfAnotherClass() throws Exception {
+    final CompactImageReliefProbe probe =
+        CompactImageReliefProbe.withShare(UNITS * CompactImageReliefProbe.slabUnitBytes());
+    try {
+      probe.warmCompactHalf(BLOCKS_PER_UNIT, IMAGE_BYTES, true);
+      final int images = warmUntilRefused(probe) + BLOCKS_PER_UNIT;
+      assertEquals(0, probe.leaseEveryBlockOfClass(IMAGE_BYTES), "the cached images hold every block of the class");
+
+      final WorkCapture.Captured<Boolean> decode =
+          WorkCapture.of().with(probe).call(() -> probe.decodeFallsBackToScratch(IMAGE_BYTES));
+
+      assertFalse(decode.result(), "the evicted image's block serves the decode");
+      assertEquals(images - 1L, probe.cachedPages(), "exactly one cached image was evicted");
+      decode.work()
+            .assertBetween(probe.entriesVisited(), 1L, BLOCKS_PER_UNIT + 1L,
+                "only the class's own " + BLOCKS_PER_UNIT + " images can free a block of it");
+    } finally {
+      probe.dispose();
+    }
+  }
+
+  private static int warmUntilRefused(final CompactImageReliefProbe probe) {
+    final int images = probe.warmCompactHalfUntilRefused(SMALL_IMAGE_BYTES);
+    assertTrue(images > 8 * EXAMINED_BLOCKS, "too few images for the bound to show: " + images);
+    return images;
   }
 }

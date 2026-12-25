@@ -3,6 +3,7 @@
  */
 package io.sirix.cache;
 
+import io.sirix.page.PageReference;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
@@ -29,8 +30,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@link #slabUnitBytes() slab units}, through the same admission path as any other content
  * commitment (so a shortfall first claims recycled frames, MEM-103). The account is
  * {@code slabBytes + fallbackImageBytes +
- * metadataBytes}; it never exceeds {@link #shareBytes()}, the owner's share (in the engine, the
- * heap-derived {@code HOT_IMAGES} ceiling), and a share too small for one slab unit is
+ * metadataBytes}; it never exceeds {@link #shareBytes()}, the share its owner gave it (in the engine,
+ * {@link #ceilingBytes(long, long) the smaller} of the heap-derived {@code HOT_IMAGES} ceiling and an
+ * eighth of the allocator budget), and a share too small for one slab unit is
  * {@link #effectiveShareBytes(long) read as zero by this pool}. This pool has no fallback images
  * and no native metadata of its own: an image it cannot place in a block is served from a scratch
  * lease outside the account, and block bookkeeping lives on the Java heap. A refused reservation
@@ -130,6 +132,9 @@ public final class CompactImagePool {
 
   private static final int INITIAL_TABLE_CAPACITY = 64;
 
+  /** The part of the allocator budget the engine's pool may keep in slabs (MEM-301). */
+  private static final int BUDGET_DIVISOR = 8;
+
   /**
    * The engine's eviction source for a refused class: in a running engine, the HOT fragment cache's
    * compact half, registered by the buffer manager. {@code null} when nothing is registered.
@@ -226,6 +231,16 @@ public final class CompactImagePool {
     return configuredBytes < SLAB_UNIT_BYTES
         ? 0L
         : configuredBytes;
+  }
+
+  /**
+   * The ceiling of the engine's pool: the smaller of the owner's share and an eighth of the allocator
+   * budget. The share follows the heap, the slabs spend the budget and stay charged until shutdown
+   * (MEM-302), so without the second term a large heap over a small budget would let them refuse page
+   * frames for the life of the process.
+   */
+  static long ceilingBytes(final long ownerShareBytes, final long allocatorBudgetBytes) {
+    return Math.min(ownerShareBytes, allocatorBudgetBytes / BUDGET_DIVISOR);
   }
 
   // ===== The account =====
@@ -421,7 +436,7 @@ public final class CompactImagePool {
       return block;
     }
     final int classIndex = classIndexFor((int) size);
-    if (relief != null && pool.hasBlocksOfClass(classIndex) && relief.evictOneImageOfClass(classIndex)) {
+    if (relief != null && pool.blocksOfClass(classIndex) != 0 && relief.evictOneImageOfClass(classIndex)) {
       final Block relieved = leaseUnlessRefused(pool, size);
       if (relieved != null) {
         return relieved;
@@ -443,14 +458,32 @@ public final class CompactImagePool {
     }
     refusedClassNoted[classIndex] = true;
     LOGGER.warn(
-        "Compact-image block class of {} B could not get a block (HOT_IMAGES share {} B): images of that size are "
-            + "read through scratch without being retained while it lasts; logged once per class",
+        "Compact-image block class of {} B could not get a block (pool ceiling {} B, the smaller of the HOT_IMAGES "
+            + "share and an eighth of the allocator budget): images of that size are read through scratch without "
+            + "being retained while it lasts; logged once per class",
         blockBytesOfClass(classIndex), shareBytes);
   }
 
-  /** Whether the class has carved a block, so that a cached image can be holding one of them. */
-  private boolean hasBlocksOfClass(final int classIndex) {
-    return classes[classIndex].hasBlocks();
+  /** The blocks class {@code classIndex} has carved: none for an index that names no class. */
+  int blocksOfClass(final int classIndex) {
+    return classIndex < CLASS_COUNT
+        ? classes[classIndex].blockCount
+        : 0;
+  }
+
+  /**
+   * The cache key of the image in the next block of the class's ring, or {@code null} when that block
+   * holds no cached image. The ring is the class's block directory: each call advances its hand by one
+   * block, so a relief that asks a bounded number of times goes on where the last one stopped
+   * (MEM-304). A class without blocks, as every class is after shutdown, names no image.
+   *
+   * <p>
+   * The answer is a hint, read without a lock. The cache decides under the mapping's own lock whether
+   * the page it finds under the key holds a block of the class and may go.
+   */
+  @Nullable
+  PageReference nextCachedKeyOfClass(final int classIndex) {
+    return classes[classIndex].nextCachedKey();
   }
 
   private static @Nullable Block leaseUnlessRefused(final CompactImagePool pool, final long size) {
@@ -733,6 +766,13 @@ public final class CompactImagePool {
      */
     private final AtomicInteger state = new AtomicInteger(FREE);
 
+    /**
+     * The page whose image this block holds, from {@link #heldBy} until the release. Only the holder of
+     * the lease writes it, so a page that gave its block back can never name itself on the next lease.
+     * Volatile because a relief reads it without a lock.
+     */
+    private volatile @Nullable CacheablePage holder;
+
     Block(final SizeClass sizeClass, final MemorySegment segment, final int index) {
       this.sizeClass = sizeClass;
       this.segment = segment;
@@ -742,6 +782,14 @@ public final class CompactImagePool {
     /** The block's bytes: at least the size leased, not zeroed. */
     public MemorySegment segment() {
       return segment;
+    }
+
+    /**
+     * Name the page this leased block belongs to, so that a relief of the class finds it (MEM-304). The
+     * decoder calls it once, before it hands the page out; a page with several blocks is named on each.
+     */
+    public void heldBy(final CacheablePage page) {
+      holder = Objects.requireNonNull(page, "page");
     }
 
     /** Return the block to its pool. Once per lease; a close after shutdown is ignored. */
@@ -777,6 +825,8 @@ public final class CompactImagePool {
         throw new IllegalStateException("compact-image block " + index + " of the " + sizeClass.blockBytes
             + "-byte class was released while not leased");
       }
+      // Before the block can be leased again: a free block must not keep a dead page reachable.
+      holder = null;
       sizeClass.give(this);
     }
   }
@@ -956,8 +1006,14 @@ public final class CompactImagePool {
     /** Index to block. A published entry never changes; growth publishes before it pushes. */
     private final AtomicReference<Block[]> blocks = new AtomicReference<>(NO_BLOCKS);
 
-    /** Blocks carved so far. Written under this monitor. */
-    private int blockCount;
+    /**
+     * Blocks carved so far: the first entries of {@link #blocks}, which is published before the count.
+     * Written under this monitor, read by a relief without it.
+     */
+    private volatile int blockCount;
+
+    /** Steps the relief's hand has made around this class's blocks (MEM-304). */
+    private final AtomicLong reliefHand = new AtomicLong();
 
     /** Mapped slabs, in mapping order. Read and written under this monitor. */
     private final List<MemorySegment> slabs = new ArrayList<>();
@@ -970,9 +1026,17 @@ public final class CompactImagePool {
       this.blocksPerSlab = (int) (slabBytes / blockBytes);
     }
 
-    /** Whether this class has carved a block; a lock-free read of the published directory. */
-    boolean hasBlocks() {
-      return blocks.get().length != 0;
+    /** See {@link CompactImagePool#nextCachedKeyOfClass(int)}. */
+    @Nullable
+    PageReference nextCachedKey() {
+      final int carved = blockCount;
+      if (carved == 0) {
+        return null;
+      }
+      final CacheablePage page = blocks.get()[(int) (reliefHand.getAndIncrement() % carved)].holder;
+      return page == null
+          ? null
+          : page.lastCacheKey();
     }
 
     /** Carved blocks not on the free stack. Walks the stack: cold, and exact only when quiescent. */

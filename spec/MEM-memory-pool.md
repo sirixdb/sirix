@@ -9,7 +9,8 @@ enabled and pass, and the status stays below `enforced` until a passing default-
 attributed to it (CONV-102). Step 2's MEM-201 and MEM-202 are implemented and `partial` on the same
 terms; MEM-203, the step's acceptance, is recorded with one verdict that the maintainer accepted on
 2026-12-09; its note says which and why. Step 3
-(MEM-301, MEM-302) is implemented and `partial` on the same terms.
+(MEM-301, MEM-302) is implemented and `partial` on the same terms, and so is MEM-304, which bounds
+what a refused compact-image lease costs.
 [MemSteps](../bundles/sirix-core/src/test/java/io/sirix/cache/MemSteps.java) owns their step
 enablement and forced-execution option; test-source presence alone establishes no conformance.
 
@@ -340,16 +341,17 @@ toggle between the two is required.
 ### MEM-301 — One account for the compact images
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [CompactImagePool.java](../bundles/sirix-core/src/main/java/io/sirix/cache/CompactImagePool.java) `reserveSlab`, `lease`, `decode`, `leaseImage`, `shutdown`; [FrameSlotAllocator.java](../bundles/sirix-core/src/main/java/io/sirix/cache/FrameSlotAllocator.java) `compactImages`, `requireNoLiveOwners`; [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java) compact half (`retainable`); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) `compactImageOwner`
-- **Verified by:** `CompactImageAccountTest`: after every lease, release, slab map, fallback decode, eviction and shutdown of a seeded sequence, `pool slab bytes + fallback image bytes + pool metadata bytes ≤ share`, every byte of that account is included in `committedBytes`, and shutdown returns it to 0; at a full account a decode first evicts compact images up to the shortfall and, if the account still refuses, decodes uncached into a scratch lease that the cache does not retain. `CompactImageAllocationBudgetTest` (CONV-306's no-top-tier lane): zero bytes per decode with a warm pool. `CompactImagePoolTest` and `CompactImageOwnershipTest` pin the pool's own contract and the engine's ownership of an image's block. CONV-302 comparison on HOT read suites.
+- **Code:** [CompactImagePool.java](../bundles/sirix-core/src/main/java/io/sirix/cache/CompactImagePool.java) `reserveSlab`, `lease`, `decode`, `leaseImage`, `ceilingBytes`, `shutdown`; [FrameSlotAllocator.java](../bundles/sirix-core/src/main/java/io/sirix/cache/FrameSlotAllocator.java) `compactImages`, `requireNoLiveOwners`; [HOTFragmentCache.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/cache/HOTFragmentCache.java) compact half (`retainable`); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) `compactImageOwner`
+- **Verified by:** `CompactImageAccountTest`: after every lease, release, slab map, fallback decode, eviction and shutdown of a seeded sequence, `pool slab bytes + fallback image bytes + pool metadata bytes ≤ share`, every byte of that account is included in `committedBytes`, and shutdown returns it to 0; at a full account a decode first evicts compact images up to the shortfall and, if the account still refuses, decodes uncached into a scratch lease that the cache does not retain. `CompactImageAllocationBudgetTest` (CONV-306's no-top-tier lane): zero bytes per decode with a warm pool. `CompactImagePoolTest` and `CompactImageOwnershipTest` pin the pool's own contract and the engine's ownership of an image's block. `CompactImagePoolCeilingTest`: a 256 MiB budget under a larger heap share gives 32 MiB of slabs; after the pool was full and every image closed, the page frames still get *L_f* − *B*/8; the share decides where it is smaller. `CompactImageBudgetProperty`: under any generated mix of frames, slabs, aggregation regions and images the reservations stay within *B*, the slabs within the ceiling, and a frame is refused only when what is held plus the ceiling leaves no room for it. CONV-302 comparison on HOT read suites.
 - **Evidence class:** doc-only
-- **Gap/note:** RocksDB `CacheReservationManager` precedent: reservations grow in fixed units as the account grows. A slab keeps its size class until shutdown (MEM-302), so a class with no free block and no room to grow evicts one compact image of its own class, then decodes into scratch; re-carving idle slabs for another class is not part of 1.0.
+- **Gap/note:** RocksDB `CacheReservationManager` precedent: reservations grow in fixed units as the account grows. A slab keeps its size class until shutdown (MEM-302), so a class with no free block and no room to grow evicts one compact image of its own class, then decodes into scratch; re-carving idle slabs for another class is not part of 1.0. Until 2026-12-25 the ceiling was the heap-derived share alone, so a heap above twice *B* let the slabs take the whole content limit and, being permanent (MEM-302), refuse page frames for the life of the process ([issue 1565](https://github.com/sirixdb/sirix/issues/1565), [write-up](../docs/postmortems/2026-12-compact-image-pool-ceiling-and-relief.md)). *B*/8 binds only where the share exceeds it: at the default share, a sixteenth of the heap, where the heap is larger than twice *B*.
 
 The compact pool, its fallback images and its native metadata MUST be charged to one account that
-never exceeds the owner's share (today's heap-derived `HOT_IMAGES` ceiling, now also reserved from
-*B*), and the account MUST be reserved from *B* (in slab-sized units, as
+never exceeds its ceiling, the smaller of the owner's share (the heap-derived `HOT_IMAGES` ceiling) and
+*B*/8, and the account MUST be reserved from *B* (in slab-sized units, as
 it grows) before the bytes are mapped or allocated. A refused reservation MUST make the pool refuse
-the lease. A decode the account cannot admit MUST first evict compact images up to the shortfall;
+the lease. A decode the account cannot admit MUST first evict compact images up to the shortfall, at
+the cost MEM-304 bounds;
 if the account still refuses, it MUST decode uncached into a scratch lease, not into GC-owned
 memory outside the account. Lease and release on a warm pool MUST NOT allocate or reserve.
 
@@ -361,7 +363,35 @@ memory outside the account. Lease and release on a warm pool MUST NOT allocate o
 - **Evidence class:** doc-only
 - **Gap/note:** Elastic slabs bring back the occupancy reclaimer that failed four review rounds.
 
-Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budget from them.
+Mapped pool slabs MUST stay reserved until shutdown; MEM-103 MUST NOT take budget from them. The
+ceiling of MEM-301 is therefore what limits how much of *L_f* they can withhold from page frames.
+
+### MEM-304 — A refused compact-image lease costs a bounded number of steps
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictOneCompactImageOfClass`; [CompactImagePool.java](../bundles/sirix-core/src/main/java/io/sirix/cache/CompactImagePool.java) `leaseImage`, `nextCachedKeyOfClass`, `Block.heldBy`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) `recordCompactImageHolder`
+- **Verified by:** `CompactImageReliefWorkBudgetTest`: the cached pages one refused decode looks at, with a class whose images are all guarded, all recently used, or beside many images of another class. `CompactImageReliefProperty`: generated sequences of caching, guarding, using, dropping and relieving against a plain model of the class. `CompactImageReliefAllocationBudgetTest` (CONV-306's no-top-tier lane) on decoded HOT leaves: images looked at, and zero bytes per relief that evicts and per relief that finds only guards. `CompactImageOwnershipTest` pins which image goes.
+- **Evidence class:** doc-only
+- **Gap/note:** Until 2026-12-25 the relief walked every page of the compact half, twice when they were recently used, and allocated for each page it visited ([issue 1564](https://github.com/sirixdb/sirix/issues/1564)). The slot relief of page frames (`evictOneFrameOfClass`, MEM-103) still walks its cache; it runs when the allocator is out of slots of a class, not per read. The bound costs exactness: where more than 32 blocks in a row belong to images that readers guard, a lease can be refused although an image further on could go. That decode reads from scratch and is not kept, and the next refusal goes on behind them.
+
+When the account refuses a lease and the class has carved blocks, the relief evicts one image of that
+class, so that its block serves the lease.
+
+1. **Bound.** One relief MUST examine at most 32 blocks, all of the refused class, and MUST make at
+   most 33 looks at cached pages, whatever the cache holds: one per examined block, and one more at the
+   page it evicts after sparing it. A refused lease asks for relief once and retries once.
+2. **Order.** The blocks of a class form a ring, and a relief MUST go on in it where the last relief
+   of the class stopped. An image used since the relief last passed it is spared once and loses its
+   mark. When no examined image can go but such spared ones, the relief MUST evict the first of them,
+   unless a reader has guarded it since.
+3. **Progress.** While an image of a class with *n* carved blocks is cached and unguarded, one of any
+   ⌈*n*/32⌉ successive reliefs of that class MUST evict an image.
+4. **Safety.** An image a reader guards MUST NOT be evicted, and a relief MUST NOT evict an image that
+   holds no block of the class. Detaching and closing follow MEM-202: detached and marked orphaned
+   under the cache's locks, closed after they are released.
+5. **Allocation.** A relief MUST NOT allocate, whether it evicts or not.
+6. **Hot path.** A read answered from the cache, and taking or releasing a guard, MUST do no work for
+   this requirement. A decode does one store, which names the page that holds the block.
 
 ## Configuration and observability
 
@@ -401,7 +431,7 @@ updated only on the refusal path.
 |---|---|---|
 | 1 | MEM-101–109, 401, 402 (`FrameSlotAllocator`, `VirtualMemory` backends, class-specific pressure listener) | the planned tests above, including independently exhausted frame/scratch/slab cases in MEM-103, `ClassSlotReliefTest` and `ClassCapacityTest` (capacity arithmetic, lazy metadata, refusal rollback); changed-line mutation testing (CONV-202); the work-budget block; CONV-302 on read suites plus a cross-class workload (JSONBench load then query), JVM and native image, expected parity; `PlatformReleaseSemanticsTest` with residency measured before access and existing allocator startup tests green on all four CI lanes; the native-library smoke runs the MEM-103 (a) sequence in the native image |
 | 2 | MEM-201–203 | as step 1, plus MEM-203's suites; by about 2026-12-05 or 1.0 ships without it |
-| 3 | MEM-301, 302 | lifecycle and account tests, clean-JVM allocation test, CONV-302 on HOT reads |
+| 3 | MEM-301, 302, 304 | lifecycle and account tests, clean-JVM allocation test, CONV-302 on HOT reads |
 
 Order: 1, then 2, then 3. Step 3 does not depend on step 2.
 
@@ -418,7 +448,7 @@ bytes first (MEM-103); Windows RAM returned lazily, accepted (MEM-106); Rosetta 
 (MEM-106); proportional fragment-tier eviction and HOT caps derived only from a set
 `sirix.cache.recordPage` (MEM-201, 202); full compact account evicts then decodes into a scratch
 lease (MEM-301); compact share stays the heap-derived `HOT_IMAGES` ceiling, reserved from *B*
-(MEM-301); no kill switch (MEM-401). The subsequent capacity review adopted full-*L_f* virtual
+(MEM-301, since amended to the smaller of that share and *B*/8); no kill switch (MEM-401). The subsequent capacity review adopted full-*L_f* virtual
 capacity per class and class-specific slot relief (MEM-103, 108, 109, 201, 202). One open question
 remains: whether item (1) of MEM-106's Verified by mapping keeps its exact footprint bound or
 takes the same allowance as item (5); see that requirement's Gap/note.

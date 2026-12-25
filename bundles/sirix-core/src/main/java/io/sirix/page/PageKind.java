@@ -7181,6 +7181,7 @@ public enum PageKind {
 
       page = new HOTLeafPage(recordPageKey, revision, indexType, slotMemory, acquiredFrameOwner, slotOffsets,
           entryCount, usedSlotMemorySize, commonPrefix, commonPrefixLen, compactFragment);
+      recordCompactImageHolder(acquiredFrameOwner, page);
       // Before the page is published: without this the zero-copy leaf's stamp binds to the slice's
       // address, which is not an allocator key, and every validateStamp degrades to a closed-flag
       // check for the page's whole lifetime.
@@ -7223,6 +7224,7 @@ public enum PageKind {
       }
       page = new HOTLeafPage(pageKey, revision, indexType, retained.slots(), owner, null, count, used, prefix,
           prefix.length, compactFragment, retained);
+      recordCompactImageHolder(owner, page);
       page.setStampBaseSegment(allocation);
       page.setCompleteDump(completeDump);
       readHOTLeafTrailer(source, flags, page);
@@ -7242,6 +7244,13 @@ public enum PageKind {
     return block != null
         ? block
         : CompactImagePool.scratchImage(bytes);
+  }
+
+  /** Name the page on the pool block that holds its image, so that a relief finds it (MEM-304). */
+  private static void recordCompactImageHolder(final Runnable owner, final HOTLeafPage page) {
+    if (owner instanceof CompactImagePool.Block block) {
+      block.heldBy(page);
+    }
   }
 
   /**

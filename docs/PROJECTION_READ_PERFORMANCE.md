@@ -184,12 +184,15 @@ The mini-page budget is `min(c/16, HOT_IMAGES, HOT_MINI_PAGES)`. The projection-
 `min(miniBudget/2, PROJECTION_BLOBS)`, with retention disabled below 1 KiB. These calculations
 size only the heap-only caches in a database's buffer manager; they reserve no part of the frame
 budget. The compact half uses `HOT_IMAGES` independently of that split. The compact-image pool
-reserves its slabs from the allocator budget, in 256 KiB units and never above the same `HOT_IMAGES`
-share, and keeps them until the allocator shuts down; a block freed by an evicted image is reused by
-the next image of its size class. When a class has no free block and the account cannot grow, the
-decoder evicts one unguarded compact image of that class from the compact half and retries before it
-falls back to scratch. Retaining one image pins only its own block. Neither compact fragments nor
-mini pages hold an allocator frame, so these caches have their own clock sweepers, which skip guarded
+reserves its slabs from the allocator budget, in 256 KiB units and never above the smaller of the
+same `HOT_IMAGES` share and an eighth of that budget, and keeps them until the allocator shuts down;
+a block freed by an evicted image is reused by the next image of its size class. When a class has no
+free block and the account cannot grow, the decoder evicts one unguarded compact image of that class
+from the compact half and retries before it falls back to scratch; it examines at most 32 blocks of
+the class for one
+([MEM-304](../spec/MEM-memory-pool.md#mem-304--a-refused-compact-image-lease-costs-a-bounded-number-of-steps)).
+Retaining one image pins only its own block. Neither compact fragments nor mini pages hold an
+allocator frame, so these caches have their own clock sweepers, which skip guarded
 images, rather than relying on allocator pressure. Allocator pressure leaves all heap-only caches
 intact. Point fragment walks, including walks answered from cached raw images, contribute to
 `EngineWorkCounters.HOT_LEAF_LOADS`;
@@ -197,13 +200,12 @@ older point fragments contribute to `HOT_FRAGMENTS_WALKED`, and complete-leaf or
 contribute neither. A FULL-versioned resource still bypasses the merge and contributes nothing.
 Existing work-budget bounds are unchanged.
 
-Two budgets meet in this pool, and nothing relates them: its ceiling is the heap-derived
-`HOT_IMAGES` share, while the slabs it carves are charged to the allocator budget and stay mapped
-until the allocator shuts down
-([MEM-302](../spec/MEM-memory-pool.md#mem-302--pool-slabs-are-not-elastic-in-10)), so a read over
-many distinct compact fragments can leave the frame caches permanently smaller.
-[Derived query-cache memory](DERIVED_QUERY_CACHES.md#heap-envelope) owns how to size that pair and
-the clamp tracked as a follow-up.
+Two budgets meet in this pool: the heap-derived `HOT_IMAGES` share, and the allocator budget that its
+slabs are charged to until the allocator shuts down
+([MEM-302](../spec/MEM-memory-pool.md#mem-302--pool-slabs-are-not-elastic-in-10)). The smaller of the
+share and an eighth of that budget is the pool's ceiling, so a read over many distinct compact
+fragments can take at most that eighth from the frame caches.
+[Derived query-cache memory](DERIVED_QUERY_CACHES.md#heap-envelope) owns how to size that pair.
 
 Regression coverage: `HOTProjectionEntryReadTest`, `HOTMiniPageCacheTest`, `HOTHeapCacheBudgetTest`,
 `HOTCompactFragmentReadTest`, `HOTCompactFragmentBatchReadTest`,

@@ -318,7 +318,7 @@ tests = ["io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarva
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
 [[association]]
 class = "io.sirix.cache.FrameSlotAllocator"
-tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest", "io.sirix.cache.FrameSlotAllocatorSearchProgressTest", "io.sirix.cache.FrameSlotAllocatorFailureRollbackTest", "io.sirix.cache.CompactImagePoolTest", "io.sirix.cache.CompactImageAccountTest"]
+tests = ["io.sirix.cache.CrossClassTransferTest", "io.sirix.cache.FrameBudgetAccountingTest", "io.sirix.cache.FrameReleaseProtocolTest", "io.sirix.cache.GranuleAlignmentTest", "io.sirix.cache.FrameRechargeTest", "io.sirix.cache.FrameReleaseFailureTest", "io.sirix.cache.FrameReuseSyscallFreeTest", "io.sirix.cache.ClassCapacityTest", "io.sirix.cache.ClassSlotReliefTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.AggregationGrantTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.cache.OptimisticReaderReleaseStressTest", "io.sirix.cache.FrameSlotAllocatorSearchProgressTest", "io.sirix.cache.FrameSlotAllocatorFailureRollbackTest", "io.sirix.cache.CompactImagePoolTest", "io.sirix.cache.CompactImageAccountTest", "io.sirix.cache.CompactImagePoolCeilingTest"]
 
 [[association]]
 class = "io.sirix.cache.PosixVirtualMemory"
@@ -327,7 +327,7 @@ tests = ["io.sirix.cache.PlatformReleaseSemanticsTest"]
 # MEM step 2: the cap and the byte relief of the caches are specified through the buffer manager.
 [[association]]
 class = "io.sirix.cache.ShardedPageCache"
-tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest", "io.sirix.page.chunked.ReliefUnderPageMonitorTest", "io.sirix.page.chunked.ReliefUnderRegionTableMonitorTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.cache.DetachedPageOrphanHandoffTest"]
+tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.cache.ShardedPageCacheFrameClassEvictionTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.ShardedPageCacheClockEvictionTest", "io.sirix.cache.ShardedPageCacheLoadReliefTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.ShardedPageCacheFrameBytesTest", "io.sirix.page.chunked.ReliefUnderPageMonitorTest", "io.sirix.page.chunked.ReliefUnderRegionTableMonitorTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.cache.DetachedPageOrphanHandoffTest", "io.sirix.cache.CompactImageReliefProperty"]
 
 [[association]]
 class = "io.sirix.cache.CacheablePage"
@@ -842,10 +842,10 @@ tests = ["io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.Columnar
 class = "io.sirix.page.ElisionDeriver"
 tests = ["io.sirix.page.DerivedElisionSectionTest"]
 
-# MEM-301/302: the spec-derived account suite and the engine's ownership of an image's pool block.
+# MEM-301/302/304: the spec-derived account suite and the engine's ownership of an image's pool block.
 [[association]]
 class = "io.sirix.cache.CompactImagePool"
-tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest"]
+tests = ["io.sirix.cache.CompactImageAccountTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.budget.CompactImageReliefWorkBudgetTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.cache.CompactImageReliefProperty", "io.sirix.cache.CompactImageBudgetProperty"]
 
 [[association]]
 class = "io.sirix.index.hot.cache.HOTFragmentCache"
