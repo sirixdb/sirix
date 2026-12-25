@@ -38,11 +38,13 @@
   commit, takes a digest of each page's content without asking the writer, and requires that no page
   stored by the commit equals one it replaced. `HOTUnchangedPageEdgeCaseTest` covers the restore
   windows, automatic commits, rollback, revert, truncation, a crash and eviction;
-  `HOTUnchangedPagePropertyTest` runs random operations against a model. Before the fix 28 of 28, 209
-  of 287 and 1 of 1 fail; with it all pass:
+  `HOTUnchangedPagePropertyTest` runs random operations against a model; `HOTStoredNodeSpliceTest`
+  puts keys between stored nodes. Before the fix 28 of 28, 234 of 327, 1 of 1 and 42 of 88 cases
+  fail; with it all pass:
 
   ```sh
-  ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTUnchangedPage*Test'
+  ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTUnchangedPage*Test' \
+    --tests 'io.sirix.index.hot.HOTStoredNodeSpliceTest'
   ```
 
 - Prevention: the serializer refuses a copied leaf without a changed entry unless the versioning type
