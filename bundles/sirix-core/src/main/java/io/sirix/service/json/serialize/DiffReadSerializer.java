@@ -25,8 +25,8 @@ import static io.sirix.service.json.serialize.DiffReadTree.UPDATED;
 
 /**
  * Diff-annotated metadata read (REST-301..309) and its diff-tree form (REST-312). The caller owns
- * both immutable read transactions; an output is written only after classification and grouping have
- * succeeded. An instance writes one of the two forms, once.
+ * both immutable read transactions; an output is written only after classification and grouping
+ * have succeeded. An instance writes one of the two forms, once.
  */
 public final class DiffReadSerializer {
   private static final String[] CHANGE_NAMES =

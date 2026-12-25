@@ -62,8 +62,8 @@ final class ConcurrentXmlDiffTest {
             assertTrue(inside.await(DEADLOCK_SECONDS, TimeUnit.SECONDS), "control: the first diff compares");
             for (final XmlResourceSession session : new XmlResourceSession[] {other, held}) {
               final AtomicBoolean compared = new AtomicBoolean();
-              final var second = CompletableFuture.runAsync(() -> diff(session, structural, () -> compared.set(true)),
-                  pool);
+              final var second =
+                  CompletableFuture.runAsync(() -> diff(session, structural, () -> compared.set(true)), pool);
               assertTrue(finishes(second),
                   "a diff of " + session.getResourceConfig().getName() + " waited for the held one");
               assertTrue(compared.get(), "and it compared the revisions");

@@ -31,8 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * REST-312 over REST-302 to REST-304: for generated histories of nested arrays, the diff tree of
- * every revision pair is the one a plain model predicts from the two trees alone, and its root is the
- * body of the diff-annotated read, byte for byte.
+ * every revision pair is the one a plain model predicts from the two trees alone, and its root is
+ * the body of the diff-annotated read, byte for byte.
  */
 final class DiffTreePropertyTest {
   private static final int INSERTED = 0;
@@ -213,10 +213,13 @@ final class DiffTreePropertyTest {
       final var serializer = new DiffReadSerializer(before, after, "db", "r", 0, false, -1, false, -1, false,
           Long.MAX_VALUE, 1_000_000, Integer.MAX_VALUE, false, output, new DiffReadWork(() -> false, null));
       if (tree) {
-        serializer.serializeTree();
+        // By name, so that this class also compiles, and then fails, before the form exists (CONV-308).
+        DiffReadSerializer.class.getMethod("serializeTree").invoke(serializer);
       } else {
         serializer.serialize();
       }
+    } catch (final ReflectiveOperationException missing) {
+      throw new AssertionError(missing);
     }
     return output.toString(StandardCharsets.UTF_8);
   }
@@ -306,9 +309,13 @@ final class DiffTreePropertyTest {
         text.append(records);
       }
     } else {
-      text.append(" = ").append(recent.value()).append(" was ").append(updated
-          ? old.value()
-          : "-").append('\n');
+      text.append(" = ")
+          .append(recent.value())
+          .append(" was ")
+          .append(updated
+              ? old.value()
+              : "-")
+          .append('\n');
     }
     if (updated) {
       below.counts[UPDATED]++;
@@ -317,7 +324,9 @@ final class DiffTreePropertyTest {
     return below;
   }
 
-  /** The gaps of REST-302 clause 5 between the children both revisions share, which never move here. */
+  /**
+   * The gaps of REST-302 clause 5 between the children both revisions share, which never move here.
+   */
   private static Below children(final Node old, final Node recent, final int depth, final StringBuilder text) {
     final Set<Long> kept = new HashSet<>();
     for (final Node child : old.children()) {
@@ -372,7 +381,8 @@ final class DiffTreePropertyTest {
     final String size = String.valueOf(node.size());
     measures(text, inherited, ghost
         ? "-"
-        : size, ghost
+        : size,
+        ghost
             ? size
             : "-");
     if (node.value() != null) {
@@ -381,9 +391,12 @@ final class DiffTreePropertyTest {
           : replaced == null
               ? null
               : replaced.value();
-      text.append(" = ").append(node.value()).append(" was ").append(was == null
-          ? "-"
-          : was);
+      text.append(" = ")
+          .append(node.value())
+          .append(" was ")
+          .append(was == null
+              ? "-"
+              : was);
     }
     text.append('\n');
     below.mods += node.size();

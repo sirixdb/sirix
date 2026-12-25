@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * REST-309 clause 8: matching the two child lists of a retained parent whose common children keep
- * their order takes at most {@code 2 × (w_old + w_new)} steps, at two widths; only a permutation may
- * take the subsequence pass. The observer that counts is absent in production.
+ * their order takes at most {@code 2 × (w_old + w_new)} steps, at two widths; only a permutation
+ * may take the subsequence pass. The observer that counts is absent in production.
  */
 final class DiffReadMatchingWorkBudgetTest {
   @TempDir
@@ -58,7 +58,8 @@ final class DiffReadMatchingWorkBudgetTest {
 
   private static long revisions(final JsonResourceSession session, final int width) {
     try (var writer = session.beginNodeTrx()) {
-      final String json = IntStream.range(0, width).mapToObj(Integer::toString).collect(Collectors.joining(",", "[", "]"));
+      final String json =
+          IntStream.range(0, width).mapToObj(Integer::toString).collect(Collectors.joining(",", "[", "]"));
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json), JsonNodeTrx.Commit.NO);
       writer.commit();
       writer.moveToDocumentRoot();
@@ -93,7 +94,7 @@ final class DiffReadMatchingWorkBudgetTest {
       final int newRevision) {
     final Map<Long, Long> steps = new HashMap<>();
     final var work = new DiffReadWork(() -> false, new DiffReadWork.Observer() {
-      @Override
+      // Without @Override this class also compiles, and then fails, before the event exists (CONV-308).
       public void matchingSteps(final long parent, final long count) {
         steps.merge(parent, count, Long::sum);
       }
