@@ -117,7 +117,7 @@ HOT storage uses it. KVL overflow carriers do not.
 ### 3.3 P3 — launch-protocol defects (all confirmed against the code this round)
 1. `-Dclickbench.expectedRows` is what makes AUTO decline the fat string columns; the value that
    passes post-load acceptance is the official count **99,997,497** (`README.md:102/120`,
-   `ClickBenchLoadMain:190`); `100000000` fails `ClickBenchProjectionAcceptance` AFTER the ~2 h load.
+   `ClickBenchLoadMain.java#expectedRows`); `100000000` fails `ClickBenchProjectionAcceptance` AFTER the ~2 h load.
 2. `-Dsirix.hft.telemetry=true` makes `ClickBenchLoadMain` call `HftRuntimeEvidence.capture`, which
    demands `-Dsirix.hft.gitSha`, a clean embedded build identity equal to HEAD, an EMPTY
    `git status --porcelain`, and gc+safepoint unified logging on stdout — it throws before

@@ -291,6 +291,7 @@ jobs:
     # Which requirements have a test, which of those tests a default lane runs, and which
     # references lead nowhere (CONV-401 to CONV-404). Report-only: the repository variable
     # SPEC_TRACE_BLOCKING is the one switch, and CONV-405 lists the conditions for setting it.
+    # The last step checks what the documents cite and link, and always blocks.
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -331,6 +332,9 @@ jobs:
           path: ${{ runner.temp }}/spec-trace
           if-no-files-found: warn
           retention-days: 14
+      # Blocking, unlike the trace above (CONV-106, CONV-107); last, so that a fault hides no report.
+      - name: Refuse line numbers, missing symbols and dead links in the documents
+        run: python3 .github/scripts/doc_references.py check
 
   BenchTooling:
     name: Benchmark protocol tooling

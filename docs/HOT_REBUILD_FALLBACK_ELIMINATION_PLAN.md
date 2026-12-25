@@ -120,7 +120,7 @@ same shape:
 lex position is to the LEFT of `prev` (= slot-1). Sub-inserting K into `affected` would
 break I8 locally at d* — `affected`'s new firstKey would be K, and `prev.firstKey > K`.
 
-`HOTInvariantValidator.java:380-382`: "I7 (partials ascending) and I8 (children by
+`HOTInvariantValidator.java#validateIndirect`: "I7 (partials ascending) and I8 (children by
 firstKey) are equivalent — they diverge only when an indirect's mask misses a
 discriminating bit, which is itself the malformation worth catching." Each of these 4
 firings is exactly this MSDB-closure-gap state: d*'s mask is missing the bit that would
@@ -170,25 +170,25 @@ chain with rotation + force-full-emit on overflow).
 
 Two distinct rebuild trigger paths must BOTH be eliminated:
 
-1. **Catch-block self-heal** — `mergeIntoLeaf:1248` and `branchAboveLeaf:1297`,
+1. **Catch-block self-heal** — `mergeIntoLeaf` and `branchAboveLeaf`,
    `catch (IllegalArgumentException | IllegalStateException) → rebuildWholeIndex`.
    Currently 1 firing remains (the gated pathDepth==1 case).
 
-2. **Silent `rebuildSubtree(insertDepth)`** — `branchAboveLeaf:1284-1289`, fired when
-   `tryBranchIncremental == false` (= the 6 DIRECTION_ONE_FALLBACK firings; lines 1368
-   and 1449 in `tryBranchIncremental`). Does NOT touch SELF_HEAL_FIRINGS — was unaccounted
+2. **Silent `rebuildSubtree(insertDepth)`** — `branchAboveLeaf`, fired when
+   `tryBranchIncremental == false` (= the 6 DIRECTION_ONE_FALLBACK firings, at two
+   places in `tryBranchIncremental`). Does NOT touch SELF_HEAL_FIRINGS — was unaccounted
    for in the original Stage 3b design.
 
 ### Iter-19 root-cause finding (relevant for both eliminations)
 
-- Removing the `pathDepth < 2` guard at `AbstractHOTIndexWriter.java:1037-1050` reproduces
+- Removing the `pathDepth < 2` guard at `AbstractHOTIndexWriter.java#handleOffPathOverflow` reproduces
   rev-9 I1 + I6 corruption on `interleavedInsertDeleteMultiRev`. NOT versioning-specific
   (`VersioningType.FULL` reproduces identically; H1 "DIFFERENTIAL chain length 1"
   REFUTED).
 - **Mechanism:** the silent rebuild path (item 2 above) fires mid-rev-5 via
   `branchAboveLeaf → tryBranchIncremental==false → rebuildSubtree(insertDepth)`. When the
   rebuilt depth-1 subtree changes height vs. the old node, the escalation at
-  `rebuildSubtree:1769-1773` re-runs at safeDepth-1, eventually reaching depth 0 = whole
+  `rebuildSubtree` re-runs at safeDepth-1, eventually reaching depth 0 = whole
   rebuild. This silently canonicalizes mid-revision.
 - **Then** iter-18's pathDepth==1 handler fires on the just-rebuilt h=1 root and re-grows
   it to h=2 via `splitIndirectWithSlotReplaceAndInsertion`. The two competing height-2
@@ -591,7 +591,7 @@ registerFreshSubtree(result.touchedRef());
 **catch-block** self-heal — `catch (IllegalArgumentException | IllegalStateException)
 → rebuildWholeIndex`. But there is a SECOND rebuild trigger, the **silent**
 `branchAboveLeaf → tryBranchIncremental==false → rebuildSubtree(insertDepth)` path
-(`AbstractHOTIndexWriter.java:1284-1289`), which is invisible to `SELF_HEAL_FIRINGS`.
+(`AbstractHOTIndexWriter.java#branchAboveLeaf`), which is invisible to `SELF_HEAL_FIRINGS`.
 Eliminating the catch-block alone is **necessary but not sufficient** — both paths must
 be cut before `rebuildWholeIndex` / `rebuildSubtree` / `collectSubtreeEntries` /
 `collectSubtreeLeafRefs` can be removed and the iter-18 `pathDepth < 2` guard can be
@@ -864,7 +864,7 @@ empirically gated. Ready for implementation.*
   merge-path off-path overflow (15 firings, mostly closed by iter-15 and iter-18). 1 firing
   remains (pathDepth==1 N-full Issue B). Cleanup = Stage 3b (§4.4).
 - The **silent** `branchAboveLeaf → tryBranchIncremental==false → rebuildSubtree(insertDepth)`
-  path (`AbstractHOTIndexWriter.java:1284-1289`), 6 firings (= DIRECTION_ONE_FALLBACK on
+  path (`AbstractHOTIndexWriter.java#branchAboveLeaf`), 6 firings (= DIRECTION_ONE_FALLBACK on
   the SLIDING_SNAPSHOT canary). Cleanup = Stage 3c (§12). This was unaccounted for in the
   original Stage 3b scope and is currently the blocking dependency for Stage 3b
   completion (because it interacts with iter-18's pathDepth==1 handler via height
@@ -929,7 +929,7 @@ when implementing, but the routing argument holds.
 > `affected`'s lex range from a sibling — sub-inserting K shifts `affected`'s lex range
 > down to K, and the slot ordering (by sparse partial) no longer matches the lex order
 > (by firstKey). I7 (partials ascending) still holds; I8 (children-by-firstKey) breaks.
-> Per `HOTInvariantValidator.java:377-380`, **"I8 is NOT merely cosmetic: HOTRangeCursor
+> Per `HOTInvariantValidator.java#validateIndirect`, **"I8 is NOT merely cosmetic: HOTRangeCursor
 > does in-order trie traversal with a parent stack ... so a range scan is correct only
 > when child-index order equals key order"** — so this is a real correctness regression.
 >
@@ -1091,7 +1091,7 @@ when implementing, but the routing argument holds.
 > **Iteration 19 — root-cause pinned for pathDepth==1 (2026-05-20).** Subagent investigation
 > confirmed H1 (DIFFERENTIAL chain length 1) was REFUTED — `VersioningType.FULL` reproduces the
 > identical rev-9 failure. The real root cause:
-> [`rebuildSubtree`'s height-escalation](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java#L1871-L1875)
+> [`rebuildSubtree`'s height-escalation](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java)
 > fires MID-rev-5 via the `branchAboveLeaf → tryBranchIncremental==false →
 > rebuildSubtree(insertDepth)` path (NOT via the `catch(IllegalArgumentException) → self-heal`
 > arm — so `SELF_HEAL_FIRINGS` never increments). When the rebuilt depth-1 subtree changes
@@ -1550,9 +1550,9 @@ if (!tryBranchIncremental(navResult, analysis, keySlice, valueSlice)) {
   rebuildSubtree(navResult, analysis.insertDepth(), keySlice, valueSlice);
 }
 ```
-(`AbstractHOTIndexWriter.java:1284-1289`) is a **silent** rebuild trigger — no exception,
+(`AbstractHOTIndexWriter.java#branchAboveLeaf`) is a **silent** rebuild trigger — no exception,
 no counter. It fires on the 6 `DIRECTION_ONE_FALLBACK` (I8-unsafe C2 collision) firings
-per canary run. The rebuild's height-escalation (`rebuildSubtree:1769-1773`) can recurse
+per canary run. The rebuild's height-escalation (`rebuildSubtree`) can recurse
 to depth 0 = whole rebuild, silently canonicalizing mid-revision. This is the mechanism
 that invalidates iter-18's pathDepth==1 firings — see §11.X "Iteration 19" — and is the
 direct reason the iter-18 handler is gated behind `pathDepth < 2`.
@@ -1612,9 +1612,9 @@ proof of I8 preservation gets stuck on a corner case.
 1. Implement (A) or (B). For (B), prefer B3.
 2. Re-run `Direction1HitRateProbe` on the SLIDING_SNAPSHOT canary. `DIRECTION_ONE_FALLBACK`
    should drop from 6 to 0 (for B), or stay at 6 but no longer trigger height-escalation
-   (for A — verify via instrumentation that `rebuildSubtree:1772` never fires).
-3. **Remove the iter-18 `pathDepth < 2` guard** in `handleOffPathOverflow` (lines
-   1037-1050). Re-run `interleavedInsertDeleteMultiRev` on SLIDING_SNAPSHOT. Expect
+   (for A — verify via instrumentation that `rebuildSubtree` never fires).
+3. **Remove the iter-18 `pathDepth < 2` guard** in `handleOffPathOverflow`.
+   Re-run `interleavedInsertDeleteMultiRev` on SLIDING_SNAPSHOT. Expect
    `SELF_HEAL_FIRINGS == 0`.
 4. **Delete the catch-block self-heal arms** (Stage 3b).
 5. **Delete `rebuildSubtree`, `rebuildWholeIndex`, `collectSubtreeEntries`,

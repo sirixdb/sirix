@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, the citation of code by symbol, dead links and the documented optimizer pipeline (CONV-106 to CONV-108), mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -70,6 +70,81 @@ The traceability tool MUST report unmapped MUSTs, unknown or retired test IDs, s
 - **Gap/note:** This is pre-freeze specification work, not a declaration that the current development bytes or every public class are already frozen.
 
 Spec 1.0 MUST accompany product 1.0.0. A frozen requirement change that removes a guarantee or rejects previously valid use MUST be classified as breaking and require a major release; additive compatible behavior is minor and editorial repair is patch. Each behavioral change MUST update its requirement and CHANGELOG in the same change.
+
+### CONV-106 — Documents cite code by symbol
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [doc_references.py](../.github/scripts/doc_references.py) `line_references`, `symbol_references`, `JavaMembers`; the `Specification traceability` job of [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LineReferenceTest`, `SymbolReferenceTest`, `JavaMembersTest`, `MemberPropertyTest`, `FailClosedTest`, `WorkflowTest`
+- **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** Issue 1418. The check proves that a cited symbol exists, not that the sentence around it is true: a changed method keeps its name, and that stays with review. Symbols are checked for Java; for the other languages only the line number is refused. A phrase quoted after a citation is not searched for, and a number outside a code span that only continues an earlier citation is not seen.
+
+A line number is wrong as soon as somebody edits the file above it, and nothing says so. A symbol
+moves with its code, and a check can see that it is gone.
+
+1. **Documents.** The rule covers every Markdown document at the root of the repository, below
+   `docs/`, `spec/` and `changelog.d/`. Fenced code blocks are not covered: they hold program text
+   and output as they were. Markdown below `bundles/` and `.github/` is not covered: it holds
+   measurement evidence and mutation records that name the exact revision they were taken on.
+2. **No line numbers.** A document MUST NOT cite source code by line. Refused are: a line or a range
+   of lines after the name of a source file or an alias (clause 3) of one; a code span that holds
+   nothing but such a number, when the last file the document named before it is a source file (a
+   link to a section of a document names no file); and a code span that gives a member a line number.
+   The one exception is a link that names a full commit ID, because the file behind it cannot change.
+   The C++ headers (`.hpp`) of the HOT reference implementation are not code of this repository.
+
+   ```text
+   Trie.java:12    Trie.java:12-34    Trie.java:L12    Trie.java#L12    Trie.java, lines 12-34
+   `:12-34`        `splitIndirect:228`
+   ```
+3. **Symbols.** The form is `path/File.java#member`, in a code span. The path is relative to the
+   repository, or starts with an alias the document defines in a table row of a code-span alias and
+   a code-span path, or is the end of exactly one tracked path. The member is a type, method,
+   constructor, field, constant, enum constant or record component that this file declares, the body
+   of an enum constant included. A
+   parenthesised list of parameter types picks an overload. A code span `#member` alone continues
+   the last Java file the document named. The file and the member MUST exist, and an overload MUST
+   have the listed parameter types. `File.java` stands for any file and is not looked up.
+4. **Code that is gone.** The form of clause 3 claims that the symbol exists now. A document about
+   an earlier state MUST name removed code without it, as `HOTTrieWriter.addEntryWithPDep`.
+5. **Verdict.** The check runs on every pull request and every push to `main`, blocks, and has no
+   list of exceptions. It exits 1 and names the document, the line and the citation of every fault,
+   and exits 2 when it cannot read a document or a cited source.
+
+### CONV-107 — Links between documents lead somewhere
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [doc_references.py](../.github/scripts/doc_references.py) `dead_links`; the `Specification traceability` job of [gradle.yml](../.github/workflows/gradle.yml)
+- **Verified by:** [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LinkTest`, `WorkflowTest`
+- **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** CONV-402 already reports such links in `spec/` without blocking. This requirement covers the documents of CONV-106 and blocks. Links to the web are not followed.
+
+In the documents of CONV-106, an inline link to a file or directory of the repository MUST name one
+that exists, and its fragment MUST name a heading or an explicit anchor of that Markdown document. A
+fragment file ([convention](../changelog.d/README.md)) is read as part of the document it is
+collected into: its links are relative to that document, and its anchors count as anchors of it. The
+verdict is that of CONV-106 clause 5.
+
+### CONV-108 — The documented optimizer pipeline is the one that is built
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [SirixOptimizer.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/SirixOptimizer.java); [cost-based-optimizer-design.md](../docs/cost-based-optimizer-design.md#stage-inventory)
+- **Verified by:** [OptimizerStageInventoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/OptimizerStageInventoryTest.java)
+- **Evidence class:** code+test (mapped tests not yet passed in a default CI lane for this baseline)
+- **Gap/note:** Issue 1419. The test compares names, order, shedding and the join budget. That the purpose column is true stays with review.
+
+The optimizer document MUST hold one table of the stages that a default `SirixOptimizer` runs, in
+the order in which it runs them, numbered from 1 without a gap. The table MUST name every stage of
+the built pipeline, those of the query library included, and no other. It MUST say of each stage
+whether the join budget can skip it, and the document MUST state the default of that budget. A
+change that adds, removes, renames or moves a stage, or changes the budget, therefore changes the
+table in the same pull request.
 
 ### CONV-201 — Mutation disposition record
 
@@ -1300,7 +1375,7 @@ Evidence classes are `code+test`, `code-only`, and `doc-only (unverified)`.
 Source inspection establishes what code and assertions say; it does not establish a test pass.
 `implementation-defined` means documented in CONF; `unspecified` promises no behavior.
 `Draft` means awaiting chapter adoption; `Adopted` means binding; `Frozen` adds compatibility protection.
-Paths are repository-relative, with symbols rather than drifting line numbers.
+Paths are repository-relative, with symbols rather than drifting line numbers (CONV-106).
 
 Trace rollout: report-only before 1.0; then unknown IDs, stale mappings, ID hygiene and dead
 citations become blocking, and unmapped MUSTs block new requirements. Passing-result evidence,
@@ -1355,6 +1430,9 @@ remain required follow-up work.
 | CONV-103 | No existing test mapped. **Planned:** Review acceptance: requirement-to-test-to-change mapping, PIT artifact with survivor dispositions; for docs-only changes, links, IDs, traceability and evidence audit instead of artificial application tests. | proposed |
 | CONV-104 | [test_spec_trace.py](tools/tests/test_spec_trace.py): see CONV-401 to CONV-406. | partial |
 | CONV-105 | No existing test mapped. **Planned:** SpecChangeCompatibilityTest and release review: compare the frozen requirement corpus and API/format baselines, reject an unclassified incompatible change. | proposed |
+| CONV-106 | [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LineReferenceTest`, `SymbolReferenceTest`, `JavaMembersTest`, `MemberPropertyTest`, `FailClosedTest`, `WorkflowTest`. | partial |
+| CONV-107 | [test_doc_references.py](../.github/scripts/tests/test_doc_references.py) `LinkTest`, `WorkflowTest`. | partial |
+| CONV-108 | [OptimizerStageInventoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/OptimizerStageInventoryTest.java). | partial |
 | CONV-201 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `DispositionRecordTest`. | partial |
 | CONV-202 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `VerdictTest`, `MergeBaseFileTest`, `CensusVerdictTest`, `PartialResultTest`, `ClassReaderTest`. | partial |
 | CONV-203 | [test_pr_mutation_dispositions.py](../.github/scripts/tests/test_pr_mutation_dispositions.py) `ReviewTest`, `RefactorHelperTest`, `CounterfactualTest`; review acceptance; sample-refactor churn in the PR. | partial |

@@ -91,26 +91,26 @@ For `AbstractHOTIndexWriter`, `false` replaces a refusal return or `void` remove
 `RebuildFootprint.reject`; for the detector, `null` removes the I12 defect.
 The XML/HTML reports are in `build/ci-analysis/pitest/`.
 
-| Class / method / line | Mutation | Justification |
+| Class / method | Mutation | Justification |
 | --- | --- | --- |
-| `AbstractHOTIndexWriter.malformedChildRanges:3589` | `false` | Inherited child-refusal propagation; the selected valid-tree fixtures do not supply an invalid child. The delegation and refusal value are unchanged. |
-| `AbstractHOTIndexWriter.malformedChildRanges:3597` | `false` | Inherited I8/I12 publication refusal; the selected writer fixtures do not publish interleaved ranges. Both old branches returned true and their combined predicate has the same short-circuit order. |
-| `AbstractHOTIndexWriter.malformedChildReference:3615` | `false` | Inherited null-reference refusal; legal factory fixtures provide references. The check was moved intact. |
-| `AbstractHOTIndexWriter.malformedChildReference:3619` | `false` | Inherited unresolved-page refusal; selected writer fixtures resolve their children. The check was moved intact. |
-| `AbstractHOTIndexWriter.malformedChildReference:3624` | `false` | Inherited I11 publication refusal; selected writer fixtures have valid child MSBs. The full detector has an independent I11 regression; this writer branch was moved intact. |
-| `AbstractHOTIndexWriter.malformedStoredPartials:3569` | `false` | Inherited I3/I7 publication refusal; selected writer fixtures have sorted partials. Detector regressions cover duplicate and unsorted partials; this writer branch was moved intact. |
-| `AbstractHOTIndexWriter.malformedStoredPartials:3576` | `false` | Inherited I4 publication refusal; selected writer fixtures start at partial zero. The detector has an independent I4 regression; this writer branch was moved intact. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildChildren:641` | `void` | Inherited null-child refusal; legal factory fixtures provide references. No check or resolver operation was removed. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildChildren:646` | `void` | Inherited unresolved-child refusal; the selected footprint fixtures resolve their children. No check or resolver operation was removed. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf:599` | `void` | Inherited malformed-metadata refusal; selected real leaves have nonnegative metadata within MAX_ENTRIES. The entire metadata read/check batch was moved intact. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf:604` | `void` | Unreachable for valid leaves: at most 32 admitted leaves times 512 entries equals the entry cap. The earlier leaf-count refusal runs before a 33rd leaf contributes entries. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf:610` | `void` | Inherited side-reference cap; selected fixtures do not exceed 8,192 references. Counter arithmetic and the refusal were moved intact. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf:619` | `void` | Inherited reconstructed-byte cap; selected fixtures do not exceed 8 MiB. Byte arithmetic and the refusal were moved intact. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildPage:556` | `void` | Unreachable from these callers: depth starts at zero and the 63-page cap is reached before a descent can exceed MAX_PATH_DEPTH (64). |
-| `AbstractHOTIndexWriter.measureBoundedRebuildPage:560` | `void` | Inherited closed-page refusal; selected fixtures keep pages open until measurement finishes. Check order is unchanged. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildPage:570` | `void` | Redundant boundary for current callers: both recursive child traversal and the shadow-proof caller stop at the page cap before calling; root measurement resets the counter. |
-| `AbstractHOTIndexWriter.measureBoundedRebuildPage:581` | `void` | Inherited unsupported-page refusal; the selected fixtures contain HOT leaves/indirects. Dispatch order is unchanged. |
-| `HOTMalformedSubtreeDetector.firstRangeViolation:278` | `null` | Inherited I12 detector refusal; selected detector fixtures cover I8 but not overlapping ranges with ascending first keys. The complete range loop and first-defect ordering were moved intact. |
+| `AbstractHOTIndexWriter.malformedChildRanges` (1st place) | `false` | Inherited child-refusal propagation; the selected valid-tree fixtures do not supply an invalid child. The delegation and refusal value are unchanged. |
+| `AbstractHOTIndexWriter.malformedChildRanges` (2nd place) | `false` | Inherited I8/I12 publication refusal; the selected writer fixtures do not publish interleaved ranges. Both old branches returned true and their combined predicate has the same short-circuit order. |
+| `AbstractHOTIndexWriter.malformedChildReference` (1st place) | `false` | Inherited null-reference refusal; legal factory fixtures provide references. The check was moved intact. |
+| `AbstractHOTIndexWriter.malformedChildReference` (2nd place) | `false` | Inherited unresolved-page refusal; selected writer fixtures resolve their children. The check was moved intact. |
+| `AbstractHOTIndexWriter.malformedChildReference` (3rd place) | `false` | Inherited I11 publication refusal; selected writer fixtures have valid child MSBs. The full detector has an independent I11 regression; this writer branch was moved intact. |
+| `AbstractHOTIndexWriter.malformedStoredPartials` (1st place) | `false` | Inherited I3/I7 publication refusal; selected writer fixtures have sorted partials. Detector regressions cover duplicate and unsorted partials; this writer branch was moved intact. |
+| `AbstractHOTIndexWriter.malformedStoredPartials` (2nd place) | `false` | Inherited I4 publication refusal; selected writer fixtures start at partial zero. The detector has an independent I4 regression; this writer branch was moved intact. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildChildren` (1st place) | `void` | Inherited null-child refusal; legal factory fixtures provide references. No check or resolver operation was removed. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildChildren` (2nd place) | `void` | Inherited unresolved-child refusal; the selected footprint fixtures resolve their children. No check or resolver operation was removed. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf` (1st place) | `void` | Inherited malformed-metadata refusal; selected real leaves have nonnegative metadata within MAX_ENTRIES. The entire metadata read/check batch was moved intact. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf` (2nd place) | `void` | Unreachable for valid leaves: at most 32 admitted leaves times 512 entries equals the entry cap. The earlier leaf-count refusal runs before a 33rd leaf contributes entries. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf` (3rd place) | `void` | Inherited side-reference cap; selected fixtures do not exceed 8,192 references. Counter arithmetic and the refusal were moved intact. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildLeaf` (4th place) | `void` | Inherited reconstructed-byte cap; selected fixtures do not exceed 8 MiB. Byte arithmetic and the refusal were moved intact. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildPage` (1st place) | `void` | Unreachable from these callers: depth starts at zero and the 63-page cap is reached before a descent can exceed MAX_PATH_DEPTH (64). |
+| `AbstractHOTIndexWriter.measureBoundedRebuildPage` (2nd place) | `void` | Inherited closed-page refusal; selected fixtures keep pages open until measurement finishes. Check order is unchanged. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildPage` (3rd place) | `void` | Redundant boundary for current callers: both recursive child traversal and the shadow-proof caller stop at the page cap before calling; root measurement resets the counter. |
+| `AbstractHOTIndexWriter.measureBoundedRebuildPage` (4th place) | `void` | Inherited unsupported-page refusal; the selected fixtures contain HOT leaves/indirects. Dispatch order is unchanged. |
+| `HOTMalformedSubtreeDetector.firstRangeViolation` | `null` | Inherited I12 detector refusal; selected detector fixtures cover I8 but not overlapping ranges with ascending first keys. The complete range loop and first-defect ordering were moved intact. |
 
 ## Local verification environment
 

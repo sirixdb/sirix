@@ -73,7 +73,7 @@ The wider method scope also contains unchanged-code survivors/uncovered mutants,
 ## Consolidation publication review fix
 
 The R1 correction adds one production statement at
-`AbstractHOTIndexWriter.consolidateLeafParent:5994`: `markNormalizationSpine(route)`.
+`AbstractHOTIndexWriter.consolidateLeafParent`: `markNormalizationSpine(route)`.
 The new four-version regression exercises committed height-three input, value-only CoW,
 periodic consolidation, live exact heights and cold two-revision routing/height checks.
 PIT's `VOID_METHOD_CALLS` operator generated **15 mutants: four killed, one survived,
@@ -88,17 +88,17 @@ additional changed-line coverage. Remaining dispositions, all unchanged code:
 
 | Status | Method / line | Removed call | Disposition |
 | --- | --- | --- | --- |
-| SURVIVED | `consolidateLeafParent:5996` | `releaseOrphanedHOTLeaves` | Routing/height assertions do not prove retirement of detached leaves; retained lifecycle coverage debt, not equivalent. |
-| NO_COVERAGE | `consolidateLeafParent:6003` | `markTransactionRollbackOnly` | Successful consolidation does not reach the failure handler; unchanged failure-path scope debt. |
-| NO_COVERAGE | `consolidateLeafParent:6009` | `closeUnregisteredFreshChildren` | Successful registration does not reach failed-publication cleanup; unchanged lifecycle scope debt. |
-| NO_COVERAGE | `branchAddStrandsExisting:2918` | `addSuppressed` | Unchanged refusal/failure path outside the consolidation correction. |
-| NO_COVERAGE | `existingKeyRoutesToSlot:3128` | `requireCandidateSlot` | Unchanged annotated helper outside the consolidation scope. |
-| NO_COVERAGE | `existingKeyRoutingVerdict:3142` | `requireCandidateSlot` | Unchanged annotated helper outside the consolidation scope. |
-| NO_COVERAGE | `spliceBulkBuiltRoot:1610` | `setPage` | Unchanged bulk-root publication outside the consolidation scope. |
-| NO_COVERAGE | `spliceBulkBuiltRoot:1612` | `registerFreshSubtree` | Unchanged bulk-root registration outside the consolidation scope. |
-| NO_COVERAGE | `spliceBulkBuiltRoot:1616` | `markTransactionRollbackOnly` | Unchanged bulk-root failure handling outside the consolidation scope. |
-| NO_COVERAGE | `spliceBulkBuiltRoot:1617` | `closeLocallyOwnedFreshSubtree` | Unchanged bulk-root failure cleanup outside the consolidation scope. |
-| NO_COVERAGE | `spliceBulkBuiltRoot:1619` | `closeFreshHOTSubtree` | Unchanged bulk-root failure cleanup outside the consolidation scope. |
+| SURVIVED | `consolidateLeafParent` (1st place) | `releaseOrphanedHOTLeaves` | Routing/height assertions do not prove retirement of detached leaves; retained lifecycle coverage debt, not equivalent. |
+| NO_COVERAGE | `consolidateLeafParent` (2nd place) | `markTransactionRollbackOnly` | Successful consolidation does not reach the failure handler; unchanged failure-path scope debt. |
+| NO_COVERAGE | `consolidateLeafParent` (3rd place) | `closeUnregisteredFreshChildren` | Successful registration does not reach failed-publication cleanup; unchanged lifecycle scope debt. |
+| NO_COVERAGE | `branchAddStrandsExisting` | `addSuppressed` | Unchanged refusal/failure path outside the consolidation correction. |
+| NO_COVERAGE | `existingKeyRoutesToSlot` | `requireCandidateSlot` | Unchanged annotated helper outside the consolidation scope. |
+| NO_COVERAGE | `existingKeyRoutingVerdict` | `requireCandidateSlot` | Unchanged annotated helper outside the consolidation scope. |
+| NO_COVERAGE | `spliceBulkBuiltRoot` (1st place) | `setPage` | Unchanged bulk-root publication outside the consolidation scope. |
+| NO_COVERAGE | `spliceBulkBuiltRoot` (2nd place) | `registerFreshSubtree` | Unchanged bulk-root registration outside the consolidation scope. |
+| NO_COVERAGE | `spliceBulkBuiltRoot` (3rd place) | `markTransactionRollbackOnly` | Unchanged bulk-root failure handling outside the consolidation scope. |
+| NO_COVERAGE | `spliceBulkBuiltRoot` (4th place) | `closeLocallyOwnedFreshSubtree` | Unchanged bulk-root failure cleanup outside the consolidation scope. |
+| NO_COVERAGE | `spliceBulkBuiltRoot` (5th place) | `closeFreshHOTSubtree` | Unchanged bulk-root failure cleanup outside the consolidation scope. |
 
 The worktree-local init script excludes other declared method names; annotated/generic
 signatures omitted from that selection also emitted the unrelated mutants listed above.

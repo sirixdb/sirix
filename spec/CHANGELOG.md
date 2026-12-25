@@ -2,6 +2,16 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONV-106](CONV-conventions.md#conv-106--documents-cite-code-by-symbol),
+  [CONV-107](CONV-conventions.md#conv-107--links-between-documents-lead-somewhere) and
+  [CONV-108](CONV-conventions.md#conv-108--the-documented-optimizer-pipeline-is-the-one-that-is-built):
+  a document cites code by a symbol that exists and never by line, its links lead somewhere, and the
+  optimizer document lists exactly the stages that are built. All three are checked on every pull
+  request and block.
+- Correct the status of [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary)
+  and [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary) from
+  `implemented`, which is no status, to `partial`. The requirements are unchanged.
+
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

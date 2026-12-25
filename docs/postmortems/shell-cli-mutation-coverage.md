@@ -35,8 +35,8 @@ observable assertions rather than source inspection.
 
 | Class / method / original line | Mutation | Equivalence proof |
 | --- | --- | --- |
-| `ShellOutput.diffMode:77` | Loop boundary `<` to `<=` | The preceding guard rejects odd token counts. The loop starts at even index 2 and advances by 2; `size - 1` is odd, so equality is impossible for both JSON and XML, including all supported arities. |
-| `ShellPrompt.boundPrefix:131` | Minimum token count `>= 14` to `> 14` | Only exactly 14 tokens differ. A bound document call ends at index 9 (latest) or 11 (historical); store calls end at 11. Historical/store bindings are rejected by `supportedSuffix`. Latest bindings start their suffix at 10, and `simpleUpdate` rejects `start + 4 >= size`, including size 14. Thus both comparisons ultimately return no reference for that size. |
+| `ShellOutput.diffMode` | Loop boundary `<` to `<=` | The preceding guard rejects odd token counts. The loop starts at even index 2 and advances by 2; `size - 1` is odd, so equality is impossible for both JSON and XML, including all supported arities. |
+| `ShellPrompt.boundPrefix` | Minimum token count `>= 14` to `> 14` | Only exactly 14 tokens differ. A bound document call ends at index 9 (latest) or 11 (historical); store calls end at 11. Historical/store bindings are rejected by `supportedSuffix`. Latest bindings start their suffix at 10, and `simpleUpdate` rejects `start + 4 >= size`, including size 14. Thus both comparisons ultimately return no reference for that size. |
 
 These are individual justifications, not a scope exclusion or a weakened gate.
 The reporter has no equivalence allowlist. Remove the redundant boundaries:

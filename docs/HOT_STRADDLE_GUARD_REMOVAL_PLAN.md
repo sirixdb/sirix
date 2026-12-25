@@ -20,9 +20,9 @@ see §5.2.
 When a multi-value leaf `L` overflows, `splitLeafPage` splits `L ∪ {K}` at
 `λ = msdb(L ∪ {K})` into `L₀` (`λ=0`) / `L₁` (`λ=1`); `integrate` folds
 `BiNode(λ, L₀, L₁)` into `L`'s parent `N` via `addEntry`, adding `λ` as a new
-discriminative bit. `addEntry` (`HOTIncrementalInsert.java:733`) carries a committed
-guard — `splitBitIsSafe` (`:848`) — that scans every non-affected sibling for a
-**straddle** of `λ` (`subtreeStraddles`, `:879`: the sibling's subtree has a key with
+discriminative bit. `addEntry` (`HOTIncrementalInsert.java#addEntry`) carries a committed
+guard — `splitBitIsSafe` (removed since) — that scans every non-affected sibling for a
+**straddle** of `λ` (`subtreeStraddles`: the sibling's subtree has a key with
 `λ=1` *and* a key with `λ=0`). On a straddle it throws `HOTStraddleException`;
 `AbstractHOTIndexWriter` catches it and calls `rebuildSubtree` — an **O(subtree)**
 collect-sort-`HOTBulkBuilder.build` recanonicalization.
@@ -48,7 +48,7 @@ A HOT compound node `N` has discriminative bits `D(N)` (absolute MSB-first posit
 children `c₀…cₙ₋₁`, each with a stored sparse partial `pᵢ`. Routing extracts
 `densePK(K, M_N) = PEXT(K, D(N))` and picks the highest-index child with `pᵢ ⊆ densePK`
 (`HOTIndirectPage.findChildByPartialKey`; Sirix additionally
-prefers an exact match `pᵢ == densePK`, `:509`–`:525`).
+prefers an exact match `pᵢ == densePK`).
 
 Structural invariants (`HOT_FORMAL_FOUNDATION.md` §2): **I1** leaves key-disjoint, **I3**
 partials distinct, **I4** `p₀=0`, **I7** partials ascending, **I8** children sorted by
@@ -121,11 +121,11 @@ breaks it.
 
 ### §3.2 The I5-route argument for `addEntry`
 
-`addEntry` (`HOTIncrementalInsert.java:733`) re-encodes, for the new bit `λ` at column
-`betaColumn`: the affected child's two replacements get `betaValue` 0 (`L₀`, `:777`–`:781`)
-and 1 (`L₁`, `:782`–`:785`); **every non-affected sibling gets `betaValue = 0`**
-(`:775`–`:777`, `:786`–`:789`) via `reencodeWithNewBit` (`:920`). Then it assembles the
-node through `HOTBulkBuilder.assembleIndirect` (`:799`) — the *same* primitive
+`addEntry` (`HOTIncrementalInsert.java#addEntry`) re-encodes, for the new bit `λ` at column
+`betaColumn`: the affected child's two replacements get `betaValue` 0 (`L₀`, `#addEntry`)
+and 1 (`L₁`); **every non-affected sibling gets `betaValue = 0`**
+(`#addEntry`–`#addEntry`, `#canMergeBiNodeAtExistingDiscBit`–`#canMergeBiNodeAtExistingDiscBit`) via `reencodeWithNewBit` (`#mergeBiNodeAtExistingDiscBit`). Then it assembles the
+node through `HOTBulkBuilder.assembleIndirect` (`#canMergeBiNodeAtExistingDiscBit`) — the *same* primitive
 `HOTBulkBuilder` uses.
 
 > **Theorem 1 (`addEntry` preserves I5-route).** Folding `BiNode(λ, L₀, L₁)` into a
@@ -142,7 +142,7 @@ node through `HOTBulkBuilder.assembleIndirect` (`:799`) — the *same* primitive
   so `L₀`'s keys are all `λ=0` (column 0 ✓) and `L₁`'s are all `λ=1` (column 1 — every
   key has the bit, I5-route holds). The `D(N)` columns: `L₀`/`L₁` inherit `L`'s region,
   which is `D(N)`-constant — `L` was a canonical child, and the merge-vs-branch bound
-  (`β > leastSignificantDiscBit`, `AbstractHOTIndexWriter.java:722`) puts every `D(N)`
+  (`β > leastSignificantDiscBit`, `AbstractHOTIndexWriter.java#leastSignificantDiscBit`) puts every `D(N)`
   bit above `K`'s mismatch, so `K` agrees with `L` on `D(N)`. ∎
 
 I3/I4/I7/I8/I11 are preserved by `addEntry` **independently of the guard** — the
@@ -180,7 +180,7 @@ malformed per `HOTMalformedSubtreeDetector`, 100 % routing) with the guard disab
 ## §4. The fix
 
 **Delete the straddle guard.** `addEntry` keeps only its genuine preconditions —
-`λ ∉ D(N)` and `N` not full (`HOTIncrementalInsert.java:740`–`:751`) — and always folds
+`λ ∉ D(N)` and `N` not full (`HOTIncrementalInsert.java#addEntry`) — and always folds
 incrementally in O(children). `integrate` always folds or cascades; no
 `HOTStraddleException`, no straddle-driven `rebuildSubtree`. The result is the
 **incremental** path the campaign wanted, with **no new machinery** — a
@@ -188,7 +188,7 @@ pure removal.
 
 `rebuildSubtree` itself **stays** — it remains the target of the genuine
 `IllegalArgumentException | IllegalStateException` self-heal (a real structural
-inconsistency, e.g. the `integrate` trie-condition assertion `:1327`) and of
+inconsistency, e.g. the `integrate` trie-condition assertion) and of
 height-escalation; only its *straddle* caller is removed. On a tree kept canonical by
 §3.2's induction the self-heal never fires — it is pure defense.
 
@@ -215,7 +215,7 @@ index is canonical). `doIndex` does one of: fast-path merge; leaf-overflow → `
 `L₁` are valid `R`-subtrees, `λ`-constant (`HOTLeafPageSplitFaithfulTest`). `integrate`:
 
 - **`N` not full** → `addEntry`. Invariant-cleanness: Theorem 1 (§3.2). Height:
-  `addEntry` sets `height = 1 + maxChildHeight` (`:795`–`:800`); `λ` joins `N`'s block,
+  `addEntry` sets `height = 1 + maxChildHeight`; `λ` joins `N`'s block,
   which keeps `N` one compound node (a block of `m+1 ≤ 31` BiNodes is still one node).
   This local height calculation does not establish global minimality (§5.2).
 - **`N` full** → capacity cascade: `splitIndirect(N)` at `N.MSB` + `foldIntoHalf` (the
@@ -291,13 +291,12 @@ misroutes — with the guard fully disabled.**
 Each step ends compiling and test-green.
 
 1. **`HOTIncrementalInsert.addEntry`** — delete the `splitBitIsSafe` call, the
-   `HOTStraddleException` throw, and the `STRADDLE_GUARD_REJECTIONS` increment
-   (`:752`–`:761`). The body keeps only the `λ ∉ D(N)` and not-full preconditions.
-2. **`HOTIncrementalInsert`** — delete `splitBitIsSafe` (`:848`), `subtreeMsdb`
-   (`:815`), `subtreeStraddles` (`:879`), `straddleScan` (`:888`), and the
+   `HOTStraddleException` throw, and the `STRADDLE_GUARD_REJECTIONS` increment.
+   The body keeps only the `λ ∉ D(N)` and not-full preconditions.
+2. **`HOTIncrementalInsert`** — delete `splitBitIsSafe`, `subtreeMsdb`, `subtreeStraddles`, `straddleScan`, and the
    `STRADDLE_GUARD_REJECTIONS` field, after confirming no other caller (C15).
 3. **`HOTIncrementalInsert.integrate`** — delete both `catch (HOTStraddleException)`
-   arms (`:1318`, `:1338`) and `tagStraddle` (`:1351`). `integrate` now folds /
+   arms and `tagStraddle`. `integrate` now folds /
    cascades without a straddle branch.
 4. **`HOTStraddleException.java`** — delete the file.
 5. **`AbstractHOTIndexWriter.mergeIntoLeaf` / `branchAboveLeaf`** — delete the

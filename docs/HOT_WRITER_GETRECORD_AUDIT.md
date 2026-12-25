@@ -20,22 +20,22 @@ Three classes of caller reach `NodeStorageEngineWriter.getRecord(...)`:
 
 **Direct calls on `storageEngineWriter`** (the field is typed `StorageEngineWriter`):
 
-- `XmlNodeTrxImpl.java:180, 345`
-- `JsonNodeTrxImpl.java:2298, 2378`
-- `PageBackedVectorStore.java:175, 193, 203, 213, 223, 318`
+- `XmlNodeTrxImpl.java#moveSubtreeToFirstChild`, `#moveSubtreeToRightSibling`
+- `JsonNodeTrxImpl.java#moveSubtreeToFirstChild`, `#moveSubtreeToRightSibling`
+- `PageBackedVectorStore.java#loadMetadata`, `#getVector`, `#getNeighbors`, `#getNeighborCount`, `#getMaxLayer`, `#isDeleted`
 
 **Indirect calls on a `StorageEngineReader`-typed reference** that *is* the writer at runtime (because `NodeStorageEngineWriter` extends `AbstractForwardingStorageEngineReader implements StorageEngineWriter`, and `StorageEngineWriter extends StorageEngineReader`). Sites where the reader-field was constructed with `storageEngineWriter`:
 
-- `RBTreeReader.java:136, 529` — held in `storageEngineReader` field; `RBTreeWriter.java:124` passed the writer into the constructor on the audited historical branch. This secondary-index route has since been removed.
-- `PathSummaryReader.java:159, 620` — held in `storageEngineReader` field; `PathSummaryWriter.java` constructs with writer. Active on every `adaptPathForChangedNode` (called from move flows at `JsonNodeTrxImpl:2337, 2411`, `XmlNodeTrxImpl:210, 376`).
-- `Names.java:95, 105, 141, 152` — `storageEngineReader` parameter; reached from `NamePage` reconstruction during read of any name dictionary in the write tx.
-- `DeweyIDPage.java:145` — `storageEngineReader` parameter to `getDeweyIdForNodeKey(...)`. Reached during DeweyID-bearing flows.
-- `RecordRevisionsLookup.java:53` — `rtx.getStorageEngineReader()`; in write-tx context, returns the writer.
-- `JsonVectorIndexImpl.java:237` — vector search loop; uses the trx's reader, which is the writer.
+- `RBTreeReader` (constructor and `moveTo`) — held in `storageEngineReader` field; `RBTreeWriter` passed the writer into the constructor on the audited historical branch. This secondary-index route has since been removed.
+- `PathSummaryReader.java#PathSummaryReader`, `#moveTo` — held in `storageEngineReader` field; `PathSummaryWriter.java` constructs with writer. Active on every `adaptPathForChangedNode` (called from move flows at `moveSubtreeTo…` in `JsonNodeTrxImpl` and `XmlNodeTrxImpl`).
+- `Names.java#Names` (both constructors) — `storageEngineReader` parameter; reached from `NamePage` reconstruction during read of any name dictionary in the write tx.
+- `DeweyIDPage.java#getDeweyIdForNodeKey` — `storageEngineReader` parameter to `getDeweyIdForNodeKey(...)`. Reached during DeweyID-bearing flows.
+- `RecordRevisionsLookup.java#revisionsFor` — `rtx.getStorageEngineReader()`; in write-tx context, returns the writer.
+- `JsonVectorIndexImpl.java#searchKnn` — vector search loop; uses the trx's reader, which is the writer.
 
 **Cursor fallback** — only one indirect path here, but it's load-bearing:
 
-- `AbstractNodeReadOnlyTrx.java:1026` — `moveToLegacy` is called when `moveToSingletonWrite`'s page-resolution or kind-singleton lookup fails (lines 769, 802, 816, 833) or when SINGLETON_ENABLED is false (line 474). On the common write path, `moveToSingletonWrite` does NOT touch the pool — it reads from `records[]` (line 782) or from `singletonByKindId[]` (lines 814, 820–827) instead. The pool is only reached when the page isn't in TIL.
+- `AbstractNodeReadOnlyTrx.java#moveToLegacy` — `moveToLegacy` is called when `moveToSingletonWrite`'s page-resolution or kind-singleton lookup fails or when SINGLETON_ENABLED is false. On the common write path, `moveToSingletonWrite` does NOT touch the pool — it reads from `records[]` or from `singletonByKindId[]` instead. The pool is only reached when the page isn't in TIL.
 
 ### Critical aside — `records[]` and the cursor
 
@@ -227,7 +227,7 @@ Per kind, the max concurrent live pool shells across all caller stack frames in 
 
 ## 4. Hard invariants for any pool implementation
 
-1. **Pool checkouts MUST NOT be written into `KeyValueLeafPage.records[]`** (via `modifiedPage.setRecord(...)` at `NodeStorageEngineWriter.java:397, 445` or anywhere else). The cursor reads from records[] at `AbstractNodeReadOnlyTrx.java:782` and would otherwise alias a pool slot.
+1. **Pool checkouts MUST NOT be written into `KeyValueLeafPage.records[]`** (via `modifiedPage.setRecord(...)` at `NodeStorageEngineWriter.java#prepareRecordForModification` or anywhere else). The cursor reads from records[] at `AbstractNodeReadOnlyTrx.java#moveToSingletonWrite` and would otherwise alias a pool slot.
 2. **Pool checkouts MUST NOT be cached in any tx-lifetime collection.** Specifically: `PathSummaryReader.pathNodeMapping[]`, `PathSummaryReader.qnmMapping`, RBTreeReader's `currentNode` field (already short-lived per moveTo, but verify), and anywhere a FlyweightNode reference gets stashed in an instance field of a non-stack-bound object.
 3. **PathNode is excluded from pooling** (Cluster E forces this). The pool factory must accept a kind-allowlist or kind-denylist.
 4. **Pool is anchored to the writer instance, not the transaction.** `AbstractNodeTrxImpl.reInstantiate` (line 467, replaces `storageEngineWriter` at lines 479–483) creates a fresh writer per epoch; a trx-anchored pool would survive into a closed writer reference and have stale page bindings.

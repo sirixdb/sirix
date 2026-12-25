@@ -32,7 +32,7 @@ These standard deviations include changing system conditions. They must not be p
 
 ## Thermal evidence and its limits
 
-![Temperature, reported frequency, and throttle-counter traces](../bundles/sirix-query/bench/clickbench/rig/evidence/thermal-20260908/thermal-regimes.svg)
+![Temperature, reported frequency, and throttle-counter traces](https://github.com/sirixdb/sirix/blob/2016aa8d31fc97022c5341e56b0056f73f44958d/bundles/sirix-query/bench/clickbench/rig/evidence/thermal-20260908/thermal-regimes.svg?raw=true)
 
 The original three legs reached 100°C. The first direct-JVM cool-start probe launched at 49°C after three sub-55°C observations, five seconds apart, and still reached 100°C. Its cpu0 package throttle count increased by 15,378 across the process. Cooldown before a leg is therefore insufficient under those conditions.
 
@@ -60,7 +60,7 @@ In particular, q31 in the original first leg had hot CPU/wall values 26.1/2.904 
 
 Original leg 3 took **0.129 fewer hot seconds** than leg 2 but scored **3.646705 ln worse**. The largest deteriorations were q27 (+0.864486 ln), q21 (+0.712852), and q22 (+0.636815). q39 improved by 0.895211 ln and q7 by 0.535518, which did not offset the other increases. These are observed run differences, not optimization effects.
 
-![Every query contribution delta, sorted](../bundles/sirix-query/bench/clickbench/rig/evidence/thermal-20260908/score-drift.svg)
+![Every query contribution delta, sorted](https://github.com/sirixdb/sirix/blob/2016aa8d31fc97022c5341e56b0056f73f44958d/bundles/sirix-query/bench/clickbench/rig/evidence/thermal-20260908/score-drift.svg?raw=true)
 
 ## Complete original per-query statistics
 
