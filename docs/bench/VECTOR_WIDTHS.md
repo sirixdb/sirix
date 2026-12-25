@@ -19,3 +19,22 @@ Written before the first timed run.
   taking the widest vectors on a kind of processor only if a narrower form, taken by all kernels there,
   repeatedly wins more cases than it repeatedly loses. A kernel whose vectors allocate at a width where the plain
   loop does not has no native form at that width; that counts as a loss whatever its time.
+
+## Amendment after the first ARM job
+
+Written after the first complete job (Neoverse-N2, run 51835966720) and before any other job of either
+run had reported.
+
+- **What the job showed.** With 128 bits the plain loop beat the vectors in two families in every case:
+  kernels that *unpack bit-packed values*, and kernels that *collect a comparison into a word of 64 match
+  bits*. The vectors won or tied in the plain column, name key, text scan and distance kernels, by up to a
+  factor of seven.
+- **What is wrong with the plan.** Its last point counts cases over all kernels and lets one form win
+  everywhere. By that count the loop would win on this processor (95 cases against 83), and the distances
+  would lose several times over. It also counts cases of the query filters, which no query reaches.
+- **The rule that replaces it.** It is still one rule for all kernels. It asks what a kernel does, not
+  which class it is in: where a vector holds fewer than 256 bits, a kernel that unpacks bit-packed values or
+  collects a comparison into match bits takes its plain loop. Every other kernel keeps the widest vectors.
+- **What would refute it.** The rule stands only if the loop wins these two families repeatedly, as defined
+  above, on the ARM jobs that have not reported yet. The loop that counts is the engine's own, so it is
+  measured as a form of its own before a kernel changes.
