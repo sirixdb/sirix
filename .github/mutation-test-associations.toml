@@ -950,8 +950,12 @@ class = "io.sirix.query.node.XmlDBStore"
 tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
+class = "io.sirix.query.scan.PageSkipBitmaps"
+tests = ["io.sirix.query.PageSkipRevisionPropertyTest"]
+
+[[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.PageSkipRevisionPropertyTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
