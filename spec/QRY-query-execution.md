@@ -589,8 +589,8 @@ selection at an explicit revision, a writer, and a borrower that holds the sessi
 its transaction all share that one object, and a lookup that reads nothing through it releases
 nothing - it stays cached and usable until the database closes, whatever the session's active
 transaction count. A lookup that resolves the revision before it reads MUST reach that answer
-without opening a reader for revision 0; a point-in-time lookup, which learns the floor revision
-from the reader it opens, MUST close that reader instead. A resolver that refuses, raising instead
+without opening a reader for revision 0; a point-in-time lookup that learns the floor revision
+from the reader it opens MUST close that reader instead. A resolver that refuses, raising instead
 of answering, MUST reach the caller unchanged and MUST leave that session alone by the same rule;
 this holds for the JSON and the XML collection alike, and for the vectorized pipeline, on every
 route that resolves a revision the selection does not name. A lookup that fails to open its reader

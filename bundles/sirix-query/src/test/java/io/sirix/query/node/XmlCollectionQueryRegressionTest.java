@@ -367,8 +367,8 @@ class XmlCollectionQueryRegressionTest {
 
   /**
    * QRY-910: a point in time selects a revision, so a lookup by a point costs exactly what a lookup
-   * by that revision number costs - one reader for every revision that is really read, and none for
-   * a point that selects a revision already read.
+   * by that revision number costs - one reader for every revision that is really read, and none for a
+   * point that selects a revision already read.
    */
   @Test
   @Verifies("QRY-910")

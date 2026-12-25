@@ -156,8 +156,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   /**
    * QRY-910: a point in time only selects a revision, so it is resolved first and then read like a
-   * revision a selection names. A lookup by a point therefore opens no reader of its own, and a
-   * later commit cannot make an entry stale.
+   * revision a selection names. A lookup by a point therefore opens no reader of its own, and a later
+   * commit cannot make an entry stale.
    */
   private XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
     final XmlResourceSession resource = database.beginResourceSession(resName);
@@ -188,8 +188,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   /**
    * The kept document of one revision, under the resource's canonical name: at most one reader for
-   * every revision that is really read. A document whose reader was closed is opened again instead
-   * of handed out, and the one that was handed out before goes on answering its own revision.
+   * every revision that is really read. A document whose reader was closed is opened again instead of
+   * handed out, and the one that was handed out before goes on answering its own revision.
    */
   private XmlDBNode cachedDocument(final XmlResourceSession resource, final int revision) {
     return documentDataToXmlDBNodes.compute(new DocumentData(resource.getResourceConfig().getName(), revision),

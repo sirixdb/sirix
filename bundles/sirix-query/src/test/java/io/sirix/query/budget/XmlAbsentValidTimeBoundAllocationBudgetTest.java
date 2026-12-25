@@ -57,8 +57,8 @@ final class XmlAbsentValidTimeBoundAllocationBudgetTest {
       store(chain, context, "attribute-present", "<p validFrom='" + FROM + "' validTo='" + TO + "'/>", ATTRIBUTES);
       store(chain, context, "attribute-absent", "<p/>", ATTRIBUTES);
       store(chain, context, "attribute-empty", "<p validFrom='' validTo=''/>", ATTRIBUTES);
-      store(chain, context, "child-present",
-          "<p><validFrom>" + FROM + "</validFrom><validTo>" + TO + "</validTo></p>", CHILDREN);
+      store(chain, context, "child-present", "<p><validFrom>" + FROM + "</validFrom><validTo>" + TO + "</validTo></p>",
+          CHILDREN);
       store(chain, context, "child-absent", "<p/>", CHILDREN);
       store(chain, context, "child-empty", "<p><validFrom/><validTo/></p>", CHILDREN);
     }
@@ -103,8 +103,8 @@ final class XmlAbsentValidTimeBoundAllocationBudgetTest {
   }
 
   /** The least of a few runs: the first ones also pay for class loading and page reads. */
-  private static long bytesPerRecord(final SirixCompileChain chain, final SirixQueryContext context,
-      final String query, final long answers) {
+  private static long bytesPerRecord(final SirixCompileChain chain, final SirixQueryContext context, final String query,
+      final long answers) {
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     long least = Long.MAX_VALUE;
     for (int run = 0; run < RUNS; run++) {
@@ -123,8 +123,8 @@ final class XmlAbsentValidTimeBoundAllocationBudgetTest {
     for (int written = 0; written < RECORDS; written++) {
       document.append(record);
     }
-    new Query(chain,
-        "xn:store('db','" + resource + "'," + document.append("</r>") + ",{" + options + "})").evaluate(context);
+    new Query(chain, "xn:store('db','" + resource + "'," + document.append("</r>") + ",{" + options + "})").evaluate(
+        context);
   }
 
   private BasicXmlDBStore store() {

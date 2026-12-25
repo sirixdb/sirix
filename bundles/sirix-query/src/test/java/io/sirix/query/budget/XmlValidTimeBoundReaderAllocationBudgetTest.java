@@ -48,7 +48,8 @@ final class XmlValidTimeBoundReaderAllocationBudgetTest {
   private static final String FROM = "2027-01-01T00:00:00Z";
   private static final String TO = "2028-01-01T00:00:00Z";
   /** Long enough that parsing it once per row would show, and still one NCName. */
-  private static final String LONG_FROM = "validFromOfTheRecordUnderAnUnusuallyLongAttributeNameTheConfigurationRepeats";
+  private static final String LONG_FROM =
+      "validFromOfTheRecordUnderAnUnusuallyLongAttributeNameTheConfigurationRepeats";
   private static final String LONG_TO = "validToOfTheRecordUnderAnUnusuallyLongAttributeNameTheConfigurationRepeatsXyz";
 
   @TempDir
