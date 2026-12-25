@@ -43,12 +43,9 @@ public final class FirstAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends N
     if (first) {
       first = false;
       final R rtx = resourceSession.beginNodeReadOnlyTrx(1);
-      if (rtx.moveTo(nodeKey)) {
-        return rtx;
-      } else {
-        rtx.close();
-        return endOfData();
-      }
+      return movedToOrClosed(rtx, nodeKey)
+          ? rtx
+          : endOfData();
     } else {
       return endOfData();
     }
