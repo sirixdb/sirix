@@ -32,7 +32,9 @@ import io.sirix.node.interfaces.immutable.ImmutableStructNode;
 import io.sirix.node.interfaces.immutable.ImmutableValueNode;
 import io.sirix.node.json.ObjectNamedBooleanNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
+import io.sirix.utils.FSSTCompressor;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -77,7 +79,8 @@ class CursorDeweyIdPropertyTest {
   private record Step(Edit edit, int node, int argument) {
   }
 
-  private record Store(VersioningType versioning, int restoreWindow, HashType hashType) {
+  private record Store(VersioningType versioning, int restoreWindow, HashType hashType,
+      StringCompressionType compression) {
   }
 
   /** What the cursor said about a node when the node was taken. */
@@ -112,6 +115,7 @@ class CursorDeweyIdPropertyTest {
                                                      .versioningApproach(store.versioning())
                                                      .maxNumberOfRevisionsToRestore(store.restoreWindow())
                                                      .hashType(store.hashType())
+                                                     .stringCompressionType(store.compression())
                                                      .useDeweyIDs(true)
                                                      .build());
         try (final ResourceSession<?, ?> session = database.beginResourceSession(RESOURCE)) {
@@ -136,6 +140,9 @@ class CursorDeweyIdPropertyTest {
     NodeTrx writer = beginWriter(session);
     try {
       document.insert(writer, 3);
+      if (writer instanceof JsonNodeTrx json) {
+        insertSimilarStrings(json);
+      }
       commit(session, writer, revisions);
       for (final Step step : steps) {
         moveToAny(writer, step.node());
@@ -294,7 +301,7 @@ class CursorDeweyIdPropertyTest {
 
   private static void applyXml(final XmlNodeTrx writer, final Step step) {
     final NodeKind kind = writer.getKind();
-    final String value = "v".repeat(step.argument());
+    final String value = text(step);
     if (step.edit() == Edit.VALUE) {
       if (isXmlValue(kind)) {
         writer.setValue(value);
@@ -329,7 +336,7 @@ class CursorDeweyIdPropertyTest {
 
   private static void applyJson(final JsonNodeTrx writer, final Step step) {
     final NodeKind kind = writer.getKind();
-    final String value = "v".repeat(step.argument());
+    final String value = text(step);
     switch (step.edit()) {
       case VALUE -> {
         switch (kind) {
@@ -413,10 +420,23 @@ class CursorDeweyIdPropertyTest {
     }
   }
 
+  /** As many as a page needs before a commit compresses its strings, in the outermost array. */
+  private static void insertSimilarStrings(final JsonNodeTrx writer) {
+    for (int i = 0; i < 2 * FSSTCompressor.MIN_SAMPLES_FOR_TABLE; i++) {
+      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild());
+      writer.insertStringValueAsFirstChild("similar text number " + i + " of a page that is compressed");
+    }
+  }
+
+  /** Similar to the texts the document starts with. */
+  private static String text(final Step step) {
+    return ("similar text number " + step.node() + ' ').repeat(step.argument() / 20 + 1).substring(0, step.argument());
+  }
+
   @Provide
   Arbitrary<Store> stores() {
     return Combinators.combine(Arbitraries.of(VersioningType.class), Arbitraries.of(1, 3, 8),
-        Arbitraries.of(HashType.class)).as(Store::new);
+        Arbitraries.of(HashType.class), Arbitraries.of(StringCompressionType.class)).as(Store::new);
   }
 
   @Provide

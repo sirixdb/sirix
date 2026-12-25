@@ -14,7 +14,7 @@
   along. Every other place that binds a node and lets it write was checked: they hand the DeweyID over
   or work on document nodes, whose DeweyID is constant.
 - Why tests missed it: The tests of string compression store no DeweyIDs, and the tests of DeweyIDs
-  did not compress. The property tests used strings too short for a symbol table.
+  did not compress. `CursorDeweyIdPropertyTest` now draws the string compression as well.
 - Regression test: `CursorDeweyIdTest.aCommitThatCompressesStringsKeepsTheirDeweyIds`. It checks that
   strings of both kinds were compressed. Before the fix: `node 3 ==> expected: not <null>`.
 - Not repaired: a DeweyID that an earlier version dropped is not in the file any more.
