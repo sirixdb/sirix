@@ -178,7 +178,9 @@ final class HistoryCopyLastRevertConformanceTest {
     }
   }
 
-  /** The refusal of a conditional write on {@code key} with a token of {@code revision}; null if none. */
+  /**
+   * The refusal of a conditional write on {@code key} with a token of {@code revision}; null if none.
+   */
   private static @Nullable Failure verdict(final JsonResourceSession session, final JsonNodeTrx writer,
       final int revision, final long key) {
     try {
