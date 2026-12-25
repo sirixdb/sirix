@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-247](FMT-disk-format.md#fmt-247--the-last-revision-number). No write transaction opens behind
+  revision 2^31 - 2, and a later release may read the revision fields as unsigned numbers.
 - Amend [FMT-102](FMT-disk-format.md#fmt-102--superblock-bytes). A reader compares the two offsets of the
   superblock with those of the file role; they were written and hashed but not read.
 - Add [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain). A length or a

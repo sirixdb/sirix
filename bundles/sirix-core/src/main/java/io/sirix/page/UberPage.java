@@ -46,6 +46,12 @@ import static java.util.Objects.requireNonNull;
 public final class UberPage implements Page {
 
   /**
+   * The last revision number of the 1.0 format (FMT-247): the uber page stores the number of
+   * revisions, one more than this, in 31 bits.
+   */
+  public static final int MAX_REVISION = Integer.MAX_VALUE - 1;
+
+  /**
    * Number of revisions.
    */
   private final int revisionCount;

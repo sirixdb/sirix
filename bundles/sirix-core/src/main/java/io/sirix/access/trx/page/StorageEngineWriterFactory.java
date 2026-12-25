@@ -32,6 +32,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.cache.TransactionIntentLog;
+import io.sirix.exception.SirixIOException;
 import io.sirix.page.DeweyIDPage;
 import io.sirix.page.NamePage;
 import io.sirix.page.PageReference;
@@ -97,6 +98,11 @@ public final class StorageEngineWriterFactory {
     NodeStorageEngineReader storageEngineReader = null;
     try {
       final ResourceConfiguration resourceConfig = resourceSession.getResourceConfig();
+      if (lastStoredRevision >= UberPage.MAX_REVISION) {
+        throw new SirixIOException(
+            "Resource " + resourceConfig.getName() + " has reached revision " + lastStoredRevision
+                + ", the last revision number its format can hold; it can still be read, but not changed");
+      }
       final boolean usePathSummary = resourceConfig.withPathSummary;
       final TransactionIntentLogFactory logFactory = new TransactionIntentLogFactoryImpl();
       log = logFactory.createTrxIntentLog(bufferManager, resourceConfig);
