@@ -141,6 +141,8 @@ class KitRefusalTest(unittest.TestCase):
             self.assertEqual(1, run.returncode)
             self.assertIn("MB of memory", run.stderr)
             self.assertIn("lower HEAP", run.stderr)
+            # The ledger is a file, and only its own tool makes it.
+            self.assertFalse(Path(out, "ledger.jsonl").exists())
 
     def test_too_few_arguments_print_the_header(self):
         run = self.run_kit()

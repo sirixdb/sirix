@@ -20,13 +20,14 @@ import java.nio.file.Path;
 /**
  * Runs one operation of {@link NodeHistoryBenchmark} or {@link NodeHistoryPageBenchmark} a fixed
  * number of times between two marks, so that {@code perf stat --control fifo:...} counts these and
- * neither the JVM's start nor the warm-up. Prints the bytes that all threads allocated, for a commit
- * the bytes it wrote to the data file, and the milliseconds of JIT compilation that were counted too.
+ * neither the JVM's start nor the warm-up. Prints the bytes that all threads allocated, for a
+ * commit the bytes it wrote to the data file, and the milliseconds of JIT compilation that were
+ * counted too.
  *
  * <p>
- * The work of the JIT compiler counts like any other. An operation that leaves its store as it was is
- * therefore warmed up again until a whole warm-up passes without compilation. A commit is not: both
- * arms must have made the same number of them.
+ * The work of the JIT compiler counts like any other. An operation that leaves its store as it was
+ * is therefore warmed up again until a whole warm-up passes without compilation. A commit is not:
+ * both arms must have made the same number of them.
  * </p>
  *
  * <p>

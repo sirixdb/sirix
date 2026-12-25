@@ -184,14 +184,15 @@ final class RevisionListCodecConformanceTest {
         "outliers of width 0", "outliers beyond 31 bits", "no outlier", "more outliers than gaps",
         "a cut lane of outliers", "outliers out of order", "an outlier twice", "outliers and head bit 6",
         "outliers and head bit 7", "head bit 6 in place of outliers", "head bit 7 in place of outliers",
-        "an outlier behind the last gap", "a cut number", "a cut first revision", "more revisions than bytes", "a revision beyond an int"};
+        "an outlier behind the last gap", "a cut number", "a cut first revision", "more revisions than bytes",
+        "a revision beyond an int"};
     final int[][] bytes = {{}, {0, 5}, {1}, {0x81, 0, 5}, {1, 0x85, 0}, {1, 0xFF, 0xFF, 0xFF, 0xFF, 8},
         {1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0}, {2, 5}, {9, 5, 2, 0}, {2, 5, 0, 0}, {2, 5, 0x40}, {2, 5, 0x80},
         {2, 5, 0x20}, {2, 5, 0x20, 0, 1, 0}, {2, 5, 0x21, 31, 1, 0, 0, 0, 0, 0, 0}, {2, 5, 0x20, 1, 0},
         {2, 5, 0x20, 1, 2, 0, 0}, {4, 5, 0x20, 4, 1, 1}, {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5},
         {4, 5, 0x20, 3, 2, 1 << 5 | 1, 1 << 5 | 1}, {2, 5, 0x60, 1, 1, 1 << 5}, {2, 5, 0xA0, 1, 1, 1 << 5},
-        {2, 5, 0x40, 1, 1, 1 << 5}, {2, 5, 0x80, 1, 1, 1 << 5}, {2, 5, 0x20, 1, 1, 1 << 5 | 1}, {0x81}, {1, 0x85}, {34, 5, 0},
-        {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}};
+        {2, 5, 0x40, 1, 1, 1 << 5}, {2, 5, 0x80, 1, 1, 1 << 5}, {2, 5, 0x20, 1, 1, 1 << 5 | 1}, {0x81}, {1, 0x85},
+        {34, 5, 0}, {2, 0xFF, 0xFF, 0xFF, 0xFF, 7, 0}};
     assertEquals(what.length, bytes.length);
     for (int i = 0; i < what.length; i++) {
       assertNull(decode(bytes[i]), what[i]);

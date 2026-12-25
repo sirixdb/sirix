@@ -18,6 +18,7 @@ import io.sirix.node.interfaces.DataRecord;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
+import java.util.TreeMap;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -125,5 +126,67 @@ final class NodeHistoryPageFixture {
       }
     }
     assertEquals(count, page.populatedSlotCount());
+  }
+
+  /**
+   * A working page that takes entries from a page that was read holds them as if it had written them:
+   * the slots asked for say what the read page says, every other slot what it said before, and the
+   * header counts what the page holds, no byte of a replaced record among it. So the page takes
+   * further records and writes them all.
+   *
+   * @param preserved a slot that is marked as taken over from an older fragment until an entry comes
+   */
+  static void assertEntriesMove(final boolean deweyIds, final Object[] entries, final Object[] before,
+      final long[] wanted, final int preserved) {
+    final long pageKey = 3;
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("history").saltRecordPages(false).useDeweyIDs(deweyIds).build();
+    final Object[] expected = before.clone();
+    for (int slot = 0; slot < SLOTS; slot++) {
+      if ((wanted[slot >>> 6] >>> slot & 1) != 0 && entries[slot] != null) {
+        expected[slot] = entries[slot];
+      }
+    }
+    final KeyValueLeafPage page = read(config, NodeHistoryImage.of(pageKey, 12, 0, entries, new TreeMap<>()).bytes());
+    final KeyValueLeafPage working = workingPage(config, pageKey, 12, before, false);
+    try {
+      write(config, working); // which must not be what is written at the end
+      working.markSlotForPreservation(preserved);
+      working.copyNodeHistoryRuns(page, wanted);
+      final MemorySegment frame = working.getSlottedPage();
+      int populated = 0;
+      int used = 0;
+      int end = 0;
+      for (int slot = 0; slot < SLOTS; slot++) {
+        assertEquals(expected[slot] != null, working.hasSlot(slot), "slot " + slot);
+        if (expected[slot] != null) {
+          populated++;
+          used += PageLayout.getDirDataLength(frame, slot);
+          end = Math.max(end, PageLayout.getDirHeapOffset(frame, slot) + PageLayout.getDirDataLength(frame, slot));
+          final DataRecord said = config.recordPersister.deserialize(new MemorySegmentBytesIn(working.getSlot(slot)),
+              pageKey * SLOTS + slot, null, config);
+          if (expected[slot] == NodeHistoryImage.REMOVED) {
+            assertEquals(NodeKind.DELETE, said.getKind(), "slot " + slot);
+          } else {
+            assertArrayEquals((int[]) expected[slot],
+                assertInstanceOf(RevisionReferencesNode.class, said).getRevisions(), "slot " + slot);
+          }
+        }
+      }
+      assertEquals(populated, working.populatedSlotCount());
+      assertEquals(populated, PageLayout.getPopulatedCount(frame));
+      assertEquals(used, PageLayout.getHeapUsed(frame));
+      assertTrue(PageLayout.getHeapEnd(frame) >= end, "records lie behind the end of the heap");
+      final boolean replaced = (wanted[preserved >>> 6] >>> preserved & 1) != 0 && entries[preserved] != null;
+      assertEquals(!replaced, PageLayout.isSlotPreserved(frame, preserved));
+      for (final int slot : new int[] {preserved, SLOTS - 1 - preserved}) {
+        expected[slot] = new int[] {slot, 5_000};
+        working.setRecord(record(pageKey * SLOTS + slot, expected[slot]));
+      }
+      assertArrayEquals(NodeHistoryImage.of(pageKey, 12, 0, expected, new TreeMap<>()).bytes(), write(config, working));
+    } finally {
+      working.close();
+      page.close();
+    }
   }
 }

@@ -52,7 +52,7 @@
 #   GRADLE_USER_HOME   default <output>/gradle, which downloads the dependencies again
 #   GRADLE_ARGS        extra arguments of the two builds
 #   JAVA_HOME          the JDK the build targets (25); the measured processes run on it
-#   SIRIX_BENCH_LEDGER default <output>/ledger; name the shared ledger for a run that counts as
+#   SIRIX_BENCH_LEDGER default <output>/ledger.jsonl; name the shared ledger for a run that counts as
 #                      evidence. RUNNER is passed to the ledger as `--runner`
 #
 # How long a stage took on 4 shared cores with 16 GB, SIZE=@SIZE@ and PAIRS=1 (not a measurement):
@@ -99,9 +99,9 @@ events=${COUNT_EVENTS:-instructions:u,cycles:u,cache-misses:u}
 java=${JAVA_HOME:+$JAVA_HOME/bin/}java
 common=$root/bundles/sirix-query/bench/common
 sources=bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark
-export SIRIX_BENCH_LEDGER=${SIRIX_BENCH_LEDGER:-$out/ledger}
+export SIRIX_BENCH_LEDGER=${SIRIX_BENCH_LEDGER:-$out/ledger.jsonl}
 export GRADLE_USER_HOME=${GRADLE_USER_HOME:-$out/gradle}
-mkdir -p "$out/tmp" "$out/home" "$SIRIX_BENCH_LEDGER"
+mkdir -p "$out/tmp" "$out/home"
 export TMPDIR=$out/tmp
 flags=(--enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED
   --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED

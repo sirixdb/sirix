@@ -35,6 +35,7 @@ import java.util.concurrent.FutureTask;
 import static io.sirix.page.NodeHistoryImage.REMOVED;
 import static io.sirix.page.NodeHistoryPageFixture.SLOTS;
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
+import static io.sirix.page.NodeHistoryPageFixture.assertEntriesMove;
 import static io.sirix.page.NodeHistoryPageFixture.assertHeader;
 import static io.sirix.page.NodeHistoryPageFixture.assertSays;
 import static io.sirix.page.NodeHistoryPageFixture.read;
@@ -721,6 +722,89 @@ final class NodeHistoryPageConformanceTest {
     for (final BitSet hit : places) {
       // At random 806 places would be hit.
       assertTrue(hit.cardinality() > 700, "the lists start in " + hit.cardinality() + " places");
+    }
+  }
+
+  /** Entries of every kind in runs of up to {@code longest} slots, over the borders of words. */
+  private static Object[] mixedRuns(final int first, final int longest) {
+    final Object[] entries = new Object[SLOTS];
+    int slot = first;
+    for (int run = first; slot < SLOTS; run++) {
+      final Object entry = switch (run % 7) {
+        case 0 -> null;
+        case 1 -> REMOVED;
+        default -> distinctList(run % 40);
+      };
+      for (int i = 0; i <= run * 31 % longest && slot < SLOTS; i++) {
+        entries[slot++] = entry;
+      }
+    }
+    return entries;
+  }
+
+  /** Every way in which runs, the slots asked for and the entries that are there can meet. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void entriesMoveFromAReadPageIntoAWorkingPage(final boolean deweyIds) {
+    final Object[] none = new Object[SLOTS];
+    final Object[] oneRun = new Object[SLOTS];
+    Arrays.fill(oneRun, list(4, 9));
+    final Object[] single = new Object[SLOTS];
+    single[0] = list(1);
+    single[63] = REMOVED;
+    single[64] = ascending(3, 40, 7);
+    single[1023] = list(2, 3);
+    final List<Object[]> pages =
+        List.of(none, oneRun, single, alternating(SLOTS), mixedRuns(5, 1), mixedRuns(0, 9), mixedRuns(70, 200));
+    final long[] all = new long[SLOTS / Long.SIZE];
+    Arrays.fill(all, -1L);
+    final long[] some = new long[SLOTS / Long.SIZE];
+    for (int word = 0; word < some.length; word++) {
+      some[word] = switch (word % 4) {
+        case 0 -> 0x5555_5555_5555_5555L;
+        case 1 -> 0L;
+        case 2 -> -1L;
+        default -> 0x8000_00FF_FF00_0001L;
+      };
+    }
+    for (final Object[] entries : pages) {
+      for (final Object[] before : pages) {
+        assertEntriesMove(deweyIds, entries, before, all, 64);
+        assertEntriesMove(deweyIds, entries, before, some, 1023);
+        assertEntriesMove(deweyIds, entries, before, new long[SLOTS / Long.SIZE], 0);
+      }
+    }
+  }
+
+  /** Of a run for which the largest frame has room in part, only the rest goes to overflow pages. */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2})
+  void aRunThatFitsInPartSpillsTheRest(final int listsInFront) {
+    final Object[][] fragments = new Object[2][SLOTS];
+    final Object[] expected = new Object[SLOTS];
+    for (int slot = 0; slot < SLOTS; slot++) {
+      // First single lists, then runs of three.
+      final int number = slot < listsInFront
+          ? slot
+          : (slot - listsInFront) / 3 + listsInFront;
+      final int[] list = wide(395);
+      for (int i = 0; i < list.length; i++) {
+        list[i] += number;
+      }
+      expected[slot] = fragments[slot / 512][slot] = list;
+    }
+    final KeyValueLeafPage newer = read(UNSALTED, NodeHistoryImage.of(5, 8, 0, fragments[0], NO_OVERFLOW).bytes());
+    final KeyValueLeafPage older = read(UNSALTED, NodeHistoryImage.of(5, 7, 0, fragments[1], NO_OVERFLOW).bytes());
+    final KeyValueLeafPage merged = KeyValueLeafPage.mergeNodeHistory(List.of(newer, older), 9);
+    try {
+      assertSlottedPageSays(UNSALTED, expected, merged);
+      final MemorySegment frame = merged.getSlottedPage();
+      final int room =
+          KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY - PageLayout.HEAP_START - PageLayout.getHeapEnd(frame);
+      assertTrue(room < PageLayout.getDirDataLength(frame, 0),
+          "a list went to an overflow page, but " + room + " bytes are left");
+    } finally {
+      List.of(newer, older, merged).forEach(KeyValueLeafPage::close);
     }
   }
 

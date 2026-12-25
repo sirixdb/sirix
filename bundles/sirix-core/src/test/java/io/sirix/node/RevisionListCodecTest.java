@@ -29,9 +29,8 @@ final class RevisionListCodecTest {
     final int length = codec.encode(list);
     final byte[] grown = codec.bytes();
     assertNotSame(small, grown);
-    assertArrayEquals(list,
-        RevisionListCodec.decode(MemorySegment.ofArray(Arrays.copyOf(grown, length + RevisionListCodec.SLACK)), 0,
-            length));
+    assertArrayEquals(list, RevisionListCodec.decode(
+        MemorySegment.ofArray(Arrays.copyOf(grown, length + RevisionListCodec.SLACK)), 0, length));
     codec.encode(list);
     assertSame(grown, codec.bytes());
   }
