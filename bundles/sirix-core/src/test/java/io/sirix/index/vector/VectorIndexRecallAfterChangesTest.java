@@ -47,12 +47,21 @@ final class VectorIndexRecallAfterChangesTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"L2, EVEN, 2", "L2, EVEN, 16", "L2, EVEN, 128", "L2, CLUSTERS, 2", "L2, CLUSTERS, 16",
-      "L2, CLUSTERS, 128", "COSINE, EVEN, 2", "COSINE, EVEN, 16", "COSINE, EVEN, 128", "COSINE, CLUSTERS, 2",
-      "COSINE, CLUSTERS, 16", "COSINE, CLUSTERS, 128", "INNER_PRODUCT, EVEN, 8", "INNER_PRODUCT, EVEN, 128",
-      "INNER_PRODUCT, CLUSTERS, 8", "INNER_PRODUCT, CLUSTERS, 128"})
-  void recallHoldsAfterEveryKindOfChange(final VectorDistanceType distance, final Spread spread, final int dimension) {
-    changeAndVerify(distance, spread, dimension, 1_000, 50);
+  @CsvSource({"EVEN, 2", "EVEN, 16", "EVEN, 128", "CLUSTERS, 2", "CLUSTERS, 16", "CLUSTERS, 128"})
+  void recallHoldsAfterEveryKindOfChangeByEuclideanDistance(final Spread spread, final int dimension) {
+    changeAndVerify(VectorDistanceType.L2, spread, dimension, 1_000, 50);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"EVEN, 2", "EVEN, 16", "EVEN, 128", "CLUSTERS, 2", "CLUSTERS, 16", "CLUSTERS, 128"})
+  void recallHoldsAfterEveryKindOfChangeByCosineDistance(final Spread spread, final int dimension) {
+    changeAndVerify(VectorDistanceType.COSINE, spread, dimension, 1_000, 50);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"EVEN, 8", "EVEN, 128", "CLUSTERS, 8", "CLUSTERS, 128"})
+  void recallHoldsAfterEveryKindOfChangeByInnerProduct(final Spread spread, final int dimension) {
+    changeAndVerify(VectorDistanceType.INNER_PRODUCT, spread, dimension, 1_000, 50);
   }
 
   @Test

@@ -329,6 +329,7 @@ The rule that carries this, for each layer of the graph:
   of the layer together.
 - A deleted vector is no part of the graph. It lists nobody, and nobody is reached through it. The
   entry point is a vector that is not deleted, on the highest layer that has one.
+- No list names a vector twice or its owner.
 - No list is longer than its bound, `M` links and `2 M` on layer 0. `M` MUST be at least 2, because a
   shorter list cannot hold the vectors together; a smaller one is refused with an
   `IllegalArgumentException`.
@@ -356,7 +357,7 @@ MUST fail with an `IllegalStateException` that names it.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java)
-- **Verified by:** [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java)
+- **Verified by:** [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java); [HnswGraphLinkChoicePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphLinkChoicePropertyTest.java)
 - **Evidence class:** code+test (fixed seeds, compared with a search of all vectors)
 - **Gap/note:** Measured beyond the promise, for 5,000 vectors with `efSearch` 50, 100 and 200: 0.83, 0.95 and 0.99 for evenly spread vectors of 128 dimensions; 0.99, 1.00 and 1.00 for 32 dimensions; 1.00 for clusters.
 
@@ -375,6 +376,12 @@ queries. With the default parameters (`M` 16, `efConstruction` 200, `efSearch` 5
 
 Deletions MUST NOT wear an index out: for 1,500 vectors of 32 dimensions, spread evenly or in clusters, the
 recall after deleting 90 percent MUST be at most 0.005 below that of a new index of the vectors left.
+
+The recall rests on the choice of the links. A new vector MUST be linked, on each of its layers, with as
+many of the `efConstruction` nearest that the search for its place finds as its list holds. They are
+taken in this order: first, from the nearest on, each that is not nearer to one taken before than to the
+new vector; then the others, from the nearest on. Only if none of these can link back, one that can
+is linked too, in place of one of them if the list is full.
 
 The search is approximate, and these cases are outside the promise. More and higher-dimensional random
 vectors lower the recall. A group of vectors that is as large as `efSearch`, such as copies of one
@@ -436,5 +443,5 @@ Let `L` be the number of vectors on a layer that are not deleted and `B` the bou
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |
 | VER-501 | [HnswGraphDeletionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphDeletionPropertyTest.java); [VectorIndexHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexHistoryPropertyTest.java); [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java); [VectorIndexStoredGraphTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexStoredGraphTest.java) | partial |
 | VER-502 | [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java) | partial |
-| VER-503 | [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java) | partial |
+| VER-503 | [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java); [HnswGraphLinkChoicePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphLinkChoicePropertyTest.java) | partial |
 | VER-504 | [VectorIndexWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/VectorIndexWorkBudgetTest.java) | partial |

@@ -54,7 +54,7 @@ tests = ["io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.index.vector
 # What holds the graph together is checked over random histories, how good its links are by the recall.
 [[association]]
 class = "io.sirix.index.vector.hnsw.HnswGraph"
-tests = ["io.sirix.index.vector.hnsw.HnswGraphDeletionPropertyTest", "io.sirix.budget.VectorIndexWorkBudgetTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.index.vector.VectorIndexRecallAfterChangesTest"]
+tests = ["io.sirix.index.vector.hnsw.HnswGraphDeletionPropertyTest", "io.sirix.index.vector.hnsw.HnswGraphLinkChoicePropertyTest", "io.sirix.budget.VectorIndexWorkBudgetTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.index.vector.VectorIndexRecallAfterChangesTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"

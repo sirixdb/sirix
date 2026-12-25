@@ -586,7 +586,7 @@ public final class HnswGraph {
         left[leftCount++] = links[i];
       }
     }
-    store.setNeighbors(owner, level, left, leftCount);
+    store.setNeighbors(owner, level, left, left.length);
   }
 
   /** Makes those of the keys that are not deleted the candidates, nearest to the vector first. */
@@ -639,7 +639,7 @@ public final class HnswGraph {
    * Moves up to max of the candidates to the front, in their order, that are not nearer to one of
    * those before them than to the owner, as in algorithm 4 of the paper. The others follow, nearest
    * first. As near counts as diverse: else copies of the owner would keep other vectors out of its
-   * list.
+   * list. Only the keys are in the new order.
    */
   private void preferDiverse(final int count, final int max) {
     int selected = 0;
@@ -653,9 +653,8 @@ public final class HnswGraph {
       }
       if (diverse) {
         System.arraycopy(candidateKeys, selected, candidateKeys, selected + 1, i - selected);
-        System.arraycopy(candidateDistances, selected, candidateDistances, selected + 1, i - selected);
-        System.arraycopy(candidateVectors, selected, candidateVectors, selected + 1, i - selected);
-        setCandidate(selected++, key, vector, distance);
+        candidateKeys[selected] = key;
+        candidateVectors[selected++] = vector;
       }
     }
   }

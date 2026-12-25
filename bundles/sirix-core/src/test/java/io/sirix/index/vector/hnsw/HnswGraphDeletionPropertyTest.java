@@ -95,6 +95,11 @@ final class HnswGraphDeletionPropertyTest {
       assertEquals(highest, levels.get(store.getEntryPointKey()));
     }
 
+    levels.forEach((key, level) -> {
+      for (int layer = 0; layer <= level; layer++) {
+        verifyList(store, left, key, layer);
+      }
+    });
     for (int layer = 0; layer <= highest; layer++) {
       final int bound = layer == 0
           ? settings.mMax0
@@ -109,6 +114,15 @@ final class HnswGraphDeletionPropertyTest {
         }
       }
     }
+  }
+
+  private static void verifyList(final VectorStore store, final TreeMap<Long, float[]> left, final long key,
+      final int layer) {
+    final int count = store.getNeighborCount(key, layer);
+    assertTrue(left.containsKey(key) || count == 0, key + " is deleted and has links");
+    final long[] links = Arrays.copyOf(store.getNeighbors(key, layer), count);
+    assertEquals(count, Arrays.stream(links).distinct().count(), "a list names a vector twice");
+    assertTrue(Arrays.stream(links).noneMatch(link -> link == key), "a list names its owner");
   }
 
   private static boolean hasMutualLinkWithAnOlderOne(final VectorStore store, final TreeMap<Long, float[]> left,
