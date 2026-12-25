@@ -27,6 +27,9 @@ public final class RevisionListCodec {
   /** Groups that a block covers at most when their gaps repeat. */
   private static final int MAX_GROUPS = 64;
 
+  /** How many gaps at the end of a group decide which periods are looked at one by one. */
+  private static final int CHECKED_GAPS = 4;
+
   /** Gaps that a repetition covers at least and does not hold: fewer save next to nothing. */
   private static final int LEAST_REPEATED = 8;
 
@@ -51,16 +54,16 @@ public final class RevisionListCodec {
 
   private static final long LOW_BIT_OF_PAIRS = 0x5555_5555_5555_5555L;
 
-  /** How many gaps at the end of a group decide which periods are looked at. */
-  private static final int CHECKED_GAPS = 4;
-
   private static final ThreadLocal<RevisionListCodec> SCRATCH = ThreadLocal.withInitial(RevisionListCodec::new);
 
   private final long[] gaps = new long[BLOCK];
   private final long[] outliers = new long[BLOCK];
   /** How many gaps of the block need so many bits. */
   private final int[] gapsOfWidth = new int[Integer.SIZE];
-  /** The two lowest bits of each measured gap, the last gap in the highest bits. */
+  /**
+   * Two bits of each measured gap, the last gap in the highest bits: the gap itself when it is below
+   * 4.
+   */
   private long sketch;
   /** The width of the measured block, and of its widest gap. */
   private int width;
@@ -98,15 +101,22 @@ public final class RevisionListCodec {
       final int size = Math.min(BLOCK, count - from);
       final int alone = measureBlock(revisions, from, size);
       final int repetition = repetition(revisions, from, size);
-      if (repetition != 0) {
-        final int groups = repetition >>> GROUPS_SHIFT;
+      final int groups = repetition >>> GROUPS_SHIFT;
+      // Its period and groups take two bytes, its gaps one at least, unless all of them are 0.
+      if (repetition != 0 && (alone + groups > 4 || alone == 0)) {
         final int held = (repetition & PERIOD_MASK) + (repetition >>> LEAD_SHIFT & 1);
+        final long sketchAlone = sketch;
+        final int widthAlone = width;
+        final int widestAlone = widest;
         if (measureBlock(revisions, from, held) + 2 < alone + groups - 1) {
           at = writeBlock(held, repetition, at);
           from += groups * BLOCK;
           continue;
         }
-        measureBlock(revisions, from, size);
+        // The gaps are still there: the ones held are the first ones of the group.
+        sketch = sketchAlone;
+        width = widthAlone;
+        widest = widestAlone;
       }
       at = writeBlock(size, 0, at);
       from += BLOCK;
@@ -138,6 +148,9 @@ public final class RevisionListCodec {
   private int repetition(final int[] revisions, final int from, final int size) {
     final int limit = Math.min(revisions.length - from, MAX_GROUPS * BLOCK);
     final int longest = Math.min(BLOCK, limit - LEAST_REPEATED);
+    if (longest <= 0) {
+      return 0;
+    }
     int found = 0;
     int mostGroups = 0;
     long candidates = periodCandidates(size);
@@ -147,20 +160,23 @@ public final class RevisionListCodec {
       if (period > longest) {
         return found;
       }
-      int lead = size - period;
-      while (lead > 0 && gaps[lead - 1] == gaps[lead - 1 + period]) {
-        lead--;
-      }
-      if (lead == 0 || lead == 1 && from == 1) {
-        final int reach = reach(revisions, from, period, size, limit);
-        final int groups = reach + BLOCK - 1 >>> BLOCK_SHIFT;
-        if (groups > mostGroups && reach >= lead + period + LEAST_REPEATED) {
-          mostGroups = groups;
-          found = groups << GROUPS_SHIFT | lead << LEAD_SHIFT | period;
+      // The same two bits of all gaps; what a period has in front of the second gap says nothing.
+      if ((sketch ^ sketch << 2 * period) >>> 2 * period >>> Long.SIZE - 2 * size + 2 == 0) {
+        int lead = size - period;
+        while (lead > 0 && gaps[lead - 1] == gaps[lead - 1 + period]) {
+          lead--;
         }
-        // Two periods of up to a group that share two groups end together: no other reaches further.
-        if (reach == limit || reach >= 2 * BLOCK) {
-          return found;
+        if (lead == 0 || lead == 1 && from == 1) {
+          final int reach = reach(revisions, from, period, size, limit);
+          final int groups = reach + BLOCK - 1 >>> BLOCK_SHIFT;
+          if (groups > mostGroups && reach >= lead + period + LEAST_REPEATED) {
+            mostGroups = groups;
+            found = groups << GROUPS_SHIFT | lead << LEAD_SHIFT | period;
+          }
+          // Two periods of up to a group that share two groups end together: no other reaches further.
+          if (reach == limit || reach >= 2 * BLOCK) {
+            return found;
+          }
         }
       }
       if (period == BLOCK) {
@@ -218,12 +234,13 @@ public final class RevisionListCodec {
   private int measureBlock(final int[] revisions, final int from, final int size) {
     Arrays.fill(gapsOfWidth, 0);
     int widestGap = 0;
-    long lowBits = 0;
+    long pairs = 0;
     for (int i = 0; i < size; i++) {
       final int gap = revisions[from + i] - revisions[from + i - 1] - 1;
       gaps[i] = gap;
-      lowBits = lowBits >>> 2 | (long) gap << Long.SIZE - 2;
       final int bits = Integer.SIZE - Integer.numberOfLeadingZeros(gap);
+      // A regular node that misses one change has a gap of 2 g + 1 among gaps of g: mostly another pair.
+      pairs = pairs >>> 2 | (long) (gap ^ gap >>> 2) << Long.SIZE - 2;
       gapsOfWidth[bits]++;
       widestGap = Math.max(widestGap, bits);
     }
@@ -238,7 +255,7 @@ public final class RevisionListCodec {
         bestWidth = candidate;
       }
     }
-    sketch = lowBits;
+    sketch = pairs;
     width = bestWidth;
     widest = widestGap;
     return shortest;
@@ -262,7 +279,7 @@ public final class RevisionListCodec {
       bytes[at++] = (byte) count;
     }
     bytes[offset] = (byte) head;
-    if (width <= 2) {
+    if (widest <= 2) {
       writeSketch(size, at);
     } else {
       BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
@@ -275,7 +292,7 @@ public final class RevisionListCodec {
     return at;
   }
 
-  /** The lane of up to two low bits of each gap: measuring the block has put them side by side. */
+  /** The lane of gaps of up to two bits: measuring the block has put them side by side. */
   private void writeSketch(final int size, final int offset) {
     long lane = sketch >>> Long.SIZE - 2 * size;
     if (width == 1) {
