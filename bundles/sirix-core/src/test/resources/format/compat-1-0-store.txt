@@ -1,7 +1,7 @@
 Immutable compatibility fixture: compat-1-0-store.zip
 Producer: the sirix-core 1.0 format writer, through FormatCompatibilityFixtureTest.writeFixture
 (run with -Dsirix.format.writeCompatFixture=<directory>).
-SHA-256: 395e7b919d532749cdb5c9d03d4986eca40a5bb121a1d3363aaef8504357e24d
+SHA-256: 90b0088d997cc06f0139d78f7c8994a878eac56909c19e4f02596838a00cebad
 
 A whole database as a 1.0 writer leaves it: database settings, one JSON resource "fixture"
 with its resource settings, data file, revisions file, index definitions and update-operation
@@ -13,15 +13,14 @@ Revision 1 holds:
 The first name becomes "revised" in revision 2 and "third" in revision 3.
 The uber page carries no feature word and no extension block.
 
-It replaces the first archive (SHA-256 7d28b3a4...1bc6), whose node-history pages were slotted
-record pages of kind 1. FMT-241 retired that form, and 1.0 keeps one format and reads no older
-development store.
+It replaces the first archive (SHA-256 7d28b3a4...1bc6), which held page forms that were retired
+before the 1.0 freeze: node history in slotted record pages (FMT-241 replaced them), HOT leaves with
+a slot directory (FMT-233 to FMT-235) and child references of fixed width (FMT-228). 1.0 keeps one
+format and reads no older development store.
 
 Do not regenerate with a later writer: FMT-403 makes this the store an earlier writer left.
 FormatCompatibilityFixtureTest compares the archive with the SHA-256 above, so a regenerated
 archive fails until this file and the test are changed together, deliberately.
-The archive was replaced once before the 1.0 freeze, when HOT leaves became sections (FMT-233
-to FMT-235): stores with the former leaf form are not read any more.
 
 The test extracts a private copy for each rule and never changes the archive:
 - older store on a newer reader: the copy as it is;

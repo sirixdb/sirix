@@ -1,9 +1,11 @@
 Immutable compatibility fixture: readers-1-0-format.zip
 Producer: the sirix-core 1.0 format writer, through LegacyPageReadersFixtureTest.writeFixture
 (run with -Dsirix.format.writeReadersFixture=<directory>). It replaces the archive of the S1
-leaf-codec change (SHA-256 5ff9c1c3...4f07), whose node-history pages were slotted record pages of
-kind 1. FMT-241 retired that form; 1.0 keeps one format and reads no older development stores.
-SHA-256: b5536ebcef05bea0c9879bfbc2a8683aef4e32a2a7cfcc1bbb07183b7b11150d
+leaf-codec change (SHA-256 5ff9c1c3...4f07), whose node-history pages were slotted record pages
+of kind 1, whose HOT leaves had a slot directory and whose child references had a fixed width.
+FMT-241, FMT-233 to FMT-235 and FMT-228 retired those forms; 1.0 keeps one format and reads no
+older development stores.
+SHA-256: dfa26485fc83f67d34c0d22a80a889556d9aa6430b86c74e20e5eb7d42b28879
 
 It uses the default checksum-verifying configuration without node hashes, Dewey IDs, path
 statistics, and valid-time paths /[]/from and /[]/to. Five indexes cover name, path, CAS,
