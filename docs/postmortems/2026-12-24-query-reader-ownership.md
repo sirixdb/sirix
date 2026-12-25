@@ -31,9 +31,11 @@
   own and a shared one, and then reads through both. `TemporalAxisReaderOwnershipTest` in
   sirix-core does the same for the temporal axes, on one thread.
   `./gradlew :sirix-query:test --tests 'io.sirix.query.ReaderOwnership*' --tests 'io.sirix.query.RoutedReaderOwnershipTest'`.
-  On `main` 45 of the 49 cases fail, for example with `open node transactions: the bitemporal opener
+  On `main` 62 of the 69 cases fail, for example with `open node transactions: the bitemporal opener
   ==> expected: <2> but was: <11>` after three calls and `the borrowed session stays open: clearing
-  the statistics`. The four that pass are controls: calls that hand their readers out.
+  the statistics`. The seven that pass are controls: calls that hand their readers out, and the
+  joined ranges over a scanned base, which compare the routed answer and the readers it leaves with
+  the generic pipeline's instead of with a count.
 - Fix: one rule, QRY-804. The code that opens a reader closes it unless the value it returns reads
   through it, and nobody closes a session they borrowed. `ThreadSafeJsonReadOnlyTrx.releaseOwner`
   closes the reader behind a document and nothing else; it uses the owner release the proxy already
