@@ -566,7 +566,7 @@ final class PathSummaryMoveTest {
     return paths;
   }
 
-  private record Entry(NodeKind kind, QNm name, int level, int references, long children) {
+  private record Entry(NodeKind kind, QNm name, int level, long references, long children) {
   }
 
   private static Map<String, Entry> snapshot(final PathSummaryReader summary) {

@@ -6324,7 +6324,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
-  public void addNameCount(final int key, final int delta, final NodeKind nodeKind) {
+  public void addNameCount(final int key, final long delta, final NodeKind nodeKind) {
     storageEngineReader.assertNotClosed();
     getNamePage(newRevisionRootPage).addCount(key, delta, nodeKind, this);
   }

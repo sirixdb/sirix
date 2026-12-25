@@ -26,7 +26,7 @@ import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import io.sirix.node.json.ArrayNode;
 
 import java.util.ArrayDeque;
@@ -325,13 +325,13 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * @param pathNodeKey the existing path node
    * @param delta how many additional references to record; must be positive
    */
-  public void addReferences(final long pathNodeKey, final int delta) {
+  public void addReferences(final long pathNodeKey, final long delta) {
     if (delta <= 0) {
       throw new IllegalArgumentException("delta must be positive: " + delta);
     }
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final PathNode pathNode = storageEngineWriter.prepareRecordForModification(pathNodeKey, IndexType.PATH_SUMMARY, 0);
-    pathNode.setReferenceCount(pathNode.getReferences() + delta);
+    pathNode.addReferences(delta);
     persistPathSummaryRecord(pathNode);
     pathSummaryReader.putMapping(pathNode.getNodeKey(), pathNode);
   }
@@ -694,7 +694,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * Remap every record with a path in the subtree of the cursor's record, parents before children,
    * namespaces and attributes right after their element.
    */
-  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2IntOpenHashMap oldReferences) {
+  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences) {
     final DescendantAxis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES);
     while (descendants.hasNext()) {
       descendants.nextLong();
@@ -728,7 +728,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     }
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final LongArrayList oldPaths = new LongArrayList();
-    final Long2IntOpenHashMap oldReferences = new Long2IntOpenHashMap();
+    final Long2LongOpenHashMap oldReferences = new Long2LongOpenHashMap();
     final NodeKind rootKind = nodeRtx.getKind();
     if (rootKind == NodeKind.ATTRIBUTE || rootKind == NodeKind.NAMESPACE) {
       // A renamed attribute or namespace is a subtree of its own, which the structural walk never
@@ -742,8 +742,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       if (!pathSummaryReader.moveTo(oldPath)) {
         throw new IllegalStateException("Old path class disappeared during move: " + oldPath);
       }
-      final int removedReferences = oldReferences.get(oldPath);
-      final int references = pathSummaryReader.getReferences();
+      final long removedReferences = oldReferences.get(oldPath);
+      final long references = pathSummaryReader.getReferences();
       if (references < removedReferences) {
         throw new IllegalStateException("Insufficient references for old path class: " + oldPath);
       }
@@ -762,7 +762,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     }
   }
 
-  private static void rememberOldPath(final LongArrayList oldPaths, final Long2IntOpenHashMap oldReferences,
+  private static void rememberOldPath(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences,
       final long oldPath) {
     // Aggregate repeated classes: a move of millions of identically shaped records needs memory
     // and old-record modifications proportional to distinct paths, rather than document size.
@@ -771,7 +771,7 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     }
   }
 
-  private void remapMovedPath(final LongArrayList oldPaths, final Long2IntOpenHashMap oldReferences) {
+  private void remapMovedPath(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences) {
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final long nodeKey = nodeRtx.getNodeKey();
     final long oldPath = nodeRtx.getPathNodeKey();

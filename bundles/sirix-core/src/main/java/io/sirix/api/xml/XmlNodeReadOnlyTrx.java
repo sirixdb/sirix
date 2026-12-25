@@ -295,7 +295,7 @@ public interface XmlNodeReadOnlyTrx extends NodeCursor, NodeReadOnlyTrx {
    * @param kind node kind
    * @return number of nodes with the same name and node kind
    */
-  int getNameCount(String name, NodeKind kind);
+  long getNameCount(String name, NodeKind kind);
 
   /**
    * Get the type key of the node.

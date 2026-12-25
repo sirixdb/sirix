@@ -28,9 +28,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Comprehensive tests for verifying that path summary is correctly maintained after JSON FMSE
- * diff operations (inserts, deletes, moves, updates). Each test verifies both the resulting JSON
- * content AND the path summary structure (paths, reference counts, node kinds).
+ * Comprehensive tests for verifying that path summary is correctly maintained after JSON FMSE diff
+ * operations (inserts, deletes, moves, updates). Each test verifies both the resulting JSON content
+ * AND the path summary structure (paths, reference counts, node kinds).
  */
 public final class JsonFMSEPathSummaryTest {
 
@@ -51,29 +51,17 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testMoveObjectKeyBetweenObjects_pathSummaryUpdated() throws Exception {
     // Move key "x" from object "a" to object "b" — path changes from /a/x to /b/x
-    testDiffAndVerifyPathSummary(
-        "{\"a\":{\"x\":1},\"b\":{}}",
-        "{\"a\":{},\"b\":{\"x\":1}}",
-        "{\"a\":{},\"b\":{\"x\":1}}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b/x", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"a\":{\"x\":1},\"b\":{}}", "{\"a\":{},\"b\":{\"x\":1}}",
+        "{\"a\":{},\"b\":{\"x\":1}}", Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/b", NodeKind.OBJECT_NAMED_OBJECT,
+            "/b/x", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testMoveObjectKeyToNewParent_pathSummaryCreated() throws Exception {
     // Move "child" from "source" to "dest" — new path /dest/child should exist
-    testDiffAndVerifyPathSummary(
-        "{\"source\":{\"child\":1},\"dest\":{}}",
-        "{\"source\":{},\"dest\":{\"child\":1}}",
-        "{\"source\":{},\"dest\":{\"child\":1}}",
-        Map.of(
-            "/source", NodeKind.OBJECT_NAMED_OBJECT,
-            "/dest", NodeKind.OBJECT_NAMED_OBJECT,
-            "/dest/child", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"source\":{\"child\":1},\"dest\":{}}", "{\"source\":{},\"dest\":{\"child\":1}}",
+        "{\"source\":{},\"dest\":{\"child\":1}}", Map.of("/source", NodeKind.OBJECT_NAMED_OBJECT, "/dest",
+            NodeKind.OBJECT_NAMED_OBJECT, "/dest/child", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== MOVE: OBJECT_KEY sibling reorder (same parent) ====================
@@ -81,15 +69,9 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testReorderObjectKeys_pathSummaryUnchanged() throws Exception {
     // Reorder keys within the same object — paths should remain the same
-    testDiffAndVerifyPathSummary(
-        "{\"alpha\":1,\"beta\":2,\"gamma\":3}",
-        "{\"gamma\":3,\"alpha\":1,\"beta\":2}",
-        "{\"gamma\":3,\"alpha\":1,\"beta\":2}",
-        Map.of(
-            "/alpha", NodeKind.OBJECT_NAMED_OBJECT,
-            "/beta", NodeKind.OBJECT_NAMED_OBJECT,
-            "/gamma", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"alpha\":1,\"beta\":2,\"gamma\":3}", "{\"gamma\":3,\"alpha\":1,\"beta\":2}",
+        "{\"gamma\":3,\"alpha\":1,\"beta\":2}", Map.of("/alpha", NodeKind.OBJECT_NAMED_OBJECT, "/beta",
+            NodeKind.OBJECT_NAMED_OBJECT, "/gamma", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== MOVE: Nested OBJECT_KEY inside moved OBJECT_KEY ====================
@@ -98,32 +80,21 @@ public final class JsonFMSEPathSummaryTest {
   public void testMoveObjectKeyWithNestedKeys_allPathsUpdated() throws Exception {
     // Move "nested" (which contains "inner") from "a" to "b"
     // Paths should change: /a/nested/inner → /b/nested/inner
-    testDiffAndVerifyPathSummary(
-        "{\"a\":{\"nested\":{\"inner\":1}},\"b\":{}}",
-        "{\"a\":{},\"b\":{\"nested\":{\"inner\":1}}}",
-        "{\"a\":{},\"b\":{\"nested\":{\"inner\":1}}}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b/nested", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b/nested/inner", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"a\":{\"nested\":{\"inner\":1}},\"b\":{}}",
+        "{\"a\":{},\"b\":{\"nested\":{\"inner\":1}}}", "{\"a\":{},\"b\":{\"nested\":{\"inner\":1}}}",
+        Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/b", NodeKind.OBJECT_NAMED_OBJECT, "/b/nested",
+            NodeKind.OBJECT_NAMED_OBJECT, "/b/nested/inner", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testMoveObjectKeyWithDeeplyNestedStructure() throws Exception {
     // Three levels of nesting move together
-    testDiffAndVerifyPathSummary(
-        "{\"src\":{\"l1\":{\"l2\":{\"l3\":\"val\"}}},\"dst\":{}}",
+    testDiffAndVerifyPathSummary("{\"src\":{\"l1\":{\"l2\":{\"l3\":\"val\"}}},\"dst\":{}}",
         "{\"src\":{},\"dst\":{\"l1\":{\"l2\":{\"l3\":\"val\"}}}}",
         "{\"src\":{},\"dst\":{\"l1\":{\"l2\":{\"l3\":\"val\"}}}}",
-        Map.of(
-            "/src", NodeKind.OBJECT_NAMED_OBJECT,
-            "/dst", NodeKind.OBJECT_NAMED_OBJECT,
-            "/dst/l1", NodeKind.OBJECT_NAMED_OBJECT,
-            "/dst/l1/l2", NodeKind.OBJECT_NAMED_OBJECT,
-            "/dst/l1/l2/l3", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+        Map.of("/src", NodeKind.OBJECT_NAMED_OBJECT, "/dst", NodeKind.OBJECT_NAMED_OBJECT, "/dst/l1",
+            NodeKind.OBJECT_NAMED_OBJECT, "/dst/l1/l2", NodeKind.OBJECT_NAMED_OBJECT, "/dst/l1/l2/l3",
+            NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== MOVE: OBJECT_KEY with ARRAY child ====================
@@ -131,15 +102,9 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testMoveObjectKeyWithArrayChild_arrayPathUpdated() throws Exception {
     // Move "items" (which has an ARRAY value) from "a" to "b"
-    testDiffAndVerifyPathSummary(
-        "{\"a\":{\"items\":[1,2]},\"b\":{}}",
-        "{\"a\":{},\"b\":{\"items\":[1,2]}}",
-        "{\"a\":{},\"b\":{\"items\":[1,2]}}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b/items", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"a\":{\"items\":[1,2]},\"b\":{}}", "{\"a\":{},\"b\":{\"items\":[1,2]}}",
+        "{\"a\":{},\"b\":{\"items\":[1,2]}}", Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/b",
+            NodeKind.OBJECT_NAMED_OBJECT, "/b/items", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== INSERT (copy): OBJECT_KEY to different parent ====================
@@ -147,40 +112,23 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testInsertObjectKey_newPathCreated() throws Exception {
     // Insert new key "newkey" into existing object — new path should be created
-    testDiffAndVerifyPathSummary(
-        "{\"existing\":1}",
-        "{\"existing\":1,\"newkey\":2}",
-        "{\"existing\":1,\"newkey\":2}",
-        Map.of(
-            "/existing", NodeKind.OBJECT_NAMED_OBJECT,
-            "/newkey", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"existing\":1}", "{\"existing\":1,\"newkey\":2}", "{\"existing\":1,\"newkey\":2}",
+        Map.of("/existing", NodeKind.OBJECT_NAMED_OBJECT, "/newkey", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testInsertNestedObject_allPathsCreated() throws Exception {
     // Insert nested structure — all path nodes should be created
-    testDiffAndVerifyPathSummary(
-        "{\"root\":{}}",
-        "{\"root\":{\"child\":{\"grandchild\":\"value\"}}}",
-        "{\"root\":{\"child\":{\"grandchild\":\"value\"}}}",
-        Map.of(
-            "/root", NodeKind.OBJECT_NAMED_OBJECT,
-            "/root/child", NodeKind.OBJECT_NAMED_OBJECT,
-            "/root/child/grandchild", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"root\":{}}", "{\"root\":{\"child\":{\"grandchild\":\"value\"}}}",
+        "{\"root\":{\"child\":{\"grandchild\":\"value\"}}}", Map.of("/root", NodeKind.OBJECT_NAMED_OBJECT,
+            "/root/child", NodeKind.OBJECT_NAMED_OBJECT, "/root/child/grandchild", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testInsertObjectWithArray_arrayPathCreated() throws Exception {
     // Insert key "data" with ARRAY value containing objects
-    testDiffAndVerifyPathSummary(
-        "{}",
-        "{\"data\":[{\"id\":1}]}",
-        "{\"data\":[{\"id\":1}]}",
-        Map.of(
-            "/data", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{}", "{\"data\":[{\"id\":1}]}", "{\"data\":[{\"id\":1}]}",
+        Map.of("/data", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== INSERT (copy): reference counting ====================
@@ -188,16 +136,9 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testInsertDuplicateKeyName_referenceCountIncremented() throws Exception {
     // Two keys with same name at different paths — each should have own path node
-    testDiffAndVerifyPathSummary(
-        "{\"a\":{}}",
-        "{\"a\":{\"name\":\"Alice\"},\"b\":{\"name\":\"Bob\"}}",
-        "{\"a\":{\"name\":\"Alice\"},\"b\":{\"name\":\"Bob\"}}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/a/name", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b/name", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"a\":{}}", "{\"a\":{\"name\":\"Alice\"},\"b\":{\"name\":\"Bob\"}}",
+        "{\"a\":{\"name\":\"Alice\"},\"b\":{\"name\":\"Bob\"}}", Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/a/name",
+            NodeKind.OBJECT_NAMED_OBJECT, "/b", NodeKind.OBJECT_NAMED_OBJECT, "/b/name", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
@@ -205,10 +146,7 @@ public final class JsonFMSEPathSummaryTest {
     // Array of objects where same key name appears multiple times at same path level
     final String oldJson = "{\"users\":[]}";
     final String newJson = "{\"users\":[{\"name\":\"Alice\"},{\"name\":\"Bob\"}]}";
-    testDiffAndVerifyPathSummary(oldJson, newJson, newJson,
-        Map.of(
-            "/users", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary(oldJson, newJson, newJson, Map.of("/users", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== DELETE: path reference count decremented ====================
@@ -216,25 +154,15 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testDeleteObjectKey_pathNodeRemoved() throws Exception {
     // Delete "removed" key — its path node should be cleaned up
-    testDiffAndVerifyPathSummary(
-        "{\"keep\":1,\"removed\":2}",
-        "{\"keep\":1}",
-        "{\"keep\":1}",
-        Map.of(
-            "/keep", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"keep\":1,\"removed\":2}", "{\"keep\":1}", "{\"keep\":1}",
+        Map.of("/keep", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testDeleteNestedStructure_allPathNodesRemoved() throws Exception {
     // Delete nested structure — all descendant path nodes should be removed
-    testDiffAndVerifyPathSummary(
-        "{\"keep\":1,\"deep\":{\"nested\":{\"inner\":\"val\"}}}",
-        "{\"keep\":1}",
-        "{\"keep\":1}",
-        Map.of(
-            "/keep", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"keep\":1,\"deep\":{\"nested\":{\"inner\":\"val\"}}}", "{\"keep\":1}",
+        "{\"keep\":1}", Map.of("/keep", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== UPDATE: OBJECT_KEY name change ====================
@@ -242,13 +170,8 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testUpdateObjectKeyName_pathSummaryRenamed() throws Exception {
     // Key name changes (high Levenshtein similarity) — path should update
-    testDiffAndVerifyPathSummary(
-        "{\"userName\":\"Alice\"}",
-        "{\"user_name\":\"Alice\"}",
-        "{\"user_name\":\"Alice\"}",
-        Map.of(
-            "/user_name", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"userName\":\"Alice\"}", "{\"user_name\":\"Alice\"}", "{\"user_name\":\"Alice\"}",
+        Map.of("/user_name", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== COMPLEX: multiple operations combined ====================
@@ -256,26 +179,16 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testMixedInsertDeleteMove_pathSummaryConsistent() throws Exception {
     // Insert "d", delete "b", update "a" value, reorder "c"
-    testDiffAndVerifyPathSummary(
-        "{\"a\":1,\"b\":2,\"c\":{\"inner\":true}}",
-        "{\"c\":{\"inner\":false},\"a\":10,\"d\":4}",
-        "{\"c\":{\"inner\":false},\"a\":10,\"d\":4}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/c", NodeKind.OBJECT_NAMED_OBJECT,
-            "/c/inner", NodeKind.OBJECT_NAMED_OBJECT,
-            "/d", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"a\":1,\"b\":2,\"c\":{\"inner\":true}}",
+        "{\"c\":{\"inner\":false},\"a\":10,\"d\":4}", "{\"c\":{\"inner\":false},\"a\":10,\"d\":4}",
+        Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/c", NodeKind.OBJECT_NAMED_OBJECT, "/c/inner",
+            NodeKind.OBJECT_NAMED_OBJECT, "/d", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testSequentialDiffs_pathSummaryStaysConsistent() throws Exception {
     // Apply multiple diffs and verify path summary after each
-    final String[] revisions = {
-        "{\"v\":1}",
-        "{\"v\":2,\"new\":true}",
-        "{\"v\":3,\"new\":false,\"extra\":\"data\"}"
-    };
+    final String[] revisions = {"{\"v\":1}", "{\"v\":2,\"new\":true}", "{\"v\":3,\"new\":false,\"extra\":\"data\"}"};
 
     shredJson(PATHS.PATH1.getFile(), revisions[0]);
 
@@ -315,30 +228,20 @@ public final class JsonFMSEPathSummaryTest {
   @Test
   public void testCopyComplexNestedStructure_allPathsCreated() throws Exception {
     // Insert a deeply nested structure with mixed types
-    testDiffAndVerifyPathSummary(
-        "{}",
+    testDiffAndVerifyPathSummary("{}",
         "{\"config\":{\"db\":{\"host\":\"localhost\",\"port\":5432},\"cache\":{\"ttl\":300}}}",
         "{\"config\":{\"db\":{\"host\":\"localhost\",\"port\":5432},\"cache\":{\"ttl\":300}}}",
-        Map.of(
-            "/config", NodeKind.OBJECT_NAMED_OBJECT,
-            "/config/db", NodeKind.OBJECT_NAMED_OBJECT,
-            "/config/db/host", NodeKind.OBJECT_NAMED_OBJECT,
-            "/config/db/port", NodeKind.OBJECT_NAMED_OBJECT,
-            "/config/cache", NodeKind.OBJECT_NAMED_OBJECT,
-            "/config/cache/ttl", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+        Map.of("/config", NodeKind.OBJECT_NAMED_OBJECT, "/config/db", NodeKind.OBJECT_NAMED_OBJECT, "/config/db/host",
+            NodeKind.OBJECT_NAMED_OBJECT, "/config/db/port", NodeKind.OBJECT_NAMED_OBJECT, "/config/cache",
+            NodeKind.OBJECT_NAMED_OBJECT, "/config/cache/ttl", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testCopyArrayWithObjectElements_pathsForNestedKeys() throws Exception {
     // Copy array containing objects with keys
-    testDiffAndVerifyPathSummary(
-        "{}",
+    testDiffAndVerifyPathSummary("{}", "{\"list\":[{\"id\":1,\"name\":\"a\"},{\"id\":2,\"name\":\"b\"}]}",
         "{\"list\":[{\"id\":1,\"name\":\"a\"},{\"id\":2,\"name\":\"b\"}]}",
-        "{\"list\":[{\"id\":1,\"name\":\"a\"},{\"id\":2,\"name\":\"b\"}]}",
-        Map.of(
-            "/list", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+        Map.of("/list", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== MOVE: Objects as array elements ====================
@@ -347,87 +250,57 @@ public final class JsonFMSEPathSummaryTest {
   public void testMoveObjectBetweenArrays_nestedKeyPathsUpdated() throws Exception {
     // Object moves from array under "a" to array under "b"
     // Nested OBJECT_KEY "x" path should change from /a/[]/x to /b/[]/x
-    testDiffAndVerifyPathSummary(
-        "{\"a\":[{\"x\":1}],\"b\":[]}",
-        "{\"a\":[],\"b\":[{\"x\":1}]}",
-        "{\"a\":[],\"b\":[{\"x\":1}]}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"a\":[{\"x\":1}],\"b\":[]}", "{\"a\":[],\"b\":[{\"x\":1}]}",
+        "{\"a\":[],\"b\":[{\"x\":1}]}", Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/b", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testReorderObjectsInArray_pathsUnchanged() throws Exception {
     // Reorder objects within same array — paths should not change
-    testDiffAndVerifyPathSummary(
-        "[{\"a\":1},{\"b\":2}]",
-        "[{\"b\":2},{\"a\":1}]",
-        "[{\"b\":2},{\"a\":1}]",
-        null);  // Just verify consistency, no specific path assertions
+    testDiffAndVerifyPathSummary("[{\"a\":1},{\"b\":2}]", "[{\"b\":2},{\"a\":1}]", "[{\"b\":2},{\"a\":1}]", null); // Just
+                                                                                                                   // verify
+                                                                                                                   // consistency,
+                                                                                                                   // no
+                                                                                                                   // specific
+                                                                                                                   // path
+                                                                                                                   // assertions
   }
 
   // ==================== EDGE CASES ====================
 
   @Test
   public void testEmptyToPopulated_pathSummaryBuiltFromScratch() throws Exception {
-    testDiffAndVerifyPathSummary(
-        "{}",
-        "{\"a\":1,\"b\":{\"c\":true},\"d\":[1,2]}",
-        "{\"a\":1,\"b\":{\"c\":true},\"d\":[1,2]}",
-        Map.of(
-            "/a", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b", NodeKind.OBJECT_NAMED_OBJECT,
-            "/b/c", NodeKind.OBJECT_NAMED_OBJECT,
-            "/d", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{}", "{\"a\":1,\"b\":{\"c\":true},\"d\":[1,2]}",
+        "{\"a\":1,\"b\":{\"c\":true},\"d\":[1,2]}", Map.of("/a", NodeKind.OBJECT_NAMED_OBJECT, "/b",
+            NodeKind.OBJECT_NAMED_OBJECT, "/b/c", NodeKind.OBJECT_NAMED_OBJECT, "/d", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testPopulatedToEmpty_pathSummaryCleared() throws Exception {
-    testDiffAndVerifyPathSummary(
-        "{\"a\":1,\"b\":{\"c\":true}}",
-        "{}",
-        "{}",
-        Map.of());  // No paths should remain (only document root)
+    testDiffAndVerifyPathSummary("{\"a\":1,\"b\":{\"c\":true}}", "{}", "{}", Map.of()); // No paths should remain (only
+                                                                                        // document root)
   }
 
   @Test
   public void testCompleteReplacement_oldPathsRemovedNewCreated() throws Exception {
     // All old keys deleted, all new keys inserted
-    testDiffAndVerifyPathSummary(
-        "{\"old1\":1,\"old2\":{\"old3\":true}}",
-        "{\"new1\":2,\"new2\":{\"new3\":false}}",
-        "{\"new1\":2,\"new2\":{\"new3\":false}}",
-        Map.of(
-            "/new1", NodeKind.OBJECT_NAMED_OBJECT,
-            "/new2", NodeKind.OBJECT_NAMED_OBJECT,
-            "/new2/new3", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"old1\":1,\"old2\":{\"old3\":true}}", "{\"new1\":2,\"new2\":{\"new3\":false}}",
+        "{\"new1\":2,\"new2\":{\"new3\":false}}", Map.of("/new1", NodeKind.OBJECT_NAMED_OBJECT, "/new2",
+            NodeKind.OBJECT_NAMED_OBJECT, "/new2/new3", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testValueTypeChange_pathSummaryPreserved() throws Exception {
     // Value type change under same key — key's path should persist
-    testDiffAndVerifyPathSummary(
-        "{\"val\":\"hello\"}",
-        "{\"val\":42}",
-        "{\"val\":42}",
-        Map.of(
-            "/val", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"val\":\"hello\"}", "{\"val\":42}", "{\"val\":42}",
+        Map.of("/val", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   @Test
   public void testObjectToArrayUnderSameKey_pathPreserved() throws Exception {
     // Container type change under same key — key path should persist
-    testDiffAndVerifyPathSummary(
-        "{\"data\":{\"x\":1}}",
-        "{\"data\":[1,2,3]}",
-        "{\"data\":[1,2,3]}",
-        Map.of(
-            "/data", NodeKind.OBJECT_NAMED_OBJECT
-        ));
+    testDiffAndVerifyPathSummary("{\"data\":{\"x\":1}}", "{\"data\":[1,2,3]}", "{\"data\":[1,2,3]}",
+        Map.of("/data", NodeKind.OBJECT_NAMED_OBJECT));
   }
 
   // ==================== DIRECT MOVE OPERATIONS (not via FMSE) ====================
@@ -506,8 +379,10 @@ public final class JsonFMSEPathSummaryTest {
 
       do {
         final String name = wtx.getName().getLocalName();
-        if ("a".equals(name)) keyA = wtx.getNodeKey();
-        else if ("c".equals(name)) keyC = wtx.getNodeKey();
+        if ("a".equals(name))
+          keyA = wtx.getNodeKey();
+        else if ("c".equals(name))
+          keyC = wtx.getNodeKey();
       } while (wtx.hasRightSibling() && wtx.moveToRightSibling());
 
       // Move "a" to right sibling of "c" (reorder: b, c, a)
@@ -580,13 +455,13 @@ public final class JsonFMSEPathSummaryTest {
   /**
    * Tests the FMSE diff and verifies both JSON output and path summary structure.
    *
-   * @param oldJson       original JSON
-   * @param newJson       target JSON
-   * @param expected      expected result after diff
+   * @param oldJson original JSON
+   * @param newJson target JSON
+   * @param expected expected result after diff
    * @param expectedPaths map of expected path strings to their expected NodeKind (null to skip)
    */
-  private void testDiffAndVerifyPathSummary(final String oldJson, final String newJson,
-      final String expected, final Map<String, NodeKind> expectedPaths) throws Exception {
+  private void testDiffAndVerifyPathSummary(final String oldJson, final String newJson, final String expected,
+      final Map<String, NodeKind> expectedPaths) throws Exception {
 
     // 1. Shred old JSON into PATH1 database.
     final var dbConfOld = new DatabaseConfiguration(PATHS.PATH1.getFile());
@@ -594,14 +469,9 @@ public final class JsonFMSEPathSummaryTest {
     Databases.createJsonDatabase(dbConfOld);
 
     try (final var dbOld = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
-      dbOld.createResource(
-          new ResourceConfiguration.Builder(RESOURCE)
-              .buildPathSummary(true)
-              .build());
-      try (final var resMgrOld = dbOld.beginResourceSession(RESOURCE);
-          final var wtxOld = resMgrOld.beginNodeTrx()) {
-        final var shredder = new JsonShredder.Builder(wtxOld,
-            JsonShredder.createStringReader(oldJson),
+      dbOld.createResource(new ResourceConfiguration.Builder(RESOURCE).buildPathSummary(true).build());
+      try (final var resMgrOld = dbOld.beginResourceSession(RESOURCE); final var wtxOld = resMgrOld.beginNodeTrx()) {
+        final var shredder = new JsonShredder.Builder(wtxOld, JsonShredder.createStringReader(oldJson),
             InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
         shredder.call();
       }
@@ -613,14 +483,9 @@ public final class JsonFMSEPathSummaryTest {
     Databases.createJsonDatabase(dbConfNew);
 
     try (final var dbNew = Databases.openJsonDatabase(PATHS.PATH2.getFile())) {
-      dbNew.createResource(
-          new ResourceConfiguration.Builder(RESOURCE)
-              .buildPathSummary(true)
-              .build());
-      try (final var resMgrNew = dbNew.beginResourceSession(RESOURCE);
-          final var wtxNew = resMgrNew.beginNodeTrx()) {
-        final var shredder = new JsonShredder.Builder(wtxNew,
-            JsonShredder.createStringReader(newJson),
+      dbNew.createResource(new ResourceConfiguration.Builder(RESOURCE).buildPathSummary(true).build());
+      try (final var resMgrNew = dbNew.beginResourceSession(RESOURCE); final var wtxNew = resMgrNew.beginNodeTrx()) {
+        final var shredder = new JsonShredder.Builder(wtxNew, JsonShredder.createStringReader(newJson),
             InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
         shredder.call();
       }
@@ -658,10 +523,9 @@ public final class JsonFMSEPathSummaryTest {
           for (final var entry : expectedPaths.entrySet()) {
             final String path = entry.getKey();
             final NodeKind expectedKind = entry.getValue();
-            assertTrue("Expected path '" + path + "' not found in path summary. Actual paths: "
-                + actualPaths.keySet(), actualPaths.containsKey(path));
-            assertEquals("Wrong kind for path '" + path + "'",
-                expectedKind, actualPaths.get(path));
+            assertTrue("Expected path '" + path + "' not found in path summary. Actual paths: " + actualPaths.keySet(),
+                actualPaths.containsKey(path));
+            assertEquals("Wrong kind for path '" + path + "'", expectedKind, actualPaths.get(path));
           }
         }
       }
@@ -669,33 +533,29 @@ public final class JsonFMSEPathSummaryTest {
   }
 
   /**
-   * Verifies structural consistency of the path summary: no orphaned nodes, reference counts > 0,
-   * and all OBJECT_KEY/ARRAY data nodes reference valid path summary nodes.
+   * Verifies structural consistency of the path summary: no orphaned nodes, reference counts > 0, and
+   * all OBJECT_KEY/ARRAY data nodes reference valid path summary nodes.
    */
-  private void verifyPathSummaryConsistency(
-      final io.sirix.api.json.JsonResourceSession resMgr) {
+  private void verifyPathSummaryConsistency(final io.sirix.api.json.JsonResourceSession resMgr) {
     try (final var pathSummary = resMgr.openPathSummary()) {
       final Axis axis = new DescendantAxis(pathSummary);
       while (axis.hasNext()) {
         axis.nextLong();
 
         // Every path node must have references > 0 (otherwise it should have been removed).
-        final int refs = pathSummary.getReferences();
+        final long refs = pathSummary.getReferences();
         assertTrue("Path node " + pathSummary.getNodeKey() + " (path: " + pathSummary.getPath()
-                + ") has invalid reference count: " + refs,
-            refs > 0);
+            + ") has invalid reference count: " + refs, refs > 0);
 
         // Every path node must have a valid kind.
         final NodeKind kind = pathSummary.getPathKind();
         assertNotNull("Path node " + pathSummary.getNodeKey() + " has null kind", kind);
-        assertTrue("Unexpected path kind: " + kind,
-            kind == NodeKind.OBJECT_NAMED_OBJECT || kind == NodeKind.ARRAY
-                || kind == NodeKind.ELEMENT || kind == NodeKind.ATTRIBUTE
-                || kind == NodeKind.NAMESPACE);
+        assertTrue("Unexpected path kind: " + kind, kind == NodeKind.OBJECT_NAMED_OBJECT || kind == NodeKind.ARRAY
+            || kind == NodeKind.ELEMENT || kind == NodeKind.ATTRIBUTE || kind == NodeKind.NAMESPACE);
 
         // Level must be positive (document root is level 0, first children are level 1).
-        assertTrue("Path node " + pathSummary.getNodeKey() + " has non-positive level: "
-            + pathSummary.getLevel(), pathSummary.getLevel() > 0);
+        assertTrue("Path node " + pathSummary.getNodeKey() + " has non-positive level: " + pathSummary.getLevel(),
+            pathSummary.getLevel() > 0);
       }
     }
 
@@ -708,9 +568,8 @@ public final class JsonFMSEPathSummaryTest {
           dataAxis.nextLong();
           if (rtx.getKind() == NodeKind.OBJECT_NAMED_OBJECT) {
             final long pathNodeKey = rtx.getPathNodeKey();
-            assertTrue("OBJECT_KEY node " + rtx.getNodeKey() + " (name: "
-                    + rtx.getName().getLocalName() + ") has invalid pathNodeKey: " + pathNodeKey,
-                pathNodeKey >= 0);
+            assertTrue("OBJECT_KEY node " + rtx.getNodeKey() + " (name: " + rtx.getName().getLocalName()
+                + ") has invalid pathNodeKey: " + pathNodeKey, pathNodeKey >= 0);
           }
         }
       }
@@ -742,14 +601,9 @@ public final class JsonFMSEPathSummaryTest {
     Databases.createJsonDatabase(dbConf);
 
     try (final var db = Databases.openJsonDatabase(dbPath)) {
-      db.createResource(
-          new ResourceConfiguration.Builder(RESOURCE)
-              .buildPathSummary(true)
-              .build());
-      try (final var resMgr = db.beginResourceSession(RESOURCE);
-          final var wtx = resMgr.beginNodeTrx()) {
-        final var shredder = new JsonShredder.Builder(wtx,
-            JsonShredder.createStringReader(json),
+      db.createResource(new ResourceConfiguration.Builder(RESOURCE).buildPathSummary(true).build());
+      try (final var resMgr = db.beginResourceSession(RESOURCE); final var wtx = resMgr.beginNodeTrx()) {
+        final var shredder = new JsonShredder.Builder(wtx, JsonShredder.createStringReader(json),
             InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
         shredder.call();
       }

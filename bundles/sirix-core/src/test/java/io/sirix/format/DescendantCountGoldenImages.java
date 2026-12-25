@@ -67,7 +67,7 @@ final class DescendantCountGoldenImages {
       case JSON_DOCUMENT -> "1f00" + field;
       case XML_DOCUMENT -> "0900" + hash + field;
       case PATH -> "10010000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-          + "0000000000000000" + field + "00000000000000000000000000010100000001000000";
+          + "0000000000000000" + field + "00000000000000000000000000010101000000";
       case STRING_VALUE -> "1e0200000000000278";
       case BOOLEAN_VALUE -> "1b020000000001";
       case NUMBER_VALUE -> "1c02000000000200";

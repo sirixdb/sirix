@@ -1324,7 +1324,7 @@ public final class PathSummaryTest {
     assertNull(summary);
   }
 
-  private record MovedPath(NodeKind kind, int level, int references, long children) {
+  private record MovedPath(NodeKind kind, int level, long references, long children) {
   }
 
   private void testSecondMoveToFirstChildAfterMoveHelper(final PathSummaryReader summaryReader) {

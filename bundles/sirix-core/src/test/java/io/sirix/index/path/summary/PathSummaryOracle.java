@@ -50,7 +50,7 @@ public final class PathSummaryOracle {
   private PathSummaryOracle() {}
 
   /** One path class as a fresh build must reproduce it. */
-  public record Entry(NodeKind kind, QNm name, int level, int references, long children) {
+  public record Entry(NodeKind kind, QNm name, int level, long references, long children) {
   }
 
   /**

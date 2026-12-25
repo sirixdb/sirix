@@ -9,8 +9,6 @@ import io.sirix.node.HashCountEntryNode;
 import io.sirix.node.HashEntryNode;
 import io.sirix.node.NodeKind;
 import io.sirix.settings.Constants;
-import it.unimi.dsi.fastutil.ints.Int2IntMap;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -50,7 +48,7 @@ public final class Names {
   /**
    * Map which is used to count the occurences of a name mapping.
    */
-  private final Int2IntMap countNameMapping;
+  private final Int2LongMap countNameMapping;
 
   private long maxNodeKey;
 
@@ -65,7 +63,7 @@ public final class Names {
     this.indexNumber = indexNumber;
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
-    countNameMapping = new Int2IntOpenHashMap();
+    countNameMapping = new Int2LongOpenHashMap();
   }
 
   /**
@@ -78,7 +76,7 @@ public final class Names {
     this.maxNodeKey = names.maxNodeKey;
     this.countNodeMap = new Int2LongOpenHashMap(names.countNodeMap);
     this.nameMap = new Int2ObjectOpenHashMap<>(names.nameMap);
-    this.countNameMapping = new Int2IntOpenHashMap(names.countNameMapping);
+    this.countNameMapping = new Int2LongOpenHashMap(names.countNameMapping);
   }
 
   /**
@@ -99,7 +97,7 @@ public final class Names {
     // count, which is what actually bounds the populated entries below.
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
-    countNameMapping = new Int2IntOpenHashMap();
+    countNameMapping = new Int2LongOpenHashMap();
 
     // TODO: Next refactoring iteration: Move this to a factory, just assign stuff in constructors
     for (long i = 1; i < maxNodeKey; i += 2) {
@@ -145,7 +143,7 @@ public final class Names {
     this.maxNodeKey = maxNodeKey;
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
-    countNameMapping = new Int2IntOpenHashMap();
+    countNameMapping = new Int2LongOpenHashMap();
 
     final LongIterator it = liveEntryNodeKeys.getLongIterator();
     while (it.hasNext()) {
@@ -222,7 +220,7 @@ public final class Names {
    * @param key the key to remove
    */
   public void removeName(final int key, final StorageEngineWriter storageEngineWriter) {
-    final int prevValue = countNameMapping.get(key);
+    final long prevValue = countNameMapping.get(key);
     if (prevValue != 0) {
       final long countNodeKey = countNodeMap.get(key);
 
@@ -285,9 +283,7 @@ public final class Names {
 
       return key;
     } else {
-      final int previousIntegerValue = countNameMapping.get(key);
-
-      countNameMapping.put(key, previousIntegerValue + 1);
+      countNameMapping.put(key, Math.incrementExact(countNameMapping.get(key)));
 
       final long nodeKey = countNodeMap.get(key);
 
@@ -354,14 +350,14 @@ public final class Names {
    * @param delta how many additional occurrences to record; must be positive
    * @param storageEngineWriter the writer for the count-record modification
    */
-  public void addCount(final int key, final int delta, final StorageEngineWriter storageEngineWriter) {
+  public void addCount(final int key, final long delta, final StorageEngineWriter storageEngineWriter) {
     if (delta <= 0) {
       throw new IllegalArgumentException("delta must be positive: " + delta);
     }
     if (!countNameMapping.containsKey(key)) {
       throw new IllegalArgumentException("name key " + key + " is not interned; addCount only batches EXISTING names");
     }
-    countNameMapping.put(key, countNameMapping.get(key) + delta);
+    countNameMapping.put(key, Math.addExact(countNameMapping.get(key), delta));
     final long nodeKey = countNodeMap.get(key);
     final HashCountEntryNode hashCountEntryNode =
         storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.NAME, indexNumber);
@@ -441,7 +437,7 @@ public final class Names {
    * @param key the key to lookup
    * @return number of nodes with the same name
    */
-  public int getCount(final int key) {
+  public long getCount(final int key) {
     return countNameMapping.get(key);
   }
 

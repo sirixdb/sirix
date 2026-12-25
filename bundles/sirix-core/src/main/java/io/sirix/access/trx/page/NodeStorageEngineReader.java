@@ -3868,7 +3868,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   @Override
-  public int getNameCount(final int key, final NodeKind kind) {
+  public long getNameCount(final int key, final NodeKind kind) {
     assertNotClosed();
     final Names names = alreadyBuiltNames(kind);
     return names != null

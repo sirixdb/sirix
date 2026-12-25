@@ -17,6 +17,9 @@ import java.lang.foreign.ValueLayout;
  * not minimal, that runs past its record or that would encode more than 2<sup>63</sup> &minus; 1 is
  * refused, never read as some other number. Whether a record carries the field at all is the
  * resource's {@code descendantCounts} setting and is decided by the caller.
+ *
+ * <p>
+ * The reference counts of paths and names have the same form (FMT-502).
  */
 public final class DescendantCountCodec {
 
@@ -42,7 +45,7 @@ public final class DescendantCountCodec {
   @SuppressWarnings("javabugs:S6416")
   public static long requireStorable(final long count) {
     if (count < 0) {
-      throw new IllegalArgumentException("A descendant count must not be negative: " + count);
+      throw new IllegalArgumentException("A count must not be negative: " + count);
     }
     return count;
   }
@@ -168,8 +171,7 @@ public final class DescendantCountCodec {
     for (int index = 0; index < last; index++) {
       final byte next = source.get(ValueLayout.JAVA_BYTE, offset + index);
       if (next >= 0) {
-        throw new IllegalStateException(
-            "Malformed descendant-count field: it ends before the bytes its record gives it");
+        throw new IllegalStateException("Malformed count field: it ends before the bytes its record gives it");
       }
       count |= (next & 0x7FL) << (7 * index);
     }
@@ -200,15 +202,15 @@ public final class DescendantCountCodec {
   }
 
   private static IllegalStateException truncated() {
-    return new IllegalStateException("Malformed descendant-count field: it does not end within its record");
+    return new IllegalStateException("Malformed count field: it does not end within its record");
   }
 
   private static IllegalStateException notMinimal() {
-    return new IllegalStateException("Malformed descendant-count field: its encoding is not minimal");
+    return new IllegalStateException("Malformed count field: its encoding is not minimal");
   }
 
   private static IllegalStateException tooLong() {
     return new IllegalStateException(
-        "Malformed descendant-count field: longer than " + MAX_WIDTH + " bytes, so it would encode more than 2^63 - 1");
+        "Malformed count field: longer than " + MAX_WIDTH + " bytes, so it would encode more than 2^63 - 1");
   }
 }

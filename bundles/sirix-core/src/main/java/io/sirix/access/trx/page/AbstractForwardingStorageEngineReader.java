@@ -168,7 +168,7 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
-  public int getNameCount(int nameKey, NodeKind kind) {
+  public long getNameCount(int nameKey, NodeKind kind) {
     return delegate().getNameCount(nameKey, kind);
   }
 

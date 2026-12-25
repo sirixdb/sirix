@@ -191,7 +191,7 @@ public interface ForwardingXmlNodeReadOnlyTrx extends XmlNodeReadOnlyTrx {
   }
 
   @Override
-  default int getNameCount(final String name, final NodeKind kind) {
+  default long getNameCount(final String name, final NodeKind kind) {
     return nodeReadOnlyTrxDelegate().getNameCount(name, kind);
   }
 

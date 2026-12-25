@@ -71,7 +71,7 @@ public final class PathNode implements StructNode, NameNode {
   // ---------------------------------------------------------------------
   private final NodeKind kind;
   private QNm name;
-  private int references;
+  private long references;
   private final int level;
 
   /** In-memory tree pointers — populated only by the cached PathSummaryReader graph. */
@@ -100,7 +100,7 @@ public final class PathNode implements StructNode, NameNode {
    * the construction; deserialization in {@link io.sirix.node.NodeKind} uses this constructor
    * directly.
    */
-  public PathNode(final QNm name, final NodeKind kind, final int references, final int level, final long nodeKey,
+  public PathNode(final QNm name, final NodeKind kind, final long references, final int level, final long nodeKey,
       final long parentKey, final int previousRevision, final int lastModifiedRevision,
       final @Nullable SirixDeweyID deweyID, final long firstChildKey, final long lastChildKey,
       final long rightSiblingKey, final long leftSiblingKey, final long childCount, final long descendantCount,
@@ -145,17 +145,36 @@ public final class PathNode implements StructNode, NameNode {
     return level;
   }
 
-  public int getReferences() {
+  /**
+   * @return the number of nodes this path has in the revision (FMT-502)
+   */
+  public long getReferences() {
     return references;
   }
 
-  public void setReferenceCount(final int references) {
+  public void setReferenceCount(final long references) {
     checkArgument(references > 0, "pReferences must be > 0!");
     this.references = references;
   }
 
+  /**
+   * Counts one more node on this path.
+   *
+   * @throws ArithmeticException if the count would pass {@link Long#MAX_VALUE}; it is then unchanged
+   */
   public void incrementReferenceCount() {
-    references++;
+    references = Math.incrementExact(references);
+  }
+
+  /**
+   * Counts {@code delta} more nodes on this path in one step.
+   *
+   * @param delta how many nodes to add; must be positive
+   * @throws ArithmeticException if the count would pass {@link Long#MAX_VALUE}; it is then unchanged
+   */
+  public void addReferences(final long delta) {
+    checkArgument(delta > 0, "delta must be positive: " + delta);
+    references = Math.addExact(references, delta);
   }
 
   public void decrementReferenceCount() {

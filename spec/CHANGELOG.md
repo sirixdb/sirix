@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-502](FMT-disk-format.md#fmt-502--reference-counts-of-paths-and-names). The number of nodes of a path
+  and the number of occurrences of a name are unsigned variable-length numbers up to 2^63 - 1 in their
+  smallest form, with an exact increment. They were i32 and wrapped.
 - Amend [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules): a restore window of 1 is tested
   for all versioning types and has no exception any more.
 - Amend [FMT-207](FMT-disk-format.md#fmt-207--strict-reference-decoding). A reader refuses a slot bitmap

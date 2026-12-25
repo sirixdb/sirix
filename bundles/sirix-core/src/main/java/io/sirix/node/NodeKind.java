@@ -617,7 +617,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final long pathNodeKey = getVarLong(source);
 
       final NodeKind kind = NodeKind.getKind(source.readByte());
-      final int references = source.readInt();
+      final long references = DescendantCountCodec.decode(source);
       final int level = source.readInt();
 
       final PathNode pathNode = new PathNode(null, kind, references, level, recordID, parentKey, previousRevision,
@@ -662,7 +662,7 @@ public enum NodeKind implements DeweyIdSerializer {
       putVarLong(sink, node.getPathNodeKey());
 
       sink.writeByte(node.getPathKind().getId());
-      sink.writeInt(node.getReferences());
+      DescendantCountCodec.encode(sink, node.getReferences());
       sink.writeInt(node.getLevel());
 
       // Optional per-path statistics trailer — mirrors the deserialize path. Writes
@@ -1455,7 +1455,7 @@ public enum NodeKind implements DeweyIdSerializer {
     @Override
     public DataRecord deserialize(final BytesIn<?> source, final long recordID, final byte[] deweyID,
         final ResourceConfiguration resourceConfiguration) {
-      return new HashCountEntryNode(recordID, source.readInt());
+      return new HashCountEntryNode(recordID, DescendantCountCodec.decode(source));
     }
 
     public DataRecord deserialize(final MemorySegment segment, final long recordID, final byte[] deweyID,
@@ -1469,7 +1469,7 @@ public enum NodeKind implements DeweyIdSerializer {
     public void serialize(final BytesOut<?> sink, final DataRecord record,
         final ResourceConfiguration resourceConfiguration) {
       final HashCountEntryNode node = (HashCountEntryNode) record;
-      sink.writeInt(node.getValue());
+      DescendantCountCodec.encode(sink, node.getValue());
     }
   },
 

@@ -78,9 +78,8 @@ public final class XmlNodeReadOnlyTrxImpl extends
    * @param pageReadTransaction {@link StorageEngineReader} to interact with the page layer
    * @param documentNode the document node
    */
-  XmlNodeReadOnlyTrxImpl(final InternalResourceSession<XmlNodeReadOnlyTrx, XmlNodeTrx> resourceSession,
-      final int trxId, final StorageEngineReader pageReadTransaction,
-      final ImmutableXmlNode documentNode) {
+  XmlNodeReadOnlyTrxImpl(final InternalResourceSession<XmlNodeReadOnlyTrx, XmlNodeTrx> resourceSession, final int trxId,
+      final StorageEngineReader pageReadTransaction, final ImmutableXmlNode documentNode) {
     super(trxId, pageReadTransaction, documentNode, resourceSession, new ItemListImpl());
   }
 
@@ -495,15 +494,19 @@ public final class XmlNodeReadOnlyTrxImpl extends
    * instanceof covers all cases.
    */
   private NameNode currentNameNodeOrNull() {
-    return getCurrentNode() instanceof NameNode nameNode ? nameNode : null;
+    return getCurrentNode() instanceof NameNode nameNode
+        ? nameNode
+        : null;
   }
 
   /**
-   * Live-view variant of {@link #currentNameNodeOrNull()} — no snapshot allocation. The returned
-   * node must be consumed before the next cursor move and never retained.
+   * Live-view variant of {@link #currentNameNodeOrNull()} — no snapshot allocation. The returned node
+   * must be consumed before the next cursor move and never retained.
    */
   private NameNode currentNameNodeViewOrNull() {
-    return getCurrentNodeView() instanceof NameNode nameNode ? nameNode : null;
+    return getCurrentNodeView() instanceof NameNode nameNode
+        ? nameNode
+        : null;
   }
 
   /**
@@ -511,7 +514,9 @@ public final class XmlNodeReadOnlyTrxImpl extends
    * node must be consumed before the next cursor move and never retained.
    */
   private ValueNode currentValueNodeViewOrNull() {
-    return getCurrentNodeView() instanceof ValueNode valueNode ? valueNode : null;
+    return getCurrentNodeView() instanceof ValueNode valueNode
+        ? valueNode
+        : null;
   }
 
   /**
@@ -520,7 +525,9 @@ public final class XmlNodeReadOnlyTrxImpl extends
    * instanceof covers all cases.
    */
   private ValueNode currentValueNodeOrNull() {
-    return getCurrentNode() instanceof ValueNode valueNode ? valueNode : null;
+    return getCurrentNode() instanceof ValueNode valueNode
+        ? valueNode
+        : null;
   }
 
   @Override
@@ -542,7 +549,7 @@ public final class XmlNodeReadOnlyTrxImpl extends
   }
 
   @Override
-  public int getNameCount(String name, NodeKind kind) {
+  public long getNameCount(String name, NodeKind kind) {
     assertNotClosed();
     if (currentNameNodeViewOrNull() != null) {
       return storageEngineReader.getNameCount(NamePageHash.generateHashForString(name), kind);

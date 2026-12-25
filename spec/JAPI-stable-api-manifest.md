@@ -452,7 +452,7 @@ Source: [StorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/
 [internal] default void ensureFsstSymbolTable(KeyValueLeafPage page);
 [internal] RevisionRootPage getActualRevisionRootPage();
 [internal] String getName(int nameKey, NodeKind recordKind);
-[internal] int getNameCount(int nameKey, NodeKind recordKind);
+[internal] long getNameCount(int nameKey, NodeKind recordKind);
 [internal] byte[] getRawName(int nameKey, NodeKind recordKind);
 [internal] @Override void close();
 [internal] NodeStorageEngineReader.PageReferenceToPage getRecordPage(IndexLogKey indexLogKey);
@@ -924,7 +924,7 @@ Source: [XmlNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/a
 [internal] int getURIKey();
 [internal] int getPrefixKey();
 [internal] int getLocalNameKey();
-[internal] int getNameCount(String name, NodeKind kind);
+[internal] long getNameCount(String name, NodeKind kind);
 [internal] int getTypeKey();
 [stable] long getAttributeKey(int index);
 [stable] @Override boolean hasChildren();

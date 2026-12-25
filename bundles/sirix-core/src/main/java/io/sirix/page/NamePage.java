@@ -620,7 +620,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * @param key name key identifying name
    * @return number of nodes with the given name key
    */
-  public int getCount(final int key, final NodeKind nodeKind, final StorageEngineReader storageEngineReader) {
+  public long getCount(final int key, final NodeKind nodeKind, final StorageEngineReader storageEngineReader) {
     return nodeKind == NodeKind.ARRAY
         ? numberOfArrays
         : namesForRead(nodeKind, storageEngineReader).getCount(key);
@@ -689,7 +689,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * @param nodeKind kind of node, selecting the dictionary
    * @param storageEngineWriter the writer for the count-record modification
    */
-  public void addCount(final int key, final int delta, final NodeKind nodeKind,
+  public void addCount(final int key, final long delta, final NodeKind nodeKind,
       final StorageEngineWriter storageEngineWriter) {
     // $CASES-OMITTED$
     switch (nodeKind) {

@@ -1153,7 +1153,7 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    *
    * @return number of references of a node
    */
-  public int getReferences() {
+  public long getReferences() {
     assertNotClosed();
     if (currentNode.getKind() == NodeKind.XML_DOCUMENT) {
       return 1;
