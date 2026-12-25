@@ -1550,20 +1550,20 @@ is the same. At this single boundary input the two programs differ by one consta
 already named chunk, which the mutant leaves out, so it never reads more."""
 
 [[mutant]]
-class = "io.sirix.page.pax.BitUnpackSimd"
-method = "decodeAt"
-descriptor = "([BJI)J"
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "endpointsThrough"
+descriptor = "(J)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [16]
+indexes = [51]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
-justification = """The contract of decodeAt is the value of the bits at an offset, whichever way they are loaded.
-firstByte > length - 9 becomes >=, which differs for a value that starts exactly nine bytes before
-the end of the array. Both paths decode every value that lies in the array: the one-load path needs
-those nine bytes, and decodeTail needs only the bytes of the value. The result is the same, and at
-this single boundary input the mutant takes one bounded call of decodeTail, a constant-time step of
-at most nine bytes, instead of one load."""
+checked_at = "7c799e0a47e4d3ace2b26a5e29f79fff9f4f75ba"
+justification = """FMT-604: a part repeats eight bytes between neighbouring chunks, so an endpoint of at most 64 bits
+that starts with chunk 1 is whole in chunk 0, too. lastStart > STRIDE_BITS becomes >=, which differs
+only when the last endpoint starts exactly with chunk 1. The last chunk to look at is then
+(STRIDE_BITS - 1) / STRIDE_BITS = 0, so the mutant selects chunk 0, which is already open, and counts
+in all endpoints as the original does. No other chunk is read and the answer is the same; at this
+single boundary input the mutant makes one extra constant-time step, the selection of the open chunk."""
 
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts$TreeVectors"
@@ -1581,31 +1581,31 @@ negative frequency of a checkpoint is refused and a positive one is stored. Resu
 and work are the same."""
 
 [[mutant]]
-class = "io.sirix.index.aggregate.TemporalAggregateParts$SumRange"
-method = "include"
-descriptor = "(JJ)V"
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Totals"
+method = "settleSums"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [10]
+indexes = [78]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
-justification = """FMT-601: the base of a sum column is its smallest value. compare(value, smallest) < 0 becomes <= 0,
+checked_at = "7c799e0a47e4d3ace2b26a5e29f79fff9f4f75ba"
+justification = """FMT-601: the base of a sum column is its smallest value. compare(sum, smallest) < 0 becomes <= 0,
 which differs only when the value equals the smallest one so far; the mutant then assigns the two
-words the fields already hold. Base, width, stored bytes and errors are the same, and at this single
+words the local variables already hold. Base, width, stored bytes and errors are the same, and at this single
 boundary input the mutant makes one extra constant-time step, the assignment of two equal words."""
 
 [[mutant]]
-class = "io.sirix.index.aggregate.TemporalAggregateParts$SumRange"
-method = "include"
-descriptor = "(JJ)V"
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Totals"
+method = "settleSums"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [31]
+indexes = [96]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "860c37eb23e66c9274df93fefe8f24bb4500f76a"
-justification = """FMT-601: the width of a sum column follows from its largest value. compare(value, largest) > 0
+checked_at = "7c799e0a47e4d3ace2b26a5e29f79fff9f4f75ba"
+justification = """FMT-601: the width of a sum column follows from its largest value. compare(sum, largest) > 0
 becomes >= 0, which differs only when the value equals the largest one so far; the mutant then
-assigns the two words the fields already hold. Base, width, stored bytes and errors are the same,
+assigns the two words the local variables already hold. Base, width, stored bytes and errors are the same,
 and at this single boundary input the mutant makes one extra constant-time step, the assignment of
 two equal words."""
 

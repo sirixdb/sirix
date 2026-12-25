@@ -174,7 +174,7 @@ Bytes, chunks and heads come from the `count` stage of the kit, over the same co
 | List 20 heads with 169 parts, without reading a part | 96,000 to 98,000 | 84,000 to 117,000 | grouped reads |
 | Cold point read of SH1, sums, read calls | 8.7 | 11.0 | first read after the page cache is lost |
 | Cold point read of SH1, extrema, read calls | 23.3 | 24.1 | the same |
-| Cold grouped read of the time-of-day store, bytes read | 13,863,539 | 14,848,758 | the same |
+| Cold grouped read of the time-of-day store, bytes read | 13,864,287 | 14,837,718 | the same |
 | Publication of one changed record, 1,500 rows, bytes stored | 13,050 | 22,212 | 40 commits; see [below](#commits-of-one-record) |
 
 **Heads.** Main copied eight bytes per part. A narrow part id needs a shift, a mask and an addition, so
@@ -183,8 +183,9 @@ its own; now it copies nothing twice and reads id and tier with one load. The ar
 are still copies. For encoding, joining several fields in one word before storing it was tried and
 took more instructions (2,658 to 3,450 for 91 parts), so it was not kept. A second stored form for
 small heads is ruled out. What is left does not matter for a commit: a publication encodes one head
-for each changed group and tree, at most 4 for one changed record and 177 for 200. For one record that
-is about 1,500 of the 5.0 million instructions of the publication, 0.03 %. The whole publication
+for each changed group and tree, at most 4 for one changed record and 177 for 200. Decoding and
+encoding a head of up to 16 parts takes at most about 1,200 instructions more than main, so for one
+record it is at most 0.1 % of the 5.0 million instructions of the publication. The whole publication
 fell from 5.11 to 5.00 million.
 
 **Keys.** Numbers in keys are written without a loop. That took a key of two integers from 340 to
@@ -203,23 +204,23 @@ bytes in one grouped read. In the same reads the other figure fell: 22 % and 45 
 rule for splitting leaves, which all indexes share, so nothing was changed. The timing of these three
 reads is the first to look at.
 
-**Allocation of a publication** is no longer an entry: 564 to 404 kB for one record in 1,500 rows,
-1,060 to 668 kB in 20,000 rows, 20.6 to 16.8 MB for 200 records. The commit before it allocates the same
+**Allocation of a publication** is no longer an entry: 564 to 399 kB for one record in 1,500 rows,
+1,066 to 674 kB in 20,000 rows, 20.4 to 16.7 MB for 200 records. The commit before it allocates the same
 within 1 % over 200 commits.
 
 Whole reads, instructions per read, main against now:
 
 | Store and tree | Point read | Grouped read |
 |---|---|---|
-| SH1, sums | 13,339 → 7,913 | 65,723 → 46,931 |
+| SH1, sums | 13,339 to 14,225 → 7,913 to 7,964 | 65,723 → 46,931 |
 | SH1, extrema, last revision | 41,378 → 31,391 | |
 | SH1, extrema, first revision | 8,901 → 8,787 | |
 | Time of day, sums | 112,126 → 66,001 | |
 | Time of day, extrema | 101,790 → 69,732 | |
-| One part per group, sums | 6,420 → 5,518 | |
+| One part per group, sums | 6,420 to 6,453 → 5,518 to 5,620 | |
 | One part per group, extrema | 12,025 → 7,960 | |
-| Many deltas, sums | 45,902 to 47,878 → 44,298 to 46,799 | 278,608 to 306,156 → 264,524 to 268,572 |
-| Many deltas, extrema | 118,536 → 80,970 | 2,319,512 → 1,536,843 |
+| Many deltas, sums | 45,002 to 47,878 → 44,298 to 45,787 | 278,608 to 306,156 → 264,524 to 268,572 |
+| Many deltas, extrema | 116,733 to 118,536 → 78,483 to 80,970 | 2,319,512 → 1,536,843 |
 
 Point reads of many deltas for the sums are level, within the variation of the compiler.
 
