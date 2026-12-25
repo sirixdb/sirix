@@ -60,9 +60,7 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
       if (result.nodeFound) {
         return result.rtx;
       }
-      final boolean allocated = nodeKey <= result.rtx.getMaxNodeKey();
-      result.rtx.close();
-      if (!allocated) {
+      if (!allocatedIn(result.rtx)) {
         // The key lies above the frontier of this revision (VER-104): a revision above created
         // the node and no older one can hold it.
         break;
@@ -74,6 +72,16 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
     drained = true;
     prefetcher.close();
     return endOfData();
+  }
+
+  /** Whether the key lies at or below the frontier of the revision {@code rtx} reads; closes it. */
+  private boolean allocatedIn(final R rtx) {
+    try (rtx) {
+      return nodeKey <= rtx.getMaxNodeKey();
+    } catch (final RuntimeException | Error failure) {
+      prefetcher.close();
+      throw failure;
+    }
   }
 
   @Override

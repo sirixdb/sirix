@@ -40,7 +40,14 @@ import java.util.List;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 /**
  * VER-208: a temporal axis yields every revision of its range that holds the node; a gap that a
@@ -135,6 +142,65 @@ final class TemporalAxesAcrossRevertsConformanceTest {
         final long z = writeWithoutARevert(session);
         assertEquals(4, opened(session, 3, z, at -> new AllTimeAxis<>(session, at), List.of(2, 3)),
             "revisions 1 to 4, and not the empty revision 0");
+      }
+    }
+  }
+
+  /** The axes over a range of revisions. */
+  private enum Ranged {
+    ALL_TIMES, FUTURE, PAST, PREFETCHED_ALL_TIMES, PREFETCHED_FUTURE, PREFETCHED_PAST;
+
+    AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> from(final JsonResourceSession session,
+        final JsonNodeReadOnlyTrx at) {
+      return switch (this) {
+        case ALL_TIMES -> new AllTimeAxis<>(session, at);
+        case FUTURE -> new FutureAxis<>(session, at, IncludeSelf.NO);
+        case PAST -> new PastAxis<>(session, at, IncludeSelf.NO);
+        case PREFETCHED_ALL_TIMES -> new PrefetchedAllTimeAxis<>(session, at);
+        case PREFETCHED_FUTURE -> new PrefetchedFutureAxis<>(session, at, IncludeSelf.NO);
+        case PREFETCHED_PAST -> new PrefetchedPastAxis<>(session, at, IncludeSelf.NO);
+      };
+    }
+  }
+
+  /** The axis finds a revision without the node and fails while it looks where to go on. */
+  @ParameterizedTest
+  @EnumSource(Ranged.class)
+  @Verifies("VER-208")
+  @Verifies("QRY-804")
+  void aFailureAtAGapLeavesNoReader(final Ranged ranged) {
+    try (
+        final Database<JsonResourceSession> database =
+            RevertScript.createJson(temporary.resolve("failure"), VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RevertScript.RESOURCE)) {
+      final long z = writeWithoutARevert(session);
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.revertTo(2);
+        writer.commit(); // 9 brings the node back
+      }
+      final IllegalStateException unreadable = new IllegalStateException("unreadable revision");
+      final JsonResourceSession failing = mock(JsonResourceSession.class, delegatesTo(session));
+      doAnswer(begin -> {
+        final JsonNodeReadOnlyTrx reader =
+            mock(JsonNodeReadOnlyTrx.class, delegatesTo(session.beginNodeReadOnlyTrx(begin.<Integer>getArgument(0))));
+        doThrow(unreadable).when(reader).getStorageEngineReader();
+        doThrow(unreadable).when(reader).getMaxNodeKey();
+        return reader;
+      }).when(failing).beginNodeReadOnlyTrx(anyInt());
+      // The gap, revisions 4 to 8, lies ahead of every axis.
+      final int from = ranged == Ranged.PAST || ranged == Ranged.PREFETCHED_PAST
+          ? 9
+          : 3;
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(from)) {
+        assertTrue(at.moveTo(z));
+        final int transactions = session.activeTrxCount();
+        final AbstractTemporalAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = ranged.from(failing, at);
+        assertSame(unreadable, assertThrows(IllegalStateException.class, () -> {
+          while (axis.hasNext()) {
+            axis.next().close();
+          }
+        }));
+        assertEquals(transactions, session.activeTrxCount(), "the axis closed every reader it did not yield");
       }
     }
   }
