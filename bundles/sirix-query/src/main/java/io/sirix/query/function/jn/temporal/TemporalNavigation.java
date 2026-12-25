@@ -6,6 +6,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Stream;
+import io.brackit.query.jdm.json.JsonItem;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -24,6 +25,7 @@ import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonItemFactory;
 import io.sirix.query.json.TemporalJsonDBItem;
 import io.sirix.query.stream.json.TemporalSirixJsonItemStream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The single dispatch point of the temporal navigation functions (spec:
@@ -175,13 +177,21 @@ final class TemporalNavigation {
     if (revision == 0) {
       return null;
     }
-    final long nodeKey = item.getNodeKey();
     final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
-    if (!rtx.moveTo(nodeKey)) {
-      rtx.close();
-      return null;
-    }
-    return TemporalSirixJsonItemStream.materialize(item, rtx);
+    return AbstractTemporalAxis.movedToOrClosed(rtx, item.getNodeKey())
+        ? TemporalSirixJsonItemStream.materialize(item, rtx)
+        : null;
+  }
+
+  /**
+   * The node of {@code item} as {@code revision} stores it, over a reader the answer hands out
+   * (QRY-804), or {@code null} (empty) when the node does not exist there.
+   */
+  static @Nullable JsonItem itemIn(final JsonDBItem item, final int revision) {
+    final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
+    return AbstractTemporalAxis.movedToOrClosed(rtx, item.getNodeKey())
+        ? JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection())
+        : null;
   }
 
   /**

@@ -62,12 +62,9 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
     if (revision <= resourceSession.getMostRecentRevisionNumber()) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       revision++;
-      if (rtx.moveTo(nodeKey)) {
-        return rtx;
-      } else {
-        rtx.close();
-        return endOfData();
-      }
+      return movedToOrClosed(rtx, nodeKey)
+          ? rtx
+          : endOfData();
     } else {
       return endOfData();
     }
