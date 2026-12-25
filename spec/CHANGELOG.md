@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
+  A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
+  change; the new revision keeps the reference, with its key and its fragment chain. The
+  requirement defines what a change is, and holds the table of what each versioning type stores for
+  a changed leaf. No stored byte changes its form.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
