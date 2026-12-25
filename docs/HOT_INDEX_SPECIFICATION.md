@@ -790,7 +790,11 @@ emits every leaf in mode zero.
   dirty state and native ownership remain unchanged (`PageKind.HOT_LEAF_PAGE.serializePage`).
 - **Sparse vs. full image**: `sparse = versioningType != FULL && completePageRef != null && getDirtyEntryCount() > 0`
   (`PageKind.serializeHOTLeaf`). A sparse image holds only the entries changed since the page was
-  copied from its previous image. Fresh pages from splits and structural rewrites are full images
+  copied from its previous image. A copy without such an entry is stored as a full image if the
+  versioning type asked for one or a segment reference changed; otherwise the serializer refuses it
+  with an `IllegalStateException`, because an unchanged leaf must not reach the commit
+  ([TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change)).
+  Fresh pages from splits and structural rewrites are full images
   with `completeDump = true` (`hot/AbstractHOTIndexWriter.java#registerFreshPage` ("freshLeaf.setCompleteDump(true)"); `hot/page/HOTLeafPage.java#copyAsFreshPage`).
 - Mode-zero materialization reads the u16 directory directly into a `char[]` with writable
   capacity. Packed materialization retains a `HOTLeafBody` with its wire directory, metadata and
@@ -910,8 +914,10 @@ combined(r7) = { k1, k2', k5', k9 = tombstone }
 
 #### 3.5.3 Writing: `combineHOTLeafPagesForModification`
 
-Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
-(`hot/AbstractHOTIndexWriter.java#cowHOTLeafForModificationUnpoisoned`); implementation `set/VersioningType.java#combineHOTLeafPagesForModification`.
+Called by `AbstractHOTIndexWriter.copyLeafForModification`
+(`hot/AbstractHOTIndexWriter.java#copyLeafForModification`), and only for a leaf which the operation
+changes (§4.9.2): the chain of a leaf that a descent merely ends at does not move. Implementation:
+`set/VersioningType.java#combineHOTLeafPagesForModification`.
 
 1. Load the window before the bump when a sliding-snapshot rotation or a differential chain needs it
    (`#combineHOTLeafPagesForModification`, "final boolean slidingRotation").
@@ -937,7 +943,9 @@ Called by `AbstractHOTIndexWriter.cowHOTLeafForModificationUnpoisoned`
 5. On failure the original fragment list is restored and the copy retired; window images are released
    in `finally` (`#combineHOTLeafPagesForModification`, "releaseHOTLeafFragments(windowFragments, hotLeaf)").
 
-The serialized result is sparse unless FULL, no `completePageRef`, or no dirty entry (§3.2.3).
+The serialized result is sparse unless FULL, no `completePageRef`, or no dirty entry (§3.2.3). What
+each versioning type stores for a changed leaf is specified in
+[TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
 
 ### 3.6 HOT format and integrity
 
@@ -1296,8 +1304,9 @@ The thresholds and stored layout are owned by
 `doMutation` (`hot/AbstractHOTIndexWriter.java#doMutation`):
 
 1. check that the transaction is writable and the arguments are valid; REMOVE branches off (§4.6);
-2. `prepareLeafOfTree(root, key)`: top-down copy-on-write descent into the intent log (§4.9.2),
-   recording the spine in arrays of `MAX_PATH_DEPTH = 64`;
+2. `descendToLeaf(root, key)`: descent over the pages as they are, recording the spine in arrays of
+   `MAX_PATH_DEPTH = 64`. Nothing of the route enters the intent log here; the steps below hand over
+   the pages they change (§4.9.2);
 3. `dispatchInsert` (`#dispatchInsert`):
    1. `analyzeDescentInto` (`hot/HOTIncrementalInsert.java#analyzeDescentInto`): binary-search the leaf; if the
       key exists or the leaf is empty, β = −1; otherwise β = max of the DB against the two neighbours
@@ -1324,8 +1333,8 @@ The thresholds and stored layout are owned by
       (`HOTStructuralPropertyTest`) built the shape on a projection store with 770 ordinary writes;
       `HOTOrderingGuardTest` pins it with three leaves and one node;
    3. structural changes are validated after publication (§4.8);
-4. every `CONSOLIDATION_INTERVAL = 4096` inserts (a test may shorten the cadence of the writers it
-   creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
+4. every `CONSOLIDATION_INTERVAL = 4096` inserts, together with the first one that changes
+   something (a test may shorten the cadence of the writers it creates through the package-private `setConsolidationIntervalForTesting`), consolidate the direct
    parent of the route: merge
    adjacent leaf pairs under a BiNode up to `CONSOLIDATION_TARGET = 384` entries, never leaves with
    side references (`hot/AbstractHOTIndexWriter.java#CONSOLIDATION_INTERVAL`, `#CONSOLIDATION_TARGET`, `#doMutation`, `#consolidateLeafParent`;
@@ -1338,11 +1347,15 @@ The thresholds and stored layout are owned by
 1. A referenced CAS/VALIDTIME base is resolved and merged through `mergeIntoReferencedChunk`,
    retaining its marker and replacing its immutable side payload. Other postings use
    `leaf.mergeWithNodeRefs(key, value)`; opaque-slot indexes use `putOrReplace`. If it fits, done — no
-   structural change, no validation.
-2. Otherwise `compact()` and retry once.
+   structural change, no validation. On a leaf the intent log does not own, `mergeIntoStoredLeaf`
+   first decides on the stored page whether the entry changes it (`postingUnion`, `valueEquals`); if
+   not, the operation ends without a copy. The copy enters the log only once it holds the entry.
+2. Otherwise `compact()` and retry once. A copy that still cannot take the entry is dropped and the
+   reference's fragment chain put back.
 3. `!canSplit()` → `SirixIOException("single value exceeds page capacity")`.
 4. `splitLeafPage(leaf ∪ {K})` (§2.7; the source leaf is not mutated; side references move to the half
-   that owns them).
+   that owns them). When `K` alone parts from a stored leaf, that leaf keeps its page beside a new
+   leaf for `K` (`splitOffNewKey`).
 5. **β already a discriminative bit of the parent** (`handleOffPathOverflow`): replace the leaf slot
    by the left half and add the right half at `partial | βbit`. A full parent goes through
    `splitIndirectWithSlotReplaceAndInsertion` and integrates the split one level up
@@ -1807,7 +1820,7 @@ Cases, in order:
 
 | Operation | Cost |
 |---|---|
-| merge without split | O(h) copy-on-write descent + O(log 512) leaf search + the spine-order proof of §4.5.1: two comparisons against the leaf's end entries for a key inside its range, otherwise one upward walk that stops at the first level with a neighbour on the moving side and one descent to that neighbour's facing extreme leaf — every comparison in place, over the serialization buffer and the stored entry; the guard materializes no key arrays, while copy-on-write and leaf updates retain their page-, prefix- and value-dependent allocations (§3.2.2) |
+| merge without split | O(h) descent, with one page copy per route page the intent log does not own yet + O(log 512) leaf search + the spine-order proof of §4.5.1: two comparisons against the leaf's end entries for a key inside its range, otherwise one upward walk that stops at the first level with a neighbour on the moving side and one descent to that neighbour's facing extreme leaf — every comparison in place, over the serialization buffer and the stored entry; the guard materializes no key arrays, while copy-on-write and leaf updates retain their page-, prefix- and value-dependent allocations (§3.2.2) |
 | leaf split | O(entries) union materialization (one `Entry` object per key, `hot/HOTIncrementalInsert.java#splitLeafPage`) + O(h · 32) integration |
 | branch cases | O(32) node re-encoding + guards O(children · h); exact scans ≤ 63 pages |
 | merge after an overflow split | the same O(children · h) cascade pre-check as the branch arms, once per overflow; the merge fast path (no split) still pays the spine-order proof above, and a key that would extend its leaf past a spine neighbour enters the complete-frontier splice without any overflow (`MERGE_SPINE_ORDER_DELEGATED`, §4.5.1) |
@@ -1925,15 +1938,31 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md#
 
 #### 4.9.2 Writers: copy-on-write through the intent log
 
+An operation decides before it copies
+([TXN-313](../spec/TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change)):
+a page in the TIL is stored at the commit, so only pages the operation changes go there.
+
 1. The index container page is copied into the TIL and the root reference re-resolved from that copy,
    so the previous revision's reference object is never mutated (`hot/AbstractHOTIndexWriter.java#prepareIndexPage`,
-   `#prepareLeafOfTree` ("the caller hands us a cached root reference"), `#prepareIndexPageRootReference`).
-2. Each indirect page on the path: reuse the TIL copy, else `new HOTIndirectPage(original)` and
-   `log.put(ref, PageContainer(copy, copy))` (`#prepareIndirectPage`).
-3. The leaf: reuse a modified TIL leaf; else acquire a guard on the source (spin 256, yield 512, park
+   `#descendToLeaf` ("The caller hands us a cached root reference"), `#prepareIndexPageRootReference`).
+2. The descent (`#descendToLeaf`, `#walkToLeaf`) uses the TIL copy of a page where there is one and
+   the stored page elsewhere, and holds the stored leaf it ends at. The route records how many of its
+   nodes the TIL owns and how many are the writer's own copies. Three requests hand pages over:
+   - `#privatizeRoute`: copies of the nodes a replacement is built from, not yet in the TIL. A
+     replacement node shares the reference objects of the node it replaces, and a stored node may be
+     shared with readers of its revision;
+   - `#logRoute`: `log.put(ref, PageContainer(copy, copy))` for the nodes above the place of the
+     change, each of which gets a child reference with a new key. The node which a replacement
+     supersedes is not stored (`#publishAt`, `#integrateAt`);
+   - `#ownLeaf`: the route and its leaf.
+3. A leaf to be changed: reuse a modified TIL leaf; else acquire a guard on the source (spin 256, yield 512, park
    1 µs to 100 µs, 5 s deadline, `#HOT_LEAF_GUARD_SPIN_ATTEMPTS`, `#HOT_LEAF_GUARD_YIELD_ATTEMPTS`, `#HOT_LEAF_GUARD_PARK_MIN_NANOS`, `#HOT_LEAF_GUARD_PARK_MAX_NANOS`, `#HOT_LEAF_GUARD_RETRY_DEADLINE_NANOS_DEFAULT`, `#backOffBeforeHOTLeafGuardRetry`), remove the source from the shared leaf cache,
    run `combineHOTLeafPagesForModification` (§3.5.3) and
    `log.put(ref, PageContainer(source, modified))` (`#cowHOTLeafForModification`, `#cowHOTLeafForModificationUnpoisoned`).
+   A merge into a leaf the operation holds already takes the copy first and the log entry after the
+   merge succeeded (`#mergeIntoStoredLeaf`, `#tryLogLeafCopy`). A stored leaf that a branch puts under
+   a new parent keeps its page through a second reference (`#referenceToStoredPage`), and so does a
+   leaf that a canonical frontier rebuild reproduces entry for entry (`#keepStoredLeaves`).
 4. Fresh structural pages get keys from the container's persistent counter and are registered
    post-order, stopping at references that already have a disk or log key (shared subtrees); fresh leaves
    are marked `completeDump` (`#registerFreshSubtree`, `#registerFreshPage` ("freshLeaf.setCompleteDump(true)")).
@@ -1960,8 +1989,8 @@ a cache smaller than one leaf.
 Direct children are a small part of what a put reads: the first and last key of a neighbouring
 subtree, every key of the leaves a strand guard planned to scan, the pair of leaves a consolidation
 merges and the source leaf of a two-leaf migration all lie outside that boundary. `doIndex`,
-`doRemovePostingBit` and `doReplacePostingChunk` therefore bracket their work (`enterMutation`,
-`exitMutation`). Inside a mutation the writer's resolver takes a guard on each leaf it resolves
+`doRemovePostingBit`, `doReplacePostingChunk` and `prepareLeafOfEntry` therefore bracket their work
+(`enterMutation`, `exitMutation`). Inside a mutation the writer's resolver takes a guard on each leaf it resolves
 from the page cache and keeps it until the mutation ends, normally or by exception; the exit then
 releases all of them. Three kinds of page are not held, because the cache cannot evict them: a page
 the TIL owns, an indirect page (eviction only de-swizzles it), and a leaf the mutation built and has
@@ -1969,12 +1998,14 @@ not published (its reference has neither a disk key nor a log key). A leaf that 
 because eviction won between its resolution and the guard, is loaded again through the guarded
 handoff (§4.9.4); it is never read unheld. The writer lazily allocates its guard set on the first
 call to the holding resolver inside a mutation; its backing array is allocated only with the first
-retained leaf. A put that stays inside the TIL takes no guard. Two reads stay outside the rule,
-because every put makes them. The descent to the key's own leaf
-(`resolveUnheld`) copies every page it resolves into the TIL, the leaf under the guard of its
-copy-on-write (§4.9.4), and reads nothing before that. It must resolve with the guard set a
-constant `null`: that is what lets the JIT fold the holding code out of the resolver and inline
-the rest into the descent, and reading the guard set from a field there cost every put a call per
+retained leaf. A put that stays inside the TIL takes no guard; a put that merges into a stored leaf
+holds that leaf and no other. Two reads stay outside the rule,
+because every put makes them. The descent to the key's own leaf (`walkToLeaf`) resolves each hop
+without the guard set (`resolveUnheld`). A leaf the TIL owns needs no guard; a stored leaf is held
+before anything of it is read, in a field of its own (`holdRouteLeaf`), so that the first put into a
+stored leaf allocates no guard set; if eviction wins in between, the leaf is loaded again through the
+guarded handoff. The hops must resolve with the guard set a constant `null`: that is what lets the
+JIT fold the holding code out of the resolver and inline the rest into the descent, and reading the guard set from a field there cost every put a call per
 hop. The other is optimistic: the neighbour comparison of a put that extends its leaf's range
 (`compareSubtreeExtreme`) would otherwise put a guard acquire and release, three interlocked
 instructions on a page other threads read, into every such put. It compares on the unheld leaf and

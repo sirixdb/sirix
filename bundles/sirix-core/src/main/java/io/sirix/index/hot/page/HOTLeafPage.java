@@ -50,6 +50,7 @@ import io.sirix.index.hot.PostingDeltas;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.settings.DiagnosticSettings;
@@ -551,6 +552,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   // must NOT add entries from older fragments when this flag is set, otherwise entries that
   // were moved to the right-half page during the split get resurrected from the base revision.
   private boolean completeDump;
+
+  /** Whether a segment reference was put or removed since this leaf was copied or built (TXN-313). */
+  private boolean segmentReferencesChanged;
 
   // ===== Phase 7a — leaf-owned-bits metadata =====
   // Tracks which absolute MSB-first bit positions are captured by ANY ancestor mask on the
@@ -3386,6 +3390,72 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return insertAtWithKey(-(index + 1), key, keyLen, value);
   }
 
+  /** {@link #postingUnion}: the value holds every posting already. */
+  public static final byte[] POSTING_UNION_UNCHANGED = new byte[0];
+
+  /**
+   * What {@link #mergeWithNodeRefs} would make of the postings at {@code index}, without touching the
+   * leaf. A writer asks a stored leaf this before it copies it, so that a union which adds nothing
+   * copies nothing.
+   *
+   * @param index the slot whose value is united with {@code value}
+   * @param value buffer holding the serialized postings to add
+   * @param valueLen their length in {@code value}
+   * @return {@link #POSTING_UNION_UNCHANGED}, to be compared by identity; {@code null} when one
+   *         posting is new and the merge adds it without decoding the value; or else the complete new
+   *         value
+   */
+  public byte @Nullable [] postingUnion(final int index, final byte[] value, final int valueLen) {
+    Objects.requireNonNull(value);
+    Objects.checkIndex(index, entryCount);
+    Objects.checkFromIndexSize(0, valueLen, value.length);
+    return switch (NodeReferencesSerializer.mergePackedSingleBitFromSlot(this, valueRef(index), value, 0, valueLen,
+        PACKED_MERGE_SCRATCH.get(), 0)) {
+      case NodeReferencesSerializer.PACKED_MERGE_UNCHANGED -> POSTING_UNION_UNCHANGED;
+      case NodeReferencesSerializer.PACKED_MERGE_NOT_APPLICABLE -> decodedPostingUnion(index, value, valueLen);
+      default -> null;
+    };
+  }
+
+  private byte[] decodedPostingUnion(final int index, final byte[] value, final int valueLen) {
+    final byte[] existingValue = copyStoredValue(index);
+    if (NodeReferencesSerializer.isTombstone(existingValue, 0, existingValue.length)) {
+      NodeReferencesSerializer.requireValidChunkPayload(value, 0, valueLen);
+      if (NodeReferencesSerializer.isTombstone(value, 0, valueLen)) {
+        return POSTING_UNION_UNCHANGED;
+      }
+      return valueLen == value.length
+          ? value
+          : Arrays.copyOf(value, valueLen);
+    }
+    final NodeReferences existingRefs = NodeReferencesSerializer.deserializeChunk(existingValue);
+    final NodeReferences newRefs = NodeReferencesSerializer.deserializeChunk(value, 0, valueLen);
+    if (!newRefs.hasNodeKeys()) {
+      return new byte[] {(byte) 0xFE}; // TOMBSTONE_FORMAT
+    }
+    final long existingCount = existingRefs.getNodeKeys().getLongCardinality();
+    NodeReferencesSerializer.merge(existingRefs, newRefs);
+    return existingRefs.getNodeKeys().getLongCardinality() == existingCount
+        ? POSTING_UNION_UNCHANGED
+        : NodeReferencesSerializer.serialize(existingRefs);
+  }
+
+  /**
+   * Whether the opaque value at {@code index} is byte for byte {@code value}. Allocation-free.
+   * Postings are compared as sets, by {@link #postingUnion}.
+   *
+   * @param index an existing entry
+   * @param value the value to compare with
+   */
+  public boolean valueEquals(final int index, final byte[] value) {
+    Objects.requireNonNull(value);
+    Objects.checkIndex(index, entryCount);
+    final long ref = valueRef(index);
+    final int start = (int) (ref >>> Integer.SIZE);
+    return refLength(ref) == value.length && MemorySegment.mismatch(slotMemory, start, (long) start + value.length,
+        MemorySegment.ofArray(value), 0, value.length) < 0;
+  }
+
   private boolean mergeWithNodeRefsImpl(byte[] keySlice, int keyLen, byte[] value, int valueLen) {
 
     int index = findEntry(keySlice, keyLen);
@@ -3418,32 +3488,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
         }
       }
 
-      final byte[] existingValue = getValue(index);
-
-      if (NodeReferencesSerializer.isTombstone(existingValue, 0, existingValue.length)) {
-        NodeReferencesSerializer.requireValidChunkPayload(value, 0, valueLen);
-        final byte[] valueSlice = valueLen == value.length
-            ? value
-            : Arrays.copyOf(value, valueLen);
-        return updateValue(index, valueSlice);
-      }
-
-      // Deserialize both and merge
-      var existingRefs = NodeReferencesSerializer.deserializeChunk(existingValue);
-      var newRefs = NodeReferencesSerializer.deserializeChunk(value, 0, valueLen);
-
-      // Check for tombstone in new value
-      if (!newRefs.hasNodeKeys()) {
-        // Tombstone - set empty value
-        return updateValue(index, new byte[] {(byte) 0xFE}); // TOMBSTONE_FORMAT
-      }
-
-      // Merge bitmaps (OR operation)
-      NodeReferencesSerializer.merge(existingRefs, newRefs);
-
-      // Serialize merged result
-      final byte[] mergedBytes = NodeReferencesSerializer.serialize(existingRefs);
-      return updateValue(index, mergedBytes);
+      final byte[] union = decodedPostingUnion(index, value, valueLen);
+      return union == POSTING_UNION_UNCHANGED || updateValue(index, union);
     } else {
       // Key doesn't exist - insert new entry
       final byte[] valueSlice = valueLen == value.length
@@ -3573,6 +3619,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       } finally {
         endSideReferenceRead();
       }
+      copy.segmentReferencesChanged = false;
 
       // Slot-granular CoW: the copy starts with a clean dirty bitmap (constructor already zeroed
       // it, but be explicit). A CoW copy remembers `this` as its source for lazy fragment fill;
@@ -5143,9 +5190,15 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     beginSideReferenceRead();
     try {
       pageReferences.put(key, reference);
+      segmentReferencesChanged = true;
     } finally {
       endSideReferenceRead();
     }
+  }
+
+  /** Whether a segment reference was put or removed since this leaf was copied or built. */
+  public boolean hasChangedSegmentReferences() {
+    return segmentReferencesChanged;
   }
 
   /**
@@ -5230,7 +5283,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   public @Nullable PageReference removePageReference(long key) {
     beginSideReferenceRead();
     try {
-      return pageReferences.remove(key);
+      final PageReference removed = pageReferences.remove(key);
+      segmentReferencesChanged |= removed != null;
+      return removed;
     } finally {
       endSideReferenceRead();
     }

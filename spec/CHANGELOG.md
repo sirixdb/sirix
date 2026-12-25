@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-313](TXN-transactions-durability.md#txn-313--a-commit-stores-no-hot-page-that-did-not-change).
+  A commit stores no leaf page and no indirect page of a HOT index that the transaction did not
+  change; the new revision keeps the reference, with its key and its fragment chain. The
+  requirement defines what a change is, and holds the table of what each versioning type stores for
+  a changed leaf. No stored byte changes its form.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
