@@ -24,8 +24,8 @@
 - Regression test: `HOTNodeLookupAllocationTest`, an exact-zero budget for one, two and four bytes per
   partial key, 2, 8, 9, 16, 17 and 32 children, with and without a gather. It runs in
   `:sirix-core:hotLeafNarrowVectorAllocationTest` (16-byte vectors), where 34 of its 36 cases failed
-  before the change, and in `:sirix-core:topTierAllocationBudgetTest` (normal width), where all cases
-  passed before and after. `HOTNodeRoutingPropertyTest` holds each form to a plain reference at both
+  before the change, in `:sirix-core:topTierAllocationBudgetTest` (normal width), where all cases
+  passed before and after, and in `:sirix-core:hotScalarAllocationTest` (8-byte vectors). `HOTNodeRoutingPropertyTest` holds each form to a plain reference at both
   widths. `pinned_vectors.py` refuses the constant guard in the sources: it reported the three guards and
   the three undecided files before the change.
 - Lesson: when a guard turns out to be a constant, search the whole source tree for the same expression

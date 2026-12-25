@@ -964,6 +964,9 @@ and zero allocation for byte, short and int partial keys. It holds the routing t
 page to the same zero (`HOTNodeLookupAllocationTest`). The normal-width clean fork
 also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
 
+`:sirix-core:hotScalarAllocationTest` runs the two lookup suites once more with `-XX:MaxVectorSize=8`,
+as on a processor without 128-bit vectors.
+
 A processor with 128-bit vectors runs another form of the HOT kernels
 ([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
 `:sirix-core:hotNarrowVectorEquivalenceTest`, also started by the normal core task, runs the suites
@@ -1056,7 +1059,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # To run all exact-zero allocation forks directly, including the narrow-vector lane (CONV-306):
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
-          :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-query:zeroAllocationBudgetTest \
+          :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-core:hotScalarAllocationTest \
+          :sirix-query:zeroAllocationBudgetTest \
           :sirix-query:bitemporalLoaderAllocationTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'

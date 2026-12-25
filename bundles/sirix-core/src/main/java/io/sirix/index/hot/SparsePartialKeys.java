@@ -195,6 +195,7 @@ public final class SparsePartialKeys<T extends Number> {
     if (numEntries <= Long.BYTES) {
       return ByteLaneSearch.subset(byteEntries, numEntries, densePartialKey);
     }
+    final int matching;
     if (NativeVectors.WIDTH_256) {
       // Full SIMD path: compare all 32 entries at once
       ByteVector searchReg = ByteVector.broadcast(BYTE_SPECIES, densePartialKey);
@@ -208,10 +209,11 @@ public final class SparsePartialKeys<T extends Number> {
       long mask = numEntries == 32
           ? 0xFFFFFFFFL
           : ((1L << numEntries) - 1);
-      return (int) (matches.toLong() & mask);
+      matching = (int) (matches.toLong() & mask);
     } else {
-      return NarrowSubsetSearch.search(byteEntries, numEntries, densePartialKey);
+      matching = NarrowSubsetSearch.search(byteEntries, numEntries, densePartialKey);
     }
+    return matching;
   }
 
   /**
@@ -223,6 +225,7 @@ public final class SparsePartialKeys<T extends Number> {
    * equivalent — see {@link #searchInts} for why that matters on the descent hot path.
    */
   private int searchShorts(short densePartialKey) {
+    final int matching;
     if (NativeVectors.WIDTH_256) {
       // Process 16 entries at a time
       ShortVector searchReg = ShortVector.broadcast(SHORT_SPECIES, densePartialKey);
@@ -241,10 +244,11 @@ public final class SparsePartialKeys<T extends Number> {
       final long mask = numEntries == 32
           ? 0xFFFFFFFFL
           : ((1L << numEntries) - 1);
-      return (int) (result & mask);
+      matching = (int) (result & mask);
     } else {
-      return NarrowSubsetSearch.search(shortEntries, numEntries, densePartialKey);
+      matching = NarrowSubsetSearch.search(shortEntries, numEntries, densePartialKey);
     }
+    return matching;
   }
 
   /**
@@ -260,6 +264,7 @@ public final class SparsePartialKeys<T extends Number> {
    * CAS index the mask extraction alone was 10% of a point lookup.
    */
   private int searchInts(int densePartialKey) {
+    final int matching;
     if (NativeVectors.WIDTH_256) {
       IntVector searchReg = IntVector.broadcast(INT_SPECIES, densePartialKey);
       int result = 0;
@@ -275,10 +280,11 @@ public final class SparsePartialKeys<T extends Number> {
       final long mask = numEntries == 32
           ? 0xFFFFFFFFL
           : ((1L << numEntries) - 1);
-      return (int) (result & mask);
+      matching = (int) (result & mask);
     } else {
-      return NarrowSubsetSearch.search(intEntries, numEntries, densePartialKey);
+      matching = NarrowSubsetSearch.search(intEntries, numEntries, densePartialKey);
     }
+    return matching;
   }
 
   /**

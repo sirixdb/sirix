@@ -236,8 +236,13 @@ tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.index.name.Na
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTIndirectPage"
-# FMT-306's routing-work contract is asserted outside the page's package.
-tests = ["io.sirix.index.hot.HOTIndirectLevelSplitTest", "io.sirix.budget.HOTLookupShapeWorkBudgetTest"]
+# FMT-306's routing-work contract is asserted outside the page's package. CONV-310: the gather's
+# suite is named after what it checks, not after the page.
+tests = [
+  "io.sirix.index.hot.HOTIndirectLevelSplitTest",
+  "io.sirix.budget.HOTLookupShapeWorkBudgetTest",
+  "io.sirix.index.hot.page.HOTGatherPublicationTest",
+]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"

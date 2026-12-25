@@ -3,7 +3,10 @@ package io.sirix.index.hot.page;
 import io.sirix.page.PageReference;
 import jdk.incubator.vector.ByteVector;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.SplittableRandom;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Phaser;
@@ -11,6 +14,24 @@ import java.util.concurrent.Phaser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class HOTGatherPublicationTest {
+  /**
+   * The vector gather reads one window of 32 key bytes (HOT specification section 2.6.1): a page gets
+   * a shuffle if its discriminative bits lie in such a window, wherever that begins in the key, and
+   * the processor has a vector of that size (CONV-310).
+   */
+  @ParameterizedTest
+  @CsvSource({"0, 9, 1", "0, 32, 1", "0, 33, 0", "100, 32, 1", "100, 33, 0", "224, 32, 1"})
+  void aPageGetsAShuffleWhereOneVectorCoversItsWindow(final int firstByte, final int span, final int shuffles) {
+    final boolean isNative = ByteVector.SPECIES_PREFERRED.vectorBitSize() >= 256;
+    final HOTNodeRoutingModel node =
+        HOTNodeRoutingModel.random(new SplittableRandom(firstByte + span), 4, 4, firstByte, span, 3);
+    final long before = HOTIndirectPage.gatherConstructionCount();
+    node.page();
+    assertEquals(isNative
+        ? shuffles
+        : 0, HOTIndirectPage.gatherConstructionCount() - before);
+  }
+
   @Test
   void concurrentFirstReadersSeeCompleteGatherState() throws Exception {
     final int readers = 4;

@@ -447,6 +447,24 @@ def hotLeafNarrowVectorAllocationTest = tasks.register('hotLeafNarrowVectorAlloc
     }
 }
 
+// CONV-310 on a processor without 128-bit vectors, whose HOT kernels are the plain loops.
+def hotScalarAllocationTest = tasks.register('hotScalarAllocationTest', Test) {
+    group = 'verification'
+    description = 'Checks HOT lookup allocations without 128-bit HotSpot vectors in a clean JVM.'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    testLogging {
+        events 'failed'
+        exceptionFormat = 'full'
+    }
+    filter {
+        includeTestsMatching 'io.sirix.utils.NativeVectorsTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTLeafLookupAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.page.HOTNodeLookupAllocationTest'
+    }
+}
+
 // CONV-310: a processor with 128-bit vectors runs another form of the HOT kernels, so the suites that
 // define their answers run at that width too. A JVM of its own: the allocation forks stay clean.
 def hotNarrowVectorEquivalenceTest = tasks.register('hotNarrowVectorEquivalenceTest', Test) {
@@ -581,7 +599,7 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
-    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, hotNarrowVectorEquivalenceTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
+    ([durabilityTest, validTimeDisabledLookupCacheTest, dictionaryReadViewAllocationTest, zeroAllocationBudgetTest, topTierAllocationBudgetTest, hotLeafNarrowVectorAllocationTest, hotScalarAllocationTest, hotNarrowVectorEquivalenceTest, descendantCountAllocationTest, storageEpochStoreIdentityTest, configurationStartupTest, allocatorColdStartupTest, cleanerStartupTest] + sharedArenaPolicyTests + lz4OwnershipTests).each { testTask ->
         testTask.configure { isolatedTest ->
             standardTest.copyTo(isolatedTest)
             // copyTo flattens argument providers (including JaCoCo) into jvmArgs. Keep only
@@ -650,6 +668,9 @@ gradle.projectsEvaluated {
         // Temurin requires the experimental unlock before even disabling JVMCI.
         jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=16'
     }
+    hotScalarAllocationTest.configure {
+        jvmArgs '-Xbatch', '-XX:+UnlockExperimentalVMOptions', '-XX:-UseJVMCICompiler', '-XX:MaxVectorSize=8'
+    }
     hotNarrowVectorEquivalenceTest.configure {
         jvmArgs '-XX:MaxVectorSize=16'
     }
@@ -665,7 +686,7 @@ gradle.projectsEvaluated {
 tasks.named('jacocoTestReport') {
     executionData validTimeDisabledLookupCacheTest.get(), dictionaryReadViewAllocationTest.get(),
             zeroAllocationBudgetTest.get(), topTierAllocationBudgetTest.get(), hotLeafNarrowVectorAllocationTest.get(),
-            hotNarrowVectorEquivalenceTest.get(), descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
+            hotScalarAllocationTest.get(), hotNarrowVectorEquivalenceTest.get(), descendantCountAllocationTest.get(), storageEpochStoreIdentityTest.get(), configurationStartupTest.get(),
             allocatorColdStartupTest.get(), cleanerStartupTest.get()
     executionData sharedArenaPolicyTests.collect { it.get() }
     executionData lz4OwnershipTests.collect { it.get() }
@@ -750,6 +771,7 @@ tasks.named('test', Test).configure {
     dependsOn zeroAllocationBudgetTest
     dependsOn topTierAllocationBudgetTest
     dependsOn hotLeafNarrowVectorAllocationTest
+    dependsOn hotScalarAllocationTest
     dependsOn hotNarrowVectorEquivalenceTest
     dependsOn descendantCountAllocationTest
     dependsOn storageEpochStoreIdentityTest
