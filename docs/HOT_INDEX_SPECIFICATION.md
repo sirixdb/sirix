@@ -1439,19 +1439,19 @@ accepts it, and the question comes up only when it overflows. `leafSplitKeepsTri
 (`hot/AbstractHOTIndexWriter.java`) answers it before anything is published, for the merge path and
 the strand discharge:
 
-| β against the parent's MSB | Parent taller than the BiNode (nest) | Otherwise (fold) |
-|---|---|---|
-| less significant | allowed; the case of the published algorithm | allowed |
-| equal | declined: the node would branch on its parent's bit | allowed: the parent has the bit already |
-| more significant | declined | allowed if the parent has room, since β becomes its MSB, and only if β is still less significant than the MSB of the node above; a full parent splits at its own MSB and declines |
+- β less significant than the parent's MSB: allowed. This is the case of the published algorithm.
+- β more significant: declined. A node for the halves would stand below a parent whose bit comes
+  later. Folded into the parent, β would become the parent's MSB; that is right only for a parent with
+  room below a node whose bit is more significant still, and the splice handles it with the other cases.
+- β equal: no valid trie has it. A key with a one at the parent's MSB matches the first child on its
+  one-side, so no child on its zero-side holds one (I6).
 
 The branch path needs no such question: its β is a mismatch bit and its insert depth follows from it,
 as in the published algorithm. A decline hands the overflow to the complete-frontier splice, which
 splits the smallest complete frontier around `K` and copies one leaf.
 
 A sub-insert has a route which starts below a node and does not show it. The node is therefore asked
-before the sub-insert starts (`subInsertKeepsTrieCondition`, §4.5.4), at all three places which start
-one.
+before the sub-insert starts (`subInsertKeepsTrieCondition`, §4.5.4).
 
 *Reachability.* Ordinary inserts with values of 8 to 32 KB, where a leaf overflows with four keys, reach
 the nested case in 17 to 19 puts and the sub-insert below a node in 12 (`HOTLargeValueInsertTest`). The
@@ -1468,16 +1468,31 @@ the last one. Later inserts put children in front of it until the node is full.
 last put has an empty value. It needs six values of 65,532 bytes at the start, which the writer
 refused before; with values it took, a search did not reach the shape.
 
-**Placement of a β ∈ D fold.** Both β ∈ D folds keep the slot's partial for the β = 0 half and insert
-the β = 1 half at `partial | βbit`, at that partial's ascending position. The two halves are one key
-range, so that position has to be the slot's immediate neighbour. It is not when a sibling's partial
-lies strictly between the two — a sibling told apart from the slot by a bit *less* significant than β,
+**The partial of the β = 1 half.** A split at β keeps the slot's partial for the β = 0 half. The β = 1
+half gets the slot's bits above β, a one at β and zeros below it (`HOTIncrementalInsert.upperHalfPartial`,
+and `addEntry` for a β the node takes in). In a published HOT the slot has no one-bit below β: the keys
+of a subtree agree in every bit above its own BiNode. A leaf page can span a bit more significant than
+the branch which parts it from its neighbour in front. Example: `{7c8a04}` has the partial 1111000 on bits
+1, 3–7 and 9, and `{7ceada, 7dcb82, 7ddac0, 7fcac6}` has 1111001, although its keys differ at bit 6. The
+split at bit 6 puts the BiNode of bit 6 above the BiNode of bit 9, which stays with the lower half. `{7fcac6}`
+is 1111100. With `partial | βbit` it kept the one of bit 9, a branch it no longer has. No key of the index
+is misrouted by that, but a later one is: `7eee9a` parts from `7fcac6` at bit 7, gets the partial 1111100,
+matches 1111101 as well, and the insert was refused.
+
+**A one-bit names a branch.** In general a child's partial has a one at a bit only if a child in front of
+it, equal to it in all more significant columns, has a zero there. I4 is the case of the first child. The
+cut of the complete-frontier splice (`dropCutAwayBranches`) keeps the rule in the same way (§4.5.4 case 9).
+
+**Placement of a β ∈ D fold.** The two halves are one key
+range, so the position of the β = 1 half has to be the slot's immediate neighbour. It is not when a sibling's partial
+lies strictly between the slot's and `partial | βbit` — a sibling told apart from the slot by a bit *less* significant than β,
 for which β is an off-path zero column that says nothing about its keys. The β = 1 half would land
 past that sibling, whose keys all sort above the slot's range: the children are no longer ordered by
 first key (I8), and the sibling's keys that carry β now subset-match the inserted partial at a higher
 slot and are routed away from their leaf. With no partial in between, no existing key's match
-changes: a key routed to an earlier slot did not match the slot's partial and cannot match a superset
-of it, and a later slot still wins by index. `canMergeBiNodeAtExistingDiscBit`
+changes. A key routed to an earlier slot with a one at β and the slot's bits above β would match the
+first child which has these bits and zeros below, and that child is not in front of the block; a later
+slot still wins by index. `canMergeBiNodeAtExistingDiscBit`
 (`hot/HOTIncrementalInsert.java#canMergeBiNodeAtExistingDiscBit`) therefore reports three un-mergeable corners — the
 straddle orientation, the C2 collision, and this placement (`hot/HOTIncrementalInsert.java#landsBesideSlot`, counted
 by `EXISTING_BIT_FOLD_NOT_ADJACENT`) — and both fold primitives throw `IllegalArgumentException` on
@@ -1486,7 +1501,7 @@ the branch path asks it through `canIntegrateBiNodeCleanly`
 (`hot/AbstractHOTIndexWriter.java#canIntegrateBiNodeCleanly`), whose `false` hands the insert to the complete-frontier
 splice (§4.5.4 case 9).
 
-**Placement of a β ∉ D fold.** `addEntry` puts the β = 1 half right after the slot and gives every
+**Placement of a β ∉ D fold.** `addEntry` puts the β = 1 half, with zeros below β, right after the slot and gives every
 other child a zero in the new column, so the half sorts before the next sibling only if that sibling
 already parts from the slot at a column more significant than β's. A leaf whose keys span β next to
 a sibling the block tells apart from it only by a bit *below* β — the straddle a Direction-1
@@ -1674,8 +1689,8 @@ which stops at the first level whose slot has a neighbour on the side the extrem
 works on a route which starts at the child, so it cannot see that a leaf it splits has keys on both
 sides of a bit at or above the node's MSB. `subInsertKeepsTrieCondition` asks before it starts, from
 the MSDB of `K` with the child's extremes, and a decline goes to the complete frontier. It is asked in
-case 1, for the boundary child in case 5, and for a split half in case 2. Case 1 did not ask before
-FMT-309, and case 5 asked about `K`'s own mismatch bit only, not about the keys the leaf holds.
+case 1 and for a split half in case 2; case 1 did not ask before FMT-309. Case 5 asks about β alone. It
+needs no more: β ∈ D(child) with an insert depth above the child means that β is the child's own MSB.
 
 **A split-half sub-insert, in detail.** Case 2's C2 arm
 measures the split halves before the sub-insert and re-splits the original node afterwards, so the
@@ -1742,21 +1757,21 @@ Cases, in order:
 3. β ∉ D, d* full, all children affected: wrap the node and the new leaf under a BiNode and integrate
    (`#tryBranchIncremental` ("The affected subtree is the whole node")).
 4. β ∉ D, d* full, some children affected: `branchSplitFullNode` — `splitIndirectWithEntry`
-   partitions the node at its MSB and folds `K`'s new leaf into the affected half. The affected
-   children go on the other side of β than `K`. As in cases 3, 7 and 8, the writer first asks whether
-   one of them has a key on `K`'s side of β (`affectedKeyWithBitVerdict`): such a key would route to
-   `K`'s leaf without being in it (I6). In a published HOT no child has one, since β is the mismatch
-   bit of `K` with a single key and the affected children agree with that key up to it; a leaf page
-   can have keys on both sides of a bit no node above it names. The two outer keys of the affected
-   children decide it in the ordinary case. A key on `K`'s side, or a question the traversal budget
-   leaves open, goes to case 9. After the cascade
+   partitions the node at its MSB and folds `K`'s new leaf into the affected half. After the cascade
    and inter-half boundary pre-checks, both unpublished halves are checked with
    `freshStructuralPagesMalformed` before `integrate`. Sparse partials order subtree paths, not all
    keys in retained multi-entry leaves: `K` can overlap a leaf's range inside its half (I8/I12), and
    compression can violate I11 against an indirect child. The bounded checker validates fresh
    structural pages, trusting unchanged durable and transaction-log children. If either half is
    malformed, the writer closes the speculative key leaf, increments `BRANCH_COMPLETE_FRONTIER`
-   and returns false to use case 9 before publishing either half. Valid candidates integrate as
+   and returns false to use case 9 before publishing either half. The affected
+   children go on the other side of β than `K`. As in cases 3, 7 and 8, the writer then asks whether
+   one of them has a key on `K`'s side of β (`affectedKeysPartFromKeyAt`): such a key would route to
+   `K`'s leaf without being in it (I6). In a published HOT no child has one, since β is the mismatch
+   bit of `K` with a single key and the affected children agree with that key up to it; a leaf page
+   can have keys on both sides of a bit no node above it names. The two outer keys of the affected
+   children decide it for all keys between them. If one of the two does not part from `K` at β, the
+   insert goes to case 9, counted by `STRAND_COMPLETE_FRONTIER`. Valid candidates integrate as
    before; the rollback-only post-publication guard (§4.8) remains in force.
 5. one affected entry that is a boundary child with β ∈ D(child): cases 1-2 one level down (`#tryBranchIncremental` ("beta already a disc bit of the boundary child")).
 6. one affected entry that is a leaf (leaf pair): canonical-cut guard, then — the pair keeps the
