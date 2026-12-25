@@ -93,6 +93,7 @@ proposals alongside the descriptions of implemented designs.
 | [ZERO_COPY_PLAN.md](ZERO_COPY_PLAN.md) | Design | Plan for zero-copy page deserialization based on the profiling evidence. |
 | [ROWSTORE_RANGED_DECODE_PLAN.md](ROWSTORE_RANGED_DECODE_PLAN.md) | Design | Pre-implementation design for a chunked body format that decodes one record without decoding the whole page. |
 | [BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md](BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md) | Report | The audit of the binary encoding's forward compatibility: what was found, what was fixed, and what stays open. |
+| [FORMAT_FREEZE_AUDIT.md](FORMAT_FREEZE_AUDIT.md) | Report | The audit of the 1.0 on-disk format before its freeze: what has to change first, what should, what may stay, and what each region of a store does when it is damaged. |
 | [STORAGE_COST.md](STORAGE_COST.md) | Report | The 2026-06 baseline decomposition of per-revision storage cost, and the reductions measured against it. |
 | [HOT_HISTORY_READ_VERIFICATION.md](HOT_HISTORY_READ_VERIFICATION.md) | Report | The verification of historical HOT last-key reads, including the accepted parent p99 straddle. |
 

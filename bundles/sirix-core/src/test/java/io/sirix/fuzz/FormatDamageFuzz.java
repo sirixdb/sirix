@@ -40,6 +40,7 @@ import io.sirix.page.PageConstants;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import net.openhft.hashing.LongHashFunction;
+import org.xml.sax.SAXException;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -231,23 +232,31 @@ public final class FormatDamageFuzz {
         TemporalAggregateDeclarations.declare(controller, writer, "/[]", List.of("g"),
             List.of("sum(n)", "min(n)", "max(n)"));
         writer.commit("revision 1", null);
+        awaitDerivedResource(session, 1);
         for (int revision = 2; revision <= REVISIONS; revision++) {
           change(writer, revision);
           writer.commit("revision " + revision, null);
-        }
-        final DerivedIndexMaintainer.Resource derived =
-            Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
-        while (derived.maintainedRevision() < REVISIONS) {
-          if (derived.failure() != null || System.nanoTime() > deadline) {
-            throw new IllegalStateException("The derived resource did not reach the newest revision",
-                derived.failure());
-          }
-          Thread.sleep(5);
+          awaitDerivedResource(session, revision);
         }
       }
     }
     Databases.clearGlobalCaches();
+  }
+
+  /**
+   * Every revision gets its own aggregate only if the maintenance does not fall behind the commits.
+   */
+  private static void awaitDerivedResource(final JsonResourceSession session, final int revision)
+      throws InterruptedException {
+    final DerivedIndexMaintainer.Resource derived =
+        Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIME_LIMIT_SECONDS);
+    while (derived.maintainedRevision() < revision) {
+      if (derived.failure() != null || System.nanoTime() > deadline) {
+        throw new IllegalStateException("The derived resource did not reach revision " + revision, derived.failure());
+      }
+      Thread.sleep(5);
+    }
   }
 
   /** Changes a few names and numbers in every part of the document, so later pages have fragments. */
@@ -478,9 +487,13 @@ public final class FormatDamageFuzz {
         final String name = directory.relativize(file).toString().replace('\\', '/');
         final int length = (int) Files.size(file);
         if (length > 0 && !name.contains("/data/") && !name.endsWith(".lock")) {
-          regions.add(new Region("file " + (name.contains("/indexes/")
-              ? "index catalogue"
-              : file.getFileName().toString()), name, 0, length));
+          regions.add(new Region((name.contains(DerivedIndexMaintainer.SUFFIX)
+              ? "derived file "
+              : "file ")
+              + (name.contains("/indexes/")
+                  ? "index catalogue"
+                  : file.getFileName().toString()),
+              name, 0, length));
         }
       }
     }
@@ -611,7 +624,8 @@ public final class FormatDamageFuzz {
     }
     final String name = cause.getClass().getName();
     return name.startsWith("io.sirix") || name.startsWith("com.google.gson") || cause instanceof IOException
-        || cause instanceof IllegalStateException || cause.getClass() == IllegalArgumentException.class
+        || cause instanceof SAXException || cause instanceof IllegalStateException
+        || cause.getClass() == IllegalArgumentException.class
             ? Outcome.REFUSED
             : Outcome.RAW_FAILURE;
   }
