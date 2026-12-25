@@ -27,6 +27,9 @@ public final class RevisionListCodec {
   /** Groups that a block covers at most when their gaps repeat. */
   private static final int MAX_GROUPS = 64;
 
+  /** Gaps that a repetition covers at least and does not hold: fewer save next to nothing. */
+  private static final int LEAST_REPEATED = 8;
+
   /** More revisions than any byte behind the first revision stands for: 64 groups take 3 bytes. */
   private static final int REVISIONS_PER_BYTE = 683;
 
@@ -46,12 +49,19 @@ public final class RevisionListCodec {
 
   private static final int LONGEST_VARINT = 5;
 
+  private static final long LOW_BIT_OF_PAIRS = 0x5555_5555_5555_5555L;
+
+  /** How many gaps at the end of a group decide which periods are looked at. */
+  private static final int CHECKED_GAPS = 4;
+
   private static final ThreadLocal<RevisionListCodec> SCRATCH = ThreadLocal.withInitial(RevisionListCodec::new);
 
   private final long[] gaps = new long[BLOCK];
   private final long[] outliers = new long[BLOCK];
   /** How many gaps of the block need so many bits. */
   private final int[] gapsOfWidth = new int[Integer.SIZE];
+  /** The two lowest bits of each measured gap, the last gap in the highest bits. */
+  private long sketch;
   /** The width of the measured block, and of its widest gap. */
   private int width;
   private int widest;
@@ -117,7 +127,8 @@ public final class RevisionListCodec {
 
   /**
    * The repetition that covers the most groups from a block on, and among these the shortest period.
-   * The gaps of the first group are the ones that were measured last.
+   * It covers at least {@link #LEAST_REPEATED} gaps more than it holds. The gaps of the first group
+   * are the ones that were measured last.
    *
    * @param from the first revision of the block
    * @param size the gaps of the first group
@@ -125,48 +136,57 @@ public final class RevisionListCodec {
    *         group repeats
    */
   private int repetition(final int[] revisions, final int from, final int size) {
-    final int last = size - 1;
-    final long lastGap = gaps[last];
     final int limit = Math.min(revisions.length - from, MAX_GROUPS * BLOCK);
+    final int longest = Math.min(BLOCK, limit - LEAST_REPEATED);
     int found = 0;
     int mostGroups = 0;
-    // Most lists do not repeat: only a period that the last gap of the group follows is looked at.
-    for (int source = last - 1; source >= 0; source--) {
-      if (gaps[source] == lastGap) {
-        final int period = last - source;
-        int unlike = source - 1;
-        while (unlike >= 0 && gaps[unlike] == gaps[unlike + period]) {
-          unlike--;
-        }
-        if (unlike < 0 || unlike == 0 && from == 1) {
-          final int reach = reach(revisions, from, period, size, limit);
-          final int groups = reach + BLOCK - 1 >>> BLOCK_SHIFT;
-          if (groups > mostGroups) {
-            mostGroups = groups;
-            found = groups << GROUPS_SHIFT | unlike + 1 << LEAD_SHIFT | period;
-          }
-          // Two periods of up to a group that share two groups end together: no other reaches further.
-          if (reach == limit || reach >= 2 * BLOCK) {
-            return found;
-          }
-        }
+    long candidates = periodCandidates(size);
+    while (true) {
+      final int zeros = Long.numberOfLeadingZeros(candidates);
+      final int period = zeros >>> 1;
+      if (period > longest) {
+        return found;
       }
-    }
-    if (limit > BLOCK) {
-      // What holds a whole group repeats in the next one at the earliest.
-      if (from == 1 && gaps[0] != lastGap) {
-        final int groups = reach(revisions, from, BLOCK - 1, BLOCK, limit) + BLOCK - 1 >>> BLOCK_SHIFT;
-        if (groups > Math.max(mostGroups, 1)) {
+      int lead = size - period;
+      while (lead > 0 && gaps[lead - 1] == gaps[lead - 1 + period]) {
+        lead--;
+      }
+      if (lead == 0 || lead == 1 && from == 1) {
+        final int reach = reach(revisions, from, period, size, limit);
+        final int groups = reach + BLOCK - 1 >>> BLOCK_SHIFT;
+        if (groups > mostGroups && reach >= lead + period + LEAST_REPEATED) {
           mostGroups = groups;
-          found = groups << GROUPS_SHIFT | 1 << LEAD_SHIFT | BLOCK - 1;
+          found = groups << GROUPS_SHIFT | lead << LEAD_SHIFT | period;
+        }
+        // Two periods of up to a group that share two groups end together: no other reaches further.
+        if (reach == limit || reach >= 2 * BLOCK) {
+          return found;
         }
       }
-      final int groups = reach(revisions, from, BLOCK, BLOCK, limit) + BLOCK - 1 >>> BLOCK_SHIFT;
-      if (groups > Math.max(mostGroups, 1)) {
-        found = groups << GROUPS_SHIFT | BLOCK;
+      if (period == BLOCK) {
+        return found;
       }
+      candidates &= ~(Long.MIN_VALUE >>> zeros);
     }
-    return found;
+  }
+
+  /**
+   * The periods with which the last gaps of the measured group can repeat, judged by two bits of
+   * each: all periods at once, because most lists have none.
+   *
+   * @return a word with bit 62 - 2 p for each period p from 1 to 31 that may hold
+   */
+  private long periodCandidates(final int size) {
+    final long bits = sketch;
+    // In front of the group, and of the first gap, which may stand alone, nothing contradicts.
+    final long open = (1L << Long.SIZE - 2 * size + 1) - 1;
+    long candidates = LOW_BIT_OF_PAIRS >>> 2;
+    for (int behind = 0; behind < 2 * CHECKED_GAPS; behind += 2) {
+      final long unlike = bits ^ (bits << behind >>> Long.SIZE - 2) * LOW_BIT_OF_PAIRS;
+      final long like = ~(unlike | unlike >>> 1) | open;
+      candidates &= like << behind | (1L << behind) - 1;
+    }
+    return candidates;
   }
 
   /**
@@ -197,30 +217,36 @@ public final class RevisionListCodec {
    */
   private int measureBlock(final int[] revisions, final int from, final int size) {
     Arrays.fill(gapsOfWidth, 0);
-    widest = 0;
+    int widestGap = 0;
+    long lowBits = 0;
     for (int i = 0; i < size; i++) {
       final int gap = revisions[from + i] - revisions[from + i - 1] - 1;
       gaps[i] = gap;
+      lowBits = lowBits >>> 2 | (long) gap << Long.SIZE - 2;
       final int bits = Integer.SIZE - Integer.numberOfLeadingZeros(gap);
       gapsOfWidth[bits]++;
-      widest = Math.max(widest, bits);
+      widestGap = Math.max(widestGap, bits);
     }
-    width = widest;
-    int shortest = laneBytes(size, widest);
+    int bestWidth = widestGap;
+    int shortest = laneBytes(size, widestGap);
     int wider = 0;
-    for (int candidate = widest - 1; candidate >= 0; candidate--) {
+    for (int candidate = widestGap - 1; candidate >= 0; candidate--) {
       wider += gapsOfWidth[candidate + 1];
-      final int length = laneBytes(size, candidate) + 2 + laneBytes(wider, POSITION_BITS + widest - candidate);
+      final int length = laneBytes(size, candidate) + 2 + laneBytes(wider, POSITION_BITS + widestGap - candidate);
       if (length < shortest) {
         shortest = length;
-        width = candidate;
+        bestWidth = candidate;
       }
     }
+    sketch = lowBits;
+    width = bestWidth;
+    widest = widestGap;
     return shortest;
   }
 
   /** Write the {@code size} gaps that were measured last, as one group or as a repetition. */
   private int writeBlock(final int size, final int repetition, final int offset) {
+    final int highWidth = widest - width;
     int at = offset + 1;
     int head = width;
     if (repetition != 0) {
@@ -228,11 +254,24 @@ public final class RevisionListCodec {
       bytes[at++] = (byte) repetition;
       bytes[at++] = (byte) (repetition >>> GROUPS_SHIFT);
     }
-    if (width == widest) {
-      bytes[offset] = (byte) head;
-      BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
-      return at + laneBytes(size, width);
+    int count = 0;
+    if (highWidth != 0) {
+      head |= OUTLIERS;
+      count = collectOutliers(size);
+      bytes[at++] = (byte) highWidth;
+      bytes[at++] = (byte) count;
     }
+    bytes[offset] = (byte) head;
+    BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
+    at += laneBytes(size, width);
+    if (highWidth != 0) {
+      BitUnpackSimd.pack(bytes, at, outliers, 0, count, 0, POSITION_BITS + highWidth);
+      at += laneBytes(count, POSITION_BITS + highWidth);
+    }
+    return at;
+  }
+
+  private int collectOutliers(final int size) {
     int count = 0;
     for (int i = 0; i < size; i++) {
       final long high = gaps[i] >>> width;
@@ -240,14 +279,7 @@ public final class RevisionListCodec {
         outliers[count++] = high << POSITION_BITS | i;
       }
     }
-    bytes[offset] = (byte) (OUTLIERS | head);
-    bytes[at++] = (byte) (widest - width);
-    bytes[at++] = (byte) count;
-    BitUnpackSimd.pack(bytes, at, gaps, 0, size, 0, width);
-    at += laneBytes(size, width);
-    final int outlierWidth = POSITION_BITS + widest - width;
-    BitUnpackSimd.pack(bytes, at, outliers, 0, count, 0, outlierWidth);
-    return at + laneBytes(count, outlierWidth);
+    return count;
   }
 
   private static int laneBytes(final int values, final int width) {

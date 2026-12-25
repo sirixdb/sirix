@@ -1123,16 +1123,18 @@ the first g of them:
 
 Each further gap that a repeating block covers equals the gap p places before it.
 
-A few long gaps among short ones therefore do not widen the others, and a node that changes at regular
-intervals costs the same few bytes however often it changed. The width e MUST be the smallest that
-holds the outliers. Of all widths w the writer MUST take the one that makes the block shortest, and of
-several the largest. Of all repetitions that begin at a block the writer MUST look at the one that
-covers the most groups, among these at the one with the shortest period, and with a gap standing alone
-only if that period does not hold for it. It MUST write that repetition if it takes fewer bytes than the block of the first
-group alone would, plus one for each further group, and the block of one group otherwise. A repetition
-therefore never makes a list longer. A record of kind 35 with more than 10 revisions, which exists in overflow
-pages and in pages under modification, carries the same bytes behind its kind, a compression flag of
-1 and their number as an i32, so a list moves between record and page without being decoded.
+A few long gaps among short ones therefore do not widen the others, and a node that changes at
+regular intervals costs the same few bytes however often it changed. The width e MUST be the
+smallest that holds the outliers. Of all widths w the writer MUST take the one that makes the block
+shortest, and of several the largest. Of all repetitions that begin at a block and cover at least 8
+gaps more than they hold the writer MUST look at the one that covers the most groups, among these at
+the one with the shortest period, and with a gap standing alone only if that period does not hold
+for it. It MUST write that repetition if it takes fewer bytes than the block of the first group
+alone would, plus one for each further group, and the block of one group otherwise. A repetition
+therefore never makes a list longer. A record of kind 35 with more than 10 revisions, which exists
+in overflow pages and in pages under modification, carries the same bytes behind its kind, a
+compression flag of 1 and their number as an i32, so a list moves between record and page without
+being decoded.
 
 Short lists MUST be numbered from 1 in the order in which the runs first use them, and long lists
 likewise from S+1. The first and delta widths MUST be the smallest that hold their lane. One

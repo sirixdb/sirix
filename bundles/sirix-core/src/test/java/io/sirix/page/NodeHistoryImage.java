@@ -198,7 +198,7 @@ final class NodeHistoryImage {
             ? 1
             : 0); lead++) {
           final int covered = groupsThatRepeat(gaps, from, lead, p);
-          if (covered > groups && Math.min(32 * covered, rest) > lead + p) {
+          if (covered > groups && Math.min(32 * covered, rest) >= lead + p + 8) {
             groups = covered;
             period = p;
             standsAlone = lead;
