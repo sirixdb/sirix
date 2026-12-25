@@ -28,6 +28,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -293,6 +294,125 @@ final class XmlRootElementQueryTest {
       }
     }
     assertEquals(revision, mostRecentRevision());
+    assertEquals(document, document());
+  }
+
+  /** Clause 8 for the calls that take a single node or an attribute, which open a writer as well. */
+  @ParameterizedTest
+  @ValueSource(strings = {"append", "prepend", "insertBefore", "insertAfter", "replaceWith", "setAttribute(node)",
+      "setAttribute(name)", "deleteAttribute"})
+  void aRefusedSingleNodeOnAReadNodeReleasesTheWriter(final String call) {
+    storeWith("<!--c-->", "<?q y?>");
+    final String document = document();
+    final QNm name = new QNm("k");
+    final Str value = new Str("v");
+    final Node<?> attribute = constructed("<s k='v'/>").getAttribute(name);
+    final XmlDBNode node = store.lookup("db").getDocument("r");
+    final XmlDBNode comment = node.getFirstChild();
+
+    assertThrows(RuntimeException.class, () -> {
+      switch (call) {
+        // An attribute has no place beside or below a node that is no element.
+        case "append" -> node.append(Kind.ATTRIBUTE, name, value);
+        case "prepend" -> node.prepend(Kind.ATTRIBUTE, name, value);
+        case "insertBefore" -> comment.insertBefore(Kind.ATTRIBUTE, name, value);
+        case "insertAfter" -> comment.insertAfter(Kind.ATTRIBUTE, name, value);
+        case "replaceWith" -> comment.replaceWith(Kind.ATTRIBUTE, name, value);
+        case "setAttribute(node)" -> comment.setAttribute(attribute);
+        case "setAttribute(name)" -> comment.setAttribute(name, value);
+        default -> comment.deleteAttribute(name);
+      }
+    });
+
+    assertFalse(session().hasRunningNodeWriteTrx());
+    session().beginNodeTrx().close();
+    assertEquals(document, document());
+  }
+
+  /** A single node goes where the call puts it, and the caller commits it with the node it gets. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"append|<!--c--><r><a/></r><?q y?><!--v-->", "prepend|<!--v--><!--c--><r><a/></r><?q y?>",
+          "append(node)|<!--c--><r><a/></r><?q y?><!--v-->", "prepend(node)|<!--v--><!--c--><r><a/></r><?q y?>"})
+  void aSingleNodeIsPutBelowAReadNode(final String call, final String expected) {
+    storeWith("<!--c-->", "<?q y?>");
+    final Node<?> comment = constructed("<!--v-->");
+    final XmlDBNode document = store.lookup("db").getDocument("r");
+    final Str value = new Str("v");
+    final XmlDBNode inserted = switch (call) {
+      case "append" -> document.append(Kind.COMMENT, null, value);
+      case "prepend" -> document.prepend(Kind.COMMENT, null, value);
+      case "append(node)" -> document.append(comment);
+      default -> document.prepend(comment);
+    };
+    assertEquals("v", inserted.getValue().stringValue(), "the call returns the new node");
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    assertEquals(expected, document());
+  }
+
+  /** Clause 6: the content of a parser may start with a text, which is then the first new node. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|',
+      value = {"prepend|<r>x<s/><a/></r>", "append|<r><a/>x<s/></r>", "replaceWith|<r>x<s/></r>"})
+  void aParserMayStartWithAText(final String call, final String expected) {
+    update("xn:store('db','r',<r><a/></r>)");
+    final NodeSubtreeParser content = handler -> {
+      handler.text(new Str("x"));
+      handler.startElement(new QNm("s"));
+      handler.endElement(new QNm("s"));
+    };
+    final XmlDBNode root = store.lookup("db").getDocument("r").getFirstChild();
+    final XmlDBNode inserted = switch (call) {
+      case "prepend" -> root.prepend(content);
+      case "append" -> root.append(content);
+      default -> root.getFirstChild().replaceWith(content);
+    };
+    assertEquals(Kind.TEXT, inserted.getKind(), "the call returns the first new node");
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    assertEquals(expected, document());
+  }
+
+  /**
+   * Clause 8: the caller learns why the call failed, also when the writer can no longer be rolled
+   * back.
+   */
+  @Test
+  void theFailureOfTheContentIsReportedWhenTheRollbackFailsToo() {
+    storeWith("<!--c-->", "");
+    final String document = document();
+    final IllegalStateException cause = new IllegalStateException("the content breaks off");
+    final NodeSubtreeParser content = handler -> {
+      final XmlNodeTrx writer = session().getNodeTrx().orElseThrow();
+      writer.rollback();
+      writer.close();
+      throw cause;
+    };
+    final XmlDBNode node = store.lookup("db").getDocument("r");
+    assertSame(cause, assertThrows(IllegalStateException.class, () -> node.append(content)));
+    assertEquals(1, cause.getSuppressed().length, "the failure of the rollback is attached");
+    assertFalse(session().hasRunningNodeWriteTrx());
+    assertEquals(document, document());
+  }
+
+  /** Clause 8 for a document that is added to an existing resource. */
+  @Test
+  void theFailureOfADocumentIsReportedWhenTheRollbackFailsToo() {
+    storeWith("<!--c-->", "");
+    final String document = document();
+    final IllegalStateException cause = new IllegalStateException("the content breaks off");
+    final NodeSubtreeParser content = handler -> {
+      final XmlNodeTrx writer = session().getNodeTrx().orElseThrow();
+      writer.rollback();
+      writer.close();
+      throw cause;
+    };
+    final XmlDBCollection collection = store.lookup("db");
+    assertSame(cause, assertThrows(IllegalStateException.class, () -> collection.add("r", content)));
+    assertEquals(1, cause.getSuppressed().length, "the failure of the rollback is attached");
     assertEquals(document, document());
   }
 

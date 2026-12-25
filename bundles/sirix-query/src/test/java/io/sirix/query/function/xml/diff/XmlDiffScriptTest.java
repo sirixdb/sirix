@@ -16,11 +16,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -142,6 +147,48 @@ final class XmlDiffScriptTest {
       at(1, w -> w.insertCommentAsRightSibling("c")).accept(writer);
       newRoot.accept(writer);
     }, "insert nodes <!--c--> after sdb:select-item($doc, 1)", "replace node sdb:select-item($doc, 1) with <s/>");
+  }
+
+  /**
+   * The nodes that stay on their side of the root element have no operation of their own, whatever
+   * happens to the nodes next to them.
+   */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(delimiter = '|',
+      value = {"replace|", "insert before|insert nodes <!--n--> before sdb:select-item($doc, 2)",
+          "insert behind|insert nodes <!--n--> before sdb:select-item($doc, 5)",
+          "delete before|delete nodes sdb:select-item($doc, 1)", "delete behind|delete nodes sdb:select-item($doc, 5)"})
+  void theNodesThatStayBesideAReplacedRootElementAreNotWritten(final String edit, final String operation) {
+    // The nodes in document order: 1 and 2 before the root element 3, 5 and 4 behind it.
+    final XmlResourceSession session = replay.create(RESOURCE, "<!--a--><?p x?><r/>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      at(3, w -> w.insertPIAsRightSibling("q", "y")).accept(writer);
+      at(3, w -> w.insertCommentAsRightSibling("b")).accept(writer);
+      writer.commit();
+      at(3, w -> w.replaceNode(XmlShredder.createStringReader("<s/>"))).accept(writer);
+      switch (edit) {
+        case "insert before" -> at(1, w -> w.insertCommentAsRightSibling("n")).accept(writer);
+        case "insert behind" -> at(5, w -> w.insertCommentAsLeftSibling("n")).accept(writer);
+        case "delete before" -> at(1, XmlNodeTrx::remove).accept(writer);
+        case "delete behind" -> at(5, XmlNodeTrx::remove).accept(writer);
+        default -> {
+          // The root element is the only difference.
+        }
+      }
+      writer.commit();
+    }
+
+    final String script = replay.diff(RESOURCE, 2, 3);
+
+    final List<String> operations = script.lines().filter(line -> line.startsWith("  ")).map(String::strip).toList();
+    final Set<String> expected = new HashSet<>(Set.of("replace node sdb:select-item($doc, 3) with <s/>"));
+    if (operation != null) {
+      expected.add(operation);
+    }
+    assertEquals(expected, operations.stream().map(line -> line.replaceAll(",$", "")).collect(Collectors.toSet()));
+    assertEquals(expected.size(), operations.size(), script);
+    final int result = replay.run(RESOURCE, script);
+    assertEquals(XmlDiffReplay.nodes(session, 3), XmlDiffReplay.nodes(session, result), script);
   }
 
   /** A comment that is before the old root element and behind the new one changes its place. */

@@ -12,6 +12,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.service.InsertPosition;
+import io.sirix.service.xml.shredder.AbstractShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -399,6 +400,34 @@ final class XmlRootElementTest {
       }
       assertEquals(2, session.getMostRecentRevisionNumber());
       assertDocument(session, List.of("<!--c-->", NEW, "<?p x?>"));
+    }
+  }
+
+  /**
+   * Clause 7 for a content handler, which has no import around it: a comment that was inserted before
+   * the element was refused is not committed, and a refusal that inserted nothing costs nothing.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aContentHandlerWhoseElementIsRefusedCommitsNoPart(final boolean commentFirst) {
+    final List<String> document = List.of("<!--c-->", OLD);
+    try (final XmlResourceSession session = database.beginResourceSession(TARGET)) {
+      write(session, document);
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        moveToRootElement(writer);
+        final AbstractShredder handler = new AbstractShredder(writer, InsertPosition.AS_RIGHT_SIBLING) {};
+        if (commentFirst) {
+          handler.processComment("part");
+        }
+        assertThrows(IllegalStateException.class, () -> handler.processStartTag(new QNm("s")));
+        if (commentFirst) {
+          assertThrows(SirixUsageException.class, writer::commit);
+          writer.rollback();
+        } else {
+          writer.commit();
+        }
+      }
+      assertDocument(session, document);
     }
   }
 

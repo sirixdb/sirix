@@ -668,28 +668,35 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   public XmlDBNode append(final Kind kind, final QNm name, final Atomic value) {
     if (isWtx) {
       moveRtx();
-      final XmlNodeTrx wtx = (XmlNodeTrx) rtx;
       try {
-        return append(wtx, kind, name, value);
-      } catch (final SirixException e) {
-        wtx.close();
-        throw new DocumentException(e);
+        return append((XmlNodeTrx) rtx, kind, name, value);
+      } catch (final DocumentException e) {
+        ((XmlNodeTrx) rtx).rollback();
+        rtx.close();
+        throw e;
       }
     } else {
-      try (final XmlNodeTrx wtx = getWtx()) {
+      final boolean opened = opensWriter();
+      final XmlNodeTrx wtx = getWtx();
+      try {
         return append(wtx, kind, name, value);
-      } catch (final SirixException e) {
-        throw new DocumentException(e);
+      } catch (final RuntimeException e) {
+        release(wtx, opened, e);
+        throw e;
       }
     }
   }
 
   private XmlDBNode append(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value) {
-    if (wtx.hasFirstChild()) {
-      wtx.moveToLastChild();
-      insertNodeAsRightSibling(wtx, kind, name, value);
-    } else {
-      insertNodeAsFirstChild(wtx, kind, name, value);
+    try {
+      if (wtx.hasFirstChild()) {
+        wtx.moveToLastChild();
+        insertNodeAsRightSibling(wtx, kind, name, value);
+      } else {
+        insertNodeAsFirstChild(wtx, kind, name, value);
+      }
+    } catch (final SirixException e) {
+      throw new DocumentException(e);
     }
 
     return new XmlDBNode(wtx, collection);
@@ -1077,20 +1084,16 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       moveRtx();
       try {
         return insertAfter((XmlNodeTrx) rtx, kind, name, value);
-      } catch (final SirixException e) {
+      } catch (final DocumentException e) {
         ((XmlNodeTrx) rtx).rollback();
         rtx.close();
-        throw new DocumentException(e);
+        throw e;
       }
     } else {
       final boolean opened = opensWriter();
       final XmlNodeTrx wtx = getWtx();
       try {
         return insertAfter(wtx, kind, name, value);
-      } catch (final SirixException e) {
-        final DocumentException failure = new DocumentException(e);
-        release(wtx, opened, failure);
-        throw failure;
       } catch (final RuntimeException e) {
         release(wtx, opened, e);
         throw e;
@@ -1098,9 +1101,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     }
   }
 
-  private XmlDBNode insertAfter(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value)
-      throws SirixException {
-    insertNodeAsRightSibling(wtx, kind, name, value);
+  private XmlDBNode insertAfter(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value) {
+    try {
+      insertNodeAsRightSibling(wtx, kind, name, value);
+    } catch (final SirixException e) {
+      throw new DocumentException(e);
+    }
 
     return new XmlDBNode(wtx, collection);
   }
