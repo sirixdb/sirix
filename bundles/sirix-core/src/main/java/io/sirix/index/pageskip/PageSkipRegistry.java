@@ -3,8 +3,6 @@
  */
 package io.sirix.index.pageskip;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import org.roaringbitmap.RoaringBitmap;
 
 import java.util.Objects;
@@ -163,16 +161,5 @@ public final class PageSkipRegistry {
   // Package-private helper for diagnostic toString in tests.
   static int size() {
     return REGISTRY.size();
-  }
-
-  /** For tests: raw access to a handle's backing map for assertions. */
-  static Int2ObjectMap<RoaringBitmap> snapshot(final Handle h) {
-    if (h == null)
-      return new Int2ObjectOpenHashMap<>();
-    final Int2ObjectOpenHashMap<RoaringBitmap> out = new Int2ObjectOpenHashMap<>(h.byNameKey.size());
-    for (final var e : h.byNameKey.entrySet()) {
-      out.put(e.getKey().intValue(), e.getValue().bitmap);
-    }
-    return out;
   }
 }

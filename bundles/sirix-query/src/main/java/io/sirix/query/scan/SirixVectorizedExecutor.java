@@ -503,18 +503,24 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
       private JsonNodeReadOnlyTrx cursor(final JsonResourceSession session, final int revision) {
         final JsonNodeReadOnlyTrx current = cursor;
-        // The owner of the session may close it, for example to let a truncation proceed (TXN-404).
-        if (current != null && cursorSession == session && cursorRevision == revision && !current.isClosed()) {
-          return current;
-        }
-        return rebindCursor(session, revision);
+        return serves(current, session, revision)
+            ? current
+            : rebindCursor(session, revision);
+      }
+
+      /**
+       * The owner of the session may close the cursor, for example to let a truncation proceed (TXN-404).
+       */
+      private boolean serves(final @Nullable JsonNodeReadOnlyTrx current, final JsonResourceSession session,
+          final int revision) {
+        return current != null && cursorSession == session && cursorRevision == revision && !current.isClosed();
       }
 
       private synchronized JsonNodeReadOnlyTrx rebindCursor(final JsonResourceSession session, final int revision) {
         if (isClosed() && !isEnteredByCurrentThread()) {
           throw new IllegalStateException("Vectorized executor lifecycle is closed");
         }
-        if (cursor == null || cursor.isClosed() || cursorSession != session || cursorRevision != revision) {
+        if (!serves(cursor, session, revision)) {
           closeCursor();
           // Later queries on this thread reuse the cursor, whatever becomes of the one that opened it.
           cursor = ReadTransactionScope.outside(() -> session.beginNodeReadOnlyTrx(revision));

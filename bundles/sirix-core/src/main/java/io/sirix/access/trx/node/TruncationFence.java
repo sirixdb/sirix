@@ -135,11 +135,11 @@ final class TruncationFence {
   boolean publishIfCurrent(final Admission admitted, final Runnable publication) {
     checking.lock();
     try {
-      if (!isCurrent(admitted)) {
-        return false;
+      final boolean current = isCurrent(admitted);
+      if (current) {
+        publication.run();
       }
-      publication.run();
-      return true;
+      return current;
     } finally {
       checking.unlock();
     }
