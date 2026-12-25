@@ -164,7 +164,7 @@ internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
 
     private fun assertClasses(rows: List<Row>, expected: Map<List<JsonObject>, Int>) {
         assertOrderedPrefixes(rows)
-        assertEquals(expected, rows.associate { it.segments to it.references })
+        assertEquals(expected.mapValues { it.value.toLong() }, rows.associate { it.segments to it.references })
     }
 
     private fun assertOrderedPrefixes(rows: List<Row>) {

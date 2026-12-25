@@ -118,7 +118,7 @@ internal abstract class RestPathSummaryFixture {
             read(get("/$db/$resource/pathSummary$query", "application/json"), expectedRevision)
     }
 
-    data class Row(val nodeKey: Long, val path: String, val references: Int, val level: Int, val segments: List<JsonObject>)
+    data class Row(val nodeKey: Long, val path: String, val references: Long, val level: Int, val segments: List<JsonObject>)
 
     companion object {
         private val json = JsonFactory()
@@ -133,11 +133,11 @@ internal abstract class RestPathSummaryFixture {
                 val references = integer(row, "references")
                 val level = integer(row, "level")
                 assertTrue(nodeKey > 0, "synthetic root or invalid index key: $row")
-                assertTrue(references in 1..Int.MAX_VALUE && level in 1..Int.MAX_VALUE, row.encode())
+                assertTrue(references in 1..Long.MAX_VALUE && level in 1..Int.MAX_VALUE, row.encode())
                 assertTrue(row.getValue("path") is String, row.encode())
                 val segments = row.getJsonArray("segments")
                 assertEquals(level, segments.size().toLong(), row.encode())
-                Row(nodeKey, row.getString("path"), references.toInt(), level.toInt(), segments.objects().map(::segment))
+                Row(nodeKey, row.getString("path"), references, level.toInt(), segments.objects().map(::segment))
             }
         }
 
