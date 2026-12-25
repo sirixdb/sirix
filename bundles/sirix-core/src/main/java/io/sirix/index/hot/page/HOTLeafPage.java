@@ -1789,6 +1789,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     return keyLength(index);
   }
 
+  /** Whether the key at {@code index} has more than {@code bytes} bytes. */
+  public boolean isKeyLongerThan(final int index, final int bytes) {
+    Objects.checkIndex(index, entryCount);
+    // The shortest key of a stored leaf answers this without a look at the entry.
+    return packedBody != null && commonPrefixLen + packedBody.shortestTail() > bytes || keyLength(index) > bytes;
+  }
+
   private int keyLength(final int index) {
     return commonPrefixLen + (packedBody == null
         ? Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, slotOffsets[index]))

@@ -524,6 +524,11 @@ public final class HOTLeafBody {
         : (int) span(index, leastKey, keyTotal, keyColumn, keyWidth);
   }
 
+  /** Length that no key tail falls below. */
+  int shortestTail() {
+    return leastKey;
+  }
+
   /** Common length of every key tail, or -1. */
   int uniformSuffixLength() {
     return keyWidth == 0
