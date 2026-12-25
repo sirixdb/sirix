@@ -1,5 +1,6 @@
 package io.sirix.query.function.xml.temporal;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -106,7 +107,8 @@ final class XmlValidTimeCreationTest {
         "xn:load('db','refused','" + source.toUri() + "',{" + options + "})")) {
       final XmlValidTimeFixture missing = new XmlValidTimeFixture(Files.createTempDirectory(directory, "missing"));
       final QueryException refused = assertThrows(QueryException.class, () -> missing.query(call), call);
-      assertTrue(refused.getMessage().contains(named), refused.getMessage());
+      final String message = requireNonNull(refused.getMessage());
+      assertTrue(message.contains(named), message);
       assertFalse(Files.exists(missing.location().resolve("db")), call + " created the database");
 
       final XmlValidTimeFixture existing = new XmlValidTimeFixture(Files.createTempDirectory(directory, "existing"));
