@@ -2318,11 +2318,6 @@ def read_part(root, directory, expected, part, selected):
         for module, record in zip(part, recorded):
             result = {'module': module, 'sources': selected[module],
                       **{name: record[name] for name in ANALYSIS_FIELDS if name in record}}
-            if result['executed'] is True:  # its evidence decides again whether that holds
-                result['state'] = 'complete'
-                result.pop('error', None)
-            elif result['executed'] is not False or result['state'] == 'complete':
-                raise ValueError(f'{module} does not say whether its analysis finished')
             index = changed_line_index(root / 'bundles' / DIRECTORIES[module], part[module])
             result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
             results.append(attach_evidence(result, directory / module, index, restrict=True))

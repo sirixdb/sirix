@@ -251,9 +251,11 @@ class ReadersTest(unittest.TestCase):
         self.assertFalse(self.reads(self.UP + '"docs"', 'docs/a.md', suffix='json'))
 
     def test_a_project_without_a_literal_directory_stops_the_rule(self):
-        for settings in ("include(':a')\n", "project(':a').projectDir = file('bundles/a')\n",
-                         "include(':a')\nproject(':a').projectDir = file(where)\n", 'nothing'):
-            with self.subTest(settings=settings), self.assertRaises(ValueError):
+        for settings, named in (("include(':a')\n", ': a$'),
+                                ("project(':a').projectDir = file('bundles/a')\n", ': a$'),
+                                ("include(':a')\nproject(':a').projectDir = file(where)\n", ': a$'),
+                                ('nothing', '')):
+            with self.subTest(settings=settings), self.assertRaisesRegex(ValueError, named):
                 self.modules('', settings=settings)
 
 
@@ -304,10 +306,12 @@ class CommandLineTest(unittest.TestCase):
             (root / 'docs').mkdir()
             (root / 'docs/übersicht of all.md').write_text('text')
             self.commit(root)
+            # Neither a file that is not committed nor a commit of main is a change of the topic.
             self.git(root, 'checkout', '-q', 'main')
             (root / 'justfile').write_text('main moved on')
             base = self.commit(root)
             self.git(root, 'checkout', '-q', 'topic')
+            (root / 'settings.gradle').write_text((root / 'settings.gradle').read_text() + '// x\n')
             arguments = ('plan', '--event', 'pull_request', '--base-sha', base, '--root', root)
             code, outputs, summary, _ = self.run_main(*arguments)
             self.assertEqual((code, outputs['TestCore'], outputs['Build']), (0, 'false', 'true'))
@@ -317,11 +321,22 @@ class CommandLineTest(unittest.TestCase):
             # A file that leaves a module affects the module it left, whatever is listed before it.
             (root / '.github/evidence').mkdir(parents=True)
             (root / '.github/evidence/a.json').write_text('{}')
+            self.git(root, 'checkout', '-q', 'settings.gradle')
             self.git(root, 'mv', 'bundles/sirix-core/moved.md', 'docs/moved.md')
             self.commit(root)
             _, outputs, summary, _ = self.run_main(*arguments)
             self.assertEqual(outputs['TestCore'], 'true')
             self.assertIn('| bundles/sirix-core/moved.md is part of sirix-core |', summary)
+
+    def test_the_plan_of_this_repository_is_printed(self):
+        head = self.git(ROOT, 'rev-parse', 'HEAD')
+        out = io.StringIO()
+        with patch.dict(os.environ, {'GITHUB_OUTPUT': '', 'GITHUB_STEP_SUMMARY': ''}), \
+                contextlib.redirect_stdout(out):
+            code = ci_scope.main(['plan', '--event', 'pull_request', '--base-sha', head])
+        plan = json.loads(out.getvalue())
+        self.assertEqual((code, set(plan)), (0, set(ci_scope.JOBS)))
+        self.assertEqual(plan['TestCore'], {'run': True, 'reason': 'no changed path was found'})
 
     def test_parts_and_analysis_reach_the_plan(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -423,8 +438,8 @@ class CommandLineTest(unittest.TestCase):
         results = {name: 'success' if entry['run'] else 'skipped' for name, entry in plan.items()}
         results.update(MutationTesting='failure', MutationTestingRest='cancelled')
         code, document, summary, _ = self.verdict(
-            json.dumps(plan), results, '--advisory', 'MutationTesting',
-            '--advisory', 'MutationTestingRest')
+            json.dumps(plan), results, '--advisory', 'MutationTestingRest',
+            '--advisory', 'MutationTesting')
         self.assertEqual((code, document['passed']), (0, True))
         for check, state in (('PIT changed-source mutation testing', 'failed'),
                              ('PIT changed-source mutation testing (REST with Keycloak)',

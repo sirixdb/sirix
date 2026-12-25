@@ -157,8 +157,7 @@ def read_modules(root):
         literals = set()
         for source in [root / directory / 'build.gradle', *(root / directory / 'src').rglob('*')]:
             if source.suffix in SOURCE_SUFFIXES and source.is_file():
-                literals |= named_paths(root, source.read_text(encoding='utf-8',
-                                                               errors='replace'))
+                literals |= named_paths(root, source.read_text(encoding='utf-8'))
         modules[name] = Module(directory, frozenset(dependencies), frozenset(literals))
     return modules
 
@@ -308,8 +307,6 @@ def append(path, text):
 
 def run_plan(args):
     if args.event == PULL_REQUEST:
-        if not args.base_sha:
-            raise ValueError('a pull request needs --base-sha')
         paths, modules = changed_paths(args.root, args.base_sha), read_modules(args.root)
     else:
         paths, modules = [], {}

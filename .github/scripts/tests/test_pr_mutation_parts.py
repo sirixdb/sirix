@@ -288,6 +288,7 @@ class PartRunTest(unittest.TestCase):
 
     def test_the_command_line_names_a_part(self):
         self.assertEqual(mutation.parse_part('3/10'), (3, 10))
+        self.assertEqual(mutation.parse_part('10/10'), (10, 10))
         for text in ('0/3', '4/3', '3', '1/0', '-1/2', '1/2/3', ' 1/2'):
             with self.subTest(text=text), self.assertRaises(mutation.argparse.ArgumentTypeError):
                 mutation.parse_part(text)
@@ -406,9 +407,17 @@ class JudgePartsTest(unittest.TestCase):
             'torn census': lambda work: (work.evidence / second / 'sirix-core' / mutation.CENSUS_FILE)
             .write_text('{'),
         }
+        reasons = {'missing': 'it left no evidence', 'twice': 'its evidence was made for',
+                   'another revision': 'its evidence was made for',
+                   'another module': 'it does not report exactly its modules',
+                   'not an object': 'the evidence of the part is unusable: '}
         for name, spoil in cases.items():
             with self.subTest(case=name):
                 code, results, summary = self.spoiled(spoil)
+                if name in reasons:
+                    part = results['modules'][1]
+                    self.assertEqual((part['state'], part['sources']), ('error', sorted(CHANGED)))
+                    self.assertIn(reasons[name], part['error'])
                 self.assertEqual(code, 1)
                 states = {module['part']: module['state'] for module in results['modules']}
                 self.assertEqual(set(states), {'1 of 3', '2 of 3', '3 of 3'})
@@ -431,6 +440,33 @@ class JudgePartsTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn('a.Foo:11', summary)
             self.assertIn('no part measured it', summary)
+
+    def test_only_a_changed_line_mutant_that_nobody_judged_is_named_and_once(self):
+        source = 'src/main/kotlin/a/b/Foo.kt'
+
+        def census(line, index, name='Foo'):
+            record = json.loads(census_record(line, klass=f'a.b.{name}', source=f'{name}.kt',
+                                              indexes=(index,)))
+            return mutation.census_identity(record), {'line': line, 'source': f'{name}.kt'}
+        reported, generated, lost = census(10, 1), census(11, 2), census(12, 3)
+        off_the_diff = dict([census(99, 4), census(10, 5, 'Neighbour')])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'bundles/sirix-core' / source
+            path.parent.mkdir(parents=True)
+            path.write_text('package a.b\nclass Foo\n')
+            # The first part reported one mutant and removed a compiler-generated one (CONV-205);
+            # each part's census holds the mutants of the other part's lines.
+            parts = [{'module': CORE, 'sources': [source], 'state': 'complete',
+                      '_mutants': [{'identity': reported[0]}], '_generated': dict([generated]),
+                      '_census': {**off_the_diff, **dict([lost])}},
+                     {'module': CORE, 'sources': [source], 'state': 'complete', '_mutants': [],
+                      '_generated': {}, '_census': {**off_the_diff, **dict([reported, generated, lost])}}]
+            changed = {CORE: {source: [10, 11, 12]}}
+            found = list(mutation.unmeasured_mutants(Path(temp), parts, changed))
+            self.assertEqual([result is parts[0] for result, _ in found], [True])
+            self.assertTrue(found[0][1].startswith('a.b.Foo:12 '), found[0][1])
+            parts[1]['state'] = 'timed out'
+            self.assertEqual(list(mutation.unmeasured_mutants(Path(temp), parts, changed)), [])
 
     def test_a_job_without_a_changed_source_judges_its_entries_only(self):
         with checkout() as work, work.tools():
