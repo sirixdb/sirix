@@ -1246,7 +1246,7 @@ tests = ["io.sirix.query.function.xml.temporal.XmlValidTimeRecordTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.ValidTimeBoundReader"
-tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest"]
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidAt"
@@ -1270,11 +1270,11 @@ tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexEndToEndTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetValidFrom"
-tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest"]
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetValidTo"
-tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest"]
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.access.ValidTimeConfig"

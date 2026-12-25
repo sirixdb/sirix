@@ -43,7 +43,8 @@ final class ValidTimeBoundReader {
       return null;
     }
     if (item instanceof XmlDBNode node) {
-      final XmlValidTimePaths paths = pathsOrNull(config);
+      // Parsed with the configuration, not here: this runs once per row.
+      final XmlValidTimePaths paths = config.getXmlValidTimePaths();
       return paths == null
           ? null
           : ofElement(node, paths, start);
@@ -53,15 +54,6 @@ final class ValidTimeBoundReader {
             ? config.getNormalizedValidFromPath()
             : config.getNormalizedValidToPath())
         : null;
-  }
-
-  /** Nothing for a path of a resource created before CONF-112: it names no bound of an element. */
-  private static @Nullable XmlValidTimePaths pathsOrNull(final ValidTimeConfig config) {
-    try {
-      return XmlValidTimePaths.of(config);
-    } catch (final IllegalArgumentException unsupported) {
-      return null;
-    }
   }
 
   private static @Nullable DateTime ofElement(final XmlDBNode node, final XmlValidTimePaths paths,

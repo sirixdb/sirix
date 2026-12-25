@@ -9,7 +9,8 @@ section: Added
   elements (`validFrom`, `Q{uri}validFrom`), and they are read as JSON bounds are: a missing or
   unparseable bound is unbounded, and a record without any bound never matches. `sdb:valid-from` and
   `sdb:valid-to` answer for XML elements too. Both functions scan the revision; there is no index for
-  XML yet, so `autoCreateValidTimeIndex` with true is refused. The disk format does not change
+  XML yet, so `autoCreateValidTimeIndex` is refused as an unknown option. The disk format does not
+  change
   ([VER-402](spec/VER-versioning-bitemporal.md#ver-402--xml-valid-time-records),
   [CONF-112](spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource),
   [QRY-910](spec/QRY-query-execution.md#qry-910--xml-temporal-functions)).

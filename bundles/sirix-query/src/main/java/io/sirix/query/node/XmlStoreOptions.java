@@ -34,7 +34,6 @@ public final class XmlStoreOptions {
   private static final String VALID_FROM_PATH = "validFromPath";
   private static final String VALID_TO_PATH = "validToPath";
   private static final String USE_CONVENTIONAL_VALID_TIME = "useConventionalValidTime";
-  private static final String AUTO_CREATE_VALID_TIME_INDEX = "autoCreateValidTimeIndex";
 
   private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null, null, null);
 
@@ -107,7 +106,6 @@ public final class XmlStoreOptions {
         case VALID_FROM_PATH -> validFromPath = string(value, name, function);
         case VALID_TO_PATH -> validToPath = string(value, name, function);
         case USE_CONVENTIONAL_VALID_TIME -> conventionalValidTime = bool(value, name, function);
-        case AUTO_CREATE_VALID_TIME_INDEX -> refuseIndex(bool(value, name, function), function);
         default -> throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
             "Unknown option %s of %s: the options are %s, %s, %s, %s, %s, %s and %s", name, function, HASH_TYPE,
             DESCENDANT_COUNTS, COMMIT_MESSAGE, COMMIT_TIMESTAMP, VALID_FROM_PATH, VALID_TO_PATH,
@@ -146,18 +144,6 @@ public final class XmlStoreOptions {
           VALID_FROM_PATH, VALID_TO_PATH, function, refused.getMessage());
     }
     return config;
-  }
-
-  /**
-   * CONF-112: an XML resource has no valid-time index yet, so a call that asks for one is refused
-   * instead of leaving a resource the caller believes to be indexed.
-   */
-  private static void refuseIndex(final boolean requested, final String function) {
-    if (requested) {
-      throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,
-          "Option %s of %s must be false: XML resources have no valid-time index yet, their temporal functions scan",
-          AUTO_CREATE_VALID_TIME_INDEX, function);
-    }
   }
 
   /** A boolean, or its text as {@code jn:store} reads it: the string "false" is false. */

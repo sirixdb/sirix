@@ -4,6 +4,7 @@ import static java.util.Objects.requireNonNull;
 
 import io.sirix.utils.XMLToken;
 import java.nio.charset.StandardCharsets;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Where one valid-time bound of an XML record is: an attribute or a direct child element of the
@@ -32,31 +33,45 @@ public record XmlValidTimePath(boolean attribute, String namespaceUri, String lo
    *         names the path
    */
   public static XmlValidTimePath parse(final String path) {
+    final XmlValidTimePath step = parseOrNull(path);
+    if (step == null) {
+      throw refused(path);
+    }
+    return step;
+  }
+
+  /**
+   * Parses one configured path without raising. A configuration may hold a JSON path, or a path of a
+   * resource created before CONF-112, and those must not cost an exception wherever they are read.
+   *
+   * @param path the path as configured
+   * @return the parsed path, or {@code null} if it is not one step of the forms above
+   */
+  public static @Nullable XmlValidTimePath parseOrNull(final String path) {
     final boolean attribute = requireNonNull(path, "path must not be null").startsWith("@");
     final String name = attribute
         ? path.substring(1)
         : path;
     if (!name.startsWith(BRACED_URI)) {
-      return step(path, attribute, "", name);
+      return step(attribute, "", name);
     }
     final int end = name.indexOf('}');
     if (end == -1) {
-      throw refused(path);
+      return null;
     }
     final String namespaceUri = name.substring(BRACED_URI.length(), end);
     if (namespaceUri.contains("{")) {
-      throw refused(path);
+      return null;
     }
-    return step(path, attribute, namespaceUri, name.substring(end + 1));
+    return step(attribute, namespaceUri, name.substring(end + 1));
   }
 
-  private static XmlValidTimePath step(final String path, final boolean attribute, final String namespaceUri,
+  private static @Nullable XmlValidTimePath step(final boolean attribute, final String namespaceUri,
       final String localName) {
     // Everything a longer path, a prefix, a wildcard or a predicate needs is no NCName character.
-    if (!XMLToken.isNCName(localName.getBytes(StandardCharsets.UTF_8))) {
-      throw refused(path);
-    }
-    return new XmlValidTimePath(attribute, namespaceUri, localName);
+    return XMLToken.isNCName(localName.getBytes(StandardCharsets.UTF_8))
+        ? new XmlValidTimePath(attribute, namespaceUri, localName)
+        : null;
   }
 
   private static IllegalArgumentException refused(final String path) {

@@ -2,7 +2,6 @@ package io.sirix.query.function.xml.temporal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,10 +97,8 @@ final class XmlValidTimeCreationTest {
       "'validFromPath':'@validFrom','validToPath':() | validToPath",
       "'useConventionalValidTime':'yes' | useConventionalValidTime",
       "'useConventionalValidTime':() | useConventionalValidTime",
-      "'autoCreateValidTimeIndex':'yes' | autoCreateValidTimeIndex",
-      // The index does not exist for XML yet: refused, never ignored.
-      "'autoCreateValidTimeIndex':true(),'validFromPath':'@validFrom','validToPath':'@validTo' | autoCreateValidTimeIndex",
-      "'autoCreateValidTimeIndex':'true' | autoCreateValidTimeIndex"})
+      // The index of VER-403 does not exist for XML yet, so its option is an unknown member.
+      "'autoCreateValidTimeIndex':false(),'validFromPath':'@validFrom','validToPath':'@validTo' | autoCreateValidTimeIndex"})
   void aRefusedOptionLeavesNothingBehind(final String options, final String named) throws IOException {
     final Path source = Files.writeString(directory.resolve("source.xml"), "<a/>");
     for (final String call : List.of("xn:store('db','refused',<a/>,{" + options + "})",
@@ -117,16 +114,6 @@ final class XmlValidTimeCreationTest {
       assertThrows(QueryException.class, () -> existing.query(call), call);
       assertEquals(List.of("kept"), resources(existing), call);
     }
-  }
-
-  /** {@code false} asks for what this version does, so it is accepted. */
-  @Test
-  void decliningTheIndexIsAccepted() {
-    final XmlValidTimeFixture fixture = new XmlValidTimeFixture(directory.resolve("stores"));
-    fixture.store("<a/>", XmlValidTimeFixture.ATTRIBUTES + ",'autoCreateValidTimeIndex':false()");
-    assertEquals(ATTRIBUTES, paths(fixture, XmlValidTimeFixture.RESOURCE));
-    fixture.query("xn:store('db','plain',<a/>,{'autoCreateValidTimeIndex':'false'})");
-    assertNull(paths(fixture, "plain"));
   }
 
   private static List<String> resources(final XmlValidTimeFixture fixture) {
