@@ -1351,7 +1351,7 @@ Let a transaction add `n` values to a dictionary.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`splitLeafAndDischargeOverflow`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`leafSplitKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshHeightsAboveTouched`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`dropCutAwayBranches`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`updateValue`
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`splitLeafAndDischargeOverflow`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`leafSplitKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`subInsertKeepsTrieCondition`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`refreshHeightsAboveTouched`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`dropCutAwayBranches`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`updateValue`
 - **Verified by:** [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. The bounded property test runs in the default lane; the search over 20 million operations which accompanied the change is recorded in its write-up and is not repeated in CI. No sequence of inserts is known that builds the shape of `HOTStraddlingLastChildTest`; it is assembled by hand.
@@ -1378,6 +1378,8 @@ a leaf page with many keys does.
   significant than the bit of its parent (I11), so the split of such a leaf MUST NOT become a node
   below that parent. Nor may its bit become the parent's own most significant bit unless it is still
   less significant than the bit of the node above.
+  This holds as well for an insert which starts below a node and does not
+  see it: the node MUST be asked before anything is published.
 - **What a cut leaves behind.** When a node is cut between two children, a branch whose zero-side
   lies in front of the cut is no branch of the rear part any more. The rear part MUST NOT carry the
   bit of such a branch in the partial keys of the children behind it. Its first partial key is then

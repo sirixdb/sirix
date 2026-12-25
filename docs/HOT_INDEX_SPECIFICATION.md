@@ -1449,13 +1449,20 @@ The branch path needs no such question: its β is a mismatch bit and its insert 
 as in the published algorithm. A decline hands the overflow to the complete-frontier splice, which
 splits the smallest complete frontier around `K` and copies one leaf.
 
-*Reachability.* The nested case was reached by 17 to 19 ordinary inserts with values of 8 to 32 KB,
-where a leaf overflows with four keys (`HOTLargeValueInsertTest`). In that shape the straddling leaf
-is the *first* child of its node. It can be no other child there: `K` with a 0 at β sorts before every
-key with a 1 at β, so a sub-insert that keeps the order puts it into the first child. The fold into a
-full parent throws only for a *last* child, because `freshBitLandsBesideSlot` declines the others.
-No insert sequence is known that builds it, and the search of the write-up looked for it after every
-operation; `HOTStraddlingLastChildTest` assembles it by hand.
+A sub-insert has a route which starts below a node and does not show it. The node is therefore asked
+before the sub-insert starts (`subInsertKeepsTrieCondition`, §4.5.4), at all three places which start
+one.
+
+*Reachability.* Ordinary inserts with values of 8 to 32 KB, where a leaf overflows with four keys, reach
+the nested case in 17 to 19 puts and the sub-insert below a node in 12 (`HOTLargeValueInsertTest`). The
+straddling leaf starts as the *first* child of its node: `K` with a 0 at β sorts before every key with
+a 1 at β, so a sub-insert that keeps the order puts it there. A later insert can put a new first child
+in front of it, so it can also stand in the middle; 11 puts of 32,000 bytes build that:
+`33c7 39c1 3bc7 39c3 39c5 33d7 3b47 3185 3981 3945 3145` leaves `{3185, 33c7}`, which spans bit 6, as
+the second child of a node on bits 8 and 11. The fold into a full parent throws only for a *last*
+child, because `freshBitLandsBesideSlot` declines the others. No insert sequence is known that builds
+it: the search of the write-up looked for it after every operation. `HOTStraddlingLastChildTest`
+assembles it by hand.
 
 **Placement of a β ∈ D fold.** Both β ∈ D folds keep the slot's partial for the β = 0 half and insert
 the β = 1 half at `partial | βbit`, at that partial's ascending position. The two halves are one key
@@ -1659,7 +1666,14 @@ points pass), and `isSplitHalfDirectionOneSafe` asks it for a sub-insert into a 
 split half, which is not on the spine at all. All of them share one walk (`extremeKeepsSpineOrder`),
 which stops at the first level whose slot has a neighbour on the side the extreme moves.
 
-**A split-half sub-insert must not split its child at the half's own bit.** Case 2's C2 arm
+**A sub-insert must not give its child a root bit the node above does not admit.** The sub-insert
+works on a route which starts at the child, so it cannot see that a leaf it splits has keys on both
+sides of a bit at or above the node's MSB. `subInsertKeepsTrieCondition` asks before it starts, from
+the MSDB of `K` with the child's extremes, and a decline goes to the complete frontier. It is asked in
+case 1, for the boundary child in case 5, and for a split half in case 2. Case 1 did not ask before
+FMT-309, and case 5 asked about `K`'s own mismatch bit only, not about the keys the leaf holds.
+
+**A split-half sub-insert, in detail.** Case 2's C2 arm
 measures the split halves before the sub-insert and re-splits the original node afterwards, so the
 half's MSB is the same both times while the affected child is not: the sub-insert splits whichever
 leaf `K` lands in at that union's MSDB, and a leaf whose keys span a bit at or above the half's MSB
@@ -1696,8 +1710,9 @@ a cheap decline to the complete frontier, which places `K` correctly either way.
 Cases, in order:
 
 1. β ∈ D(d*), d* not full: new leaf {K}, `addChildAtCombination(d*, subtreePrefix | βbit)`; on a
-   partial-key collision try, in order, `subInsertAt` into the affected child if it keeps I8 and the
-   spine's order at the child's depth (`#tryBranchIncremental` ("C2 -- comboPartial coincides")), a leaf-pair splice, an opposite-frontier wrap;
+   partial-key collision try, in order, `subInsertAt` into the affected child if it keeps I8, the
+   spine's order at the child's depth and the trie condition (a decline of the last goes straight to case 9;
+   `#tryBranchIncremental` ("C2 -- comboPartial coincides")), a leaf-pair splice, an opposite-frontier wrap;
    strand and malformation guards before publishing (`#branchAddStrandsExisting` and `#nodeStructurallyMalformed`, called from `#tryBranchIncremental` ("h:combo-site1")).
 2. β ∈ D(d*), d* full: `branchFullNodeAtExistingBit` → `foldIntoSplitHalf` → `publishFoldedSplit`.
    Declines before anything is allocated when the cascade above d* would not integrate cleanly
