@@ -37,10 +37,12 @@ import io.sirix.io.RevisionFileData;
 import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
 import io.sirix.io.ResourceFormatCompatibility;
 import io.sirix.io.SharedArenas;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.Writer;
 import io.sirix.io.filechannel.FileChannelReader;
 
@@ -99,6 +101,12 @@ public final class MMStorage implements IOStorage {
   private final Path revisionsFilePath;
 
   private final Path dataFilePath;
+
+  /**
+   * The key of this resource's {@link DurabilityFence}, normalized once: a writer is opened per
+   * commit.
+   */
+  private final Path fenceDirectory;
 
   private final SpillChannelHolder spillChannelHolder = new SpillChannelHolder();
 
@@ -237,6 +245,7 @@ public final class MMStorage implements IOStorage {
     final Path file = resourceConfig.resourcePath;
     revisionsFilePath = file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(REVISIONS_FILENAME);
     dataFilePath = file.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve(FILENAME);
+    fenceDirectory = dataFilePath.toAbsolutePath().normalize().getParent();
     byteHandlerPipeline = resourceConfig.byteHandlePipeline;
     this.cache = cache;
     this.revisionIndexHolder = revisionIndexHolder;
@@ -406,13 +415,17 @@ public final class MMStorage implements IOStorage {
       final Path revisionsOffsetFilePath = getRevisionFilePath();
 
       createRevisionsOffsetFileIfItDoesNotExist(revisionsOffsetFilePath);
-      final var dataFileChannel = createDataFileChannel(dataFilePath);
+      // Looked up for each writer: a fence ends with the open database, this storage may not.
+      final DurabilityFence fence = DurabilityFence.of(fenceDirectory);
+      final var dataFileChannel =
+          StorageChannels.writerChannel(fence, dataFilePath, createDataFileChannel(dataFilePath), false);
       // Write-through channels — see FileChannelStorage.createWriter for the rationale (the MM
       // backend shares FileChannelWriter for all writes).
-      final var revisionsOffsetFileChannel = FileChannel.open(revisionsOffsetFilePath, StandardOpenOption.READ,
-          StandardOpenOption.WRITE, StandardOpenOption.SYNC);
-      final var beaconDurableChannel =
-          FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC);
+      final var revisionsOffsetFileChannel =
+          StorageChannels.writerChannel(fence, revisionsOffsetFilePath, FileChannel.open(revisionsOffsetFilePath,
+              StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.SYNC), true);
+      final var beaconDurableChannel = StorageChannels.writerChannel(fence, dataFilePath,
+          FileChannel.open(dataFilePath, StandardOpenOption.WRITE, StandardOpenOption.DSYNC), true);
 
       final var byteHandlePipeline = new ByteHandlerPipeline(byteHandlerPipeline);
       final var serializationType = SerializationType.DATA;

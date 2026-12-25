@@ -86,8 +86,11 @@ preserving changes the successor made while hardening was in flight.
 - **Failure classification.** The
   [`NodeTrx.commit()` contract](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java)
   owns the implemented durability outcomes and terminal-writer restrictions.
-  [TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
-  records the remaining uncertainty-handling gaps.
+  A hardening failure whose outcome is unknown fences the resource
+  ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)):
+  the first operation that waits for the failed commit, which can be a mutation, a commit or the
+  close, throws `CommitOutcomeUnknownException` once; every later write is refused with the same
+  report, and the edits made after the pipelined commit are discarded at close.
 - **Lineage.** Epoch N+1's page transaction is created from the pending
   (phase-1-complete, canonical in memory) uber page of revision N, not from
   `lastCommittedUberPage`. The depth-1 pipeline makes the pending chain at

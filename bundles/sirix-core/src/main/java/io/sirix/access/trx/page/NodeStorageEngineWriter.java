@@ -47,6 +47,7 @@ import io.sirix.cache.PageGuard;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.diff.JsonDiffSidecar;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.path.json.JsonPCRCollector;
@@ -4416,6 +4417,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     storageEngineReader.resourceSession.assertNotInCommitCallback();
     storageEngineReader.assertNotClosed();
     assertTransactionWritable();
+    requireKnownCommitOutcome();
 
     // Keep the page-graph invariant local to the storage writer: no public commit path may reach
     // recursive HOT serialization while a side reference still carries the pending marker. The
@@ -4423,7 +4425,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // future orchestrators must be safe too.
     awaitPendingAsyncFlush();
 
-    {
+    try {
       final boolean timing = LOGGER.isDebugEnabled();
 
       final Path commitFile = storageEngineReader.resourceSession.getCommitFile();
@@ -4502,7 +4504,51 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             ms(System.nanoTime() - t1));
       }
       return uberPage;
+    } catch (final RuntimeException | Error failure) {
+      // spec: TXN-705 clause 1 -- phase 1 normally fails before the commit point (TXN-305). It is an
+      // unknown outcome only when a durability barrier of the resource failed: a force of the
+      // revisions file, a write through a write-through channel, or a barrier refused by the fence.
+      if (storageEngineReader.resourceSession.durabilityBarrierFailed()) {
+        throw commitOutcomeUnknown(newRevisionRootPage.getRevision(), failure);
+      }
+      throw failure;
     }
+  }
+
+  /**
+   * Refuses a commit, rollback or truncation of this writer while an unknown commit outcome fences
+   * the resource: each of them would write or force the files whose state is in doubt.
+   * {@code spec: TXN-705} clause 3
+   */
+  private void requireKnownCommitOutcome() {
+    final CommitOutcomeUnknownException unknown = storageEngineReader.resourceSession.unknownCommitOutcome();
+    if (unknown != null) {
+      throw unknown;
+    }
+  }
+
+  /**
+   * Fences the resource after a failure that leaves the durability of candidate revision
+   * {@code revision} undetermined, and returns what the commit must throw: the report of the unknown
+   * outcome, or the failure itself for {@code IN_MEMORY}. A fatal {@link Error} is thrown from here
+   * unwrapped, after the resource was fenced. {@code spec: TXN-705}
+   */
+  // Fencing must complete after an Error too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private RuntimeException commitOutcomeUnknown(final int revision, final Throwable failure) {
+    CommitOutcomeUnknownException unknown = null;
+    try {
+      unknown = storageEngineReader.resourceSession.commitOutcomeUnknown(revision,
+          newRevisionRootPage.getRevisionTimestampMicros(), failure);
+    } catch (final RuntimeException | Error fenceFailure) {
+      retainFirstFailure(failure, fenceFailure);
+    }
+    if (failure instanceof final Error error) {
+      throw error;
+    }
+    return unknown != null
+        ? unknown
+        : (RuntimeException) failure;
   }
 
   @Override
@@ -4535,18 +4581,26 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // newest revision at or below a revision describes it, so a commit that did not change the
       // definitions or numeric CAS coverage neither writes a file nor pays its fsync. Reverts publish
       // their represented catalogue even when empty, so later opens cannot inherit the newer catalogue.
-      serializeIndexDefinitions(revision);
+      // spec: TXN-705 clause 1 -- from here to the return of writeUberPageReference the commit point
+      // may or may not be crossed when something fails: the catalogue's forces, the write-ahead
+      // barrier and the beacons are the durability barriers of this commit. Any failure in between
+      // is an unknown outcome, never a commit failure to retry.
+      try {
+        serializeIndexDefinitions(revision);
 
-      // CRITICAL crash-safety invariant (write-ahead property): all data pages AND the index
-      // catalogue (above) MUST be durable BEFORE either uber-page beacon is written.
-      // writeUberPageReference OWNS the entire data-durability protocol — it flushes the buffered
-      // page tail, forces the data file, and writes both beacons through a write-through (DSYNC)
-      // channel, so its RETURN is the commit acknowledge (see the Writer#writeUberPageReference
-      // durability contract). The former extra barriers here (a pre-beacon forceAll that covered
-      // strictly less than the internal barrier, plus a post-beacon acknowledge fsync) were
-      // duplicated kernel/journal work whose accumulated pressure degraded long commit-heavy runs.
-      storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), uberPageReference,
-          uberPage, bufferBytes);
+        // CRITICAL crash-safety invariant (write-ahead property): all data pages AND the index
+        // catalogue (above) MUST be durable BEFORE either uber-page beacon is written.
+        // writeUberPageReference OWNS the entire data-durability protocol — it flushes the buffered
+        // page tail, forces the data file, and writes both beacons through a write-through (DSYNC)
+        // channel, so its RETURN is the commit acknowledge (see the Writer#writeUberPageReference
+        // durability contract). The former extra barriers here (a pre-beacon forceAll that covered
+        // strictly less than the internal barrier, plus a post-beacon acknowledge fsync) were
+        // duplicated kernel/journal work whose accumulated pressure degraded long commit-heavy runs.
+        storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), uberPageReference,
+            uberPage, bufferBytes);
+      } catch (final RuntimeException | Error failure) {
+        throw commitOutcomeUnknown(revision, failure);
+      }
 
       // ─────────── The commit point is crossed: revision N is durable (TXN-304). ───────────
       // Everything below only tidies up after a revision that already EXISTS, so a failure here is
@@ -5353,6 +5407,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   public UberPage rollback() {
     storageEngineReader.resourceSession.assertNotInCommitCallback();
     storageEngineReader.assertNotClosed();
+    requireKnownCommitOutcome();
 
     Throwable asyncFailure = null;
 
@@ -6752,6 +6807,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (isClosed) {
       throw new IllegalStateException("Storage engine writer was closed during hardening");
     }
+    requireKnownCommitOutcome();
     awaitInFlightAsyncFlushOnly();
     if (Thread.currentThread().isInterrupted()) {
       throw new SirixThreadedException(new InterruptedException("Interrupted before storage truncation"));
@@ -6776,6 +6832,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
+  // The marker must be left after an Error too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
   private StorageEngineWriter truncateStorageTo(final int revision) {
     // FMT-218: REST diff admission and final result validation/publication take this same lock.
     // Computation runs outside it; final validation discards results from an ended incarnation.
@@ -6784,6 +6842,18 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     commitLock.lock();
     try {
       return truncateStorageToUnderCommitLock(revision);
+    } catch (final RuntimeException | Error failure) {
+      if (storageEngineReader.resourceSession.durabilityBarrierFailed()) {
+        // spec: TXN-705 clause 1 -- the beacons may name the target only in the operating system's cache.
+        // The marker makes the first writer after the reopen settle which history it is; without it, that
+        // writer would overwrite pages the device's older beacon still refers to.
+        try {
+          storageEngineReader.resourceSession.requireCommitRecovery();
+        } catch (final RuntimeException | Error markerFailure) {
+          retainFirstFailure(failure, markerFailure);
+        }
+      }
+      throw failure;
     } finally {
       commitLock.unlock();
     }

@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.access.Databases;
@@ -371,7 +372,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
         collections.put(database, collection);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       }
     }
     return null;
@@ -456,7 +457,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
       }
       return collection;
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -522,7 +523,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
       }
       return collection;
     } catch (final ExecutionException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     } catch (final SirixRuntimeException e) {
       throw new DocumentException(e);
     }
@@ -589,7 +590,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
     try {
       Files.createDirectory(Paths.get(path));
     } catch (final IOException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -600,7 +601,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
         database.close();
       }
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 }

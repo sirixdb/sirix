@@ -1,0 +1,334 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.io;
+
+import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.io.DurabilityFence.BarrierRefusedException;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.ClosedByInterruptException;
+import java.nio.channels.ClosedChannelException;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * The storage side of {@code spec: TXN-705} clauses 1, 3 and 5: a durability barrier that failed is
+ * never issued again on the same resource, through whichever channel of that resource it is asked
+ * for, until the fence of the resource is discarded.
+ */
+@Verifies("TXN-705")
+final class DurabilityFenceTest {
+
+  @TempDir
+  Path directory;
+
+  @AfterEach
+  void endTheFences() {
+    DurabilityFence.discardUnder(directory);
+  }
+
+  @Test
+  void aFailedForceIsRefusedFromThenOnThroughEveryChannelOfTheResource() throws IOException {
+    final Path resource = directory.resolve("resource");
+    final FileChannel data = mock(FileChannel.class);
+    final FileChannel revisions = mock(FileChannel.class);
+    final IOException firstFailure = new IOException("EIO");
+    doThrow(firstFailure).when(data).force(true);
+    final FileChannel guardedData = DurabilityFence.of(resource).guard(data, false);
+    final FileChannel guardedRevisions = DurabilityFence.of(resource).guard(revisions, true);
+
+    guardedData.force(false);
+    assertNull(DurabilityFence.of(resource).failedBarrier(), "a force that succeeded fences nothing");
+    assertSame(firstFailure, assertThrows(IOException.class, () -> guardedData.force(true)));
+
+    assertSame(firstFailure, DurabilityFence.of(resource).failedBarrier());
+    assertSame(firstFailure, assertThrows(BarrierRefusedException.class, () -> guardedData.force(true)).getCause());
+    assertSame(firstFailure, assertThrows(BarrierRefusedException.class, () -> guardedData.force(false)).getCause());
+    assertSame(firstFailure,
+        assertThrows(BarrierRefusedException.class, () -> guardedRevisions.force(false)).getCause());
+    assertSame(firstFailure, assertThrows(BarrierRefusedException.class,
+        () -> guardedRevisions.write(ByteBuffer.allocate(8), 0L)).getCause());
+    assertSame(firstFailure,
+        assertThrows(BarrierRefusedException.class, () -> DurabilityFence.of(resource).requireIntact()).getCause());
+
+    // The device saw the force that succeeded and the one that failed, and nothing after it.
+    verify(data, times(1)).force(false);
+    verify(data, times(1)).force(true);
+    verify(revisions, times(0)).force(anyBoolean());
+    verify(revisions, times(0)).write(any(ByteBuffer.class), anyLong());
+  }
+
+  @Test
+  void aFailedWriteThroughWriteIsABarrierAndABufferedWriteIsNot() throws IOException {
+    final Path resource = directory.resolve("resource");
+    final FileChannel buffered = mock(FileChannel.class);
+    final FileChannel writeThrough = mock(FileChannel.class);
+    final IOException bufferedFailure = new IOException("ENOSPC");
+    final IOException barrierFailure = new IOException("EIO");
+    when(buffered.write(any(ByteBuffer.class), anyLong())).thenThrow(bufferedFailure).thenReturn(8);
+    when(writeThrough.write(any(ByteBuffer.class), anyLong())).thenReturn(8).thenThrow(barrierFailure);
+    final DurabilityFence fence = DurabilityFence.of(resource);
+    final FileChannel guardedBuffered = fence.guard(buffered, false);
+    final FileChannel guardedWriteThrough = fence.guard(writeThrough, true);
+
+    // A buffered write that fails is an ordinary failure: the next force is still issued.
+    assertSame(bufferedFailure,
+        assertThrows(IOException.class, () -> guardedBuffered.write(ByteBuffer.allocate(8), 0L)));
+    assertNull(fence.failedBarrier());
+    guardedBuffered.force(true);
+    verify(buffered, times(1)).force(true);
+
+    assertEquals(8, guardedWriteThrough.write(ByteBuffer.allocate(8), 0L));
+    assertNull(fence.failedBarrier());
+    assertSame(barrierFailure,
+        assertThrows(IOException.class, () -> guardedWriteThrough.write(ByteBuffer.allocate(8), 8L)));
+    assertSame(barrierFailure, fence.failedBarrier());
+
+    assertThrows(BarrierRefusedException.class, () -> guardedWriteThrough.write(ByteBuffer.allocate(8), 8L));
+    assertThrows(BarrierRefusedException.class, () -> guardedBuffered.force(true));
+    verify(writeThrough, times(2)).write(any(ByteBuffer.class), anyLong());
+    verify(buffered, times(1)).force(true);
+    // A buffered write is no barrier and is not refused by the channel; the engine refuses the commit.
+    assertEquals(8, guardedBuffered.write(ByteBuffer.allocate(8), 0L));
+  }
+
+  @Test
+  void aFatalErrorInABarrierFencesLikeAnIoFailureAndTheFirstFailureStays() throws IOException {
+    final Path resource = directory.resolve("resource");
+    final FileChannel channel = mock(FileChannel.class);
+    final OutOfMemoryError fatal = new OutOfMemoryError("injected");
+    doThrow(fatal).when(channel).force(true);
+    final DurabilityFence fence = DurabilityFence.of(resource);
+    final FileChannel guarded = fence.guard(channel, false);
+
+    assertSame(fatal, assertThrows(OutOfMemoryError.class, () -> guarded.force(true)));
+    assertSame(fatal, fence.failedBarrier());
+
+    // An unknown outcome reported afterwards for another reason does not replace the first failure.
+    final IllegalStateException later = new IllegalStateException("later");
+    final CommitOutcomeUnknownException unknown =
+        fence.commitOutcomeUnknown("shop", "orders", 3, 1_700_000_000_000_000L, later);
+    assertSame(fatal, fence.failedBarrier());
+    assertSame(later, unknown.getCause());
+    assertSame(fatal, assertThrows(BarrierRefusedException.class, () -> guarded.force(true)).getCause());
+  }
+
+  @Test
+  void anUnknownOutcomeStopsEveryBarrierAndIsReportedAsTheFirstOne() throws IOException {
+    final Path resource = directory.resolve("resource");
+    final FileChannel channel = mock(FileChannel.class);
+    final DurabilityFence fence = DurabilityFence.of(resource);
+    final FileChannel guarded = fence.guard(channel, false);
+    assertFalse(fence.isFenced());
+    assertNull(fence.unknownOutcome(true));
+    assertFalse(fence.isUnknown(0));
+
+    final IllegalStateException cause = new IllegalStateException("hardening failed without a failed barrier");
+    final Instant timestamp = Instant.parse("2026-12-24T08:00:00.123456Z");
+    final long micros = timestamp.getEpochSecond() * 1_000_000L + timestamp.getNano() / 1_000L;
+    final CommitOutcomeUnknownException first = fence.commitOutcomeUnknown("shop", "orders", 4, micros, cause);
+    final CommitOutcomeUnknownException second =
+        fence.commitOutcomeUnknown("shop", "orders", 5, micros + 1L, new IllegalStateException("later"));
+
+    assertEquals(4, first.getRevision());
+    assertEquals(timestamp, first.getCommitTimestamp());
+    assertSame(cause, first.getCause());
+    assertEquals(4, second.getRevision(), "the first unknown outcome is the one reported");
+    assertEquals(timestamp, second.getCommitTimestamp());
+    assertSame(cause, second.getCause());
+    final CommitOutcomeUnknownException report = fence.unknownOutcome(true);
+    assertNotSame(first, report, "each refusal is its own exception");
+    assertEquals(4, report.getRevision());
+    assertSame(cause, report.getCause());
+    assertEquals("shop", report.getDatabaseName());
+    assertEquals("orders", report.getResourceName());
+    assertTrue(report.isRefusal());
+    assertFalse(fence.unknownOutcome(false).isRefusal());
+    assertFalse(first.isRefusal(), "the failed commit itself is no refusal");
+    assertFalse(second.isRefusal());
+    assertTrue(fence.isFenced());
+    assertFalse(fence.isUnknown(3), "a revision below the candidate was published before the failure");
+    assertTrue(fence.isUnknown(4));
+    assertTrue(fence.isUnknown(5));
+
+    // The files are as uncertain as after a failed force: no barrier is issued any more.
+    assertSame(cause, assertThrows(BarrierRefusedException.class, () -> guarded.force(true)).getCause());
+    verify(channel, times(0)).force(anyBoolean());
+  }
+
+  @Test
+  void aFenceBelongsToOneResourceAndEndsWhenItIsDiscarded() throws IOException {
+    final Path database = directory.resolve("database");
+    final Path resource = database.resolve("resources").resolve("a").resolve("data");
+    final Path neighbour = database.resolve("resources").resolve("b").resolve("data");
+    final FileChannel channel = mock(FileChannel.class);
+    final FileChannel neighbourChannel = mock(FileChannel.class);
+    doThrow(new IOException("EIO")).when(channel).force(true);
+    assertSame(DurabilityFence.of(resource), DurabilityFence.of(resource.resolve("..").resolve("data")));
+    assertThrows(IOException.class, () -> DurabilityFence.of(resource).guard(channel, false).force(true));
+    DurabilityFence.of(resource).commitOutcomeUnknown("shop", "orders", 1, 0L, new IOException("EIO"));
+
+    DurabilityFence.of(neighbour).guard(neighbourChannel, false).force(true);
+    verify(neighbourChannel, times(1)).force(true);
+    assertFalse(DurabilityFence.of(neighbour).isFenced());
+    assertTrue(DurabilityFence.of(resource).isFenced());
+
+    // Removing the neighbour, or a directory beside the database, ends nothing for this resource.
+    DurabilityFence.discardUnder(neighbour);
+    DurabilityFence.discardUnder(directory.resolve("data"));
+    assertTrue(DurabilityFence.of(resource).isFenced());
+
+    // The open database instance ends: the next one starts from the files.
+    DurabilityFence.discardUnder(database);
+    assertFalse(DurabilityFence.of(resource).isFenced());
+    assertNull(DurabilityFence.of(resource).failedBarrier());
+    DurabilityFence.of(resource).guard(channel, false).force(false);
+    verify(channel, times(1)).force(false);
+  }
+
+  @Test
+  void aGuardedChannelIsTheWriterChannelItWrapsAndOffersNoWayAroundTheFence() throws IOException {
+    final Path resource = Files.createDirectories(directory.resolve("resource"));
+    final Path file = resource.resolve("sirix.data");
+    final FileChannel channel =
+        FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+    final FileChannel guarded = StorageChannels.writerChannel(file, channel, false);
+    final byte[] bytes = "committed".getBytes(StandardCharsets.UTF_8);
+
+    assertEquals(bytes.length, guarded.write(ByteBuffer.wrap(bytes), 0L));
+    guarded.force(true);
+    assertEquals(bytes.length, guarded.size());
+    final ByteBuffer read = ByteBuffer.allocate(bytes.length);
+    assertEquals(bytes.length, guarded.read(read, 0L));
+    assertEquals("committed", new String(read.array(), StandardCharsets.UTF_8));
+    assertSame(guarded, guarded.truncate(6L));
+    assertEquals(6L, channel.size());
+
+    // Relative I/O, transfers, mappings and locks would reach the file without the fence seeing it.
+    assertThrows(UnsupportedOperationException.class, () -> guarded.write(ByteBuffer.wrap(bytes)));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.write(new ByteBuffer[] {ByteBuffer.wrap(bytes)}));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.read(ByteBuffer.allocate(1)));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.read(new ByteBuffer[] {ByteBuffer.allocate(1)}));
+    assertThrows(UnsupportedOperationException.class, guarded::position);
+    assertThrows(UnsupportedOperationException.class, () -> guarded.position(0L));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.transferTo(0L, 1L, channel));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.transferFrom(channel, 0L, 1L));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.map(FileChannel.MapMode.READ_WRITE, 0L, 1L));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.lock(0L, 1L, false));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.tryLock(0L, 1L, false));
+    assertEquals(6L, Files.size(file), "a refused operation changed the file");
+
+    guarded.close();
+    assertFalse(guarded.isOpen());
+    assertFalse(channel.isOpen(), "closing the guard closes the channel it wraps");
+  }
+
+  /**
+   * Clause 1: a barrier on a channel that is already closed is never issued, so nothing failed and
+   * the next channel of the resource works. An interrupt closes the channel inside a read or a write.
+   */
+  @Test
+  void aClosedChannelIsNoFailedBarrier() throws IOException {
+    final Path resource = directory.resolve("resource");
+    final DurabilityFence fence = DurabilityFence.of(resource);
+    for (final boolean writeThrough : new boolean[] {false, true}) {
+      final Path file = Files.createFile(directory.resolve("file-" + writeThrough));
+      final FileChannel interrupted = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+      final FileChannel guarded = fence.guard(interrupted, writeThrough);
+      Thread.currentThread().interrupt();
+      try {
+        assertThrows(ClosedByInterruptException.class, () -> guarded.read(ByteBuffer.allocate(8), 0L));
+      } finally {
+        assertTrue(Thread.interrupted());
+      }
+
+      assertFalse(guarded.isOpen(), "a guard is open as long as its channel is");
+      assertThrows(ClosedChannelException.class, () -> guarded.force(false));
+      assertThrows(ClosedChannelException.class, () -> guarded.write(ByteBuffer.allocate(8), 0L));
+      assertNull(fence.failedBarrier(), "no barrier was issued");
+    }
+
+    // The channel died before anybody touched the guard: the barrier itself finds out.
+    final FileChannel dead = FileChannel.open(directory.resolve("file-true"), StandardOpenOption.WRITE);
+    final FileChannel guardedDead = fence.guard(dead, true);
+    dead.close();
+    assertThrows(ClosedChannelException.class, () -> guardedDead.force(false));
+    assertFalse(guardedDead.isOpen());
+    assertNull(fence.failedBarrier());
+
+    final FileChannel next = mock(FileChannel.class);
+    fence.guard(next, false).force(true);
+    verify(next, times(1)).force(true);
+  }
+
+  /** An interrupt during a buffered write closes the guard; it fails no barrier. */
+  @Test
+  void anInterruptedBufferedWriteClosesTheGuard() throws IOException {
+    final DurabilityFence fence = DurabilityFence.of(directory.resolve("resource"));
+    final Path file = Files.createFile(directory.resolve("file"));
+    final FileChannel guarded = fence.guard(FileChannel.open(file, StandardOpenOption.WRITE), false);
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(ClosedByInterruptException.class, () -> guarded.write(ByteBuffer.allocate(8), 0L));
+    } finally {
+      assertTrue(Thread.interrupted());
+    }
+    assertFalse(guarded.isOpen());
+    assertNull(fence.failedBarrier());
+  }
+
+  /**
+   * An interrupt while the force runs leaves open whether it was carried out: that barrier failed.
+   */
+  @Test
+  void anInterruptDuringABarrierIsAFailedBarrier() throws IOException {
+    final Path file = Files.createFile(directory.resolve("file"));
+    final Path[] resources = {directory.resolve("forced"), directory.resolve("written")};
+    for (int index = 0; index < resources.length; index++) {
+      final boolean force = index == 0;
+      final DurabilityFence fence = DurabilityFence.of(resources[index]);
+      final FileChannel guarded = fence.guard(FileChannel.open(file, StandardOpenOption.WRITE), true);
+      Thread.currentThread().interrupt();
+      try {
+        assertThrows(ClosedByInterruptException.class, () -> {
+          if (force) {
+            guarded.force(true);
+          } else {
+            guarded.write(ByteBuffer.allocate(8), 0L);
+          }
+        });
+      } finally {
+        assertTrue(Thread.interrupted());
+      }
+      assertFalse(guarded.isOpen());
+      assertInstanceOf(ClosedByInterruptException.class, fence.failedBarrier());
+    }
+  }
+}

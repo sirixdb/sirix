@@ -2,6 +2,29 @@
 
 ## 1.0.0 (unreleased)
 
+- Specify [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
+  in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
+  barrier in any phase, or any failure between the start of hardening and the commit point), the
+  fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
+  further force until the open database closes, what close does, how a reopen ends the fence, the
+  resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
+  query store report. The first recovery after a reopen writes both beacons of the accepted frontier
+  again, so that the resolved outcome survives a power failure; a timed commit is reported by the next
+  operation or the close; and an operation refused because of another transaction's commit is told
+  apart from that commit. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
+  moves from designed to partial; a failure inside hardening leaves
+  [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure).
+  [JAPI-106](JAPI-java-api.md#japi-106--errors-preserve-outcome-distinctions) gains the three
+  declarations in the stable manifest, and
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) the response of an unknown
+  outcome.
+- Amend [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) with one
+  exception to "an uncovered mutant is never dispositioned": a mutant that removes a call which ends
+  the JVM (`System.exit`, `Runtime.exit`, `Runtime.halt`) may have a `killed-out-of-lane` entry,
+  whose named test runs the program in its own process. The reporter decides it from the reported
+  mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
+  and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
+  other uncovered mutant stays refused.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

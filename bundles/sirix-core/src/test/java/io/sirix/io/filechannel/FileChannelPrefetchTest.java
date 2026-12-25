@@ -4,7 +4,9 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixIOException;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.PageHasher;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.OverflowPage;
@@ -12,6 +14,7 @@ import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,6 +22,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Random;
@@ -59,6 +63,27 @@ final class FileChannelPrefetchTest {
     closedReader.close();
     assertEquals(0, closedReader.preferredPrefetchBatch(), "a closed channel advertises nothing");
     assertDoesNotThrow(() -> closedReader.prefetch(new PageReference[] {new PageReference().setKey(0)}, 1));
+  }
+
+  /**
+   * A writer reads through a channel guarded by the durability fence of its resource. The guard must
+   * not take the read-ahead away: a writer advertises the batch a reader of the same file does.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void aWritersGuardedChannelAdvertisesTheSameBatchAsAReaders() throws IOException {
+    final Path file = directory.resolve("guarded").resolve("sirix.data");
+    Files.createDirectories(file.getParent());
+    Files.write(file, new byte[4096]);
+    try (FileChannel plain = FileChannel.open(file, StandardOpenOption.READ);
+        FileChannelReader reader = reader(plain);
+        FileChannel guarded =
+            StorageChannels.writerChannel(file, FileChannel.open(file, StandardOpenOption.READ), false);
+        FileChannelReader writersReader = reader(guarded)) {
+      assertEquals(reader.preferredPrefetchBatch(), writersReader.preferredPrefetchBatch());
+    } finally {
+      DurabilityFence.discardUnder(directory);
+    }
   }
 
   @Test

@@ -2,6 +2,7 @@ package io.sirix.api;
 
 import io.sirix.access.User;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixPreconditionFailedException;
@@ -60,14 +61,24 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * retained. Recoverable pre-hook failures permit retry; late storage failures can leave the writer
    * unsafe to reuse even after rollback, so close and reopen the resource session before retrying.
    * See the current implementation gaps under TXN-305 in the transaction specification.</li>
-   * <li><b>Uncertain outcome</b> — a beacon-write error can throw even though revision N may be
-   * durable. Recovery on reopen determines whether N exists; the application must not assume its work
-   * was lost or retry the commit while the outcome is unknown. {@code spec: TXN-705}</li>
+   * <li><b>Unknown outcome</b> — a {@link CommitOutcomeUnknownException} means that revision N may or
+   * may not be durable: a force of the resource's files failed, or the commit failed after hardening
+   * had started and before the commit point was known to be crossed. It is not a commit failure, and
+   * it is not a {@link SirixIOException}. Do not retry: this transaction and every other writer of
+   * the resource refuse to write, commit and roll back with an exception naming the same revision,
+   * timestamp and cause; the failed force is never issued again; {@code close()} succeeds and
+   * discards the uncommitted work. Close the database, open it again and call
+   * {@link ResourceSession#resolveCommitOutcome} with the revision and commit timestamp the exception
+   * carries. With an asynchronous auto-commit the exception is thrown by the first operation that
+   * waits for the failed commit, which can be a later mutation, {@code commit()} or {@code close()}.
+   * After a timed auto-commit it is thrown by the next operation; a {@code close()} completes first.
+   * {@code spec: TXN-705}</li>
    * </ul>
    *
    * @param commitMessage optional message
    * @param commitTimeStamp optional configured custom timestamp
    * @return this transaction
+   * @throws CommitOutcomeUnknownException if the durability of the commit could not be determined
    */
   NodeTrx commit(@Nullable String commitMessage, @Nullable Instant commitTimeStamp);
 
@@ -177,7 +188,10 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   }
 
   /**
-   * Wait until a predecessor asynchronous commit has published its durable append frontier.
+   * Wait until a predecessor asynchronous commit has published its durable append frontier. A normal
+   * return says that it has.
+   *
+   * @throws CommitOutcomeUnknownException on every call while the outcome of that commit is unknown
    */
   void awaitPendingAsyncCommit();
 

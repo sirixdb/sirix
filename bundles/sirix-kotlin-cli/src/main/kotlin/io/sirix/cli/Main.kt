@@ -6,16 +6,62 @@ package io.sirix.cli
 import kotlinx.cli.*
 import io.sirix.cli.commands.CliCommand
 import io.sirix.cli.parser.*
+import io.sirix.exception.CommitOutcomeUnknownException
+import java.io.PrintStream
+import kotlin.system.exitProcess
 
 
-fun main(args: Array<String>) {
+/**
+ * Exit status of a command whose commit has an unknown outcome (TXN-705). It differs from the status
+ * of a failed command (1), so that a script does not take it for a failure and run the command again.
+ */
+const val EXIT_COMMIT_OUTCOME_UNKNOWN = 3
+
+fun main(args: Array<String>) = main(args, System.err, ::exitProcess)
+
+/**
+ * The program, with the stream it reports on and the way it ends the process passed in: [exit] is
+ * called with the exit status of a command that did not succeed, and not at all after a success.
+ */
+internal fun main(args: Array<String>, err: PrintStream, exit: (Int) -> Unit) {
     silenceEmbeddedLoggingSetup()
     val cliCommand: CliCommand? = parseArgs(args)
 
     if (cliCommand != null) {
-        cliCommand.execute()
+        val status = run(cliCommand, err)
+        if (status != 0) {
+            exit(status)
+        }
     } else {
         println("No Command provided!")
+    }
+}
+
+/**
+ * Executes [command] and returns the exit status of the process.
+ *
+ * A commit whose outcome is unknown (TXN-705) is reported on [err] in its own words, with the
+ * revision and the commit timestamp to look for, and ends the process with
+ * [EXIT_COMMIT_OUTCOME_UNKNOWN]. Every other failure propagates unchanged.
+ */
+internal fun run(command: CliCommand, err: PrintStream): Int {
+    try {
+        command.execute()
+        return 0
+    } catch (failure: Exception) {
+        val unknown = CommitOutcomeUnknownException.findIn(failure) ?: throw failure
+        // A command is a process of its own and commits one resource at a time, so the commit is its own.
+        err.println(
+            "The outcome of the commit of revision ${unknown.revision} (commit timestamp " +
+                "${unknown.commitTimestamp}) of resource '${unknown.resourceName}' is unknown: the revision " +
+                "may or may not exist."
+        )
+        err.println(
+            "Do not run the command again before checking: 'resource-history' lists revision " +
+                "${unknown.revision} with this commit timestamp only if the commit happened."
+        )
+        err.println("Cause: ${unknown.cause}")
+        return EXIT_COMMIT_OUTCOME_UNKNOWN
     }
 }
 
