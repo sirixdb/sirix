@@ -119,7 +119,10 @@ public final class ProjectionLaneKernels {
   private static long[] values(final String shape, final int rows, final long seed) {
     final SplittableRandom random = new SplittableRandom(seed);
     final int entries = Math.min(256, rows / 4);
-    final long[] dictionary = random.longs(entries + 1).map(value -> value >>> 13).toArray();
+    // The same in every row group, so that a literal of the first is an entry of all. 44 bits, because the
+    // scan refuses a sum that its zone maps cannot prove to fit a long.
+    final long[] dictionary =
+        new SplittableRandom(entries).longs(entries + 1).map(value -> value >>> 20).toArray();
     final long[] values = new long[rows];
     for (int row = 0; row < rows; row++) {
       values[row] = switch (shape) {
