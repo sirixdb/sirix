@@ -146,8 +146,9 @@ final class DiffReadSharedLeafWorkBudgetTest {
         try (var session = database.beginResourceSession(resource)) {
           final long root = sharedLeaf(session, edit, width);
           computed[i] = read(session, 1, 2, 0, Long.MAX_VALUE, null);
-          // The full comparison: a read scoped to the root value declines page evidence (REST-308).
-          oracle[i] = read(session, 1, 2, root, Long.MAX_VALUE, null);
+          final long[] bounds = DiffReadFullComparison.bounds(session, 2, root);
+          final Sample range = read(session, 1, 2, root, bounds[0], bounds[1], Long.MAX_VALUE, null);
+          oracle[i] = new Sample(DiffReadFullComparison.withoutRange(range.text()), range.reads());
           assertEquals(oracle[i].text(), computed[i].text(), "computed and full comparison differ at width " + width);
           assertTrue(oracle[i].reads() > width, "positive control: the full comparison must visit the wide member");
           // REST-302 clause 4: b's value or name is the one updated entry; REST-303: a collapses.
@@ -218,6 +219,12 @@ final class DiffReadSharedLeafWorkBudgetTest {
   /** One diff read; {@code candidates} {@code null} forces the computed source. */
   private static Sample read(final JsonResourceSession session, final int oldRevision, final int newRevision,
       final long root, final long maxLevel, final DiffReadCandidates candidates) throws Exception {
+    return read(session, oldRevision, newRevision, root, -1, -1, maxLevel, candidates);
+  }
+
+  private static Sample read(final JsonResourceSession session, final int oldRevision, final int newRevision,
+      final long root, final long first, final long last, final long maxLevel, final DiffReadCandidates candidates)
+      throws Exception {
     final Counter counter = new Counter();
     final DiffReadWork work = new DiffReadWork(() -> false, counter);
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -225,8 +232,8 @@ final class DiffReadSharedLeafWorkBudgetTest {
         var after = session.beginNodeReadOnlyTrx(newRevision)) {
       final WorkReport engine = WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS)
                                            .run(() -> new DiffReadSerializer(before, after, "db",
-                                               session.getResourceConfig().getName(), root, false, -1, false, -1, false,
-                                               maxLevel, 5000, 8, false, output, work, candidates).serialize());
+                                               session.getResourceConfig().getName(), root, false, first, false, last,
+                                               false, maxLevel, 5000, 8, false, output, work, candidates).serialize());
       // REST-309 counts a record read as the engine's work counters do; the observer must see each.
       assertEquals(engine.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS), counter.reads,
           "every engine document positioning must be an observed record read");

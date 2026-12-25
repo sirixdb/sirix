@@ -28,18 +28,29 @@ final class DiffReadPageCandidates {
   private final StorageEngineReader oldStorage;
   private final StorageEngineReader newStorage;
   private final DiffReadWork work;
+  private final DiffReadAllowance allowance;
   private final LongArrayList dirty = new LongArrayList();
   private final DiffReadValues values = new DiffReadValues();
 
   private DiffReadPageCandidates(final StorageEngineReader oldStorage, final StorageEngineReader newStorage,
-      final DiffReadWork work) {
+      final DiffReadWork work, final DiffReadAllowance allowance) {
     this.oldStorage = oldStorage;
     this.newStorage = newStorage;
     this.work = work;
+    this.allowance = allowance;
   }
 
+  /**
+   * Returns the resolved candidates of the whole document, or {@code null} when the pages give no
+   * evidence or the scope is cheaper to compare.
+   *
+   * @param nodeId the scope root, 0 for the whole document
+   * @param childRange whether the request selects a child range: its records outside the range must
+   *        not be read (REST-309 clause 6), and the evidence would read those that changed
+   */
   static DiffReadCandidates tryBuild(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,
-      final DiffReadWork work, final boolean wholeDocument) {
+      final DiffReadWork work, final long nodeId, final boolean oldSide, final boolean childRange,
+      final boolean withCounts) {
     final StorageEngineReader oldStorage = oldReader.getStorageEngineReader();
     final StorageEngineReader newStorage = newReader.getStorageEngineReader();
     final var oldRoot = oldStorage.getActualRevisionRootPage();
@@ -55,10 +66,18 @@ final class DiffReadPageCandidates {
           ? new DiffReadCandidates()
           : null;
     }
-    if (!wholeDocument) {
+    final boolean subtree = nodeId != 0;
+    if (childRange || subtree && !withCounts) {
       return null;
     }
-    final DiffReadPageCandidates comparison = new DiffReadPageCandidates(oldStorage, newStorage, work);
+    // The evidence covers the whole document. Many changes elsewhere must not cost a subtree scope
+    // more than comparing it does.
+    final DiffReadAllowance allowance = subtree
+        ? new DiffReadAllowance(records(oldSide
+            ? oldReader
+            : newReader, nodeId, work) / 2)
+        : DiffReadAllowance.unlimited();
+    final DiffReadPageCandidates comparison = new DiffReadPageCandidates(oldStorage, newStorage, work, allowance);
     if (!comparison.changedLeaves(oldRoot.getIndirectDocumentIndexPageReference(),
         newRoot.getIndirectDocumentIndexPageReference(), height, 0)) {
       return null;
@@ -73,7 +92,22 @@ final class DiffReadPageCandidates {
     if (keys.isEmpty()) {
       return new DiffReadCandidates();
     }
-    return comparison.changedRecords(oldReader, newReader, keys);
+    if (!allowance.spend(2L * keys.size())) {
+      return null;
+    }
+    final DiffReadCandidates candidates = comparison.changedRecords(oldReader, newReader, keys);
+    return candidates.resolve(oldReader, newReader, work, allowance)
+        ? candidates
+        : null;
+  }
+
+  /** The number of records of one subtree, from its stored descendant count. */
+  private static long records(final JsonNodeReadOnlyTrx reader, final long key, final DiffReadWork work) {
+    work.position(key, reader);
+    // A missing key is refused where the scope is resolved.
+    return reader.moveTo(key) && DiffReadTree.container(reader.getKind())
+        ? reader.getDescendantCount() + 1
+        : 0;
   }
 
   private boolean changedLeaves(final PageReference before, final PageReference after, final int height,
@@ -87,7 +121,7 @@ final class DiffReadPageCandidates {
     }
     if (height == 0) {
       dirty.add(prefix);
-      return true;
+      return allowance.spend(2);
     }
     final IndirectPage oldPage = before == null
         ? null

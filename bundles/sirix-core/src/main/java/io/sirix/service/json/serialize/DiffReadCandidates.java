@@ -68,14 +68,21 @@ public final class DiffReadCandidates {
     keys.add(key);
   }
 
-  void resolve(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work) {
+  /**
+   * Finds the ancestors of the affected keys at both endpoints.
+   *
+   * @param allowance what the cursor positionings are paid from
+   * @return {@code false} when the allowance did not suffice; the instance is then unusable
+   */
+  boolean resolve(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader, final DiffReadWork work,
+      final DiffReadAllowance allowance) {
     final Long2LongOpenHashMap oldParents = new Long2LongOpenHashMap();
-    resolveSide(oldReader, false, oldParents, work);
-    resolveSide(newReader, true, oldParents, work);
+    return resolveSide(oldReader, false, oldParents, work, allowance)
+        && resolveSide(newReader, true, oldParents, work, allowance);
   }
 
-  private void resolveSide(final JsonNodeReadOnlyTrx reader, final boolean newSide,
-      final Long2LongOpenHashMap oldParents, final DiffReadWork work) {
+  private boolean resolveSide(final JsonNodeReadOnlyTrx reader, final boolean newSide,
+      final Long2LongOpenHashMap oldParents, final DiffReadWork work, final DiffReadAllowance allowance) {
     // Separate side-local visited keys: a node present at both endpoints
     // can have different ancestor paths after a move.
     final LongOpenHashSet visited = new LongOpenHashSet(keys.size());
@@ -85,6 +92,9 @@ public final class DiffReadCandidates {
       final long key = iterator.nextLong();
       if (key > maxKey) {
         continue;
+      }
+      if (!allowance.spend(1)) {
+        return false;
       }
       work.position(key, reader);
       if (!reader.moveTo(key)) {
@@ -114,12 +124,16 @@ public final class DiffReadCandidates {
         if (visited.contains(current)) {
           break;
         }
+        if (!allowance.spend(1)) {
+          return false;
+        }
         work.position(current, reader);
         if (!reader.moveTo(current)) {
           throw new IllegalStateException("Missing ancestor in committed revision");
         }
       }
     }
+    return true;
   }
 
   boolean touches(final long key) {

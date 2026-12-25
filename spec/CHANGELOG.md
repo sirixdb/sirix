@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [REST-309](REST-api.md#rest-309--work-response-size-and-allocation-budgets-of-the-diff-read)
+  with clause 9: a computed diff read of a subtree scope uses the page evidence of the whole document
+  when that is cheaper than comparing the scope.
 - Add [REST-313](REST-api.md#rest-313--scope-child-range-budget-and-runs-of-the-diff-tree): the
   diff tree takes a scope (`startNodeKey`, `startSide`), an inclusive child range with the side of each
   bound, `changeBudget` and `runMin`, with the rules REST-305 to REST-307 give the diff-annotated

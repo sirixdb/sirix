@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.budget.DiffReadFullComparison;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
@@ -16,6 +17,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.math.BigDecimal;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 
@@ -104,10 +106,10 @@ final class CoreDiffReadPageEvidenceTest extends CoreDiffReadFixture {
       final String pair = oldRevision + ".." + newRevision;
       final CoreDiffRead.Response computed =
           read(resource, oldRevision, newRevision, new CoreDiffRead.Request()).result();
-      // The full comparison: a read scoped to the root value declines page evidence (REST-308).
       final CoreDiffRead.Response oracle =
-          read(resource, oldRevision, newRevision, new CoreDiffRead.Request().scope(keys[0], false)).result();
-      assertEquals(oracle.body(), computed.body(), "computed and full comparison differ for revisions " + pair);
+          read(resource, oldRevision, newRevision, everyChild(resource, newRevision, keys[0])).result();
+      assertEquals(DiffReadFullComparison.withoutRange(oracle.body()), computed.body(),
+          "computed and full comparison differ for revisions " + pair);
       final int total = total(expected[index]);
       assertFields(diff(computed.json()), "totalChanges", total, "totalChangeCounts", expected[index]);
       if (total > 0) {
@@ -154,9 +156,9 @@ final class CoreDiffReadPageEvidenceTest extends CoreDiffReadFixture {
     for (final int[] pair : new int[][] {{1, 2}, {2, 3}, {1, 3}}) {
       final String name = pair[0] + ".." + pair[1];
       final CoreDiffRead.Response computed = respond(resource, pair[0], pair[1], new CoreDiffRead.Request());
-      final CoreDiffRead.Response oracle =
-          respond(resource, pair[0], pair[1], new CoreDiffRead.Request().scope(keys[0], false));
-      assertEquals(oracle.body(), computed.body(), "computed and full comparison differ for revisions " + name);
+      final CoreDiffRead.Response oracle = respond(resource, pair[0], pair[1], everyChild(resource, pair[1], keys[0]));
+      assertEquals(DiffReadFullComparison.withoutRange(oracle.body()), computed.body(),
+          "computed and full comparison differ for revisions " + name);
       assertFields(diff(computed.json()), "totalChanges", 1, "totalChangeCounts", counts(0, 1, 0, 0));
       assertTrue(oracle.work().reads() > ELEMENTS,
           "positive control: the full comparison of " + name + " must visit the wide array");
@@ -181,6 +183,12 @@ final class CoreDiffReadPageEvidenceTest extends CoreDiffReadFixture {
         var newReader = session.beginNodeReadOnlyTrx(newRevision)) {
       return CoreDiffRead.serialize(oldReader, newReader, "db", resource, request);
     }
+  }
+
+  /** The full comparison, see {@link DiffReadFullComparison}. */
+  private CoreDiffRead.Request everyChild(final String resource, final int revision, final long root) {
+    final List<Long> children = childList(resource, revision, root);
+    return new CoreDiffRead.Request().scope(root, false).range(children.getFirst(), false, children.getLast(), false);
   }
 
   private static int total(final JsonObject counts) {

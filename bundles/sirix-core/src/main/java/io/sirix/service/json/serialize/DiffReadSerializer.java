@@ -87,10 +87,9 @@ public final class DiffReadSerializer {
     DiffReadCandidates affected = candidates;
     if (affected == null) {
       work.comparison();
-      affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work, nodeId == 0 && first < 0);
-    }
-    if (affected != null) {
-      affected.resolve(oldReader, newReader, work);
+      affected = DiffReadPageCandidates.tryBuild(oldReader, newReader, work, nodeId, oldSide, first != -1, withCounts);
+    } else {
+      affected.resolve(oldReader, newReader, work, DiffReadAllowance.unlimited());
     }
     tree = new DiffReadTree(oldReader, newReader, work, affected, maxLevel, runMin, withCounts);
     tree.build(nodeId, oldSide, first, firstOld, last, lastOld);

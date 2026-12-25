@@ -57,12 +57,15 @@ final class DiffReadFixedPositionRunWorkBudgetTest {
                                                      .build());
         try (var session = database.beginResourceSession(resource)) {
           final long root = revisions(session, width, delete);
-          final Sample recorded = read(session, 0, true);
-          final Sample computed = read(session, 0, false);
-          // Positive control: an independent full endpoint comparison, scoped to the same root.
-          final Sample oracle = read(session, root, false);
-          assertArrayEquals(oracle.body, recorded.body);
-          assertArrayEquals(oracle.body, computed.body);
+          final long[] whole = {-1, -1};
+          final Sample recorded = read(session, 0, whole, true);
+          final Sample computed = read(session, 0, whole, false);
+          // Positive control: an independent full endpoint comparison of the same root.
+          final Sample oracle = read(session, root, DiffReadFullComparison.bounds(session, 2, root), false);
+          final byte[] expected = DiffReadFullComparison.withoutRange(new String(oracle.body, StandardCharsets.UTF_8))
+                                                        .getBytes(StandardCharsets.UTF_8);
+          assertArrayEquals(expected, recorded.body);
+          assertArrayEquals(expected, computed.body);
           assertTrue(oracle.reads > width, "comparison control must actually visit the wide list");
           final JsonObject response =
               JsonParser.parseString(new String(recorded.body, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -130,8 +133,8 @@ final class DiffReadFixedPositionRunWorkBudgetTest {
   private record Sample(byte[] body, long reads) {
   }
 
-  private static Sample read(final JsonResourceSession session, final long root, final boolean recorded)
-      throws Exception {
+  private static Sample read(final JsonResourceSession session, final long root, final long[] range,
+      final boolean recorded) throws Exception {
     final Counter counter = new Counter();
     final DiffReadWork work = new DiffReadWork(() -> false, counter);
     final DiffReadCandidates candidates;
@@ -149,8 +152,8 @@ final class DiffReadFixedPositionRunWorkBudgetTest {
     }
     final var output = new ByteArrayOutputStream();
     try (var before = session.beginNodeReadOnlyTrx(1); var after = session.beginNodeReadOnlyTrx(2)) {
-      new DiffReadSerializer(before, after, "db", session.getResourceConfig().getName(), root, false, -1, false, -1,
-          false, Long.MAX_VALUE, 5000, 8, false, output, work, candidates).serialize();
+      new DiffReadSerializer(before, after, "db", session.getResourceConfig().getName(), root, false, range[0], false,
+          range[1], false, Long.MAX_VALUE, 5000, 8, false, output, work, candidates).serialize();
     }
     return new Sample(output.toByteArray(), counter.reads);
   }

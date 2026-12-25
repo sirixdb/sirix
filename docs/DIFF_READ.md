@@ -85,8 +85,11 @@ rewriting a sidecar. Ordinary GET without `diffAgainst` and the existing
 flat `/diff` remain available.
 
 Computed subtree and child-range reads also use identical immutable document-index
-and name-page references as order-covering evidence. If that proof is absent,
-scoped reads compare their endpoints without scanning unrelated document pages.
+and name-page references as order-covering evidence. If the document changed, a
+subtree scope uses the changed pages of the whole document while that costs at
+most one read for every two of the scope's records (REST-309 clause 9). Otherwise, and for
+every child range, the read compares its endpoints without scanning unrelated
+document pages.
 
 Count availability is decided once per request by
 `DiffReadSerializer.countsAvailable`, then shared by candidate sizing, both endpoint

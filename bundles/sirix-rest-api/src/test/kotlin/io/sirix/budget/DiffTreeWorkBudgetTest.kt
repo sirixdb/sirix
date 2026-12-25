@@ -80,6 +80,29 @@ internal class DiffTreeWorkBudgetTest : DiffReadFixture() {
         }
     }
 
+    /** REST-313 and REST-309 clause 9: a scoped, grouped tree of a pair without recorded operations. */
+    @Test
+    fun aComputedScopeCostsTheSameAtBothDocumentSizes() {
+        val sizes = listOf(1_000, 100_000)
+        for (hash in listOf(HashType.ROLLING, HashType.NONE))
+            for (size in sizes) document("$hash$size", hash, size)
+        http {
+            for (hash in listOf(HashType.ROLLING, HashType.NONE)) {
+                for ((query, changes) in listOf("" to 5, "&changeBudget=4&runMin=0" to 5)) {
+                    val reads = sizes.map { size ->
+                        val resource = "$hash$size"
+                        val root = get("/db/$resource?withMetaData=all&diffAgainst=1&revision=3").bodyAsJsonObject()!!.key
+                        val tree = measure("/db/$resource/diff?first-revision=1&second-revision=3&format=tree" +
+                            "&startNodeKey=$root$query", "computed")
+                        assertEquals(changes, tree.changes)
+                        tree.work.recordReads
+                    }
+                    assertEquals(reads[0], reads[1], "$hash $query: reads must not depend on the unchanged subtree")
+                }
+            }
+        }
+    }
+
     /** Reads of an annotated read restricted to the large list as the only child of a range. */
     private suspend fun Requests.measureRange(resource: String): Long {
         val root = get("/db/$resource?withMetaData=all&diffAgainst=1&revision=2").bodyAsJsonObject()!!
