@@ -824,7 +824,10 @@ jobs:
             fi
             sleep 1
           done
-          python -m pytest sirix-python-client -v
+          # --runxfail: the pinned client marks its test of XML commit metadata (REST-223) as a strict
+          # expected failure. The server records the metadata now, so the test runs as an ordinary
+          # one and must pass. Remove the option when the pin moves to a client without the marker.
+          python -m pytest sirix-python-client -v --runxfail
 
   NativeImageTest:
     name: Native Image (${{ matrix.module }})
