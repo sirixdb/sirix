@@ -91,9 +91,9 @@ final class CompactImageReliefAllocationBudgetTest {
   }
 
   @Test
-  @DisplayName("MEM-304: one refused decode of a warm class looks at 32 of its 512 cached images, not at all of them")
+  @DisplayName("MEM-304: one refused decode of a warm class looks at 32 of its 4,096 cached images, not at all of them")
   void aRefusedDecodeLooksAtABoundedNumberOfCachedImages() throws IOException {
-    cacheImages(CACHED);
+    cacheImages(FULL_CLASS);
     CompactImagePool.setRefuseEngineLeasesForTesting(true);
 
     decode().close();

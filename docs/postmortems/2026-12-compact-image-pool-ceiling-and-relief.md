@@ -11,9 +11,9 @@
     allocated (704 of them fit beside a pool of 32 MiB), and that lasted until the process ended.
   - *Relief.* One refused lease looked at 1,024 entries where readers guarded all 512 cached images,
     at 513 where all 512 were in use, and at 473 where four images of the refused class stood beside
-    448 of another. On decoded HOT leaves, a refused decode of a warm class looked at 512 of 512.
-  - *Allocation.* A relief allocated 280 B when the first image it met could go, and 57,536 B when it
-    found only guards among 512 images.
+    448 of another. On decoded HOT leaves, a refused decode of a warm class looked at 4,096 of 4,096.
+  - *Allocation.* A relief allocated 448 B per image it evicted from a full class, and 57,536 B when
+    it found only guards among 512 images.
 - Trigger: a heap larger than twice `sirix.allocator.maxSize`, for the ceiling. A read over more
   distinct compact fragments of one block class than the pool has blocks for, for the relief: from
   then on every decode of that class is refused first.

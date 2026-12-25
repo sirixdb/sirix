@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.cache.BufferManagerImpl;
+import io.sirix.cache.CompactImageLap;
 import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.ShardedPageCache;
@@ -272,14 +273,17 @@ final class CompactImageOwnershipTest {
       final HOTLeafPage cached = decode(wire);
       compact.put(key, cached);
       CompactImagePool.setRefuseEngineLeasesForTesting(true);
-      final HOTLeafPage refused = decode(wire);
-      try {
-        assertTrue(cached.isClosed(), "the refused lease evicted the cached image of its class");
-        assertNull(compact.get(key));
-        assertTrue(refused.holdsScratchImage(), "the retry was refused too, so the decode fell back to scratch");
-      } finally {
-        refused.close();
+      for (int refusals = CompactImageLap.reliefs(blockClassOf(cached)); refusals > 0
+          && !cached.isClosed(); refusals--) {
+        final HOTLeafPage refused = decode(wire);
+        try {
+          assertTrue(refused.holdsScratchImage(), "the retry was refused too, so the decode fell back to scratch");
+        } finally {
+          refused.close();
+        }
       }
+      assertTrue(cached.isClosed(), "a refused lease evicted the cached image of its class");
+      assertNull(compact.get(key));
     }
   }
 
@@ -323,14 +327,32 @@ final class CompactImageOwnershipTest {
     cache.put(largeKey, large);
     try {
       assertTrue(large.acquireGuard());
-      assertFalse(cache.evictOneCompactImageOfClass(largeClass), "a guarded image is not evicted");
+      assertFalse(CompactImageLap.evictsOne(cache::evictOneCompactImageOfClass, largeClass),
+          "a guarded image is not evicted");
       large.releaseGuard();
       assertFalse(cache.evictOneCompactImageOfClass(NO_SUCH_CLASS),
           "no image holds a block of a class that does not exist");
-      assertTrue(cache.evictOneCompactImageOfClass(largeClass), "the unguarded image of the class is evicted");
+      assertTrue(CompactImageLap.evictsOne(cache::evictOneCompactImageOfClass, largeClass),
+          "the unguarded image of the class is evicted");
       assertNull(cache.get(largeKey));
       assertSame(small, cache.get(smallKey), "an image of another class stays");
       assertTrue(large.isClosed(), "the evicted image gave its block back");
+    } finally {
+      cache.clear();
+    }
+  }
+
+  @Test
+  @DisplayName("compact-image relief evicts an image with a packed body as it evicts any other")
+  void reliefEvictsAnImageWithAPackedBody() throws IOException {
+    final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 24);
+    final HOTLeafPage packed = decode(packedWire());
+    final PageReference key = new PageReference().setKey(1).setDatabaseId(0).setResourceId(0);
+    cache.put(key, packed);
+    try {
+      assertTrue(CompactImageLap.evictsOne(cache::evictOneCompactImageOfClass, blockClassOf(packed)));
+      assertNull(cache.get(key));
+      assertTrue(packed.isClosed(), "the evicted image gave its block back");
     } finally {
       cache.clear();
     }
@@ -392,6 +414,19 @@ final class CompactImageOwnershipTest {
       return serialize(source);
     } finally {
       source.close();
+    }
+  }
+
+  /** The durable image of a leaf whose equally sized records are stored without their lengths. */
+  private static byte[] packedWire() throws IOException {
+    try (HOTLeafPage source = new HOTLeafPage(7, 1, IndexType.PATH)) {
+      for (int i = 0; i < 4; i++) {
+        assertTrue(source.put(new byte[] {(byte) i}, new byte[16]));
+      }
+      source.setCompleteDump(true);
+      final byte[] packed = HOTLeafPackingPolicy.serialize(CONFIG, source, HOTLeafPackingPolicy.ALL_MODES);
+      assertTrue(packed.length < serialize(source).length, "the fixture needs a packed body");
+      return packed;
     }
   }
 

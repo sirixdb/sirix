@@ -104,6 +104,20 @@ final class CompactImagePoolCeilingTest {
   }
 
   @Test
+  @DisplayName("MEM-301: a decode that is the first user of an allocator finds the ceiling of its default budget")
+  void theFirstUserOfAnAllocatorFindsItsCeiling() {
+    final FrameSlotAllocator allocator = new FrameSlotAllocator();
+    try {
+      final Block block = allocator.compactImages().lease(4_096);
+      assertNotNull(block, "the pool serves an image before anything else used the allocator");
+      block.close();
+      assertEquals(Math.min(heapShare(), allocator.getMaxBufferSize() / 8), allocator.compactImages().shareBytes());
+    } finally {
+      allocator.shutdown();
+    }
+  }
+
+  @Test
   @DisplayName("MEM-301: the pool of an allocator that has shut down refuses every lease and reserves nothing")
   void aShutDownAllocatorHandsOutARefusingPool() {
     final FrameSlotAllocator allocator = new FrameSlotAllocator(64L * MIB);
