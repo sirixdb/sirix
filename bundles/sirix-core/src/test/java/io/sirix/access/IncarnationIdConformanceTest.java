@@ -379,7 +379,7 @@ final class IncarnationIdConformanceTest {
     final Path resource = database.resolve("resources").resolve(RESOURCE);
     final JsonObject settings = settings(database, RESOURCE);
     settings.addProperty(MEMBER, id);
-    Files.writeString(resource.resolve("ressetting.obj"), settings.toString());
+    StoreTextFiles.writeSettings(resource.resolve("ressetting.obj"), settings.toString());
 
     final ResourceConfiguration configuration = ResourceConfiguration.deserialize(resource);
     ResourceConfiguration.serialize(configuration);
@@ -406,7 +406,7 @@ final class IncarnationIdConformanceTest {
     assertTrue(settings.has(MEMBER), "every 1.0 resource MUST contain the incarnationId member");
     model.open(database, RESOURCE);
     settings.remove(MEMBER);
-    Files.writeString(file, settings.toString());
+    StoreTextFiles.writeSettings(file, settings.toString());
     final byte[] withoutMember = Files.readAllBytes(file);
 
     assertTrue(
@@ -451,11 +451,11 @@ final class IncarnationIdConformanceTest {
     // Control: the same document with a well-formed id is accepted, so the refusals below are the
     // verdict on the value alone and not a blanket refusal of the member.
     settings.addProperty(MEMBER, "0123456789abcdef");
-    Files.writeString(file, settings.toString());
+    StoreTextFiles.writeSettings(file, settings.toString());
     ResourceConfiguration.deserialize(file.getParent());
     Model.JSON.open(database, RESOURCE);
     settings.add(MEMBER, value);
-    Files.writeString(file, settings.toString());
+    StoreTextFiles.writeSettings(file, settings.toString());
     final byte[] malformed = Files.readAllBytes(file);
 
     assertTrue(

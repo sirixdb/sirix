@@ -6,6 +6,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.User;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.json.JsonIndexController;
@@ -720,7 +721,7 @@ public final class FormatDamageFuzz {
         if (changed.equals(text)) {
           throw new IllegalStateException("No checksum setting in " + settings);
         }
-        Files.writeString(settings, changed);
+        StoreTextFiles.writeSettings(settings, changed);
       }
     }
   }

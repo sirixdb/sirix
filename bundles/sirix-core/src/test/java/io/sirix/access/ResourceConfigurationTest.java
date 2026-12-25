@@ -82,12 +82,14 @@ final class ResourceConfigurationTest {
     for (final boolean restore : new boolean[] {false, true}) {
       final ResourceConfiguration config = persist(false);
       final long original = config.getIncarnationId();
-      final JsonObject settings = JsonParser.parseString(Files.readString(config.getConfigFile())).getAsJsonObject();
+      final JsonObject settings =
+          JsonParser.parseString(StoreTextFiles.readSettings(config.getConfigFile())).getAsJsonObject();
       final IOException failure = new IOException("directory barrier unavailable");
       try (final MockedStatic<FileChannel> _ = failPublication(config, point, failure)) {
         assertSame(failure, assertThrows(SirixIOException.class, () -> publish(config, restore)).getCause());
       }
-      final JsonObject installed = JsonParser.parseString(Files.readString(config.getConfigFile())).getAsJsonObject();
+      final JsonObject installed =
+          JsonParser.parseString(StoreTextFiles.readSettings(config.getConfigFile())).getAsJsonObject();
       final long fresh = Long.parseUnsignedLong(installed.get("incarnationId").getAsString(), 16);
       assertNotEquals(original, fresh);
       settings.remove("incarnationId");
@@ -184,7 +186,7 @@ final class ResourceConfigurationTest {
     final ResourceConfiguration config = persist(false);
     final JsonObject settings = JsonParser.parseString(Files.readString(config.getConfigFile())).getAsJsonObject();
     settings.remove("saltRecordPages");
-    Files.writeString(config.getConfigFile(), settings.toString());
+    StoreTextFiles.writeSettings(config.getConfigFile(), settings.toString());
     assertTrue(ResourceConfiguration.deserialize(config.getResource()).saltRecordPages);
   }
 
@@ -194,7 +196,7 @@ final class ResourceConfigurationTest {
     final JsonObject settings = JsonParser.parseString(Files.readString(config.getConfigFile())).getAsJsonObject();
     for (final String invalid : new String[] {"[]", "{}", "null"}) {
       settings.add("saltRecordPages", JsonParser.parseString(invalid));
-      Files.writeString(config.getConfigFile(), settings.toString());
+      StoreTextFiles.writeSettings(config.getConfigFile(), settings.toString());
       assertThrows(RuntimeException.class, () -> ResourceConfiguration.deserialize(config.getResource()));
     }
   }
@@ -223,7 +225,7 @@ final class ResourceConfigurationTest {
           if (mode != 0 && order == 1) {
             settings.addProperty("saltRecordPages", mode == 2);
           }
-          Files.writeString(config.getConfigFile(), settings.toString());
+          StoreTextFiles.writeSettings(config.getConfigFile(), settings.toString());
           assertEquals(mode != 1, ResourceConfiguration.deserialize(config.getResource()).saltRecordPages);
         }
       }
@@ -236,7 +238,7 @@ final class ResourceConfigurationTest {
     final JsonObject settings = JsonParser.parseString(Files.readString(config.getConfigFile())).getAsJsonObject();
     settings.add("extensions", JsonParser.parseString("{\"future\":[null,{}]}"));
     settings.addProperty("unknownSaltFormat", true);
-    Files.writeString(config.getConfigFile(), settings.toString());
+    StoreTextFiles.writeSettings(config.getConfigFile(), settings.toString());
     assertTrue(assertThrows(SirixIOException.class,
         () -> ResourceConfiguration.deserialize(config.getResource())).getMessage().contains("unknownSaltFormat"));
   }
@@ -255,7 +257,7 @@ final class ResourceConfigurationTest {
     final long size = Files.size(settingsFile);
     final JsonObject replacement = JsonParser.parseString(Files.readString(settingsFile)).getAsJsonObject();
     replacement.addProperty("databaseId", 22);
-    Files.writeString(settingsFile, replacement.toString());
+    StoreTextFiles.writeSettings(settingsFile, replacement.toString());
     assertEquals(size, Files.size(settingsFile), "the fixture must model an equal-size replacement copy");
     Files.setLastModifiedTime(settingsFile, timestamp);
 

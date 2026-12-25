@@ -48,6 +48,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -232,7 +233,8 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public void serialize(final OutputStream out) {
     try {
-      final SubtreePrinter serializer = new SubtreePrinter(new PrintStream(requireNonNull(out)));
+      final SubtreePrinter serializer =
+          new SubtreePrinter(new PrintStream(requireNonNull(out), false, StandardCharsets.UTF_8));
       serializer.print(indexes.materialize());
       serializer.end();
     } catch (final DocumentException e) {

@@ -27,7 +27,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -206,8 +205,8 @@ final class DescendantCountSettingConformanceTest {
   void malformedMembersAreRefusedOnReadWithoutRewriting(final String mutation) throws Exception {
     final Path database = CountModel.JSON.create(temporary, CountModel.Settings.COUNTS_NONE);
     final Path file = settingsFile(database);
-    final String mutated = mutate(Files.readString(file), mutation);
-    Files.writeString(file, mutated);
+    final String mutated = mutate(StoreTextFiles.readSettings(file), mutation);
+    StoreTextFiles.writeSettings(file, mutated);
     final byte[] before = Files.readAllBytes(file);
 
     final SirixIOException refusal =
@@ -220,7 +219,7 @@ final class DescendantCountSettingConformanceTest {
       }
     }, "opening a resource whose document is refused must fail");
     assertArrayEquals(before, Files.readAllBytes(file), "a refused document is never rewritten");
-    assertEquals(mutated, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+    assertEquals(mutated, StoreTextFiles.readSettings(file));
   }
 
   @ParameterizedTest

@@ -61,7 +61,7 @@ final class RequirePreconditionsSettingConformanceTest {
   }
 
   private static JsonObject settings(final Path database) throws IOException {
-    return JsonParser.parseString(Files.readString(settingsFile(database), StandardCharsets.UTF_8)).getAsJsonObject();
+    return JsonParser.parseString(StoreTextFiles.readSettings(settingsFile(database))).getAsJsonObject();
   }
 
   @Test
@@ -95,14 +95,14 @@ final class RequirePreconditionsSettingConformanceTest {
   void rewritePreservesEveryOtherSetting() throws IOException {
     final Path database = create(false);
     final byte[] original = Files.readAllBytes(settingsFile(database));
+    final JsonObject expected = settings(database);
     final ResourceConfiguration before = ResourceConfiguration.deserialize(resource(database));
 
     ResourceConfiguration.publishRequirePreconditions(resource(database), true);
     final JsonObject enabled = settings(database);
     assertTrue(enabled.get(MEMBER).getAsBoolean());
     enabled.remove(MEMBER);
-    assertEquals(JsonParser.parseString(new String(original, StandardCharsets.UTF_8)), enabled,
-        "only the one member was added");
+    assertEquals(expected, enabled, "only the one member was added");
     final ResourceConfiguration after = ResourceConfiguration.deserialize(resource(database));
     assertTrue(after.requiresPreconditions());
     assertEquals(before.getID(), after.getID());
@@ -161,7 +161,8 @@ final class RequirePreconditionsSettingConformanceTest {
     final String original = Files.readString(settingsFile(database), StandardCharsets.UTF_8);
     final String head = original.substring(0, original.lastIndexOf('}'));
     for (final String value : new String[] {"\"true\"", "1", "null", "{}", "[true]"}) {
-      Files.writeString(settingsFile(database), head + ",\"" + MEMBER + "\":" + value + "}", StandardCharsets.UTF_8);
+      StoreTextFiles.writeSettings(settingsFile(database), head + ",\"" + MEMBER + "\":" + value + "}");
+      final String invalid = Files.readString(settingsFile(database), StandardCharsets.UTF_8);
       final SirixIOException refused =
           assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resource(database)), value);
       assertTrue(refused.getMessage().contains(MEMBER), refused.getMessage());
@@ -169,16 +170,14 @@ final class RequirePreconditionsSettingConformanceTest {
       final SirixIOException rewrite = assertThrows(SirixIOException.class,
           () -> ResourceConfiguration.publishRequirePreconditions(resource(database), true), value);
       assertTrue(rewrite.getMessage().contains(MEMBER), rewrite.getMessage());
-      assertEquals(head + ",\"" + MEMBER + "\":" + value + "}",
-          Files.readString(settingsFile(database), StandardCharsets.UTF_8));
+      assertEquals(invalid, Files.readString(settingsFile(database), StandardCharsets.UTF_8));
     }
-    Files.writeString(settingsFile(database), head + ",\"" + MEMBER + "\":true,\"" + MEMBER + "\":true}",
-        StandardCharsets.UTF_8);
+    StoreTextFiles.writeSettings(settingsFile(database), head + ",\"" + MEMBER + "\":true,\"" + MEMBER + "\":true}");
     final SirixIOException duplicate =
         assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resource(database)));
     assertTrue(duplicate.getMessage().contains("duplicate settings field '" + MEMBER + "'"), duplicate.getMessage());
 
-    Files.writeString(settingsFile(database), head + ",\"" + MEMBER + "\":false}", StandardCharsets.UTF_8);
+    StoreTextFiles.writeSettings(settingsFile(database), head + ",\"" + MEMBER + "\":false}");
     assertFalse(ResourceConfiguration.deserialize(resource(database)).requiresPreconditions(),
         "an explicit false is the boolean it says");
   }

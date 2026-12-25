@@ -54,6 +54,7 @@ import io.sirix.io.Reader;
 import io.sirix.io.RevisionIndex;
 import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.StorageType;
+import io.sirix.io.TextFileChecksum;
 import io.sirix.io.Writer;
 import io.sirix.metrics.TransactionMetrics;
 import io.sirix.node.interfaces.DataRecord;
@@ -66,9 +67,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.FileInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
@@ -695,8 +695,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       }
     }
     final Indexes parsed = new Indexes();
-    try (final InputStream in = new FileInputStream(indexesDir.resolve(catalogueRevision + ".xml").toFile())) {
-      parsed.init(IndexController.deserialize(in).getFirstChild());
+    final Path file = indexesDir.resolve(catalogueRevision + ".xml");
+    try {
+      final byte[] catalogue = TextFileChecksum.openXml(Files.readAllBytes(file), file);
+      parsed.init(IndexController.deserialize(new ByteArrayInputStream(catalogue)).getFirstChild());
     } catch (IOException | DocumentException | SirixException e) {
       throw new SirixIOException("Index definitions couldn't be deserialized!", e);
     }

@@ -45,6 +45,7 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.HashAlgorithm;
 import io.sirix.io.StorageType;
+import io.sirix.io.TextFileChecksum;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerKind;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
@@ -59,12 +60,13 @@ import io.sirix.utils.ChildCounts;
 import net.openhft.hashing.LongHashFunction;
 import org.jspecify.annotations.Nullable;
 
-import java.io.FileReader;
-import java.io.FileWriter;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -695,7 +697,8 @@ public final class ResourceConfiguration {
   private static JsonObject readSettings(final Path configFile) {
     final JsonObject settings;
     try {
-      settings = JsonParser.parseString(Files.readString(configFile, StandardCharsets.UTF_8)).getAsJsonObject();
+      settings = JsonParser.parseString(TextFileChecksum.openJson(Files.readAllBytes(configFile), configFile))
+                           .getAsJsonObject();
     } catch (final IOException | RuntimeException e) {
       throw new SirixIOException(configFile + ": cannot read the resource settings", e);
     }
@@ -714,7 +717,7 @@ public final class ResourceConfiguration {
     try {
       tmpFile = Files.createTempFile(resourceDirectory, "ressetting", ".tmp");
       try (final FileChannel channel = FileChannel.open(tmpFile, StandardOpenOption.WRITE)) {
-        final ByteBuffer bytes = ByteBuffer.wrap(settings.toString().getBytes(StandardCharsets.UTF_8));
+        final ByteBuffer bytes = ByteBuffer.wrap(TextFileChecksum.sealJson(settings.toString()));
         while (bytes.hasRemaining()) {
           channel.write(bytes);
         }
@@ -1050,8 +1053,8 @@ public final class ResourceConfiguration {
       throw new SirixIOException(e);
     }
     config.incarnationId = incarnationId;
-    try (final FileWriter fileWriter = new FileWriter(configFile.toFile());
-        final JsonWriter jsonWriter = new JsonWriter(fileWriter)) {
+    final StringWriter text = new StringWriter(1024);
+    try (final JsonWriter jsonWriter = new JsonWriter(text)) {
       jsonWriter.beginObject();
       // Binary encoding | page layout.
       jsonWriter.name(JSONNAMES[0]).value(config.binaryVersion.name());
@@ -1127,6 +1130,7 @@ public final class ResourceConfiguration {
         jsonWriter.name(REQUIRE_PRECONDITIONS_NAME).value(true);
       }
       jsonWriter.endObject();
+      Files.write(configFile, TextFileChecksum.sealJson(text.toString()));
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
@@ -1172,8 +1176,7 @@ public final class ResourceConfiguration {
 
   private static ResourceConfiguration deserialize(final Path file, final boolean forTool) {
     final Path configFile = file.resolve(ResourcePaths.CONFIG_BINARY.getPath());
-    try (final FileReader fileReader = new FileReader(configFile.toFile());
-        final JsonReader jsonReader = new JsonReader(fileReader)) {
+    try (final JsonReader jsonReader = new JsonReader(new StringReader(readVerifiedText(configFile)))) {
       jsonReader.beginObject();
       // Binary encoding version.
       expectField(jsonReader, JSONNAMES[0], configFile);
@@ -1426,8 +1429,26 @@ public final class ResourceConfiguration {
 
   public static void requireSupportedBinaryEncoding(final Path resource) {
     final Path configFile = resource.resolve(ResourcePaths.CONFIG_BINARY.getPath());
-    try (final FileReader fileReader = new FileReader(configFile.toFile(), Charset.defaultCharset());
-        final JsonReader reader = new JsonReader(fileReader)) {
+    try {
+      requireSupportedBinaryEncoding(Files.readAllBytes(configFile), configFile);
+    } catch (final IOException unreadable) {
+      return;
+    }
+  }
+
+  /**
+   * The text of a settings file whose checksum holds (CONF-114). Another format version is named
+   * first: how its files end is not ours to judge.
+   */
+  private static String readVerifiedText(final Path configFile) throws IOException {
+    final byte[] content = Files.readAllBytes(configFile);
+    requireSupportedBinaryEncoding(content, configFile);
+    return TextFileChecksum.openJson(content, configFile);
+  }
+
+  private static void requireSupportedBinaryEncoding(final byte[] content, final Path configFile) {
+    try (final JsonReader reader =
+        new JsonReader(new InputStreamReader(new ByteArrayInputStream(content), StandardCharsets.UTF_8))) {
       reader.beginObject();
       while (reader.hasNext()) {
         final String name = reader.nextName();

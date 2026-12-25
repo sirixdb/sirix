@@ -36,9 +36,10 @@ import io.sirix.api.Database;
 import org.jspecify.annotations.Nullable;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.DurableFiles;
+import io.sirix.io.TextFileChecksum;
 
-import java.io.FileReader;
-import java.io.FileWriter;
+import java.io.StringReader;
+import java.io.StringWriter;
 import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -419,8 +420,8 @@ public final class DatabaseConfiguration {
       // lock now, so a concurrent reader must observe either the old or the new file in full,
       // never a truncated write in progress.
       tmpFile = Files.createTempFile(configFile.getParent(), "dbsetting", ".tmp");
-      try (final FileWriter fileWriter = new FileWriter(tmpFile.toFile());
-          final JsonWriter jsonWriter = new JsonWriter(fileWriter)) {
+      final StringWriter text = new StringWriter(256);
+      try (final JsonWriter jsonWriter = new JsonWriter(text)) {
         jsonWriter.beginObject();
         jsonWriter.name("ID").value(config.maxResourceID);
         jsonWriter.name("databaseId").value(config.databaseId);
@@ -428,6 +429,7 @@ public final class DatabaseConfiguration {
         jsonWriter.name("maxSegmentAllocationSize").value(config.maxSegmentAllocationSize);
         jsonWriter.endObject();
       }
+      Files.write(tmpFile, TextFileChecksum.sealJson(text.toString()));
       DurableFiles.forceFile(tmpFile);
       moveIntoPlace(tmpFile, configFile);
     } catch (final IOException e) {
@@ -526,8 +528,8 @@ public final class DatabaseConfiguration {
   }
 
   private static ParsedConfig parseConfigFile(final Path configFile, final BasicFileAttributes attributes) {
-    try (final FileReader fileReader = new FileReader(configFile.toFile());
-        final JsonReader jsonReader = new JsonReader(fileReader)) {
+    try (final JsonReader jsonReader =
+        new JsonReader(new StringReader(TextFileChecksum.openJson(Files.readAllBytes(configFile), configFile)))) {
       jsonReader.beginObject();
       final String firstName = jsonReader.nextName();
       if (!firstName.equals("ID")) {

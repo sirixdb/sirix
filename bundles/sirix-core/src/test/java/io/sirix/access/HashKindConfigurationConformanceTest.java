@@ -93,7 +93,7 @@ final class HashKindConfigurationConformanceTest {
     final Path file = settingsFile(database);
     final JsonObject settings = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
     settings.addProperty("hashKind", value);
-    Files.writeString(file, settings.toString());
+    StoreTextFiles.writeSettings(file, settings.toString());
     final byte[] before = Files.readAllBytes(file);
 
     final SirixIOException refusal =

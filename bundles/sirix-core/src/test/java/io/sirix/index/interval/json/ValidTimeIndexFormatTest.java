@@ -8,6 +8,7 @@ import io.brackit.query.util.serialize.SubtreePrinter;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.access.trx.node.json.JsonIndexController;
@@ -24,7 +25,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -77,11 +80,11 @@ final class ValidTimeIndexFormatTest {
     if (!format.isEmpty()) {
       definitionNode.setAttribute(formatName, new Str(format));
     }
-    try (var output = new PrintStream(Files.newOutputStream(catalogue))) {
-      final SubtreePrinter printer = new SubtreePrinter(output);
-      printer.print(persisted);
-      printer.end();
-    }
+    final ByteArrayOutputStream document = new ByteArrayOutputStream();
+    final SubtreePrinter printer = new SubtreePrinter(new PrintStream(document, false, StandardCharsets.UTF_8));
+    printer.print(persisted);
+    printer.end();
+    StoreTextFiles.writeCatalogue(catalogue, document.toString(StandardCharsets.UTF_8));
     final IndexDef unsupported = new IndexDef(IndexDef.DbType.JSON);
     unsupported.init(definitionNode);
     Databases.clearGlobalCaches();

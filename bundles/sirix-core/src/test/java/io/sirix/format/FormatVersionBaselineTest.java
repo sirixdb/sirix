@@ -4,6 +4,7 @@ import io.sirix.BinaryEncodingVersion;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.StoreTextFiles;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.IOStorage;
@@ -278,7 +279,7 @@ final class FormatVersionBaselineTest {
     final Path settings = settingsFile(databasePath);
     final String content = Files.readString(settings);
     assertTrue(content.contains(target), content);
-    Files.writeString(settings, content.replace(target, replacement));
+    StoreTextFiles.writeSettings(settings, content.replace(target, replacement));
   }
 
   private static Path resourcePath(final Path databasePath) {

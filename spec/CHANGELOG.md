@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONF-114](CONF-configuration.md#conf-114--checksums-of-settings-files-and-index-catalogues). The two
+  settings files and the index catalogues end with an XXH3-64 of all bytes before it, which is always
+  verified. They are UTF-8 on every machine.
 - Add [CONF-113](CONF-configuration.md#conf-113--settings-name-formats-not-code-or-places) and amend CONF-101
   to CONF-104. Settings name the byte handlers (`byteHandlers`: `deflate`, `lz4`, `encryptor`) and the record form
   (`default`) by format names instead of Java classes, an encrypted resource finds its key in its own

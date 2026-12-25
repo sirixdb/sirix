@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110), the two supported hash kinds (CONF-111) and the names of formats that settings hold (CONF-113). General tuning knobs are outside this persisted-settings freeze slice.
+P0 database/resource settings, format identity, defaults, validation and accepted opt-in policies, including the `descendantCounts` creation choice (CONF-110), the two supported hash kinds (CONF-111) and the names of formats that settings hold (CONF-113), and the checksums of the text files of a store (CONF-114). General tuning knobs are outside this persisted-settings freeze slice.
 
 ## Requirements
 
@@ -236,6 +236,40 @@ backup and for a derived resource. An external key directory is kept. Unknown na
 wrong type and an object with another member are refused, naming what was read. A resource with an
 unnamed handler or serializer is not created.
 
+### CONF-114 — Checksums of settings files and index catalogues
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TextFileChecksum.java](../bundles/sirix-core/src/main/java/io/sirix/io/TextFileChecksum.java); [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`, `readVerifiedText`, `replaceSettings`; [DatabaseConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseConfiguration.java):`serialize`, `parseConfigFile`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`serializeIndexDefinitions`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`parsedIndexCatalogue`
+- **Verified by:** [TextFileChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/TextFileChecksumConformanceTest.java) (hand-made files, every bit and every shortened length of each file)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** These files had no checksum. One flipped bit could change the restore window, a valid-time path, an identity or an index definition without an error, and two such bits gave wrong query answers ([audit, S2](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze)). A consequence for the maintainer to confirm: a settings file that was edited by hand is refused. The update-diff sidecars and the publish record of a replacement are not covered; the first is a cache that can be built again, the second is checked by its content.
+
+The text files `ressetting.obj`, `dbsetting.obj` and `indexes/<revision>.xml` are UTF-8 on every machine
+and MUST end with a checksum of all bytes before it: their XXH3-64 with seed 0, as 16 lowercase
+hexadecimal digits, most significant first. With `C` the content that is protected, the file is
+
+| File | Bytes |
+|---|---|
+| a settings file | `C` `,"checksum":"` digits `"}` where `C` is the object without its closing brace |
+| an index catalogue | `C` `<?checksum ` digits `?>` where `C` is the whole document |
+
+So both stay well-formed JSON and XML. Nothing follows the checksum, and members a later release adds
+stand before it.
+
+A reader MUST check it before it uses anything of the file, whatever `verifyChecksumsOnRead` says, since
+that is a member of the file itself. A file without a checksum in its place, or with another one,
+MUST be refused with the name of the file, and MUST NOT be changed. One thing comes first: a
+resource-settings file whose `binaryEncoding` is not supported is refused for that (FMT-401), because how
+the files of another format end is not known. Every rewrite of one of the files MUST write the
+checksum of the new content.
+
+**Acceptance criteria.** Files made by hand from the table read back, and the writer emits them. For each of
+the three files of a store: every single flipped bit and every shortened length is refused, or, for a
+bit in the version, is refused as another version. A rewritten file (CONF-109, FMT-209) holds a valid
+checksum. A name outside ASCII gives the same bytes under another default charset.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -287,6 +321,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | descendantCounts | boolean; true whenever `hashKind` is not NONE | required for 1.0, always written; absent, duplicated or non-boolean is refused, with no read default (CONF-110) |
 | requirePreconditions | boolean | false; omitted when false |
 | extensions | object, arbitrary optional nested values | absent; skipped, not retained |
+| checksum | 16 lowercase hexadecimal digits, always the last member (CONF-114) | required |
 
 ## Creation defaults (CONF-104, CONF-106)
 
@@ -331,4 +366,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-110 | See [CONF-110 verification](#conf-110--descendant-count-setting). | partial |
 | CONF-111 | See [CONF-111 verification](#conf-111--supported-hash-kinds). | [See requirement](#conf-111--supported-hash-kinds) |
 | CONF-113 | See [CONF-113 verification](#conf-113--settings-name-formats-not-code-or-places). | partial |
+| CONF-114 | See [CONF-114 verification](#conf-114--checksums-of-settings-files-and-index-catalogues). | partial |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |

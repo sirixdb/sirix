@@ -61,6 +61,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.Indexes;
 import io.sirix.io.Writer;
 import io.sirix.io.StorageType;
+import io.sirix.io.TextFileChecksum;
 import io.sirix.node.DeletedNode;
 import io.sirix.node.NodeKind;
 import io.sirix.node.json.ObjectNamedStringNode;
@@ -126,6 +127,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.ref.Cleaner.Cleanable;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -4675,7 +4677,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         indexCatalog.catalogueRevision() == Indexes.NO_CATALOGUE_FILE && !indexCatalog.isEmpty();
     if (reverted || neverPersisted || indexCatalog.differsFromPersisted() || Files.exists(indexes)) {
       try (final OutputStream out = newOutputStream(indexes, CREATE, TRUNCATE_EXISTING)) {
-        indexController.serialize(out);
+        final ByteArrayOutputStream catalogue = new ByteArrayOutputStream();
+        indexController.serialize(catalogue);
+        out.write(TextFileChecksum.sealXml(catalogue.toByteArray()));
       } catch (final IOException e) {
         throw new SirixIOException("Index definitions couldn't be serialized!", e);
       }

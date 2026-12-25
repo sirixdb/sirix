@@ -199,7 +199,7 @@ final class SettingsFormatNamesConformanceTest {
     final Path database = root.resolve("former");
     create(database);
     final String text = Files.readString(settingsFile(database));
-    Files.writeString(settingsFile(database), text.replace("\"byteHandlers\"", "\"byteHandlerClasses\""));
+    StoreTextFiles.writeSettings(settingsFile(database), text.replace("\"byteHandlers\"", "\"byteHandlerClasses\""));
     final SirixIOException refusal =
         assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resource(database)));
     assertTrue(refusal.getMessage().contains("byteHandlerClasses"), refusal.getMessage());
@@ -253,7 +253,7 @@ final class SettingsFormatNamesConformanceTest {
     final Path file = database.resolve("dbsetting.obj");
     final String text = Files.readString(file);
     assertFalse(JsonParser.parseString(text).getAsJsonObject().has("file"), text);
-    Files.writeString(file, "{\"file\":\"/somewhere\"," + text.substring(1));
+    StoreTextFiles.writeSettings(file, "{\"file\":\"/somewhere\"," + text.substring(1));
     Databases.clearGlobalCaches();
     final SirixIOException refusal =
         assertThrows(SirixIOException.class, () -> DatabaseConfiguration.deserialize(database));
@@ -264,7 +264,7 @@ final class SettingsFormatNamesConformanceTest {
       throws IOException {
     final JsonObject settings = settings(database);
     settings.add(member, value);
-    Files.writeString(settingsFile(database), settings.toString());
+    StoreTextFiles.writeSettings(settingsFile(database), settings.toString());
     final String before = Files.readString(settingsFile(database));
     final SirixIOException refusal =
         assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resource(database)));
