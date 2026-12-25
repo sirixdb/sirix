@@ -937,11 +937,9 @@ public enum VersioningType {
   private static boolean referenceShadowedByNewerInlineSlot(final KeyValueLeafPage target, final long[] filledBitmap,
       final long recordKey) {
     final int offset = StorageEngineReader.recordPageOffset(recordKey);
-    if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0) {
-      return false;
-    }
     final MemorySegment slottedPage = target.getSlottedPage();
-    if (slottedPage != null && !PageLayout.isSlotPopulated(slottedPage, offset)) {
+    if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0
+        || slottedPage != null && !PageLayout.isSlotPopulated(slottedPage, offset)) {
       return false;
     }
     return slottedPage != null && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0
