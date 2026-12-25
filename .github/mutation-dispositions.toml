@@ -638,7 +638,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [25]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is pos == commonPrefixLen: the original reads the
 four bytes as the first word of the packed key tail, the mutant assembles the same four key bytes one by
 one through packedKeyByte; both return the same big-endian int."""
@@ -1359,26 +1359,49 @@ lookup therefore never returns 0, and both comparisons take the same branch for 
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
-method = "ascends"
-descriptor = "(Ljava/lang/foreign/MemorySegment;IIII)Z"
+method = "requireAscendingWords"
+descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [66]
+indexes = [28]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
-justification = """FMT-234 order of keys: the two bytes compared here are those at the first mismatch of the two
-suffixes, which MemorySegment.mismatch returned and which lies inside both. They therefore differ
-for every input, so < and <= take the same branch with the same work."""
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """at is i plus a multiple of count, and i lies between 1 and count - 1, so at never equals end, a
+multiple of count. The two comparisons agree for every input, with the same work."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "requireAscendingWords"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [54]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """at is i plus a multiple of count, and i lies between 1 and count - 1, so at never equals end, a
+multiple of count. The two comparisons agree for every input, with the same work."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
+method = "requireAscendingWords"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [68]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """With at < end the loop above ended because the two words differ. They are therefore never equal
+here, and > and >= agree for every input, with the same work."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
 method = "writePostings"
-descriptor = "(Lio/sirix/node/BytesOut;Ljava/lang/foreign/MemorySegment;)V"
+descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [69]
+indexes = [58]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is from == valueTotal: the mutant runs the loop once more with a run of zero ordinals,
 packs no value and writes no byte, so the section is the same (FMT-235)."""
@@ -1391,7 +1414,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [24]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is an empty value (valueLen == 0): the mutant calls MemorySegment.copy for zero bytes,
 which writes nothing; putRange checked the source and its range, and the slot was reserved before
@@ -1405,7 +1428,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [77]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is pos == end: the mutant compares one more word, in which both keys are past their
 ends and read as zero, so the difference is zero and the loop ends as before, refusing equal keys
@@ -1419,7 +1442,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [66]
 description = "Replaced integer subtraction with addition"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """The sum replaces the length of the other key's rest in the end of the loop, which grows by twice the
 common prefix. Two different keys differ in a word before the original end, so the loop returns from
 the same word after the same work. Only for equal keys does the loop reach its end; those violate
@@ -1434,10 +1457,23 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [6]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """The two comparisons differ only at ref == 0, a value of zero bytes at the start of the slots. It has
 no posting mark (FMT-235), so the next condition gives -1 for it: both programs return -1 with a
 constant number of steps."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "writeOrdinarySlots"
+descriptor = "(Ljava/lang/foreign/MemorySegment;[C)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [17]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """The single input would be a leaf of zero bytes. A leaf has sections only when it has an entry
+(PageKind reads none for an entry count of zero), and each entry takes at least four bytes of
+ordinary slots, so the decoder returns -1 or at least 4 and both comparisons agree for every input."""
 
 [[mutant]]
 class = "io.sirix.page.pax.BitUnpackSimd"
@@ -1447,7 +1483,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [8]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is byteOff == payload.length - 8: the mutant assembles the last eight bytes of the
 array one by one in the bounded loop that already serves shorter rests, and returns the same little-
@@ -1461,7 +1497,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [38]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """The comparisons differ only when a payload is exactly as long as the whole slot region. A payload
 lies behind its key length, key and value length inside that region and its length is a u16
 (FMT-210), so no stored or written leaf has such a slot. On a torn read both programs raise a
@@ -1475,7 +1511,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [21]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is bits == ONE_LOAD_BITS (57): the mutant goes on to the second condition, which holds
 for every shift from 0 to 7 because 57 <= 64 - 7, so the same single load gives the same code."""
@@ -1488,7 +1524,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [35]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is length == 0. The mutant compares the first word of the key, unmasked, with zero.
 packedCompareSuffixWithKey is the only caller that passes 0: with an empty probe any non-zero word
@@ -1504,7 +1540,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [57]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is length == 8 with equal words: the mutant calls the loop for the following words,
 whose first condition (8 < length) fails at once, and returns the same zero."""
@@ -1517,7 +1553,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [55]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is i == length, a compared length that is a multiple of eight: the mutant compares an
 empty rest, for which both reads return zero without touching memory, and returns zero as the
@@ -1528,57 +1564,15 @@ class = "io.sirix.index.hot.page.HOTLeafBody"
 method = "compareWord"
 descriptor = "(II[BII)I"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [33]
+indexes = [36]
 description = "Replaced integer subtraction with addition"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """The replaced difference is the number of key bytes that are left, by which probeWord clears bytes
 behind the key. compareWord shifts exactly those bytes out of both words afterwards, so clearing
 fewer of them changes nothing. Where probeWord takes the last eight bytes of the array, its mask
 depends on that number modulo eight bytes only, and the mutant adds twice pos, a multiple of
 sixteen. The same loads, shifts and compare run."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "copyKeyTail"
-descriptor = "(IILjava/lang/foreign/MemorySegment;J)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [45]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
-single input is pos == length - 8, the last word of a key whose length is a multiple of eight: the
-mutant writes these eight bytes with the bounded loop for a shorter rest instead of one store, and
-the bytes are the same."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "copyKeyTail"
-descriptor = "(IILjava/lang/foreign/MemorySegment;J)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [85]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
-single input is pos == length: the mutant writes one zero byte behind the key. writeOrdinarySlot,
-the only caller, stores the u16 value length over that byte directly afterwards, and the byte lies
-inside the slot, so the slots are the same."""
-
-[[mutant]]
-class = "io.sirix.index.hot.page.HOTLeafBody"
-method = "copyKeyTail"
-descriptor = "(II[BI)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [55]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
-justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
-single input is pos == length - 8, the last word of a key whose length is a multiple of eight: the
-mutant writes these eight bytes with the bounded loop for a shorter rest instead of one store, and
-the array is the same."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
@@ -1588,11 +1582,24 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [12]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is i == length - 8, the last whole word of a copied range: the mutant writes these
 eight bytes with the bounded loop for a shorter rest instead of one store, and the bytes are the
 same."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "keyTailInt"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [34]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is pos == constantFrom: the mutant unpacks the codes of one or two words, in which the
+bits from pos on do not vary, and returns the same int as the constant words give."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBody"
@@ -1602,7 +1609,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [17]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is from == key.length - 8: the mutant reads the last eight bytes of the array in the
 next branch, where the shift for this input is zero, and clears the same bytes behind the key."""
@@ -1615,7 +1622,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [41]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is an array of exactly eight bytes: the mutant assembles the at most seven remaining
 bytes in the bounded loop for shorter arrays and returns the same word."""
@@ -1628,7 +1635,50 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [6]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "fec2b04d407e03799faa241998b86d1cd52fc050"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
 justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
 single input is at == lastWord: the mutant reads the last eight bytes of the image through
 readWordSafe, which makes the same load after a check of its own."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeKeyWords"
+descriptor = "([BI[B[C)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [122]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is left == 0, a key that ends where the word starts: the mask behind keeps all eight
+bytes of the destination, so the mutant writes back what it read. The array has a word behind the
+slot region, so the access is inside it."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeKeyWords"
+descriptor = "([BI[B[C)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [156]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is bits == ONE_LOAD_BITS (57): the mutant goes on to the second condition, which is
+false for every shift from 0 to 7 because 57 <= 64 - 7, so it takes the same code from the same
+load."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafBody"
+method = "writeOrdinarySlots"
+descriptor = "([B[B[C)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [6]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2fde1327e5f7cce8ee060297ad36c1d9b7260edd"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The
+single input is a leaf of exactly MAX_SECTION_BYTES, twice a slot region. The array has room for it,
+and the loop returns the same -1 at the entry that does not fit, because its entries take more than
+a slot region: opaque values and suffix bytes take as much there, node keys four times as much, and
+columns and masks take less than 8 KB of the sections."""

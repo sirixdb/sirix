@@ -53,9 +53,10 @@
 #   COUNTER           perf (default) or valgrind, which works in a virtual machine without processor
 #                     counters: it counts instructions, simulates the caches, leaves out the JIT
 #                     compiler and is about fifty times slower; it needs gcc and valgrind.h
-#   COUNT_RUNS        processes per arm and operation of `count` (default 3). The JIT compiler inlines
-#                     differently from process to process: the instructions of one and the same point
-#                     read differed by up to a tenth
+#   COUNT_RUNS        processes per arm and operation of `count` (default 3). Under valgrind they agreed
+#                     within 1 %. Other benchmark code changes what the JIT compiler inlines: the same
+#                     point read of main took a tenth more in a jar with an older HotLeafCountMain, so
+#                     delete both jars when that code changes, never one
 #   PERF              the perf binary (default perf)
 #   MIN_DISK_GB, MIN_MEMORY_GB
 #                     free disk below the output directory and free memory the kit asks for
