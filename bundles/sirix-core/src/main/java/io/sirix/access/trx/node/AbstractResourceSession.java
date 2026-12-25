@@ -2090,6 +2090,16 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
+  public final void addRevisionSignal(final IntConsumer signal) {
+    addRevisionListener(signal);
+  }
+
+  @Override
+  public final void removeRevisionSignal(final IntConsumer signal) {
+    removeRevisionListener(signal);
+  }
+
+  @Override
   public final void removeRevisionListener(final IntConsumer listener) {
     revisionListeners.remove(requireNonNull(listener));
   }

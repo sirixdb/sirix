@@ -156,6 +156,11 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   void removeRevisionListener(IntConsumer listener);
 
+  /** A callback that only needs to know that a revision exists. For now a listener like any other. */
+  void addRevisionSignal(IntConsumer signal);
+
+  void removeRevisionSignal(IntConsumer signal);
+
 
   void closeWriteTransaction(int transactionID);
 
