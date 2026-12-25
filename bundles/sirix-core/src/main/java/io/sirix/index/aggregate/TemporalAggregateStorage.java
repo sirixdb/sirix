@@ -121,8 +121,6 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   public record GroupHead(long rows, int checkpointTier, long[] parts, byte[] tiers, long checkpointWeight,
       long deltaWeight) {
     private static final int TIER_BITS = 3;
-    /** Part count, four numbers of at most ten bytes and the width of the ids. */
-    private static final int HEADER_LIMIT = 42;
 
     public GroupHead(final long rows, final int checkpointTier, final long[] parts, final byte[] tiers) {
       this(rows, checkpointTier, parts, tiers, 1, 0);
@@ -167,17 +165,21 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         largest = Math.max(largest, part);
       }
       final int width = bits(largest - base);
-      final Output out = new Output(HEADER_LIMIT).octet(parts.length)
-                                                 .unsigned(rows)
-                                                 .unsigned(checkpointWeight)
-                                                 .unsigned(deltaWeight)
-                                                 .unsigned(base)
-                                                 .octet(width)
-                                                 .reserve((long) parts.length * (width + TIER_BITS));
+      // The part count and the width take one byte each.
+      final int header =
+          2 + unsignedSize(rows) + unsignedSize(checkpointWeight) + unsignedSize(deltaWeight) + unsignedSize(base);
+      final Output out = new Output(header, (long) parts.length * (width + TIER_BITS)).octet(parts.length)
+                                                                                      .unsigned(rows)
+                                                                                      .unsigned(checkpointWeight)
+                                                                                      .unsigned(deltaWeight)
+                                                                                      .unsigned(base)
+                                                                                      .octet(width);
+      final BitUnpackSimd.Appender packed = out.packed();
       for (int index = 0; index < parts.length; index++) {
-        out.packed(parts[index] - base, width).packed(tiers[index], TIER_BITS);
+        packed.append(parts[index] - base, width).append(tiers[index], TIER_BITS);
       }
-      return out.toByteArray();
+      packed.finish();
+      return out.bytes();
     }
 
     public static GroupHead decode(final byte[] value) {
@@ -247,6 +249,8 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   }
 
   public static final class Reader implements AutoCloseable {
+    /** One object for all callers, by which a builder sees that its next part has the same store. */
+    private final TemporalAggregateParts.Store parts = (part, chunk) -> get(partKey(part, chunk));
     private final StorageEngineReader storage;
     private final HOTTrieReader trie;
     private long nodesRead;
@@ -339,7 +343,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     }
 
     public TemporalAggregateParts.Store parts() {
-      return (part, chunk) -> get(partKey(part, chunk));
+      return parts;
     }
 
     @Override

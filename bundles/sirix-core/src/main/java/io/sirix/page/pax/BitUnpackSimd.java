@@ -364,31 +364,6 @@ public final class BitUnpackSimd {
   }
 
   /**
-   * Writes the low {@code bitWidth} bits of {@code value} at a bit offset, in the form
-   * {@link #decodeAt(byte[], long, int)} reads. The target bits must still be zero; no bit outside
-   * them changes.
-   *
-   * @throws IllegalArgumentException if the width is not 0..64
-   * @throws IndexOutOfBoundsException if the value does not fit inside the array
-   */
-  public static void encodeAt(final byte[] packed, final long bitOffset, final int bitWidth, final long value) {
-    if (bitWidth < 0 || bitWidth > 64) {
-      throw new IllegalArgumentException("Bit width must be 0..64: " + bitWidth);
-    }
-    requireInside(packed, bitOffset, bitWidth);
-    if (bitWidth == 0) {
-      return;
-    }
-    final long bits = value & maskFor(bitWidth);
-    final int shift = (int) (bitOffset & 7L);
-    int at = (int) (bitOffset >>> 3);
-    packed[at] |= (byte) (bits << shift);
-    for (int written = 8 - shift; written < bitWidth; written += 8) {
-      packed[++at] |= (byte) (bits >>> written);
-    }
-  }
-
-  /**
    * Appends values of 0..64 bits without gaps, in the form {@link #decodeAt(byte[], long, int)}
    * reads. It collects the bits of 64 at a time and stores them as one word, so a narrow value costs
    * a few instructions and no access to the array. {@link #finish()} stores the last incomplete word.

@@ -1560,7 +1560,7 @@ These notations are used below.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`decodeAt`, `encodeAt`
+- **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`decodeAt`, `countThrough`, `Appender`
 - **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`treePartBytesArePinned`, `candidatePartBytesArePinned`, `aPartWithoutContentHasOnlyItsHeader`, `everyWidthReadsBackInEveryColumn`, `sumsOfEveryWidthUpTo128BitsAreExact`; [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The two fixtures were computed by hand from this text. The plain model of the other tests ([TemporalAggregatePartImage.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartImage.java)) was written from this text and shares no code with the encoder. The frozen corpus (FMT-208) has no resource with a temporal aggregate yet.

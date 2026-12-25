@@ -2,7 +2,6 @@ package io.sirix.index.aggregate;
 
 import io.sirix.page.pax.BitUnpackSimd;
 
-import java.util.Arrays;
 
 /**
  * The numbers around the packed fields of aggregate slots (FMT-601, FMT-602): shortest LEB128
@@ -10,6 +9,10 @@ import java.util.Arrays;
  * {@link BitUnpackSimd}.
  */
 final class TemporalAggregatePacking {
+  /** The bit of every byte that says that the number goes on. */
+  private static final long CONTINUATIONS = 0x8080808080808080L;
+  private static final String NOT_SHORTEST = "Temporal aggregate number is not in its shortest form";
+
   private TemporalAggregatePacking() {}
 
   /** Bits that hold an unsigned number. */
@@ -22,7 +25,9 @@ final class TemporalAggregatePacking {
    * accepts.
    */
   static int unsignedSize(final long value) {
-    return (bits(value | 1) + 6) / 7;
+    // Nine sixty-fourths are just above one seventh, close enough for 1 to 64 bits, and need no
+    // division.
+    return 1 + (9 * bits(value | 1) >>> 6);
   }
 
   static int octetAt(final byte[] bytes, final int offset) {
@@ -37,8 +42,36 @@ final class TemporalAggregatePacking {
     if (first < 128) {
       return first;
     }
-    long value = first & 127;
-    for (int shift = 7, at = offset + 1;; shift += 7, at++) {
+    if (offset <= bytes.length - Long.BYTES) {
+      final long word = BitUnpackSimd.decodeAt(bytes, (long) offset << 3, Long.SIZE);
+      final long ends = ~word & CONTINUATIONS;
+      if (ends != 0) {
+        return joined(word & (ends ^ ends - 1), ends);
+      }
+    }
+    return unsignedByBytes(bytes, offset);
+  }
+
+  /**
+   * The number in up to eight bytes of one word, without a loop: neighbouring groups of 7, 14 and 28
+   * bits are moved together. Every point read decodes several such numbers for each part it opens.
+   */
+  private static long joined(final long word, final long ends) {
+    final long last = ends & -ends;
+    // The last byte has the lowest end mark. In the shortest form it is not zero.
+    if ((word & last - (last >>> 7)) == 0) {
+      throw new IllegalStateException(NOT_SHORTEST);
+    }
+    long value = word & ~CONTINUATIONS;
+    value = value & 0x007F007F007F007FL | (value & 0x7F007F007F007F00L) >>> 1;
+    value = value & 0x00003FFF00003FFFL | (value & 0x3FFF00003FFF0000L) >>> 2;
+    return value & 0x000000000FFFFFFFL | (value & 0x0FFFFFFF00000000L) >>> 4;
+  }
+
+  /** The number byte by byte: nine or ten bytes long, or close to the end of the slot. */
+  private static long unsignedByBytes(final byte[] bytes, final int offset) {
+    long value = 0;
+    for (int shift = 0, at = offset;; shift += 7, at++) {
       final int next = octetAt(bytes, at);
       if (shift == 63 && next != 1) {
         break;
@@ -51,7 +84,7 @@ final class TemporalAggregatePacking {
         return value;
       }
     }
-    throw new IllegalStateException("Temporal aggregate number is not in its shortest form");
+    throw new IllegalStateException(NOT_SHORTEST);
   }
 
   /** The signed number behind a zigzag-encoded one. */
@@ -63,49 +96,52 @@ final class TemporalAggregatePacking {
     return (value << 1) ^ (value >> 63);
   }
 
-  /** Bytes first, then packed fields without gaps, in an array of the final size. */
-  static final class Output {
-    private byte[] bytes;
-    private long bits;
+  static int signedSize(final long value) {
+    return unsignedSize(zigzag(value));
+  }
 
-    Output(final int headerCapacity) {
-      bytes = new byte[headerCapacity];
+  /** A slot of a size known before: whole bytes first, then the packed fields. */
+  static final class Output {
+    private final byte[] bytes;
+    private int at;
+
+    /**
+     * A slot that no array can hold fails here, before anything of it is stored.
+     *
+     * @param header the whole bytes
+     * @param bits the packed bits after them
+     */
+    Output(final int header, final long bits) {
+      bytes = new byte[Math.toIntExact(header + (bits + 7 >>> 3))];
     }
 
     Output octet(final int value) {
-      return packed(value, Byte.SIZE);
+      bytes[at++] = (byte) value;
+      return this;
     }
 
     Output unsigned(final long value) {
       long rest = value;
       while ((rest & ~127L) != 0) {
-        octet((int) rest & 127 | 128);
+        bytes[at++] = (byte) (rest | 128);
         rest >>>= 7;
       }
-      return octet((int) rest);
+      bytes[at++] = (byte) rest;
+      return this;
     }
 
     Output signed(final long value) {
       return unsigned(zigzag(value));
     }
 
-    Output packed(final long value, final int width) {
-      BitUnpackSimd.encodeAt(bytes, bits, width, value);
-      bits += width;
-      return this;
-    }
-
     /**
-     * Makes room for exactly this many further bits. A slot that no array can hold fails here, before
-     * anything of it is stored.
+     * Ends the whole bytes. The packed fields follow in the returned appender, which must be finished.
      */
-    Output reserve(final long further) {
-      bytes = Arrays.copyOf(bytes, Math.toIntExact((bits + further + 7) >>> 3));
-      return this;
+    BitUnpackSimd.Appender packed() {
+      return new BitUnpackSimd.Appender(bytes, at);
     }
 
-    /** The finished slot; the reserved bits must all have been written. */
-    byte[] toByteArray() {
+    byte[] bytes() {
       return bytes;
     }
   }

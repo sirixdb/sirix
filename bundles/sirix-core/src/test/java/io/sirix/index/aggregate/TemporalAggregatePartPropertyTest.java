@@ -63,10 +63,12 @@ final class TemporalAggregatePartPropertyTest {
       assertTail(parts, lanes, stored, changes, live);
       stored.add(part);
       if (commit.fold()) {
-        final List<byte[]> folding = List.copyOf(stored);
+        // One store for all parts, as in an index: the builder reads them one after the other.
+        final TemporalAggregateParts.Store store =
+            TemporalAggregatePartFormatConformanceTest.store(stored.toArray(byte[][]::new));
         final TemporalAggregateParts.Builder folded = parts.builder();
-        for (int id = 1; id <= folding.size(); id++) {
-          folded.merge(TemporalAggregatePartFormatConformanceTest.store(folding.toArray(byte[][]::new)), id);
+        for (int id = 1; id <= stored.size(); id++) {
+          folded.merge(store, id);
         }
         final byte[] checkpoint = folded.encode(true);
         assertBytes(TemporalAggregatePartImage.of(HEIGHT, lanes, live, true), checkpoint);
