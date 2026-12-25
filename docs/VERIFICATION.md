@@ -306,7 +306,8 @@ not judged, and fails for the last two. A script that merges reads the conclusio
 `CI verdict` on the head commit, or the `ci-verdict` artifact of the run
 (`{"passed": …, "checks": {"<check name>": {"job", "state", "reason"}}}`). It must not wait for
 each check name on its own, because a check that was left out never reports under that name.
-`DCO sign-off` is a workflow of its own, is never left out and is not part of the verdict.
+The checks of other workflows, `DCO sign-off` and the native-library checks among them, are not
+part of the verdict; `DCO sign-off` is never left out.
 
 **Superseded runs**
 ([CONV-503](../spec/CONV-conventions.md#conv-503--a-new-push-ends-the-older-run-of-its-pull-request)).
