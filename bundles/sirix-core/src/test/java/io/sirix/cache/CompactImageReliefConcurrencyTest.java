@@ -23,9 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * MEM-304's safety while decoders, readers and reliefs of one full class run at once: an image that a
- * reader guards keeps its block, so the bytes it reads stay those of its own key although every block of
- * the class is evicted and leased again many times over.
+ * MEM-304's safety while decoders, readers and reliefs of one full class run at once: an image that
+ * a reader guards keeps its block, so the bytes it reads stay those of its own key although every
+ * block of the class is evicted and leased again many times over.
  */
 final class CompactImageReliefConcurrencyTest {
 
@@ -35,7 +35,9 @@ final class CompactImageReliefConcurrencyTest {
 
   private static final int IMAGE_BYTES = 4_096;
 
-  /** Twice the blocks of the class, so that about every second read is a decode into an evicted block. */
+  /**
+   * Twice the blocks of the class, so that about every second read is a decode into an evicted block.
+   */
   private static final int KEYS = 128;
 
   @Test

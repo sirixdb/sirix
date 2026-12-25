@@ -55,8 +55,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
 
   /**
    * Blocks one compact-image relief examines at most (MEM-304). Enough to pass the guarded fragment
-   * chains of several readers at once, few enough that a refused decode stays cheaper than the read it
-   * serves.
+   * chains of several readers at once, few enough that a refused decode stays cheaper than the read
+   * it serves.
    */
   private static final int COMPACT_RELIEF_BLOCKS = 32;
 
@@ -98,7 +98,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   /** Preallocated callback + state guarded by evictionLock for allocation-free compact relief. */
   private final BiFunction<PageReference, V, V> compactReliefFunction;
   private int compactReliefClass;
-  /** Whether a recently used page is spared; the callback reports one it spared in the field below. */
+  /**
+   * Whether a recently used page is spared; the callback reports one it spared in the field below.
+   */
   private boolean compactReliefSpares;
   private boolean compactReliefSpared;
   private final long maxWeightBytes;
@@ -1724,11 +1726,12 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    *
    * <p>
    * It asks the pool for the next {@value #COMPACT_RELIEF_BLOCKS} blocks of the class instead of
-   * walking this cache, so its cost follows neither the size of the cache nor that of the class. A page
-   * used since the hand last passed is spared once; when nothing else among those blocks can go, the
-   * first page spared goes after all, or a class whose images are all in use would refuse every lease.
-   * It frees memory as every other eviction here does: detached under the eviction lock and the
-   * mapping's own lock, closed after both are released, by its last guard if a reader still holds one.
+   * walking this cache, so its cost follows neither the size of the cache nor that of the class. A
+   * page used since the hand last passed is spared once; when nothing else among those blocks can go,
+   * the first page spared goes after all, or a class whose images are all in use would refuse every
+   * lease. It frees memory as every other eviction here does: detached under the eviction lock and
+   * the mapping's own lock, closed after both are released, by its last guard if a reader still holds
+   * one.
    * </p>
    */
   boolean evictOneCompactImageOfClass(final CompactImagePool pool, final int classIndex) {
@@ -1765,7 +1768,8 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
   }
 
   /**
-   * Preallocated {@link ConcurrentHashMap#computeIfPresent} callback; state is guarded by evictionLock.
+   * Preallocated {@link ConcurrentHashMap#computeIfPresent} callback; state is guarded by
+   * evictionLock.
    */
   private V evictCompactImage(final PageReference reference, final V page) {
     if (page.getGuardCount() > 0 || !page.holdsCompactImageBlockOfClass(compactReliefClass)) {

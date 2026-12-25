@@ -1218,8 +1218,9 @@ public final class FrameSlotAllocator implements MemorySegmentAllocator {
 
   /**
    * The compact-image pool charged to this allocator. Its ceiling is the smaller of the
-   * {@code HOT_IMAGES} share of the process heap-cache budget and an eighth of this allocator's budget
-   * (MEM-301), so handing it out for the first time initializes this allocator, like any allocation.
+   * {@code HOT_IMAGES} share of the process heap-cache budget and an eighth of this allocator's
+   * budget (MEM-301), so handing it out for the first time initializes this allocator, like any
+   * allocation.
    */
   CompactImagePool compactImages() {
     final CompactImagePool pool = compactImages;

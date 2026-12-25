@@ -21,13 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * MEM-304 over generated sequences of caching, guarding, using, dropping and relieving, on a real pool
- * and a real compact half.
+ * MEM-304 over generated sequences of caching, guarding, using, dropping and relieving, on a real
+ * pool and a real compact half.
  *
  * <p>
- * The model is the plain list of images of each class that are cached, with the guards and use marks
- * they carry. It says which image a relief may take and how many looks it has; the order of the blocks
- * inside a class is not part of it, so the property holds for any ring.
+ * The model is the plain list of images of each class that are cached, with the guards and use
+ * marks they carry. It says which image a relief may take and how many looks it has; the order of
+ * the blocks inside a class is not part of it, so the property holds for any ring.
  */
 final class CompactImageReliefProperty {
 
@@ -152,7 +152,9 @@ final class CompactImageReliefProperty {
       assertTrue(seen.size() <= examined + 1, () -> seen.size() + " looks for " + examined + " blocks");
       assertTrue(images.containsAll(seen), "a relief looks at cached images of the refused class only");
       final List<CompactImagePageStub> gone = images.stream().filter(CompactImagePageStub::isClosed).toList();
-      assertEquals(relieved ? 1 : 0, gone.size(), "a relief evicts one image or reports that it could not");
+      assertEquals(relieved
+          ? 1
+          : 0, gone.size(), "a relief evicts one image or reports that it could not");
       final List<CompactImagePageStub> candidates = seen.stream().filter(free::contains).toList();
       assertEquals(!candidates.isEmpty(), relieved, "it evicts exactly when it looked at an unguarded image");
       if (relieved) {

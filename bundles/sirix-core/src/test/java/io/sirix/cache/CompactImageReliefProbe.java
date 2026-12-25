@@ -20,11 +20,12 @@ import java.util.List;
  *
  * <p>
  * Both figures come from decorators of the real components, never from a model: the relief is the
- * real {@link ShardedPageCache#evictOneCompactImageOfClass(CompactImagePool, int)} of a real compact half, wrapped to
- * count the calls, and the entries are counted where the scan asks each page it visits for its
- * block class ({@link CacheablePage#holdsCompactImageBlockOfClass(int)}), or finds it guarded and asks
- * no further ({@link CompactImagePageStub}), which is one map operation of the scan. The lease itself goes through the pool entry the HOT-leaf decode
- * uses ({@code CompactImagePool.leaseImage}), with the same scratch fallback.
+ * real {@link ShardedPageCache#evictOneCompactImageOfClass(CompactImagePool, int)} of a real
+ * compact half, wrapped to count the calls, and the entries are counted where the scan asks each
+ * page it visits for its block class ({@link CacheablePage#holdsCompactImageBlockOfClass(int)}), or
+ * finds it guarded and asks no further ({@link CompactImagePageStub}), which is one map operation
+ * of the scan. The lease itself goes through the pool entry the HOT-leaf decode uses
+ * ({@code CompactImagePool.leaseImage}), with the same scratch fallback.
  *
  * <p>
  * The fixture lives in this package because the pool's constructor and that lease entry are

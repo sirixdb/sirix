@@ -27,11 +27,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compact images share one budget, and what they reserve together never exceeds it.
  *
  * <p>
- * The model is the plain sum of what the test holds. From it follows both sides of the contract: the
- * reservations cover what is held and stay within the budget, and a page frame is refused only when
- * the frames and slabs that are held, plus the most the compact-image pool may ever keep, leave no
- * room for it below the frame limit. The second side is what a pool without a ceiling from the budget
- * breaks: its idle slabs refuse frames although nobody holds an image.
+ * The model is the plain sum of what the test holds. From it follows both sides of the contract:
+ * the reservations cover what is held and stay within the budget, and a page frame is refused only
+ * when the frames and slabs that are held, plus the most the compact-image pool may ever keep,
+ * leave no room for it below the frame limit. The second side is what a pool without a ceiling from
+ * the budget breaks: its idle slabs refuse frames although nobody holds an image.
  */
 final class CompactImageBudgetProperty {
 
@@ -89,7 +89,8 @@ final class CompactImageBudgetProperty {
       switch (operation) {
         case 0, 1 -> leaseImages(1 + random.nextInt(CompactImagePool.MAX_BLOCK_BYTES));
         case 2 -> closeImages();
-        case 3 -> allocateFrames(FrameSlotAllocator.SIZE_CLASSES[random.nextInt(FrameSlotAllocator.SIZE_CLASSES.length)]);
+        case 3 ->
+          allocateFrames(FrameSlotAllocator.SIZE_CLASSES[random.nextInt(FrameSlotAllocator.SIZE_CLASSES.length)]);
         case 4 -> allocateFrames(FrameSlotAllocator.SIZE_CLASSES[FrameSlotAllocator.SIZE_CLASSES.length - 1]);
         case 5 -> closeFrames();
         case 6 -> toggleSlab();
@@ -119,9 +120,10 @@ final class CompactImageBudgetProperty {
       for (int i = 0; i < BURST; i++) {
         final FrameSlot frame = allocator.allocateSlot(bytes);
         if (frameBytes + slabBytes + poolCeiling + bytes <= frameLimit) {
-          assertNotNull(frame, () -> "a frame of " + bytes + " B refused while " + frameBytes + " B of frames, "
-              + slabBytes + " B of slabs and " + imageBytes + " B of images are held; the pool keeps "
-              + pool.slabBytes() + " B");
+          assertNotNull(frame,
+              () -> "a frame of " + bytes + " B refused while " + frameBytes + " B of frames, " + slabBytes
+                  + " B of slabs and " + imageBytes + " B of images are held; the pool keeps " + pool.slabBytes()
+                  + " B");
         }
         if (frame == null) {
           return;

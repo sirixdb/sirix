@@ -413,7 +413,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** ACTIVE -> RETIRED -> RELEASING -> RELEASED; retirement prevents any new map access. */
   private final AtomicInteger sideReferenceLifecycle = new AtomicInteger(SIDE_REFERENCES_ACTIVE);
 
-  /** The side map of every torn-down leaf: empty and never written, as teardown ends all map access. */
+  /**
+   * The side map of every torn-down leaf: empty and never written, as teardown ends all map access.
+   */
   private static final SideReferenceMap RELEASED_SIDE_REFERENCES = new SideReferenceMap(0);
 
   /** Expected side references of a compact raw image; fastutil resizes past it on demand. */
@@ -4919,9 +4921,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Claim and perform exactly-once reclamation when no published side-map reader remains. Dropping the
-   * table frees it with the references it holds and, unlike shrinking it, allocates nothing, which an
-   * eviction needs (MEM-304).
+   * Claim and perform exactly-once reclamation when no published side-map reader remains. Dropping
+   * the table frees it with the references it holds and, unlike shrinking it, allocates nothing,
+   * which an eviction needs (MEM-304).
    */
   private void tryReleaseRetiredSideReferences() {
     if (sideReferenceReaders.get() != 0

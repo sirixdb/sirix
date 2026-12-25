@@ -13,9 +13,9 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * A cached compact image for the relief tests. It names itself on its pool block as the HOT-leaf decode
- * does, keeps the guard, orphan and close contract of a real page, and gives its block back when it is
- * torn down.
+ * A cached compact image for the relief tests. It names itself on its pool block as the HOT-leaf
+ * decode does, keeps the guard, orphan and close contract of a real page, and gives its block back
+ * when it is torn down.
  *
  * <p>
  * It reports every look an eviction scan takes at it: the scan finds the page guarded and asks no

@@ -35,11 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * it proves both counters see the work the first case must not do.
  *
  * <p>
- * The other cases are MEM-304's bound on a class that did carve blocks: one relief examines at most 32
- * blocks of the refused class and looks at one page twice at most, whatever the half holds. The walk
- * over the whole half that it replaced visited 1,024 entries for one refused decode where readers held
- * guards on all 512 images, 513 where all 512 were in use, and 473 where four images of the class stood
- * beside 448 of another.
+ * The other cases are MEM-304's bound on a class that did carve blocks: one relief examines at most
+ * 32 blocks of the refused class and looks at one page twice at most, whatever the half holds. The
+ * walk over the whole half that it replaced visited 1,024 entries for one refused decode where
+ * readers held guards on all 512 images, 513 where all 512 were in use, and 473 where four images
+ * of the class stood beside 448 of another.
  */
 @Isolated
 final class CompactImageReliefWorkBudgetTest {
@@ -52,7 +52,9 @@ final class CompactImageReliefWorkBudgetTest {
 
   private static final int BLOCKS_PER_UNIT = 4;
 
-  /** A 4,000-byte image takes a 4,096-byte block, so a few slab units hold several hundred of them. */
+  /**
+   * A 4,000-byte image takes a 4,096-byte block, so a few slab units hold several hundred of them.
+   */
   private static final long SMALL_IMAGE_BYTES = 4_000L;
 
   private static final int UNITS = 8;

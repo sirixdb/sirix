@@ -30,9 +30,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@link #slabUnitBytes() slab units}, through the same admission path as any other content
  * commitment (so a shortfall first claims recycled frames, MEM-103). The account is
  * {@code slabBytes + fallbackImageBytes +
- * metadataBytes}; it never exceeds {@link #shareBytes()}, the share its owner gave it (in the engine,
- * {@link #ceilingBytes(long, long) the smaller} of the heap-derived {@code HOT_IMAGES} ceiling and an
- * eighth of the allocator budget), and a share too small for one slab unit is
+ * metadataBytes}; it never exceeds {@link #shareBytes()}, the share its owner gave it (in the
+ * engine, {@link #ceilingBytes(long, long) the smaller} of the heap-derived {@code HOT_IMAGES}
+ * ceiling and an eighth of the allocator budget), and a share too small for one slab unit is
  * {@link #effectiveShareBytes(long) read as zero by this pool}. This pool has no fallback images
  * and no native metadata of its own: an image it cannot place in a block is served from a scratch
  * lease outside the account, and block bookkeeping lives on the Java heap. A refused reservation
@@ -473,8 +473,8 @@ public final class CompactImagePool {
 
   /**
    * The cache key of the image in the next block of the class's ring, or {@code null} when that block
-   * holds no cached image. The ring is the class's block directory: each call advances its hand by one
-   * block, so a relief that asks a bounded number of times goes on where the last one stopped
+   * holds no cached image. The ring is the class's block directory: each call advances its hand by
+   * one block, so a relief that asks a bounded number of times goes on where the last one stopped
    * (MEM-304). A class without blocks, as every class is after shutdown, names no image.
    *
    * <p>
