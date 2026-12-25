@@ -301,7 +301,7 @@ public final class PageCache implements Cache<PageReference, Page> {
     // enforced here exactly as in put() — a disallowed page never enters the map, but the computed
     // page is still returned to the caller.
     final Page[] computed = new Page[1];
-    final Page cached = cache.asMap().compute(key, (k, v) -> {
+    cache.asMap().compute(key, (k, v) -> {
       if (v != null && !v.isClosed()) {
         computed[0] = v;
         return v;
@@ -315,11 +315,10 @@ public final class PageCache implements Cache<PageReference, Page> {
           ? page
           : null;
     });
-    if (cached == null) {
-      return computed[0];
+    if (isCacheablePageType(key, computed[0])) {
+      settle();
     }
-    settle();
-    return cached;
+    return computed[0];
   }
 
   /**

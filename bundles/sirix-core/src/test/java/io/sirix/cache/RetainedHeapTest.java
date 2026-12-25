@@ -15,7 +15,6 @@ import io.sirix.page.CASPage;
 import io.sirix.page.ChangeLogIndexPage;
 import io.sirix.page.DeweyIDPage;
 import io.sirix.page.IndirectPage;
-import io.sirix.page.NamePage;
 import io.sirix.page.PageReference;
 import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
