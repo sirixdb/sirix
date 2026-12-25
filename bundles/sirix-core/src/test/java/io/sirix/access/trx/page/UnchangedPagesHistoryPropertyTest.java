@@ -41,6 +41,7 @@ import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -248,6 +249,14 @@ final class UnchangedPagesHistoryPropertyTest {
     }
   }
 
+  /**
+   * Windows cannot truncate a file in place while it is memory-mapped (docs/KNOWN_LIMITATIONS.md,
+   * issue 1620). There the step only rolls back; the other steps of the history still run.
+   */
+  private static boolean truncatesInPlace(final StorageType storage) {
+    return !(OS.WINDOWS.isCurrentOs() && storage == StorageType.MEMORY_MAPPED);
+  }
+
   private static ResourceConfiguration configurationOf(final Setup setup) {
     // An empty pipeline: a stored image is the page image, so equal bytes mean an equal page.
     return ResourceConfiguration.newBuilder(RESOURCE)
@@ -308,11 +317,15 @@ final class UnchangedPagesHistoryPropertyTest {
           }
           case TRUNCATE -> {
             wtx.rollback();
-            final int target = 1 + choice % model.last();
-            wtx.truncateTo(target);
-            // The contract of truncateTo: roll back before this transaction goes on.
-            wtx.rollback();
-            model.truncateTo(target);
+            if (truncatesInPlace(session.getResourceConfig().storageType)) {
+              final int target = 1 + choice % model.last();
+              wtx.truncateTo(target);
+              // The contract of truncateTo: roll back before this transaction goes on.
+              wtx.rollback();
+              model.truncateTo(target);
+            } else {
+              model.rollback();
+            }
           }
           case NEW_TRANSACTION -> {
             wtx.rollback();
