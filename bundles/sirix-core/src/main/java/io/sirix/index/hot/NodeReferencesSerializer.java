@@ -221,13 +221,6 @@ public final class NodeReferencesSerializer {
     if (isTombstone(leaf, ref)) {
       return -1;
     }
-    if (leaf.isPostingFrame(ref)) {
-      final int start = (int) (ref >>> Integer.SIZE);
-      if (HOTPostingFrame.count(leaf.slots(), start) != 1) {
-        throw new IllegalArgumentException("a posting delta must contain exactly one packed chunk bit");
-      }
-      return HOTPostingFrame.ordinalAt(leaf.slots(), start, 0);
-    }
     if (HOTLeafPage.refLength(ref) != 2 + Long.BYTES || leaf.refByteAt(ref, 0) != PACKED_FORMAT
         || leaf.refByteAt(ref, 1) != 1) {
       throw new IllegalArgumentException("a posting delta must contain exactly one packed chunk bit");
@@ -727,6 +720,42 @@ public final class NodeReferencesSerializer {
       lastKey = key;
     }
 
+    /**
+     * Append a posting read from an ordinal column, with the result {@link #add} gives key by key. It
+     * is decoded in one pass behind the keys collected so far, or, once they are a bitmap, into the
+     * then unused array.
+     */
+    private void addOrdinals(final HOTLeafPage leaf, final long ref, final long high, final int ordinals) {
+      if (ordinals == 1) {
+        add(high | leaf.firstPostingOrdinal(ref));
+        return;
+      }
+      if (bitmap == null && count + ordinals > COMPACT_LIMIT) {
+        spillToBitmap();
+      }
+      final int from = count;
+      if (keys.length < from + ordinals) {
+        keys = Arrays.copyOf(keys, Math.max(keys.length, Integer.highestOneBit(from + ordinals - 1) << 1));
+      }
+      final long[] target = keys;
+      final int ascending = leaf.readPostingOrdinals(ref, high, target, from);
+      if (ascending != ordinals) {
+        throw new IllegalArgumentException("Posting ordinals must be strictly increasing at " + ascending);
+      }
+      Roaring64Bitmap spilled = bitmap;
+      if (spilled == null && from > 0 && Long.compareUnsigned(target[from], lastKey) <= 0) {
+        spilled = spillToBitmap();
+      }
+      if (spilled != null) {
+        for (int i = 0; i < ordinals; i++) {
+          spilled.add(target[from + i]);
+        }
+        return;
+      }
+      count = from + ordinals;
+      lastKey = target[count - 1];
+    }
+
     /** Delta order is chronological, so insert within the bounded compact run without spilling. */
     private void addDelta(final long key) {
       if (bitmap != null || count == 0 || Long.compareUnsigned(key, lastKey) > 0) {
@@ -882,6 +911,11 @@ public final class NodeReferencesSerializer {
       if (length == 0) {
         throw new IllegalArgumentException("Posting-list chunk payload must not be empty");
       }
+      final int ordinals = HOTLeafPage.postingOrdinalCount(ref);
+      if (ordinals >= 0) {
+        addOrdinals(leaf, ref, high, ordinals);
+        return true;
+      }
       if (length > leaf.slotCapacity()) {
         // A payload no slot can hold: on a torn read the wrapper's validation fails and the caller
         // retries; on stable bytes this escapes as the storage corruption it is.
@@ -919,16 +953,6 @@ public final class NodeReferencesSerializer {
           }
           add(high | bit16);
           previousBit16 = bit16;
-        }
-        return true;
-      }
-      if (format == HOTPostingFrame.TAG && leaf.isPostingFrame(ref)) {
-        final MemorySegment bytes = leaf.slots();
-        final int start = (int) (ref >>> Integer.SIZE);
-        final int chunkCount = HOTPostingFrame.count(bytes, start);
-        final int shape = HOTPostingFrame.shape(bytes, start);
-        for (int i = 0; i < chunkCount; i++) {
-          add(high | HOTPostingFrame.ordinalAt(bytes, start, shape, i));
         }
         return true;
       }

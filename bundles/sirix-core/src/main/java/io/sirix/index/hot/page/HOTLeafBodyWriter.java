@@ -1,190 +1,495 @@
 package io.sirix.index.hot.page;
 
-import io.sirix.index.IndexType;
-import io.sirix.index.hot.HOTPostingFrame;
 import io.sirix.node.BytesOut;
 import io.sirix.node.SegmentAccess;
+import io.sirix.page.pax.HeapBits;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
- * Write-side scratch and exact size selection for one packed HOT leaf frame, restricted to the
- * body-mode bits a writer policy enables (FMT-217).
+ * Encodes the ordinary slots of a HOT leaf into the key section and the value section (FMT-233 to
+ * FMT-235). {@link #prepare} reads and checks every slot and decides the forms (FMT-217);
+ * {@link #write} emits the bytes. The source leaf is not changed.
  */
 public final class HOTLeafBodyWriter {
-  /**
-   * FMT-217: the 1.0 writer emits every kind-12 frame in mode zero. The native fresh-process gate
-   * read cold and committed slower with packed leaves; the u16 directory alone keeps leaves below the
-   * retired i32 layout at no read cost. Readers still accept every FMT-210 mode.
-   */
-  public static final int DEFAULT_MODES = 0;
   private static final int MAX_ENTRIES = HOTLeafPage.MAX_ENTRIES;
+  /** Each ordinal takes eight bytes of a slot region. */
+  private static final int MAX_ORDINALS = HOTLeafPage.DEFAULT_SIZE / Long.BYTES;
+  /** Least count, ordinal total, least ordinal, ordinal width, carried count (FMT-235). */
+  private static final int POSTING_SECTION_HEADER_BYTES = 8;
+  /**
+   * Bytes no stored leaf exceeds that fits a slot region: its suffixes and values as bytes, the masks
+   * and columns of at most 64 bits a word and entry in front of them, and the ends and lengths.
+   */
+  static final int MAX_SECTION_BYTES = 2 * HOTLeafPage.DEFAULT_SIZE;
+  private static final VarHandle LONG_BE =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN).withInvokeExactBehavior();
+  private static final VarHandle SHORT_LE =
+      MethodHandles.byteArrayViewVarHandle(short[].class, ByteOrder.LITTLE_ENDIAN).withInvokeExactBehavior();
   // Fixed-size owned primitive buffers only; retain per thread to keep serialization allocation-free.
   @SuppressWarnings("java:S5164")
   private static final ThreadLocal<HOTLeafBodyWriter> WRITER = ThreadLocal.withInitial(HOTLeafBodyWriter::new);
 
+  /**
+   * The slots being encoded or decoded, with room for a whole word at the last byte. Work on a heap
+   * array and one bulk copy take a fraction of the instructions of single accesses to a segment.
+   */
+  private final byte[] source = new byte[HOTLeafPage.DEFAULT_SIZE + Long.BYTES];
+  /** The sections being decoded, or on their way to the sink, which costs more than an array. */
+  private final byte[] sections = new byte[MAX_SECTION_BYTES + Long.BYTES];
+  private int sectionsEnd;
   private final int[] keys = new int[MAX_ENTRIES];
   private final int[] keyLengths = new int[MAX_ENTRIES];
   private final int[] values = new int[MAX_ENTRIES];
   private final int[] valueLengths = new int[MAX_ENTRIES];
-  private final int[] offsets = new int[MAX_ENTRIES];
-  private final boolean[] packedValues = new boolean[MAX_ENTRIES];
-  private final MemorySegment postings = MemorySegment.ofArray(new byte[HOTLeafPage.DEFAULT_SIZE]);
-  private int used;
-  private int mode;
+  private final int[] ordinalCounts = new int[MAX_ENTRIES];
+  private final int[] carried = new int[MAX_ENTRIES];
+  /** Suffix word {@code w} of entry {@code i} at {@code w * count + i}. */
+  private final long[] keyWords = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES * MAX_ENTRIES];
+  private final long[] stored = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
+  private final long[] constant = new long[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
+  /** Whether the codes of a word start a group because those in front of them leave no room. */
+  private final boolean[] opensGroup = new boolean[HOTLeafBody.MAX_BIT_KEY_LENGTH / Long.BYTES];
+  /** The node keys of all plain postings, as longs because they are read and packed as such. */
+  private final long[] ordinals = new long[MAX_ORDINALS];
+  /** One column with a value per entry. */
+  private final long[] column = new long[MAX_ENTRIES];
+
+  private int count;
+  private boolean bitKeys;
+  private int leastKey;
+  private int longestKey;
+  private int keyTotal;
+  private boolean postings;
+  /** Value lengths, or ordinals per posting. */
+  private int leastValue;
+  private int valueTotal;
+  private int leastOrdinal;
+  private int mostOrdinal;
+  private int carriedCount;
 
   private HOTLeafBodyWriter() {}
 
   /**
-   * Select the smallest frame for the emitted slots using only {@code enabledModes}; {@link #mode()}
-   * is zero when no enabled bit saves a byte.
+   * This thread's array for the ordinary slots of one leaf and a word behind them. It is valid until
+   * the thread prepares or copies the next leaf.
    */
-  public static HOTLeafBodyWriter prepare(final HOTLeafPage leaf, final int count, final boolean sparse,
-      final int enabledModes) {
-    if ((enabledModes & ~HOTLeafBody.KNOWN_MODES) != 0) {
-      throw new IllegalArgumentException("Unassigned HOT leaf body-mode bits " + enabledModes);
+  static byte[] slotScratch() {
+    return WRITER.get().source;
+  }
+
+  /**
+   * This thread's array for {@link #MAX_SECTION_BYTES} of the stored sections of one leaf and a word
+   * behind them, valid as long as {@link #slotScratch()}.
+   */
+  static byte[] sectionScratch() {
+    return WRITER.get().sections;
+  }
+
+  /** This thread's array for the ordinals of one leaf, valid as long as {@link #slotScratch()}. */
+  static long[] ordinalScratch() {
+    return WRITER.get().ordinals;
+  }
+
+  /**
+   * Read the {@code count} emitted slots of {@code leaf}, all of them or the changed ones, and choose
+   * the forms of their sections.
+   */
+  public static HOTLeafBodyWriter prepare(final HOTLeafPage leaf, final int count, final boolean sparse) {
+    final int valueForm = HOTLeafBody.valueForm(leaf.getIndexType());
+    if (valueForm < 0) {
+      throw new IllegalStateException("Index kind " + leaf.getIndexType() + " has no HOT leaves");
     }
     final HOTLeafBodyWriter writer = WRITER.get();
-    writer.select(leaf, count, sparse, enabledModes);
+    writer.postings = valueForm == HOTLeafBody.VALUE_POSTINGS;
+    final MemorySegment slots = leaf.slots();
+    writer.readSlots(leaf, slots, count, sparse);
+    writer.chooseKeyForm();
+    if (writer.postings) {
+      writer.readPostings();
+    }
     return writer;
   }
 
-  public int mode() {
-    return mode;
-  }
-
-  public int used() {
-    return used;
-  }
-
-  private void select(final HOTLeafPage leaf, final int count, final boolean sparse, final int enabledModes) {
-    final MemorySegment slots = leaf.slots();
-    final int sourceUsed = leaf.getUsedSlotsSize();
-    if (sourceUsed < 0 || sourceUsed > slots.byteSize()) {
-      throw new IllegalStateException("Invalid used HOT slot region " + sourceUsed);
+  private void readSlots(final HOTLeafPage leaf, final MemorySegment slots, final int emitted, final boolean sparse) {
+    final int used = leaf.getUsedSlotsSize();
+    if (used > slots.byteSize()) {
+      throw new IllegalStateException("Invalid used HOT slot region " + used);
     }
-    final boolean postingIndex =
-        (enabledModes & HOTLeafBody.POSTING_FRAMES) != 0 && HOTLeafBody.supportsPostingFrames(leaf.getIndexType());
-    int ordinaryBytes = 0;
-    int postingBytes = 0;
-    mode = 0;
-    int ordinal = 0;
-    // FMT-217: projection keys of at most one word stay in mode zero, whose cached lookups beat the
-    // packed search (paired leaf gate, one- and eight-byte keys).
-    boolean wordProjection = leaf.getIndexType() == IndexType.PROJECTION;
-    final int prefixLength = leaf.getCommonPrefixLen();
-    for (int index = 0; index < leaf.getEntryCount(); index++) {
-      if (sparse && !leaf.isEntryDirty(index)) {
-        continue;
-      }
+    if (!sparse) {
+      MemorySegment.copy(slots, ValueLayout.JAVA_BYTE, 0, source, 0, used);
+    }
+    int entry = 0;
+    int taken = 0;
+    // Totals stay in locals: as fields they would be read and written for every entry.
+    int least = Integer.MAX_VALUE;
+    int longest = 0;
+    int keyBytes = 0;
+    int leastLength = Integer.MAX_VALUE;
+    int valueBytes = 0;
+    for (int index = nextEntry(leaf, 0, sparse); index >= 0; index = nextEntry(leaf, index + 1, sparse)) {
       final int slot = leaf.getSlotOffset(index);
-      if (slot < 0 || slot > sourceUsed - 2 * Short.BYTES) {
+      // What the region leaves for the key and the value behind their two lengths.
+      final int room = used - slot - 2 * Short.BYTES;
+      if (room < 0) {
         throw invalidSourceSlot(index);
       }
-      final int keyLength = Short.toUnsignedInt(SegmentAccess.getShortLE(slots, slot));
-      final int key = slot + Short.BYTES;
-      wordProjection &= prefixLength + keyLength <= Long.BYTES;
-      if (keyLength > sourceUsed - key - Short.BYTES) {
+      final int keyLength = lengthAt(slots, slot, sparse);
+      int key = slot + Short.BYTES;
+      if (keyLength > room) {
         throw invalidSourceSlot(index);
       }
-      final int valueLength = Short.toUnsignedInt(SegmentAccess.getShortLE(slots, (long) key + keyLength));
-      final int value = key + keyLength + Short.BYTES;
-      ordinaryBytes += 2 * Short.BYTES + keyLength + valueLength;
-      if (valueLength > sourceUsed - value || ordinaryBytes > sourceUsed) {
+      final int valueLength = lengthAt(slots, key + keyLength, sparse);
+      final int size = 2 * Short.BYTES + keyLength + valueLength;
+      if (keyLength + valueLength > room || taken + size > used) {
         throw invalidSourceSlot(index);
       }
-      final int packed = postingIndex
-          ? HOTPostingFrame.encodeIfSmaller(slots, value, valueLength, postings, postingBytes)
-          : 0;
-      keys[ordinal] = key;
-      keyLengths[ordinal] = keyLength;
-      packedValues[ordinal] = packed != 0;
-      if (packed != 0) {
-        values[ordinal] = postingBytes;
-        valueLengths[ordinal] = packed;
-        postingBytes += packed;
-        mode |= HOTLeafBody.POSTING_FRAMES;
-      } else {
-        values[ordinal] = value;
-        valueLengths[ordinal] = valueLength;
+      if (sparse) {
+        // Few slots of a large region: take these alone.
+        MemorySegment.copy(slots, ValueLayout.JAVA_BYTE, slot, source, taken, size);
+        key = taken + Short.BYTES;
       }
-      ordinal++;
+      taken += size;
+      keys[entry] = key;
+      keyLengths[entry] = keyLength;
+      values[entry] = key + keyLength + Short.BYTES;
+      valueLengths[entry] = valueLength;
+      least = Math.min(least, keyLength);
+      longest = Math.max(longest, keyLength);
+      keyBytes += keyLength;
+      leastLength = Math.min(leastLength, valueLength);
+      valueBytes += valueLength;
+      entry++;
     }
-    if (ordinal != count) {
-      throw new IllegalStateException("Invalid live HOT leaf slots: count " + ordinal + ", bytes " + ordinaryBytes);
+    if (entry != emitted || entry == 0) {
+      throw new IllegalStateException("Invalid live HOT leaf slots: count " + entry + " of " + emitted);
     }
-    // Word-sized projection reads use the ordinary slot reader to avoid packed validation.
-    if (wordProjection) {
-      used = ordinaryBytes;
-      return;
-    }
-    int maxKey = 0;
-    int maxValue = 0;
-    for (int i = 0; i < count; i++) {
-      maxKey = Math.max(maxKey, keyLengths[i]);
-      maxValue = Math.max(maxValue, valueLengths[i]);
-    }
-    if (maxKey <= 255) {
-      mode |= enabledModes & HOTLeafBody.KEY_U8;
-    }
-    if (maxValue <= 255) {
-      mode |= enabledModes & HOTLeafBody.VALUE_U8;
-    }
+    count = entry;
+    leastKey = least;
+    longestKey = longest;
+    keyTotal = keyBytes;
+    leastValue = leastLength;
+    valueTotal = valueBytes;
+  }
 
-    final int headerBytes = keyWidth() + valueWidth();
-    used = 0;
-    for (int i = 0; i < count; i++) {
-      offsets[i] = used;
-      used += headerBytes + keyLengths[i] + valueLengths[i];
-    }
-    // The mode byte is the only metadata a packed frame adds (FMT-211).
-    if (used + 1 >= ordinaryBytes) {
-      mode = 0;
-    }
+  /** The first emitted entry from {@code from} on, or -1; a sparse leaf emits its changed entries. */
+  private static int nextEntry(final HOTLeafPage leaf, final int from, final boolean sparse) {
+    final int next = sparse
+        ? leaf.nextDirtyEntry(from)
+        : from;
+    return next < leaf.getEntryCount()
+        ? next
+        : -1;
+  }
+
+  private int lengthAt(final MemorySegment slots, final int at, final boolean sparse) {
+    return Short.toUnsignedInt(sparse
+        ? SegmentAccess.getShortLE(slots, at)
+        : (short) SHORT_LE.get(source, at));
   }
 
   private static IllegalStateException invalidSourceSlot(final int index) {
     return new IllegalStateException("HOT source slot " + index + " extends beyond its used region");
   }
 
-  private MemorySegment valueSource(final MemorySegment slots, final int index) {
-    return packedValues[index]
-        ? postings
-        : slots;
+  private static IllegalStateException unorderedKeys(final int entry) {
+    return new IllegalStateException("HOT source keys do not ascend at entry " + entry);
   }
 
-  public void write(final BytesOut<?> sink, final HOTLeafPage leaf, final int count) {
-    final MemorySegment slots = leaf.slots();
-    for (int i = 0; i < count; i++) {
-      sink.writeShort((short) offsets[i]);
+  // ------------------------------------------------------------------ keys
+
+  /**
+   * FMT-217: bit columns when every suffix has at most 64 bytes and they are not the larger form.
+   * Both ways compare each key with the one in front of it.
+   */
+  private void chooseKeyForm() {
+    bitKeys = false;
+    if (longestKey > HOTLeafBody.MAX_BIT_KEY_LENGTH) {
+      for (int i = 1; i < count; i++) {
+        final int left = keys[i - 1];
+        final int right = keys[i];
+        if (Arrays.compareUnsigned(source, left, left + keyLengths[i - 1], source, right, right + keyLengths[i]) >= 0) {
+          throw unorderedKeys(i);
+        }
+      }
+      return;
     }
-    final int keyWidth = keyWidth();
-    final int valueWidth = valueWidth();
-    for (int i = 0; i < count; i++) {
-      writeLength(sink, keyLengths[i], keyWidth);
-      sink.writeSegment(slots, keys[i], keyLengths[i]);
-      writeLength(sink, valueLengths[i], valueWidth);
-      sink.writeSegment(valueSource(slots, i), values[i], valueLengths[i]);
+    final int entries = count;
+    int size = 2 + 2 * longestKey + HeapBits.packedBytes(entries, width(longestKey - leastKey));
+    int bits = 0;
+    for (int word = 0; word < words(); word++) {
+      long any = 0;
+      long all = -1;
+      for (int i = 0, at = word * entries; i < entries; i++, at++) {
+        final long value = suffixWord(i, word);
+        keyWords[at] = value;
+        any |= value;
+        all &= value;
+      }
+      final long varying = storedBits(any & ~all);
+      stored[word] = varying;
+      constant[word] = all & ~varying;
+      final int more = Long.bitCount(varying);
+      opensGroup[word] = bits + more > Long.SIZE;
+      if (opensGroup[word]) {
+        size += HeapBits.packedBytes(entries, bits);
+        bits = 0;
+      }
+      bits += more;
+    }
+    requireAscendingWords();
+    size += HeapBits.packedBytes(entries, bits);
+    bitKeys = size <= 2 * Short.BYTES + HeapBits.packedBytes(entries, width(keyTotal - entries * leastKey)) + keyTotal;
+  }
+
+  /**
+   * FMT-234: everything between the highest and the lowest varying bit, without the longest run
+   * between them that does not vary, the most significant one of equal runs.
+   */
+  private static long storedBits(final long varying) {
+    if (varying == 0) {
+      return 0;
+    }
+    final long span = -1L >>> Long.numberOfLeadingZeros(varying) & -1L << Long.numberOfTrailingZeros(varying);
+    long gaps = span & ~varying;
+    long widest = 0;
+    while (gaps != 0) {
+      // Adding the lowest bit of the lowest gap carries through it to a varying bit.
+      final long gap = gaps & ~(gaps + (gaps & -gaps));
+      if (Long.bitCount(gap) >= Long.bitCount(widest)) {
+        widest = gap;
+      }
+      gaps ^= gap;
+    }
+    return span & ~widest;
+  }
+
+  private int words() {
+    return Math.ceilDiv(longestKey, Long.BYTES);
+  }
+
+  private static int width(final int range) {
+    return Integer.SIZE - Integer.numberOfLeadingZeros(range);
+  }
+
+  /** Eight suffix bytes as a big-endian number, continued by zeros behind the suffix. */
+  private long suffixWord(final int entry, final int word) {
+    final int left = keyLengths[entry] - word * Long.BYTES;
+    if (left <= 0) {
+      return 0;
+    }
+    final long value = (long) LONG_BE.get(source, keys[entry] + word * Long.BYTES);
+    return value & -1L << Math.max(0, Long.BYTES - left) * Byte.SIZE;
+  }
+
+  /** Zeros behind a suffix keep the order of its words, and equal words are decided by the length. */
+  private void requireAscendingWords() {
+    final int end = words() * count;
+    for (int i = 1; i < count; i++) {
+      int at = i;
+      while (at < end && keyWords[at - 1] == keyWords[at]) {
+        at += count;
+      }
+      if (at < end
+          ? Long.compareUnsigned(keyWords[at - 1], keyWords[at]) > 0
+          : keyLengths[i - 1] >= keyLengths[i]) {
+        throw unorderedKeys(i);
+      }
     }
   }
 
-  private int keyWidth() {
-    return (mode & HOTLeafBody.KEY_U8) == 0
-        ? Short.BYTES
-        : 1;
+  // ------------------------------------------------------------------ postings
+
+  /** Sort the values into plain postings, tombstones and values carried as bytes (FMT-235). */
+  private void readPostings() {
+    int fewest = Integer.MAX_VALUE;
+    int total = 0;
+    long least = Long.MAX_VALUE;
+    long most = 0;
+    carriedCount = 0;
+    for (int i = 0; i < count; i++) {
+      final int ordinalCount = readPlainPosting(values[i], valueLengths[i], total);
+      if (ordinalCount != 0) {
+        least = Math.min(least, ordinals[total]);
+        most = Math.max(most, ordinals[total + ordinalCount - 1]);
+      } else if (valueLengths[i] != 1 || source[values[i]] != HOTLeafBody.TOMBSTONE) {
+        carried[carriedCount++] = i;
+      }
+      ordinalCounts[i] = ordinalCount;
+      total += ordinalCount;
+      fewest = Math.min(fewest, ordinalCount);
+    }
+    leastValue = fewest;
+    valueTotal = total;
+    leastOrdinal = (int) Math.min(least, most);
+    mostOrdinal = (int) most;
   }
 
-  private int valueWidth() {
-    return (mode & HOTLeafBody.VALUE_U8) == 0
-        ? Short.BYTES
-        : 1;
+  /**
+   * Put the ordinals of a plain posting at {@code to} and return their number; 0 for another value.
+   */
+  private int readPlainPosting(final int value, final int length, final int to) {
+    if (length < HOTLeafBody.POSTING_HEADER_BYTES + Long.BYTES || source[value] != HOTLeafBody.POSTING_TAG) {
+      return 0;
+    }
+    final int ordinalCount = Byte.toUnsignedInt(source[value + 1]);
+    if (ordinalCount > HOTLeafBody.MAX_POSTING_COUNT
+        || length != HOTLeafBody.POSTING_HEADER_BYTES + ordinalCount * Long.BYTES) {
+      return 0;
+    }
+    long previous = -1;
+    int at = value + HOTLeafBody.POSTING_HEADER_BYTES;
+    for (int i = 0; i < ordinalCount; i++, at += Long.BYTES) {
+      final long ordinal = (long) LONG_BE.get(source, at);
+      if (ordinal <= previous || ordinal > HOTLeafBody.MAX_ORDINAL) {
+        return 0;
+      }
+      ordinals[to + i] = ordinal;
+      previous = ordinal;
+    }
+    return ordinalCount;
   }
 
-  private static void writeLength(final BytesOut<?> sink, final int length, final int width) {
-    if (width == 1) {
-      sink.writeByte((byte) length);
+  // ------------------------------------------------------------------ output
+
+  /** Write the forms byte and both sections of the prepared leaf. */
+  public void write(final BytesOut<?> sink) {
+    final int keyForm = bitKeys
+        ? HOTLeafBody.KEY_BITS
+        : HOTLeafBody.KEY_BYTES;
+    final int valueForm = postings
+        ? HOTLeafBody.VALUE_POSTINGS
+        : HOTLeafBody.VALUE_OPAQUE;
+    sectionsEnd = 0;
+    putByte(keyForm | valueForm << HOTLeafBody.VALUE_FORM_SHIFT);
+    if (bitKeys) {
+      writeBitColumns();
     } else {
-      sink.writeShort((short) length);
+      putShort(leastKey);
+      putShort(keyTotal);
+      writeSpans(keyLengths, leastKey, keyTotal);
+      writeRanges(keys, keyLengths);
+    }
+    if (postings) {
+      writePostings();
+    } else {
+      putShort(leastValue);
+      putShort(valueTotal);
+      writeSpans(valueLengths, leastValue, valueTotal);
+      writeRanges(values, valueLengths);
+    }
+    sink.write(sections, 0, sectionsEnd);
+  }
+
+  private void writeRanges(final int[] starts, final int[] lengths) {
+    for (int i = 0; i < count; i++) {
+      writeRange(starts[i], lengths[i]);
+    }
+  }
+
+  private void writeRange(final int start, final int length) {
+    System.arraycopy(source, start, sections, sectionsEnd, length);
+    sectionsEnd += length;
+  }
+
+  private void putByte(final int value) {
+    sections[sectionsEnd++] = (byte) value;
+  }
+
+  private void putShort(final int value) {
+    SHORT_LE.set(sections, sectionsEnd, (short) value);
+    sectionsEnd += Short.BYTES;
+  }
+
+  private void writeBitColumns() {
+    putByte(leastKey);
+    putByte(longestKey);
+    writeMask(stored);
+    writeMask(constant);
+    for (int i = 0; i < count; i++) {
+      column[i] = keyLengths[i];
+    }
+    writeColumn(count, leastKey, width(longestKey - leastKey));
+    int bits = 0;
+    for (int word = 0; word < words(); word++) {
+      final int more = Long.bitCount(stored[word]);
+      if (opensGroup[word]) {
+        writeColumn(count, 0, bits);
+        bits = 0;
+      }
+      if (more != 0) {
+        appendCodes(word, bits, more);
+        bits += more;
+      }
+    }
+    writeColumn(count, 0, bits);
+  }
+
+  /** Join the codes of one suffix word to the group in {@link #column}, below its {@code bits}. */
+  private void appendCodes(final int word, final int bits, final int more) {
+    final long runs = stored[word];
+    final long low = runs & ~(runs + (runs & -runs));
+    final long high = runs ^ low;
+    final int lowShift = Long.numberOfTrailingZeros(low);
+    final int highShift = high == 0
+        ? 0
+        : Long.numberOfTrailingZeros(high) - Long.bitCount(low);
+    final int entries = count;
+    for (int i = 0, at = word * entries; i < entries; i++, at++) {
+      final long key = keyWords[at];
+      final long code = (key & high) >>> highShift | (key & low) >>> lowShift;
+      column[i] = bits == 0
+          ? code
+          : column[i] << more | code;
+    }
+  }
+
+  private void writeMask(final long[] mask) {
+    for (int i = 0; i < longestKey; i++) {
+      putByte((int) (mask[i >>> 3] >>> (Long.SIZE - Byte.SIZE - ((i & 7) << 3))));
+    }
+  }
+
+  /** The ends of the spans of {@code lengths} without their least part (FMT-233). */
+  private void writeSpans(final int[] lengths, final int least, final int total) {
+    long end = 0;
+    for (int i = 0; i < count; i++) {
+      end += lengths[i] - least;
+      column[i] = end;
+    }
+    writeColumn(count, 0, width(total - count * least));
+  }
+
+  private void writeColumn(final int length, final long base, final int width) {
+    if (width != 0) {
+      sectionsEnd = HeapBits.pack(sections, sectionsEnd, column, 0, length, base, width);
+    }
+  }
+
+  private void writePostings() {
+    final int ordinalWidth = width(mostOrdinal - leastOrdinal);
+    putByte(leastValue);
+    putShort(valueTotal);
+    putShort(leastOrdinal);
+    putByte(ordinalWidth);
+    putShort(carriedCount);
+    writeSpans(ordinalCounts, leastValue, valueTotal);
+    sectionsEnd = HeapBits.pack(sections, sectionsEnd, ordinals, 0, valueTotal, leastOrdinal, ordinalWidth);
+    for (int i = 0; i < carriedCount; i++) {
+      putShort(carried[i]);
+    }
+    int carriedEnd = 0;
+    for (int i = 0; i < carriedCount; i++) {
+      carriedEnd += valueLengths[carried[i]];
+      putShort(carriedEnd);
+    }
+    for (int i = 0; i < carriedCount; i++) {
+      writeRange(values[carried[i]], valueLengths[carried[i]]);
     }
   }
 }

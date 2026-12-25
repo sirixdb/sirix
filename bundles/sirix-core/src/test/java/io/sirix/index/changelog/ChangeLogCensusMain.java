@@ -23,9 +23,9 @@ import java.util.stream.Stream;
 /**
  * Counts the stored bytes of every change-log leaf below a database directory, lane by lane and,
  * for each resource, by revision. It walks the framed prefix of each data file (FMT-202) and reads
- * the mode-zero leaf layout of FMT-211 by hand, so its totals do not depend on the readers it is
- * used to judge. Resources whose byte pipeline is not empty are refused: their frames are not leaf
- * images.
+ * the leaf layout of FMT-211 and FMT-233 to FMT-235 by hand, so its totals do not depend on the
+ * readers it is used to judge. Resources whose byte pipeline is not empty are refused: their frames
+ * are not leaf images.
  *
  * <pre>
  * java ... io.sirix.index.changelog.ChangeLogCensusMain database-directory...
@@ -82,7 +82,7 @@ public final class ChangeLogCensusMain {
     return census.worstExcess;
   }
 
-  /** The most bytes that the slots of one stored change-log leaf of {@code file} take. */
+  /** The largest ordinary size (FMT-211) of a stored change-log leaf of {@code file}. */
   static int largestLeaf(final Path file) throws IOException {
     final ChangeLogCensusMain census = new ChangeLogCensusMain();
     census.scan(file);
@@ -131,7 +131,7 @@ public final class ChangeLogCensusMain {
   private void leaf(final ByteBuffer page) {
     final int flags = page.get(2) & 0xff;
     if ((flags & 0x88) != 0) {
-      throw new IllegalStateException("Census reads mode-zero leaves without extensions, flags " + flags);
+      throw new IllegalStateException("Census reads leaves without extensions, flags " + flags);
     }
     page.position(3);
     stopBit(page);
@@ -144,42 +144,128 @@ public final class ChangeLogCensusMain {
     page.get(prefix);
     final int slots = page.getInt() & Integer.MAX_VALUE;
     final List<String> stored = keysByRevision.computeIfAbsent(revision, ignored -> new ArrayList<>());
-    final int region = page.getInt();
-    largestLeaf = Math.max(largestLeaf, region);
-    final int directory = page.position();
-    final int start = directory + slots * Short.BYTES;
-    add("0 leaf headers, common prefixes, frame length", Integer.BYTES + (long) directory, 1);
-    long used = 0;
-    long values = 0;
+    if (slots == 0) {
+      add("0 leaf headers, common prefixes, frame length", Integer.BYTES + (long) page.position(), 1);
+      add("0 side references", page.remaining(), 1);
+      return;
+    }
+    final int keyForm = page.get();
+    if (keyForm != 0 && keyForm != 1) {
+      throw new IllegalStateException("Census reads opaque values behind key form 0 or 1, forms " + keyForm);
+    }
+    final int keysStart = page.position();
+    add("0 leaf headers, common prefixes, frame length", Integer.BYTES + (long) keysStart, 1);
+    final byte[][] suffixes = keyForm == 0
+        ? opaque(page, slots)
+        : bitColumns(page, slots);
+    final int valuesStart = page.position();
+    final byte[][] values = opaque(page, slots);
+    int ordinary = 0;
+    long valueBytes = 0;
     final long[] offsets = new long[slots];
     final long[] suffixLengths = new long[slots];
     final long[] valueLengths = new long[slots];
-    final byte[][] suffixes = new byte[slots][];
     for (int slot = 0; slot < slots; slot++) {
-      int at = start + Short.toUnsignedInt(page.getShort(directory + slot * Short.BYTES));
-      final int suffix = Short.toUnsignedInt(page.getShort(at));
-      final byte[] key = new byte[prefix.length + suffix];
-      System.arraycopy(prefix, 0, key, 0, prefix.length);
-      page.get(at + 2, key, prefix.length, suffix);
-      at += 2 + suffix;
-      final int value = Short.toUnsignedInt(page.getShort(at));
+      final byte[] key = Arrays.copyOf(prefix, prefix.length + suffixes[slot].length);
+      System.arraycopy(suffixes[slot], 0, key, prefix.length, suffixes[slot].length);
       stored.add(HexFormat.of().formatHex(key));
-      final String kind = kind(key);
-      add(kind + " directory", Short.BYTES, 1);
-      add(kind + " lengths", 2L * Short.BYTES, 1);
-      add(kind + " keys", suffix, 1);
-      add(kind + " values", value, 1);
-      used += 4L + suffix + value;
-      values += value;
-      offsets[slot] = Short.toUnsignedInt(page.getShort(directory + slot * Short.BYTES));
-      suffixLengths[slot] = suffix;
-      valueLengths[slot] = value;
-      suffixes[slot] = Arrays.copyOfRange(key, prefix.length, key.length);
+      add(kind(key) + " values", values[slot].length, 1);
+      offsets[slot] = ordinary;
+      suffixLengths[slot] = suffixes[slot].length;
+      valueLengths[slot] = values[slot].length;
+      ordinary += 2 * Short.BYTES + suffixes[slot].length + values[slot].length;
+      valueBytes += values[slot].length;
     }
+    largestLeaf = Math.max(largestLeaf, ordinary);
+    final long columns = page.position() - keysStart - valueBytes;
+    add("0 keys and key lengths", valuesStart - keysStart, slots);
+    add("0 value lengths", page.position() - valuesStart - valueBytes, slots);
     final long bound = 64 + lane(offsets) + lane(suffixLengths) + lane(valueLengths) + suffixLanes(suffixes);
-    worstExcess = Math.max(worstExcess, start + region - directory - values - bound);
-    add("0 slot gaps", region - used, 1);
-    add("0 side references", page.limit() - (start + (long) region), 1);
+    worstExcess = Math.max(worstExcess, columns - bound);
+    add("0 side references", page.remaining(), 1);
+  }
+
+  /** Key form 0 of FMT-234 and value form 0 of FMT-235, which have the same fields. */
+  private static byte[][] opaque(final ByteBuffer page, final int slots) {
+    final int least = Short.toUnsignedInt(page.getShort());
+    final int total = Short.toUnsignedInt(page.getShort());
+    final long[] ends = column(page, slots, width(total - slots * least));
+    final byte[][] values = new byte[slots][];
+    int from = 0;
+    for (int slot = 0; slot < slots; slot++) {
+      final int to = (slot + 1) * least + (int) ends[slot];
+      values[slot] = new byte[to - from];
+      page.get(values[slot]);
+      from = to;
+    }
+    if (from != total) {
+      throw new IllegalStateException("The last end " + from + " is not the total " + total);
+    }
+    return values;
+  }
+
+  /** Key form 1 of FMT-234. */
+  private static byte[][] bitColumns(final ByteBuffer page, final int slots) {
+    final int least = Byte.toUnsignedInt(page.get());
+    final int longest = Byte.toUnsignedInt(page.get());
+    final byte[] storedBits = new byte[longest];
+    final byte[] constantBits = new byte[longest];
+    page.get(storedBits);
+    page.get(constantBits);
+    final long[] lengths = column(page, slots, width(longest - least));
+    final byte[][] padded = new byte[slots][];
+    for (int slot = 0; slot < slots; slot++) {
+      padded[slot] = constantBits.clone();
+    }
+    for (int from = 0; from < longest;) {
+      int to = from;
+      int bits = 0;
+      for (int word = bitsOf(storedBits, to); to < longest && bits + word <= Long.SIZE; word = bitsOf(storedBits, to)) {
+        bits += word;
+        to = Math.min(longest, to + Long.BYTES);
+      }
+      final long[] codes = column(page, slots, bits);
+      for (int bit = to * Byte.SIZE - 1, code = 0; bit >= from * Byte.SIZE; bit--) {
+        if ((storedBits[bit >>> 3] >>> 7 - (bit & 7) & 1) != 0) {
+          for (int slot = 0; slot < slots; slot++) {
+            padded[slot][bit >>> 3] |= (byte) ((codes[slot] >>> code & 1) << 7 - (bit & 7));
+          }
+          code++;
+        }
+      }
+      from = to;
+    }
+    for (int slot = 0; slot < slots; slot++) {
+      padded[slot] = Arrays.copyOf(padded[slot], least + (int) lengths[slot]);
+    }
+    return padded;
+  }
+
+  /** The stored bits of the word of up to eight bytes that starts at {@code from}. */
+  private static int bitsOf(final byte[] stored, final int from) {
+    int bits = 0;
+    for (int at = from; at < Math.min(stored.length, from + Long.BYTES); at++) {
+      bits += Integer.bitCount(stored[at] & 0xff);
+    }
+    return bits;
+  }
+
+  /** A packed column of FMT-233, read bit by bit. */
+  private static long[] column(final ByteBuffer page, final int slots, final int width) {
+    final int start = page.position();
+    final long[] values = new long[slots];
+    for (int slot = 0; slot < slots; slot++) {
+      for (int bit = 0; bit < width; bit++) {
+        final int at = slot * width + bit;
+        values[slot] |= (long) (page.get(start + (at >>> 3)) >>> (at & 7) & 1) << bit;
+      }
+    }
+    page.position(start + (slots * width + 7 >>> 3));
+    return values;
+  }
+
+  private static int width(final int largest) {
+    return Integer.SIZE - Integer.numberOfLeadingZeros(largest);
   }
 
   /** {@code ceil(n * w / 8)} for the largest unsigned distance to the smallest value. */

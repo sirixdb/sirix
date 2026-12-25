@@ -3,7 +3,7 @@
  */
 package io.sirix.page.pax;
 
-import io.sirix.node.LE;
+import io.sirix.node.SegmentAccess;
 import jdk.incubator.vector.LongVector;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorShuffle;
@@ -297,7 +297,7 @@ public final class BitUnpackSimd {
   public static long decodeOneLoad(final MemorySegment payload, final long valuesByteOffset, final int bitWidth,
       final long mask, final int index) {
     final int bitOff = index * bitWidth;
-    return (payload.get(LE.LONG, valuesByteOffset + (bitOff >>> 3)) >>> (bitOff & 7)) & mask;
+    return (SegmentAccess.getLongLE(payload, valuesByteOffset + (bitOff >>> 3)) >>> (bitOff & 7)) & mask;
   }
 
   /**
@@ -311,7 +311,7 @@ public final class BitUnpackSimd {
   public static long readWordSafe(final MemorySegment payload, final long byteOff) {
     final long size = payload.byteSize();
     if (byteOff + Long.BYTES <= size) {
-      return payload.get(LE.LONG, byteOff);
+      return SegmentAccess.getLongLE(payload, byteOff);
     }
     long word = 0L;
     final long remaining = Math.max(0L, size - byteOff);
@@ -354,7 +354,7 @@ public final class BitUnpackSimd {
     private final boolean singleLoad;
 
     @SuppressWarnings("unchecked")
-    private Plan(final int bitWidth) {
+    Plan(final int bitWidth) {
       this.bitWidth = bitWidth;
       this.mask = maskFor(bitWidth);
       this.wordSelect = new VectorShuffle[PHASES];

@@ -5895,7 +5895,7 @@ public enum PageKind {
     @Override
     public void serializePage(ResourceConfiguration resourceConfig, BytesOut<?> sink, Page page,
         SerializationType type) {
-      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page, HOTLeafBodyWriter.DEFAULT_MODES);
+      serializeHOTLeaf(resourceConfig, sink, (HOTLeafPage) page);
     }
   },
 
@@ -6539,15 +6539,12 @@ public enum PageKind {
   /** Tiny introsort partitions are faster as a branch-light in-place insertion pass. */
   private static final int HOT_LEAF_SIDE_REFERENCE_INSERTION_SORT_THRESHOLD = 24;
 
-  /**
-   * Write a kind-12 frame whose body may use only {@code enabledModes} (FMT-217); production passes
-   * {@link HOTLeafBodyWriter#DEFAULT_MODES}, conformance tests pass the policy they exercise.
-   */
+  /** Write a kind-12 frame: the changed entries or all of them, encoded in sections (FMT-217). */
   static void serializeHOTLeaf(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
-      final HOTLeafPage hotLeaf, final int enabledModes) {
+      final HOTLeafPage hotLeaf) {
     if (hotLeaf.hasPackedBody()) {
       try (HOTLeafPage mutable = hotLeaf.copyForRead()) {
-        serializeHOTLeaf(resourceConfig, sink, mutable, enabledModes);
+        serializeHOTLeaf(resourceConfig, sink, mutable);
       }
       return;
     }
@@ -6579,27 +6576,15 @@ public enum PageKind {
         || hotLeaf.getUsedSlotsSize() > HOTLeafPage.DEFAULT_SIZE) {
       throw new IllegalStateException("Invalid HOT leaf dimensions for serialization");
     }
-    final HOTLeafBodyWriter packed = emittedEntryCount != 0 && enabledModes != 0
-        ? HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit, enabledModes)
-        : null;
-    final int mode = packed == null
-        ? 0
-        : packed.mode();
+    // Read and check the slots before the first byte is written.
+    final HOTLeafBodyWriter sections = emittedEntryCount == 0
+        ? null
+        : HOTLeafBodyWriter.prepare(hotLeaf, emittedEntryCount, sparseEmit);
 
     sink.writeByte(HOT_LEAF_PAGE.id);
-    int flags = hasSegmentRefs
+    writeVersionAndFlags(sink, hasSegmentRefs
         ? HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS
-        : 0;
-    if (emittedEntryCount != 0) {
-      flags |= HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS;
-    }
-    if (mode != 0) {
-      flags |= HOTLeafBody.FLAG_BODY_MODE;
-    }
-    writeVersionAndFlags(sink, (byte) flags);
-    if (mode != 0) {
-      sink.writeByte((byte) mode);
-    }
+        : 0);
 
     // Write header
     Utils.putVarLong(sink, hotLeaf.getPageKey());
@@ -6612,140 +6597,14 @@ public enum PageKind {
     sink.writeShort((short) prefixLen);
     sink.write(prefix, 0, prefixLen);
 
-    if (mode != 0) {
-      sink.writeInt(hotLeaf.isCompleteDump()
-          ? emittedEntryCount | Integer.MIN_VALUE
-          : emittedEntryCount);
-      sink.writeInt(packed.used());
-      packed.write(sink, hotLeaf, emittedEntryCount);
-    } else if (sparseEmit) {
-      final int dirtyCount = emittedEntryCount;
-      final int dirtyUsed = hotLeaf.getDirtyEntriesUsedSize();
-      final int encodedDirtyCount = hotLeaf.isCompleteDump()
-          ? dirtyCount | 0x80000000
-          : dirtyCount;
-      sink.writeInt(encodedDirtyCount);
-      sink.writeInt(dirtyUsed);
-      serializeSparseHOTLeafEntries(sink, hotLeaf, dirtyCount, dirtyUsed);
-    } else {
-      serializeFullHOTLeafEntries(sink, hotLeaf);
+    sink.writeInt(hotLeaf.isCompleteDump()
+        ? emittedEntryCount | Integer.MIN_VALUE
+        : emittedEntryCount);
+    if (sections != null) {
+      sections.write(sink);
     }
     if (hasSegmentRefs) {
       serializeSegmentRefs(sink, hotLeaf);
-    }
-  }
-
-  /** Validate and pack a full image without changing the source leaf's slots or ownership. */
-  private static void serializeFullHOTLeafEntries(final BytesOut<?> sink, final HOTLeafPage hotLeaf) {
-    final int entryCount = hotLeaf.getEntryCount();
-    final int usedSize = hotLeaf.getUsedSlotsSize();
-    final MemorySegment slots = hotLeaf.slots();
-    int liveSize = 0;
-    for (int i = 0; i < entryCount; i++) {
-      final int offset = hotLeaf.getSlotOffset(i);
-      final int size = hotLeaf.getSlotSize(i);
-      // The u16 directory holds no negative offset and every slot carries both length headers.
-      if (offset > usedSize - size) {
-        throw new IllegalStateException("Invalid full HOT-leaf slot " + i + ": offset=" + offset + ", size=" + size
-            + ", usedSlotBytes=" + usedSize);
-      }
-      liveSize = Math.addExact(liveSize, size);
-    }
-    if (liveSize > usedSize || usedSize > slots.byteSize()) {
-      throw new IllegalStateException(
-          "Invalid full HOT-leaf payload: live=" + liveSize + ", used=" + usedSize + ", capacity=" + slots.byteSize());
-    }
-    final int encodedFullCount = hotLeaf.isCompleteDump()
-        ? entryCount | 0x80000000
-        : entryCount;
-    sink.writeInt(encodedFullCount);
-    sink.writeInt(liveSize);
-
-    if (liveSize == usedSize) {
-      // Already dense: preserve the physical order and copy in one bulk write.
-      for (int i = 0; i < entryCount; i++) {
-        sink.writeShort((short) hotLeaf.getSlotOffset(i));
-      }
-      sink.writeSegment(slots, 0L, usedSize);
-    } else {
-      // Growing/shrinking replacements and deletes leave retired records below the high-water
-      // mark. Pack only the serialized image; the source's offsets, dirty bits and native ownership
-      // must remain unchanged. Direct segment ranges need neither scratch nor per-slot arrays.
-      int packedOffset = 0;
-      for (int i = 0; i < entryCount; i++) {
-        sink.writeShort((short) packedOffset);
-        packedOffset += hotLeaf.getSlotSize(i);
-      }
-      for (int i = 0; i < entryCount; i++) {
-        sink.writeSegment(slots, hotLeaf.getSlotOffset(i), hotLeaf.getSlotSize(i));
-      }
-    }
-  }
-
-  /**
-   * Emit sparse slot offsets and payload in two bitmap passes. The old path first copied both into a
-   * per-spill {@code int[]} and {@code byte[]}; writing offsets in pass one and exact slot segment
-   * ranges in pass two retains the same packed order without either allocation.
-   */
-  private static void serializeSparseHOTLeafEntries(final BytesOut<?> sink, final HOTLeafPage hotLeaf,
-      final int expectedEntryCount, final int expectedPayloadBytes) {
-    final int entryCount = hotLeaf.getEntryCount();
-    final int usedSlotBytes = hotLeaf.getUsedSlotsSize();
-    final MemorySegment slots = hotLeaf.slots();
-    if (expectedEntryCount <= 0 || expectedEntryCount > entryCount || entryCount > HOTLeafPage.MAX_ENTRIES
-        || expectedPayloadBytes <= 0 || expectedPayloadBytes > usedSlotBytes || usedSlotBytes > slots.byteSize()) {
-      throw new IllegalStateException("Invalid sparse HOT-leaf bounds: dirtyCount=" + expectedEntryCount
-          + ", entryCount=" + entryCount + ", dirtyBytes=" + expectedPayloadBytes + ", usedSlotBytes=" + usedSlotBytes
-          + ", slotCapacity=" + slots.byteSize());
-    }
-
-    int emittedEntries = 0;
-    int packedOffset = 0;
-    final int bitmapWordCount = (HOTLeafPage.MAX_ENTRIES + Long.SIZE - 1) / Long.SIZE;
-    for (int wordIndex = 0; wordIndex < bitmapWordCount; wordIndex++) {
-      long word = hotLeaf.getDirtyBitmapWord(wordIndex);
-      while (word != 0L) {
-        final int entryIndex = (wordIndex << 6) | Long.numberOfTrailingZeros(word);
-        if (entryIndex < entryCount) {
-          final int slotOffset = hotLeaf.getSlotOffset(entryIndex);
-          final int slotSize = hotLeaf.getSlotSize(entryIndex);
-          if (emittedEntries >= expectedEntryCount || slotOffset < 0 || slotSize <= 0
-              || slotOffset > usedSlotBytes - slotSize) {
-            throw new IllegalStateException("Invalid dirty HOT-leaf slot " + entryIndex + ": offset=" + slotOffset
-                + ", size=" + slotSize + ", usedSlotBytes=" + usedSlotBytes);
-          }
-          sink.writeShort((short) packedOffset);
-          packedOffset += slotSize;
-          emittedEntries++;
-        }
-        word &= word - 1L;
-      }
-    }
-    validateSparseHOTLeafPass(expectedEntryCount, expectedPayloadBytes, emittedEntries, packedOffset, "offset");
-
-    emittedEntries = 0;
-    int emittedBytes = 0;
-    for (int wordIndex = 0; wordIndex < bitmapWordCount; wordIndex++) {
-      long word = hotLeaf.getDirtyBitmapWord(wordIndex);
-      while (word != 0L) {
-        final int entryIndex = (wordIndex << 6) | Long.numberOfTrailingZeros(word);
-        if (entryIndex < entryCount) {
-          final int slotSize = hotLeaf.getSlotSize(entryIndex);
-          sink.writeSegment(slots, hotLeaf.getSlotOffset(entryIndex), slotSize);
-          emittedBytes += slotSize;
-          emittedEntries++;
-        }
-        word &= word - 1L;
-      }
-    }
-    validateSparseHOTLeafPass(expectedEntryCount, expectedPayloadBytes, emittedEntries, emittedBytes, "payload");
-  }
-
-  private static void validateSparseHOTLeafPass(final int expectedEntryCount, final int expectedPayloadBytes,
-      final int actualEntryCount, final int actualPayloadBytes, final String pass) {
-    if (actualEntryCount != expectedEntryCount || actualPayloadBytes != expectedPayloadBytes) {
-      throw new IllegalStateException("Sparse HOT-leaf " + pass + " pass changed beneath serialization: entries="
-          + actualEntryCount + '/' + expectedEntryCount + ", bytes=" + actualPayloadBytes + '/' + expectedPayloadBytes);
     }
   }
 
@@ -7000,16 +6859,14 @@ public enum PageKind {
   }
 
   /**
-   * Inspect the existing self-contained wire image while its verified input is borrowed. Binary
-   * search reads only bounded slot headers; the side trailer is streamed without creating a map. Only
-   * the selected value and its side reference escape. This does not transfer input ownership.
+   * Inspect the self-contained wire image while its verified input is borrowed. The search compares
+   * packed keys in place; the side trailer is streamed without creating a map. Only the selected
+   * value and its side reference escape. This does not transfer input ownership.
    */
   static @Nullable HOTLeafEntry deserializeHOTProjectionEntry(final BytesIn<?> source, final byte[] key,
       final long sideReferenceKey) {
     Objects.requireNonNull(key);
-    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.SLOT_DIRECTORY_FLAGS);
-    final int mode = HOTLeafBody.readMode(source, flags);
-    HOTLeafBody.requireIndexMode(mode, IndexType.PROJECTION);
+    final byte flags = readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
     final long pageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     if (pageKey < 0 || revision < 0 || IndexType.getType(source.readByte()) != IndexType.PROJECTION) {
@@ -7021,60 +6878,10 @@ public enum PageKind {
       final byte value = source.readByte();
       prefixMatches &= i < key.length && key[i] == value;
     }
-    final int count = source.readInt() & Integer.MAX_VALUE;
-    final int used = source.readInt();
-    HOTLeafBody.requireDirectory(flags, count, used, source.remaining());
-    if (mode != 0) {
-      final byte[] value = HOTLeafBody.selectBorrowed(source, mode, count, used, key, prefixLength, prefixMatches);
-      return readHOTProjectionSide(source, flags, value, sideReferenceKey);
-    }
-    final long offsets = source.position();
-    final long slots = offsets + (long) count * Short.BYTES;
-    byte[] value = null;
-    if (prefixMatches) {
-      int low = 0;
-      int high = count - 1;
-      while (low <= high) {
-        final int middle = (low + high) >>> 1;
-        source.position(offsets + (long) middle * Short.BYTES);
-        final int offset = Short.toUnsignedInt(source.readShort());
-        if (offset > used - 2 * Short.BYTES) {
-          throw new IllegalStateException("Invalid projection slot offset");
-        }
-        source.position(slots + offset);
-        final int suffixLength = Short.toUnsignedInt(source.readShort());
-        if (suffixLength > used - offset - 2 * Short.BYTES) {
-          throw new IllegalStateException("Invalid projection slot key length");
-        }
-        final long suffix = source.position();
-        final int wanted = key.length - prefixLength;
-        int comparison = 0;
-        for (int i = 0, length = Math.min(suffixLength, wanted); i < length; i++) {
-          comparison = (source.readByte() & 255) - (key[prefixLength + i] & 255);
-          if (comparison != 0) {
-            break;
-          }
-        }
-        if (comparison == 0) {
-          comparison = Integer.compare(suffixLength, wanted);
-        }
-        if (comparison < 0) {
-          low = middle + 1;
-        } else if (comparison > 0) {
-          high = middle - 1;
-        } else {
-          source.position(suffix + suffixLength);
-          final int length = Short.toUnsignedInt(source.readShort());
-          if (length > slots + used - source.position()) {
-            throw new IllegalStateException("Invalid projection slot value length");
-          }
-          value = new byte[length];
-          source.read(value);
-          break;
-        }
-      }
-    }
-    source.position(slots + used);
+    final int count = HOTLeafBody.requireCount(source.readInt() & Integer.MAX_VALUE);
+    final byte[] value = count == 0
+        ? null
+        : HOTLeafBody.selectBorrowed(source, IndexType.PROJECTION, count, key, prefixLength, prefixMatches);
     return readHOTProjectionSide(source, flags, value, sideReferenceKey);
   }
 
@@ -7104,31 +6911,6 @@ public enum PageKind {
         : new HOTLeafEntry(value, side);
   }
 
-  /**
-   * Decode the mode-zero u16 slot directory and refuse any slot start past the last legal one. The
-   * in-memory directory is u16 like the wire, so segment input is one bounds-checked intrinsic copy;
-   * the bound is a heap-only max reduction and a single compare.
-   */
-  private static void readHOTLeafDirectory(final BytesIn<?> source, final char[] slotOffsets, final int count,
-      final int usedSlotBytes) {
-    if (source instanceof MemorySegmentBytesIn segmentSource) {
-      final long start = segmentSource.position();
-      MemorySegment.copy(segmentSource.getSource(), LE.CHAR, start, slotOffsets, 0, count);
-      segmentSource.position(start + (long) count * Character.BYTES);
-    } else {
-      for (int i = 0; i < count; i++) {
-        slotOffsets[i] = (char) source.readShort();
-      }
-    }
-    int maxOffset = 0;
-    for (int i = 0; i < count; i++) {
-      maxOffset = Math.max(maxOffset, slotOffsets[i]);
-    }
-    if (count != 0 && maxOffset > usedSlotBytes - 2 * Short.BYTES) {
-      throw new IllegalStateException("Invalid HOT slot offset");
-    }
-  }
-
   /** Read the existing HOT wire image without allocating writable capacity or routing metadata. */
   static HOTLeafPage deserializeHOTLeafFragment(final BytesIn<?> source) {
     return deserializeHOTLeaf(source, null, true);
@@ -7136,19 +6918,18 @@ public enum PageKind {
 
   private static HOTLeafPage deserializeHOTLeaf(final BytesIn<?> source,
       final ByteHandler.DecompressionResult decompressionResult, final boolean compactFragment) {
-    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.SLOT_DIRECTORY_FLAGS);
-    final int bodyMode = HOTLeafBody.readMode(source, envelopeFlags);
+    final byte envelopeFlags = readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
 
     // Read header
     final long recordPageKey = HOTLeafBody.readPageKey(source);
     final int revision = source.readInt();
     final IndexType indexType = IndexType.getType(source.readByte());
-    HOTLeafBody.requireIndexMode(bodyMode, indexType);
 
     // Read the common page prefix.
     final int commonPrefixLen = Short.toUnsignedInt(source.readShort());
-    if (commonPrefixLen + 2L * Integer.BYTES > source.remaining()) {
-      throw new IllegalStateException("Truncated HOT prefix or dimensions");
+    // The entry-count word behind the prefix belongs to every leaf.
+    if (commonPrefixLen + Integer.BYTES > source.remaining()) {
+      throw new IllegalStateException("Truncated HOT leaf prefix");
     }
     final byte[] commonPrefix;
     if (commonPrefixLen > 0) {
@@ -7160,134 +6941,77 @@ public enum PageKind {
 
     final int rawEntryCount = source.readInt();
     final boolean completeDump = (rawEntryCount & 0x80000000) != 0;
-    final int entryCount = rawEntryCount & 0x7FFFFFFF;
-    final int usedSlotMemorySize = source.readInt();
-    HOTLeafBody.requireDirectory(envelopeFlags, entryCount, usedSlotMemorySize, source.remaining());
-    if (bodyMode != 0) {
-      final HOTLeafBody body = HOTLeafBody.read(source, bodyMode, entryCount, usedSlotMemorySize);
-      body.validate(commonPrefixLen, indexType);
-      return retainPackedHOTLeaf(source, decompressionResult, compactFragment, body, entryCount, usedSlotMemorySize,
-          recordPageKey, revision, indexType, commonPrefix, envelopeFlags, completeDump);
-    }
-
-    // Read slot offsets. An ordinary image keeps MAX_ENTRIES of capacity for insertions after
-    // deserialization. An immutable compact raw image owns exactly its entries; HOTLeafPage restores
-    // the full writable directory in every copy.
-    final char[] slotOffsets = new char[compactFragment
-        ? entryCount
-        : HOTLeafPage.MAX_ENTRIES];
-    readHOTLeafDirectory(source, slotOffsets, entryCount, usedSlotMemorySize);
-
-    // Read slot memory (zero-copy when possible). The ownership variables deliberately cover the
-    // entire acquisition-to-return interval: the optional side-reference trailer is parsed only
-    // after the leaf exists, and corrupt/truncated trailer bytes must close that unpublished leaf
-    // instead of stranding either its transferred decompression frame or its copying-path frame.
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final boolean canZeroCopy =
-        !compactFragment && decompressionResult != null && source instanceof MemorySegmentBytesIn;
-    Runnable acquiredFrameOwner = null;
-    HOTLeafPage page = null;
-    try {
-      final MemorySegment slotMemory;
-      // Base of the allocation backing slotMemory, when slotMemory is only a slice of it. The
-      // allocator's live-slot map is keyed by the address it handed out, so the page has to be
-      // told the base or its optimistic read stamps silently bind to "not slot-backed" and stop
-      // validating anything. Null on the copying path, where slotMemory IS the allocation.
-      final MemorySegment stampBase;
-      if (compactFragment) {
-        // Own only the packed slot bytes. No allocator frame or PEXT index is needed to answer
-        // a point lookup. This is a complete raw image in the existing fragment cache;
-        // ranges still reconstruct it and writers take their ordinary full-capacity copy.
-        //
-        // The image lives in a compact-image pool block this page owns outright and gives back from
-        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
-        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
-        // a scratch lease the fragment cache never retains (MEM-301). Native storage keeps the shared
-        // leaf accessors on the native-only path; see PageLayout#getBitmapWord(byte[], int).
-        acquiredFrameOwner = compactImageOwner(usedSlotMemorySize);
-        final MemorySegment owned = compactImageSegment(acquiredFrameOwner, usedSlotMemorySize);
-        if (source instanceof MemorySegmentBytesIn segmentSource) {
-          MemorySegment.copy(segmentSource.getSource(), source.position(), owned, 0L, usedSlotMemorySize);
-          source.skip(usedSlotMemorySize);
-        } else {
-          final byte[] slots = new byte[usedSlotMemorySize];
-          source.read(slots);
-          MemorySegment.copy(slots, 0, owned, ValueLayout.JAVA_BYTE, 0L, usedSlotMemorySize);
-        }
-        slotMemory = owned;
-        stampBase = null;
-      } else if (canZeroCopy) {
-        final MemorySegment sourceSegment = ((MemorySegmentBytesIn) source).getSource();
-        slotMemory = sourceSegment.asSlice(source.position(), usedSlotMemorySize);
-        // Parsing stays bounded to the decompressed view; ownership is of the buffer behind it. The
-        // releaser taken below frees the whole backing allocation — a pooled allocator frame rounded
-        // up to its size class — so that, not the view, is what this page retains and is charged.
-        stampBase = decompressionResult.backingBuffer();
-        source.skip(usedSlotMemorySize);
-        acquiredFrameOwner = Objects.requireNonNull(decompressionResult.transferOwnership(),
-            "HOT-leaf decompression-frame ownership was already transferred");
-      } else {
-        stampBase = null;
-        // Construct the owner before entering the allocator. No heap allocation is then needed
-        // between a successful native-frame acquisition and publication into HOTLeafPage.
-        final HOTLeafAllocatedFrameOwner allocatedFrameOwner = new HOTLeafAllocatedFrameOwner(allocator);
-        acquiredFrameOwner = allocatedFrameOwner;
-        slotMemory = Objects.requireNonNull(allocator.allocate(HOTLeafPage.DEFAULT_SIZE));
-        allocatedFrameOwner.bind(slotMemory);
-        if (source instanceof MemorySegmentBytesIn msSource) {
-          MemorySegment.copy(msSource.getSource(), source.position(), slotMemory, 0, usedSlotMemorySize);
-          source.skip(usedSlotMemorySize);
-        } else {
-          final byte[] slotData = new byte[usedSlotMemorySize];
-          source.read(slotData);
-          MemorySegment.copy(slotData, 0, slotMemory, ValueLayout.JAVA_BYTE, 0, usedSlotMemorySize);
-        }
-      }
-
-      page = new HOTLeafPage(recordPageKey, revision, indexType, slotMemory, acquiredFrameOwner, slotOffsets,
-          entryCount, usedSlotMemorySize, commonPrefix, commonPrefixLen, compactFragment);
-      // Before the page is published: without this the zero-copy leaf's stamp binds to the slice's
-      // address, which is not an allocator key, and every validateStamp degrades to a closed-flag
-      // check for the page's whole lifetime.
-      page.setStampBaseSegment(stampBase);
-      page.setCompleteDump(completeDump);
-      readHOTLeafTrailer(source, envelopeFlags, page);
-      return page;
-    } catch (final RuntimeException | Error failure) {
-      closeUnpublishedHOTLeaf(page, acquiredFrameOwner, failure);
-      throw failure;
-    }
+    final int entryCount = HOTLeafBody.requireCount(rawEntryCount & Integer.MAX_VALUE);
+    final HOTLeafBody body = entryCount == 0
+        ? null
+        : HOTLeafBody.read(source, indexType, entryCount);
+    return retainHOTLeaf(source, decompressionResult, compactFragment, body, entryCount, recordPageKey, revision,
+        indexType, commonPrefix, envelopeFlags, completeDump);
   }
 
-  private static HOTLeafPage retainPackedHOTLeaf(final BytesIn<?> source,
+  /**
+   * Publish a leaf over its sections as stored (FMT-236). The ownership variable covers the whole
+   * interval from acquisition to return: the side-reference trailer is parsed only after the leaf
+   * exists, and damaged trailer bytes must close that unpublished leaf instead of stranding its
+   * frame. An empty leaf has no sections; it gets ordinary slots of no bytes.
+   */
+  private static HOTLeafPage retainHOTLeaf(final BytesIn<?> source,
       final ByteHandler.@Nullable DecompressionResult decompressionResult, final boolean compactFragment,
-      final HOTLeafBody body, final int count, final int used, final long pageKey, final int revision,
+      final @Nullable HOTLeafBody body, final int count, final long pageKey, final int revision,
       final IndexType indexType, final byte[] prefix, final byte flags, final boolean completeDump) {
     Runnable owner = null;
     HOTLeafPage page = null;
     try {
-      final HOTLeafBody retained;
+      final int size = body == null
+          ? 0
+          : body.byteSize();
+      final MemorySegment memory;
+      // Base of the allocation behind memory when memory is only a slice of it. The allocator's
+      // live-slot map is keyed by the address it handed out, so without the base the page's optimistic
+      // read stamps would bind to "not slot-backed" and validate nothing.
       final MemorySegment allocation;
       if (compactFragment) {
-        // A pool block, or a scratch lease when the account refuses; see deserializeHOTLeaf.
+        // The image lives in a compact-image pool block this page owns outright and gives back from
+        // its teardown, which publishes closed and invalidates its stamp binding first, so a stale
+        // optimistic reader cannot certify bytes a later lease overwrote. A refused lease decodes into
+        // a scratch lease the fragment cache never retains (MEM-301).
         allocation = null;
-        owner = compactImageOwner(body.byteSize());
-        retained = body.retainIn(compactImageSegment(owner, body.byteSize()));
-      } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn) {
+        owner = compactImageOwner(size);
+        memory = compactImageSegment(owner, size);
+        if (body != null) {
+          body.retainIn(memory);
+        }
+      } else if (decompressionResult != null && source instanceof MemorySegmentBytesIn segmentSource) {
+        // Reading stays bounded to the decompressed view; ownership is of the buffer behind it. The
+        // releaser frees the whole backing allocation, so that is what this page retains and is charged.
         allocation = decompressionResult.backingBuffer();
         owner = Objects.requireNonNull(decompressionResult.transferOwnership(),
             "HOT-leaf decompression-frame ownership was already transferred");
-        retained = body;
+        memory = body == null
+            ? segmentSource.getSource().asSlice(source.position(), 0)
+            : body.region();
       } else {
+        // Construct the owner before entering the allocator. No heap allocation is then needed between
+        // a successful native-frame acquisition and publication into HOTLeafPage.
         final MemorySegmentAllocator allocator = Allocators.getInstance();
         final HOTLeafAllocatedFrameOwner frame = new HOTLeafAllocatedFrameOwner(allocator);
         owner = frame;
-        allocation = Objects.requireNonNull(allocator.allocate(body.byteSize()));
+        allocation = Objects.requireNonNull(allocator.allocate(body == null
+            ? HOTLeafPage.DEFAULT_SIZE
+            : size));
         frame.bind(allocation);
-        retained = body.retainIn(allocation);
+        memory = body == null
+            ? allocation
+            : body.retainIn(allocation).region();
       }
-      page = new HOTLeafPage(pageKey, revision, indexType, retained.slots(), owner, null, count, used, prefix,
-          prefix.length, compactFragment, retained);
+      if (body == null) {
+        page = new HOTLeafPage(pageKey, revision, indexType, memory, owner, new char[compactFragment
+            ? 0
+            : HOTLeafPage.MAX_ENTRIES], 0, 0, prefix, prefix.length, compactFragment);
+      } else {
+        page = new HOTLeafPage(pageKey, revision, indexType, memory, owner, null, count, body.ordinaryBytes(), prefix,
+            prefix.length, compactFragment, body);
+      }
       page.setStampBaseSegment(allocation);
       page.setCompleteDump(completeDump);
       readHOTLeafTrailer(source, flags, page);

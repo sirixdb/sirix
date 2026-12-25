@@ -77,6 +77,18 @@
   Both said that a revert restores the node-key frontier of its target, so that later keys may
   denote other nodes. The engine never did that, and VER-104 now forbids it. The last-revert gate
   stays, for the remaining reason: a revert republishes records with their older stamps.
+- Add [FMT-233](FMT-disk-format.md#fmt-233--hot-leaf-sections): a HOT leaf holds a key section and a
+  value section, each with a named form. It states what every section keeps (its length in constant
+  time, every value byte for byte, one entry without its predecessors, reads in place) and defines
+  the packed column and the span column. Value form 2 is set aside for the change log.
+- Add [FMT-234](FMT-disk-format.md#fmt-234--hot-leaf-key-section) (keys as bit columns, or as suffix
+  bytes where that is smaller), [FMT-235](FMT-disk-format.md#fmt-235--hot-leaf-value-sections)
+  (opaque values, postings as one ordinal column per leaf) and
+  [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored) (no expansion on load).
+- Change FMT-210, FMT-211 and FMT-217: a HOT leaf has one layout, without a slot directory, length
+  prefixes or body modes. Flags `0x04` and `0x08` are unassigned. Retire FMT-212 and FMT-214. Stores
+  written before are refused. The choices a maintainer can decide differently are in
+  [HOT leaf sections](../docs/HOT_LEAF_SECTIONS.md#open-choices).
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

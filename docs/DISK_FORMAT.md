@@ -379,16 +379,18 @@ Metadata readers require whole-image consumption after the body: Name, Uber, Ind
 RevisionRoot, PathSummary, CAS, Path, DeweyID, Vector, ProjectionIndex, ValidTimeIndex,
 TemporalAggregateIndex, ChangeLogIndex and HOTIndirect pages refuse trailing bytes. This is
 not a blanket rule for opaque overflow payloads or bounded record reads. HOT leaves also
-require whole-image consumption under [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-directory-and-slot-framing).
+require whole-image consumption under [FMT-211](../spec/FMT-disk-format.md#fmt-211--hot-leaf-framing).
 `PageEnvelopeContractTest` pins the skip/refuse, boundary and rewrite rules;
 `LegacyEnvelopeImagesTest` uses immutable base-writer images for every active page kind.
 
 ### HOT leaves (kind 12, V0)
 
-The normative kind-12 envelope, u16 directory, packed body modes, slot and trailer
-bounds, and golden images are owned by
-[FMT-210 through FMT-214](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes);
-the drafted FMT-213 and FMT-215 were retired before adoption ([RETIRED.md](../spec/RETIRED.md)).
+The normative kind-12 envelope, framing, trailer bounds and golden images are owned by
+[FMT-210 and FMT-211](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope), the key and value
+sections by [FMT-233 to FMT-235](../spec/FMT-disk-format.md#fmt-233--hot-leaf-sections), and how a
+loaded leaf is kept by [FMT-236](../spec/FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored).
+[HOT leaf sections](HOT_LEAF_SECTIONS.md) explains them. Earlier drafts are in
+[RETIRED.md](../spec/RETIRED.md).
 Writer selection is owned by
 [FMT-217](../spec/FMT-disk-format.md#fmt-217--hot-and-projection-writer-conformance).
 The resource byte-handler pipeline still wraps the whole page; kind 12 has no
@@ -633,8 +635,8 @@ PAX-region + `structuralFlags` extension points without a format break.
 A logical posting list is split into chunks of 65,536 node keys. A base slot uses
 `logicalPrefix || chunkIndex_BE4`; its ordinary `NodeReferences` payload holds the low 16 bits.
 The chunk index is unsigned, preserving node keys throughout `[0, 2^48)`.
-Packed leaf posting representations follow
-[FMT-214](../spec/FMT-disk-format.md#fmt-214--hot-posting-frames-of-reference).
+The leaf stores the
+postings as [FMT-235](../spec/FMT-disk-format.md#fmt-235--hot-leaf-value-sections) says.
 
 CAS prefixes have a fixed 10-byte header (sign-flipped path class, type id), followed by the
 atomic value's existing order-preserving encoding with `00` escaped as `00 FF`, then `00 00`.

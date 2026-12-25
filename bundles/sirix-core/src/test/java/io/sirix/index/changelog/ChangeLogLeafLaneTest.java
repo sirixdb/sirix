@@ -11,7 +11,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.io.StorageType;
 import io.sirix.settings.VersioningType;
-import org.junit.jupiter.api.Disabled;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -25,11 +25,8 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Planned tests of FMT-239. They need the leaf mode that stores a HOT leaf as integer lanes. The
- * census has to learn that mode before {@link #leavesMeetTheBound} can pass.
- */
-@Disabled("FMT-239 is planned: HOT leaves cannot be stored as integer lanes yet")
+/** FMT-239: what a change-log leaf stores besides its slot values, and what a cache keeps of it. */
+@Verifies("FMT-239")
 final class ChangeLogLeafLaneTest {
   private static final int BLOCKS = 700;
   private static final int REVISIONS = 6;
@@ -42,22 +39,33 @@ final class ChangeLogLeafLaneTest {
     assertTrue(excess <= 0, "a leaf exceeds the bound by " + excess + " bytes");
   }
 
+  /** Revision 1 stores every leaf completely, whatever the strategy. */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void slotsReadBackFromACachedLeafThatStaysEncoded(final VersioningType versioning, @TempDir final Path directory) {
-    final Path path = build(versioning, directory);
+    read(build(versioning, directory), 1, true);
+  }
+
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void slotsOfTheLastRevisionReadBack(final VersioningType versioning, @TempDir final Path directory) {
+    read(build(versioning, directory), REVISIONS, versioning == VersioningType.FULL);
+  }
+
+  private static void read(final Path path, final int revision, final boolean asStored) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("data");
-        StorageEngineReader storage = session.beginStorageEngineReader(REVISIONS);
+        StorageEngineReader storage = session.beginStorageEngineReader(revision);
         HOTTrieReader reader = new HOTTrieReader(storage)) {
       final var root = Objects.requireNonNull(
           storage.getChangeLogIndexPage(storage.getActualRevisionRootPage()).getIndexReference(0));
       for (int pass = 0; pass < 2; pass++) {
         for (int block = 0; block < BLOCKS; block++) {
-          assertArrayEquals(value(block, block % REVISIONS + 1), ChangeLogStorage.read(reader, root, key(block)));
-          final HOTLeafPage leaf = Objects.requireNonNull(reader.currentLeafPage());
-          assertTrue(leaf.hasPackedBody(), "the cache holds the leaf as it is stored");
+          final int written = Math.min(revision, block % REVISIONS + 1);
+          assertArrayEquals(value(block, written), ChangeLogStorage.read(reader, root, key(block)));
+          final HOTLeafPage leaf = reader.navigateToLeaf(root, key(block));
+          assertTrue(!asStored || leaf.hasPackedBody(), "the cache holds the leaf as it is stored");
         }
       }
     }

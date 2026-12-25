@@ -168,7 +168,7 @@ Preserve the mutable-copy contract when read images gain an encoded representati
 Check that independent copies can grow and mutate while the guarded source retains
 the same values. Copy ownership is specified in
 [HOT leaf copies](HOT_INDEX_SPECIFICATION.md#34-leaf-copies); cache admission follows
-[FMT-210](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope-and-page-local-modes).
+[FMT-210](../spec/FMT-disk-format.md#fmt-210--hot-leaf-envelope).
 The [packed copy postmortem](postmortems/2026-11-19-hot-leaf-packed-copy-contract.md)
 records the earlier packed-cache design. Grouped prefixes and shared-value aliases
 were [retired before adoption](../spec/RETIRED.md#retired-before-adoption).

@@ -3,6 +3,8 @@
  */
 package io.sirix.index.hot.page;
 
+import java.util.List;
+import io.sirix.page.HOTLeafReferenceCodec;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.PageUtils;
@@ -95,6 +97,13 @@ final class HOTProjectionImageTest {
     assertEquals(13, source.position());
     assertEquals(13 + wire.length, source.limit());
     assertTrue(image.retainedSizeBytes() >= wire.length + 64);
+    for (int rows = 505; rows < 513; rows++) {
+      // The object, its section view, and the array of the image with a header of 16 bytes.
+      final byte[] bytes = wire(rows);
+      assertTrue(HOTProjectionImage.copyVerifiedFrame(ByteBuffer.wrap(bytes), reference(bytes), CONFIG)
+                                   .retainedSizeBytes() >= 72 + 192 + 16 + bytes.length,
+          rows + " rows");
+    }
     source.clear();
     while (source.hasRemaining()) {
       source.put((byte) 0);
@@ -130,8 +139,8 @@ final class HOTProjectionImageTest {
   }
 
   @Test
-  void completeImageRejectsMalformedDimensionsSlotsAndUnvisitedSideReferences() throws IOException {
-    final byte[] wire = wire(2, true);
+  void completeImageRejectsMalformedDimensionsAndUnvisitedSideReferences() throws IOException {
+    final byte[] wire = wire(2);
     final ByteArrayBytesIn input = new ByteArrayBytesIn(wire);
     input.position(3); // kind and envelope
     Utils.getVarLong(input);
@@ -140,19 +149,14 @@ final class HOTProjectionImageTest {
     final int prefix = Short.toUnsignedInt(input.readShort());
     input.skip(prefix);
     final int countAt = (int) input.position();
-    final int count = input.readInt() & Integer.MAX_VALUE;
-    final int usedAt = (int) input.position();
-    final int used = input.readInt();
-    final int offsets = (int) input.position();
-    final int slots = offsets + count * Short.BYTES;
-    input.position(slots + used);
+    // The trailer is one count byte and two pairs of longs.
+    input.position(wire.length - 1 - 4 * Long.BYTES);
     final int sideCountAt = (int) input.position();
     assertEquals(2, Utils.getVarLong(input));
     final int sideStart = (int) input.position();
 
     assertBadHeader(wire, prefixLengthAt, 0xffff, Short.BYTES);
     assertBadHeader(wire, countAt, HOTLeafPage.MAX_ENTRIES + 1, Integer.BYTES);
-    assertBadHeader(wire, usedAt, -1, Integer.BYTES);
     assertBadHeader(wire, sideCountAt, 127, Byte.BYTES);
     assertBadHeader(wire, sideStart + 3 * Long.BYTES, -1, Long.BYTES);
     // The second (unrequested) reference must still be strictly greater than the first.
@@ -160,62 +164,16 @@ final class HOTProjectionImageTest {
     assertBadHeader(wire, sideStart + 2 * Long.BYTES, -257, Long.BYTES);
     assertThrows(IllegalStateException.class, () -> open(Arrays.copyOf(wire, wire.length - 1)));
     assertThrows(IllegalStateException.class, () -> open(Arrays.copyOf(wire, wire.length + 1)));
-
-    final byte[] badOffset = wire.clone();
-    ByteBuffer.wrap(badOffset).order(ByteOrder.LITTLE_ENDIAN).putShort(offsets, (short) 0xffff);
-    final HOTProjectionImage offsetImage = open(badOffset);
-    assertThrows(IllegalStateException.class, () -> offsetImage.select(key(0), -256));
-    final byte[] badKeyLength = wire.clone();
-    ByteBuffer.wrap(badKeyLength).order(ByteOrder.LITTLE_ENDIAN).putShort(slots, (short) 0xffff);
-    final HOTProjectionImage keyImage = open(badKeyLength);
-    assertThrows(IllegalStateException.class, () -> keyImage.select(key(0), -256));
-    final byte[] badValueLength = wire.clone();
-    final int suffixLength = ByteBuffer.wrap(wire).order(ByteOrder.LITTLE_ENDIAN).getShort(slots) & 0xffff;
-    ByteBuffer.wrap(badValueLength)
-              .order(ByteOrder.LITTLE_ENDIAN)
-              .putShort(slots + Short.BYTES + suffixLength, (short) 0xffff);
-    final HOTProjectionImage valueImage = open(badValueLength);
-    assertThrows(IllegalStateException.class, () -> valueImage.select(key(0), -256));
   }
 
   @Test
-  void fixedWordDirectoryOwnsAndAccountsEverySignedKeyAndRelocatedValueRange() throws IOException {
+  void wordKeysAreSelectedColdAndPreparedAndTheirRoutingIsCharged() throws IOException {
     final long[] keys =
         {Long.MIN_VALUE, Long.MIN_VALUE + 1, -129, -128, -1, 0, 1, 127, 128, 65_535, 1L << 46, Long.MAX_VALUE};
-    final byte[] dense = wordWire(keys);
-    final ByteArrayBytesIn input = new ByteArrayBytesIn(dense);
-    input.position(3);
-    Utils.getVarLong(input);
-    input.skip(Integer.BYTES + Byte.BYTES);
-    final int prefix = Short.toUnsignedInt(input.readShort());
-    input.skip(prefix);
-    final int count = input.readInt() & Integer.MAX_VALUE;
-    final int usedAt = (int) input.position();
-    final int used = input.readInt();
-    final int offsets = (int) input.position();
-    final int slots = offsets + count * Short.BYTES;
-    // Reverse the physical records and leave retired bytes before each one. Logical slot order
-    // remains the independent signed-long key order; serialized offsets need not be monotonic.
-    final byte[] relocated = new byte[dense.length + count * 3];
-    System.arraycopy(dense, 0, relocated, 0, slots);
-    final ByteBuffer original = ByteBuffer.wrap(dense).order(ByteOrder.LITTLE_ENDIAN);
-    final ByteBuffer changed = ByteBuffer.wrap(relocated).order(ByteOrder.LITTLE_ENDIAN);
-    changed.putInt(usedAt, used + count * 3);
-    int at = 0;
-    for (int row = count - 1; row >= 0; row--) {
-      final int offset = Short.toUnsignedInt(original.getShort(offsets + row * Short.BYTES));
-      final int suffix = original.getShort(slots + offset) & 0xffff;
-      final int length = original.getShort(slots + offset + Short.BYTES + suffix) & 0xffff;
-      final int recordSize = 2 * Short.BYTES + suffix + length;
-      at += 3;
-      changed.putShort(offsets + row * Short.BYTES, (short) at);
-      System.arraycopy(dense, slots + offset, relocated, slots + at, recordSize);
-      at += recordSize;
-    }
-    System.arraycopy(dense, slots + used, relocated, slots + at, dense.length - slots - used);
-    final HOTProjectionImage image = open(relocated);
-    final long coldBytes = 72 + ((16L + relocated.length + 7) & ~7L);
-    assertEquals(coldBytes, image.retainedSizeBytes(), "cold images must not expand every word slot");
+    final byte[] wire = wordWire(keys);
+    final HOTProjectionImage image = open(wire);
+    final long coldBytes = image.retainedSizeBytes();
+    assertTrue(coldBytes >= wire.length);
     for (int row = 0; row < keys.length; row++) {
       assertArrayEquals(value(row), Objects.requireNonNull(image.select(wordKey(keys[row]), row - 6)).value());
     }
@@ -224,9 +182,9 @@ final class HOTProjectionImageTest {
     final long preparedBytes = image.retainedSizeBytes();
     image.prepareForCache();
     assertEquals(preparedBytes, image.retainedSizeBytes(), "repeated preparation publishes no extra retained array");
-    assertEquals(72 + ((16L + relocated.length + 7) & ~7L) + 16L + keys.length * 2L * Long.BYTES,
-        image.retainedSizeBytes(), "charge the entire primitive directory in addition to the owned image");
-    Arrays.fill(relocated, (byte) 0);
+    assertEquals(coldBytes + 16L + keys.length * 2L * Long.BYTES, image.retainedSizeBytes(),
+        "charge the entire primitive directory in addition to the owned image");
+    Arrays.fill(wire, (byte) 0);
     for (int row = 0; row < keys.length; row++) {
       final HOTLeafEntry entry = image.select(wordKey(keys[row]), row - 6);
       assertNotNull(entry);
@@ -240,27 +198,22 @@ final class HOTProjectionImageTest {
     assertNull(image.select(Arrays.copyOf(wordKey(0), Long.BYTES + 1), 0));
   }
 
+  /** Values of 1, 1 and 4 bytes end at 1, 2 and 6; the damaged first end is 4, behind the second. */
   @Test
-  void malformedWordSlotsCannotPublishUncheckedRanges() throws IOException {
-    final byte[] wire = wordWire(new long[] {1, 2});
-    final ByteArrayBytesIn input = new ByteArrayBytesIn(wire);
-    input.position(3);
-    Utils.getVarLong(input);
-    input.skip(Integer.BYTES + Byte.BYTES);
-    input.skip(Short.toUnsignedInt(input.readShort()));
-    final int count = input.readInt() & Integer.MAX_VALUE;
-    final int used = input.readInt();
-    final int offsets = (int) input.position();
-    final int slots = offsets + count * Short.BYTES;
-    final ByteBuffer changed = ByteBuffer.wrap(wire).order(ByteOrder.LITTLE_ENDIAN);
-    final int offset = Short.toUnsignedInt(changed.getShort(offsets));
-    final int suffix = changed.getShort(slots + offset) & 0xffff;
-    changed.putShort(slots + offset + Short.BYTES + suffix, (short) (used + 1));
+  void malformedValueEndsCannotPublishUncheckedRanges() {
+    final List<HOTLeafReferenceCodec.Entry> entries = List.of(new HOTLeafReferenceCodec.Entry(wordKey(1), new byte[1]),
+        new HOTLeafReferenceCodec.Entry(wordKey(2), new byte[1]),
+        new HOTLeafReferenceCodec.Entry(wordKey(3), new byte[4]));
+    final byte[] wire = HOTLeafReferenceCodec.encode(IndexType.PROJECTION, 7, 3, 7, entries, true, new long[0],
+        HOTLeafReferenceCodec.KeyForm.CHOSEN);
+    final int ends = wire.length - 6 - 1;
+    assertArrayEquals(new byte[] {1, 0, 6, 0, 0x30}, Arrays.copyOfRange(wire, ends - 4, ends + 1));
+    wire[ends] = 0x33;
     final HOTProjectionImage image = open(wire);
-    image.prepareForCache();
-    assertThrows(IllegalStateException.class, () -> image.select(wordKey(1), -6));
-    assertEquals(72 + ((16L + wire.length + 7) & ~7L), image.retainedSizeBytes(),
-        "a malformed word slot must decline the prevalidated directory");
+    final long cold = image.retainedSizeBytes();
+    assertThrows(IllegalStateException.class, image::prepareForCache);
+    assertEquals(cold, image.retainedSizeBytes(), "nothing is published");
+    assertThrows(IllegalStateException.class, () -> image.select(wordKey(2), 0));
   }
 
   @Test
@@ -304,7 +257,7 @@ final class HOTProjectionImageTest {
         leaf.setPageReference(row - 6, new PageReference().setKey(row + 1000));
       }
       leaf.setCompleteDump(true);
-      writeOrdinaryImage(out, leaf);
+      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
       return out.toByteArray();
     }
   }
@@ -339,10 +292,6 @@ final class HOTProjectionImageTest {
   }
 
   private static byte[] wire(final int rows) throws IOException {
-    return wire(rows, false);
-  }
-
-  private static byte[] wire(final int rows, final boolean ordinary) throws IOException {
     try (HOTLeafPage leaf = new HOTLeafPage(123, 1, IndexType.PROJECTION);
         MemorySegmentBytesOut out = new MemorySegmentBytesOut(128 * 1024)) {
       for (int row = 0; row < rows; row++) {
@@ -350,35 +299,8 @@ final class HOTProjectionImageTest {
         leaf.setPageReference(row - 256, new PageReference().setKey(row + 1000));
       }
       leaf.setCompleteDump(true);
-      if (ordinary) {
-        writeOrdinaryImage(out, leaf);
-      } else {
-        new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
-      }
+      new PagePersister().serializePage(CONFIG, out, leaf, SerializationType.DATA);
       return out.toByteArray();
-    }
-  }
-
-  private static void writeOrdinaryImage(final MemorySegmentBytesOut out, final HOTLeafPage leaf) {
-    out.writeByte((byte) 12);
-    out.writeByte((byte) 0);
-    out.writeByte((byte) 5);
-    Utils.putVarLong(out, leaf.getPageKey());
-    out.writeInt(leaf.getRevision());
-    out.writeByte(IndexType.PROJECTION.getID());
-    out.writeShort((short) leaf.getCommonPrefixLen());
-    out.write(leaf.getCommonPrefix(), 0, leaf.getCommonPrefixLen());
-    out.writeInt(leaf.getEntryCount() | Integer.MIN_VALUE);
-    out.writeInt(leaf.getUsedSlotsSize());
-    for (int slot = 0; slot < leaf.getEntryCount(); slot++) {
-      out.writeShort((short) leaf.getSlotOffset(slot));
-    }
-    out.writeSegment(leaf.slots(), 0, leaf.getUsedSlotsSize());
-    final long[] keys = leaf.overflowPageRefKeysSorted();
-    Utils.putVarLong(out, keys.length);
-    for (final long key : keys) {
-      out.writeLong(key);
-      out.writeLong(leaf.getPageReference(key).getKey());
     }
   }
 

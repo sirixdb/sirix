@@ -1,5 +1,6 @@
 package io.sirix.page.pax;
 
+import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrays;
 import net.jqwik.api.Arbitraries;
@@ -26,9 +27,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * The one packed layout of the format, FMT-237 names it {@code lane(w, n)}, written and read on
- * heap arrays: every function against an image that is put together bit by bit.
+ * The one packed layout of the format: a packed column in FMT-233, {@code lane(w, n)} in FMT-237,
+ * written and read on heap arrays: every function against an image that is put together bit by bit.
  */
+@Verifies("FMT-233")
+@Verifies("FMT-237")
 final class HeapBitsTest {
   private static final byte FILL = (byte) 0xA5;
   /** Counts around the boundaries of bytes and words. */
@@ -123,6 +126,23 @@ final class HeapBitsTest {
       for (int i = 0; i < count; i++) {
         assertEquals(values[i] & mask, BitUnpackSimd.decodeOneLoad(segment, 3, width, mask, i));
         assertEquals(values[i] & mask, BitUnpackSimd.decodeAt(segment, 3, width, mask, i));
+      }
+    }
+  }
+
+  /** The keys and postings of a HOT leaf are read as words, up to the last byte of the image. */
+  @Test
+  void aWordReadsZeroForTheBytesBehindTheArray() {
+    for (int length = 0; length <= 20; length++) {
+      final byte[] bytes = new byte[length];
+      new Random(length).nextBytes(bytes);
+      final byte[] padded = Arrays.copyOf(bytes, length + 2 * Long.BYTES + 3);
+      for (int position = 0; position <= length + Long.BYTES + 2; position++) {
+        long expected = 0;
+        for (int k = 7; k >= 0; k--) {
+          expected = expected << 8 | padded[position + k] & 0xFF;
+        }
+        assertEquals(expected, HeapBits.wordAt(bytes, position), length + " bytes, word at " + position);
       }
     }
   }

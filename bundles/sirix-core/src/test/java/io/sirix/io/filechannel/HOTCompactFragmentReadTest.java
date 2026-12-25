@@ -1,5 +1,6 @@
 package io.sirix.io.filechannel;
 
+import io.sirix.page.HOTLeafFrames;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.StorageEngineReader;
@@ -20,7 +21,6 @@ import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTProjectionRead;
 import io.sirix.index.hot.page.HOTProjectionImage;
-import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
@@ -62,7 +62,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Raw images retain all committed slots, but borrow neither buffers nor mutable search metadata.
+ * Compact images retain all committed entries, but borrow neither buffers nor mutable search
+ * metadata.
  */
 final class HOTCompactFragmentReadTest {
   private static final ResourceConfiguration CONFIG =
@@ -73,7 +74,7 @@ final class HOTCompactFragmentReadTest {
 
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 2, 17, 32, 33, 256, 512})
-  void packedImageOutlivesPooledInputAndCopiesToOrdinaryWritableCapacity(final int count) throws IOException {
+  void compactImageOutlivesPooledInputAndCopiesToOrdinaryWritableCapacity(final int count) throws IOException {
     final byte[] wire;
     try (HOTLeafPage original = leaf(count)) {
       wire = serialize(original);
@@ -82,9 +83,8 @@ final class HOTCompactFragmentReadTest {
     final ByteHandlerPipeline pipeline = spy(new ByteHandlerPipeline());
     try (FileChannelReader reader = reader(contents, pipeline);
         HOTLeafPage compact = assertInstanceOf(HOTLeafPage.class, reader.readHOTLeafFragment(reference(), CONFIG))) {
-      assertTrue(compact.isCompactImage(), "the raw image must not acquire a writable allocator frame");
+      assertTrue(compact.isCompactImage(), "the compact image must not acquire a writable allocator frame");
       assertTrue(compact.slots().isNative(), "a compact image owns GC-managed native memory, never a heap segment");
-      assertEquals(compact.getUsedSlotsSize(), compact.slots().byteSize());
       assertEquals(count, compact.size());
       assertTrue(compact.isCompleteDump());
       assertEquals(9, compact.getRevision());
@@ -116,68 +116,28 @@ final class HOTCompactFragmentReadTest {
   }
 
   @Test
-  void aCachedCompactImageIsChargedItsPackedBytesPlusItsFixedPerPageHeap() throws IOException {
+  void aCachedCompactImageIsChargedItsStoredBytesPlusItsFixedPerPageHeap() throws IOException {
     final byte[] wire;
     try (HOTLeafPage original = leaf(64)) {
-      wire = HOTLeafPackingPolicy.serialize(CONFIG, original, HOTLeafPackingPolicy.ALL_MODES);
+      wire = HOTLeafFrames.write(CONFIG, original);
     }
     try (FileChannelReader reader = reader(new AtomicReference<>(frame(wire)), new ByteHandlerPipeline());
         HOTLeafPage compact = assertInstanceOf(HOTLeafPage.class, reader.readHOTLeafFragment(reference(), CONFIG))) {
       assertTrue(compact.isCompactImage(), "this charge is only interesting for a compact image");
-      final long packed = compact.slots().byteSize() + 64L * Short.BYTES;
-      assertEquals(packed, compact.getActualMemorySize(), "charge the retained narrow directory");
+      final long packed = compact.slots().byteSize();
+      assertEquals(packed, compact.getActualMemorySize(), "charge the retained sections");
+      // Nothing but the envelope and the side-reference trailer (one count byte and one pair) is left
+      // out.
+      assertEquals(wire.length - ENVELOPE_BYTES - 17, packed);
       final long perPageHeap = compact.estimatedCanonicalCacheRetainedHeapBytes();
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
       final PageReference key = new PageReference().setKey(123).setDatabaseId(0).setResourceId(0);
       cache.put(key, compact);
       assertEquals(packed + perPageHeap, cache.getCurrentWeightBytes(),
-          "a heap-resident image must be charged its packed bytes and its fixed per-page heap");
+          "a heap-resident image must be charged its stored bytes and its fixed per-page heap");
       assertTrue(cache.getCurrentWeightBytes() - packed >= 4L * 1024L,
-          "the page object, slot directory, dirty bitmap and side map must be charged too, not only the "
+          "the page object, column descriptors, dirty bitmap and side map must be charged too, not only the "
               + "packed bytes: " + (cache.getCurrentWeightBytes() - packed));
-      cache.remove(key);
-      assertEquals(0L, cache.getCurrentWeightBytes());
-    }
-  }
-
-  /**
-   * A packed fragment is expanded before it enters the leaf page cache (FMT-210), and the cached leaf
-   * is charged the allocator frame its ordinary slots occupy.
-   *
-   * <p>
-   * {@code copyForRead} — the copy {@code NodeStorageEngineReader} publishes into
-   * {@link ShardedPageCache} — writes the packed body's entries as ordinary slots into a full leaf
-   * frame. 128 nine-byte projection keys with distinct 255-byte values pack into a 34,304-byte body
-   * under a packing writer policy; the cached copy holds no packed body and retains a whole leaf
-   * frame, which the page's releaser frees in full. The expectation comes from the allocator itself.
-   */
-  @Test
-  void aPackedFragmentIsExpandedForTheCacheAndChargedItsFrame() throws IOException {
-    final byte[] wire;
-    try (HOTLeafPage original = wideValueLeaf()) {
-      wire = HOTLeafPackingPolicy.serialize(CONFIG, original, HOTLeafPackingPolicy.ALL_MODES);
-    }
-    try (FileChannelReader reader = reader(new AtomicReference<>(frame(wire)), new ByteHandlerPipeline());
-        HOTLeafPage compact = assertInstanceOf(HOTLeafPage.class, reader.readHOTLeafFragment(reference(), CONFIG));
-        HOTLeafPage cached = compact.copyForRead()) {
-      assertTrue(compact.hasPackedBody(), "the fragment keeps the packed wire body");
-      // Directory plus slot region, by the u16-only FMT-211 directory contract.
-      assertEquals(34_304L, WIDE_VALUE_ROWS * (long) Short.BYTES + compact.slots().byteSize(),
-          "the packed body of the reviewer's leaf");
-      assertFalse(cached.hasPackedBody(), "the cached copy is mode zero");
-      for (int row = 0; row < WIDE_VALUE_ROWS; row++) {
-        final byte[] wideValue = new byte[255];
-        Arrays.fill(wideValue, (byte) row);
-        assertArrayEquals(wideValue,
-            cached.getValue(cached.findEntry(new byte[] {(byte) row, 11, 12, 13, 14, 15, 16, 17, 18})));
-      }
-      final long ownedBytes = allocatorFrameFor(HOTLeafPage.DEFAULT_SIZE);
-
-      final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
-      final PageReference key = new PageReference().setKey(321).setDatabaseId(0).setResourceId(0);
-      cache.put(key, cached);
-      assertEquals(ownedBytes + cached.estimatedCanonicalCacheRetainedHeapBytes(), cache.getCurrentWeightBytes(),
-          "a cached copy must be charged the native frame it will release");
       cache.remove(key);
       assertEquals(0L, cache.getCurrentWeightBytes());
     }
@@ -197,18 +157,15 @@ final class HOTCompactFragmentReadTest {
    *
    * <p>
    * The result below is built from the real allocator in that same shape, so the expectation is the
-   * allocator's own answer for the image's size rather than anything the page reports. Both ownership
-   * handoffs are covered: the reviewer's wide-value leaf packs and takes the packed retain path,
-   * while a fixed-word projection leaf stays mode zero and takes the ordinary zero-copy slot handoff.
+   * allocator's own answer for the image's size rather than anything the page reports. Both key forms
+   * are covered: the leaf reads its sections inside that frame in either one.
    */
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void anOwnedDecompressionBufferIsChargedInFullNotJustItsDecompressedView(final boolean packed) throws IOException {
+  @ValueSource(ints = {8, 80})
+  void anOwnedDecompressionBufferIsChargedInFullNotJustItsDecompressedView(final int keyLength) throws IOException {
     final byte[] wire;
-    try (HOTLeafPage original = packed
-        ? wideValueLeaf()
-        : fixedWordLeaf()) {
-      wire = HOTLeafPackingPolicy.serialize(CONFIG, original, HOTLeafPackingPolicy.ALL_MODES);
+    try (HOTLeafPage original = wideValueLeaf(keyLength)) {
+      wire = HOTLeafFrames.write(CONFIG, original);
     }
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final MemorySegment backing = allocator.allocate(wire.length);
@@ -222,7 +179,7 @@ final class HOTCompactFragmentReadTest {
 
     try (HOTLeafPage page = assertInstanceOf(HOTLeafPage.class, new PagePersister().deserializePage(CONFIG,
         new MemorySegmentBytesIn(view), SerializationType.DATA, transferred))) {
-      assertEquals(packed, page.hasPackedBody(), "the fixture must exercise the intended ownership handoff");
+      assertTrue(page.hasPackedBody(), "a stored leaf is read in place");
       assertFalse(page.isCompactImage(), "an ordinary read keeps the transferred frame, it does not copy out of it");
       final ShardedPageCache<HOTLeafPage> cache = new ShardedPageCache<>(1L << 20);
       final PageReference key = new PageReference().setKey(654).setDatabaseId(0).setResourceId(0);
@@ -234,44 +191,20 @@ final class HOTCompactFragmentReadTest {
     }
   }
 
-  /** What the allocator actually hands out for {@code bytes}, asked of the allocator itself. */
-  private static long allocatorFrameFor(final long bytes) {
-    final MemorySegmentAllocator allocator = Allocators.getInstance();
-    final MemorySegment probe = allocator.allocate(bytes);
-    try {
-      return probe.byteSize();
-    } finally {
-      allocator.release(probe);
-    }
-  }
-
   private static final int WIDE_VALUE_ROWS = 128;
-
   /**
-   * A fixed-word projection leaf: every key is eight bytes including the common prefix, which FMT-217
-   * keeps in mode zero, so the read takes the ordinary zero-copy slot handoff rather than the packed
-   * retain path.
+   * Kind, version, flags, page key 123, revision, index kind, prefix length, 8 prefix bytes, count,
+   * forms.
    */
-  private static HOTLeafPage fixedWordLeaf() {
-    final HOTLeafPage page = new HOTLeafPage(123, 9, IndexType.PROJECTION);
-    for (int row = 0; row < 32; row++) {
-      final byte[] word = {(byte) row, 21, 22, 23, 24, 25, 26, 27};
-      assertTrue(page.put(word, value(row)));
-    }
-    page.setCompleteDump(true);
-    return page;
-  }
+  private static final int ENVELOPE_BYTES = 3 + 1 + 4 + 1 + 2 + 8 + 4 + 1;
 
-  /**
-   * The reviewer's leaf, with nine-byte keys so that a packing writer policy (FMT-217) packs it: 128
-   * keys, each with a distinct 255-byte value. The keys differ in their FIRST byte so the page shares
-   * no common prefix and every key is stored as a nine-byte suffix, which is what makes each slot `1
-   * + 9 + 1 + 255` bytes.
-   */
-  private static HOTLeafPage wideValueLeaf() {
+  /** Distinct 255-byte values under keys whose suffixes have {@code keyLength} bytes. */
+  private static HOTLeafPage wideValueLeaf(final int keyLength) {
     final HOTLeafPage page = new HOTLeafPage(123, 9, IndexType.PROJECTION);
     for (int row = 0; row < WIDE_VALUE_ROWS; row++) {
-      final byte[] wideKey = {(byte) row, 11, 12, 13, 14, 15, 16, 17, 18};
+      // The first byte differs, so that the leaf has no common prefix.
+      final byte[] wideKey = new byte[keyLength];
+      wideKey[0] = (byte) row;
       final byte[] wideValue = new byte[255];
       Arrays.fill(wideValue, (byte) row);
       assertTrue(page.put(wideKey, wideValue));
@@ -302,7 +235,7 @@ final class HOTCompactFragmentReadTest {
   }
 
   @Test
-  void checksumIsVerifiedBeforeRawFragmentDecode() throws IOException {
+  void checksumIsVerifiedBeforeFragmentDecode() throws IOException {
     final byte[] body;
     try (HOTLeafPage original = leaf(2)) {
       body = serialize(original);
@@ -377,11 +310,11 @@ final class HOTCompactFragmentReadTest {
   void compactImageRejectsMutationAndCopiesRestoreWritableCapacity() throws Exception {
     final byte[] wire;
     try (HOTLeafPage original = leaf(17)) {
-      wire = HOTLeafPackingPolicy.serialize(CONFIG, original, HOTLeafPackingPolicy.ALL_MODES);
+      wire = HOTLeafFrames.write(CONFIG, original);
     }
     try (FileChannelReader reader = reader(new AtomicReference<>(frame(wire)), new ByteHandlerPipeline());
         HOTLeafPage compact = assertInstanceOf(HOTLeafPage.class, reader.readHOTLeafFragment(reference(), CONFIG))) {
-      assertEquals(0, offsetDirectoryLength(compact), "the compact leaf reads its directory in place");
+      assertEquals(0, offsetDirectoryLength(compact), "the compact leaf has no slots");
       try (HOTLeafPage copy = compact.copy()) {
         assertEquals(HOTLeafPage.MAX_ENTRIES, offsetDirectoryLength(copy));
         for (int row = 17; row < HOTLeafPage.MAX_ENTRIES; row++) {
@@ -390,7 +323,7 @@ final class HOTCompactFragmentReadTest {
         assertEquals(HOTLeafPage.MAX_ENTRIES, copy.size());
         assertFalse(copy.put(key(HOTLeafPage.MAX_ENTRIES), value(1)));
       }
-      assertEquals(0, offsetDirectoryLength(compact), "the compact leaf reads its directory in place");
+      assertEquals(0, offsetDirectoryLength(compact), "the compact leaf has no slots");
       final Class<? extends Throwable> rejection = HOTLeafPage.class.desiredAssertionStatus()
           ? AssertionError.class
           : IllegalStateException.class;
@@ -408,13 +341,13 @@ final class HOTCompactFragmentReadTest {
               () -> compact.splitToWithInsert(target, key(18), key(18).length, value(18), value(18).length));
           assertThrows(rejection,
               () -> target.splitToWithInsert(compact, key(18), key(18).length, value(18), value(18).length));
-          assertArrayEquals(wire, HOTLeafPackingPolicy.serialize(CONFIG, target, HOTLeafPackingPolicy.ALL_MODES));
+          assertArrayEquals(wire, HOTLeafFrames.write(CONFIG, target));
         }
         assertEquals(1, compact.getGuardCount());
         assertEquals(17, compact.size());
-        assertEquals(0, offsetDirectoryLength(compact), "the compact leaf reads its directory in place");
+        assertEquals(0, offsetDirectoryLength(compact), "the compact leaf has no slots");
         assertTrue(compact.isCompactImage());
-        assertArrayEquals(wire, HOTLeafPackingPolicy.serialize(CONFIG, compact, HOTLeafPackingPolicy.ALL_MODES));
+        assertArrayEquals(wire, HOTLeafFrames.write(CONFIG, compact));
         try (HOTLeafPage copy = compact.copyForRead()) {
           for (int row = 60; row >= 17; row--) {
             assertTrue(copy.put(key(row), value(row)));
@@ -431,7 +364,7 @@ final class HOTCompactFragmentReadTest {
       } finally {
         compact.releaseGuard();
       }
-      assertArrayEquals(wire, HOTLeafPackingPolicy.serialize(CONFIG, compact, HOTLeafPackingPolicy.ALL_MODES));
+      assertArrayEquals(wire, HOTLeafFrames.write(CONFIG, compact));
     }
   }
 
@@ -628,7 +561,6 @@ final class HOTCompactFragmentReadTest {
   }
 
   private static byte[] key(final int row) {
-    // Nine bytes: FMT-217 keeps projection keys of at most eight bytes in mode zero, these pack.
     return new byte[] {12, 13, 14, 15, 16, 17, 18, (byte) (row >>> 8), (byte) row};
   }
 

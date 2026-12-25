@@ -299,15 +299,18 @@ public final class HeapBits {
 
   /**
    * The little-endian word at {@code position}, of which the bytes behind the end of the array are
-   * zero. In an array of eight bytes or more that is one load, also at its end.
+   * zero, all eight of them if the position is there too. In an array of eight bytes or more that is
+   * at most one load.
    */
-  private static long wordAt(final byte[] in, final int position) {
+  public static long wordAt(final byte[] in, final int position) {
     final int last = in.length - Long.BYTES;
     if (position <= last) {
       return (long) LONG_LE.get(in, position);
     }
     if (last >= 0) {
-      return (long) LONG_LE.get(in, last) >>> (position - last) * Byte.SIZE;
+      return position < in.length
+          ? (long) LONG_LE.get(in, last) >>> (position - last) * Byte.SIZE
+          : 0L;
     }
     long word = 0L;
     for (int k = in.length - position - 1; k >= 0; k--) {

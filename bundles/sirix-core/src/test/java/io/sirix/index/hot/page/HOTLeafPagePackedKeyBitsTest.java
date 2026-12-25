@@ -3,15 +3,14 @@
  */
 package io.sirix.index.hot.page;
 
+import io.sirix.page.HOTLeafFrames;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
 
-import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -33,7 +32,7 @@ final class HOTLeafPagePackedKeyBitsTest {
       for (int row = 0; row < 8; row++) {
         assertTrue(leaf.put(new byte[] {21, 22, 23, (byte) (row + 1)}, new byte[] {(byte) 0xEE, (byte) row}));
       }
-      final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
+      final byte[] frame = HOTLeafFrames.write(CONFIG, leaf);
       return (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
           SerializationType.DATA);
     }
@@ -117,37 +116,13 @@ final class HOTLeafPagePackedKeyBitsTest {
     }
   }
 
-  /** FMT-210/214: ordinary value copies preserve bytes for both packed and mode-zero inputs. */
-  @Test
-  void ordinaryCopiesPreserveValuesAndTheirDestinationBounds() throws Exception {
-    final byte[] expected = {0, 1, 0, 0, 0, 0, 0, 0, 1, 44}; // ordinary singleton ordinal 300
-    for (final int mode : new int[] {0, HOTLeafBody.KEY_U8 | HOTLeafBody.VALUE_U8, HOTLeafBody.POSTING_FRAMES}) {
-      try (HOTLeafPage source = new HOTLeafPage(9, 1, IndexType.CAS)) {
-        assertTrue(source.put(new byte[] {1}, expected));
-        final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, source, mode);
-        try (HOTLeafPage leaf = (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
-            SerializationType.DATA)) {
-          assertEquals(mode != 0, leaf.hasPackedBody());
-          assertEquals(mode == HOTLeafBody.POSTING_FRAMES, leaf.isPostingFrame(leaf.valueRef(0)));
-          assertEquals(65_536L, leaf.slotCapacity(), "the logical ordinary capacity also bounds packed values");
-          final byte[] destination = new byte[expected.length + 2];
-          Arrays.fill(destination, (byte) 99);
-          leaf.copyOrdinaryValueInto(leaf.valueRef(0), MemorySegment.ofArray(destination), 1);
-          assertArrayEquals(expected, Arrays.copyOfRange(destination, 1, destination.length - 1));
-          assertEquals(99, destination[0]);
-          assertEquals(99, destination[destination.length - 1]);
-        }
-      }
-    }
-  }
-
   /**
-   * FMT-214 expands a frame-of-reference posting to its ordinary stored length, and an empty value
-   * stays empty, in the same packed CAS leaf. The ordinary posting is tag 00, a count byte and that
-   * many big-endian 64-bit chunk ordinals: 2 + 8 x 3 = 26 bytes for three ordinals.
+   * FMT-235 gives a posting its ordinary length back, and an empty value stays empty, in the same
+   * stored CAS leaf. The ordinary posting is tag 00, a count byte and that many big-endian 64-bit
+   * chunk ordinals: 2 + 8 x 3 = 26 bytes for three ordinals.
    */
   @Test
-  void ordinaryLengthsOfAFramedPostingAndAnEmptyValueInOnePackedLeaf() throws Exception {
+  void ordinaryLengthsOfAPostingAndAnEmptyValueInOneStoredLeaf() throws Exception {
     final ByteBuffer posting = ByteBuffer.allocate(26);
     posting.put((byte) 0).put((byte) 3).putLong(4).putLong(9).putLong(17);
     try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.CAS)) {
@@ -156,17 +131,19 @@ final class HOTLeafPagePackedKeyBitsTest {
             ? new byte[0]
             : posting.array()));
       }
-      final byte[] frame = HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES);
+      final byte[] frame = HOTLeafFrames.write(CONFIG, leaf);
       try (HOTLeafPage packed = (HOTLeafPage) new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(frame),
           SerializationType.DATA)) {
         assertTrue(packed.hasPackedBody());
         for (int row = 0; row < 6; row++) {
           final int index = packed.findEntry(new byte[] {31, 32, (byte) row});
           assertTrue(index >= 0, "row " + row);
-          assertEquals(row != 2, packed.isPostingFrame(packed.valueRef(index)), "row " + row);
           assertEquals(row == 2
               ? 0
-              : 26, packed.ordinaryValueLength(packed.valueRef(index)), "row " + row);
+              : 26, HOTLeafPage.refLength(packed.valueRef(index)), "row " + row);
+          assertArrayEquals(row == 2
+              ? new byte[0]
+              : posting.array(), packed.copyStoredValue(index), "row " + row);
         }
       }
     }

@@ -13,7 +13,6 @@ import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.memorymapped.MMFileReader;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
-import io.sirix.node.Utils;
 import io.sirix.page.PageKind;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
@@ -35,7 +34,10 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 
-/** Paired raw/encoded cold materialization and warm lookup with identical logical leaf contents. */
+/**
+ * Cold materialization and warm lookup of leaves with identical logical contents, one arm per
+ * build: the same benchmark classes run over main's classes and over the candidate's.
+ */
 @State(Scope.Thread)
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.NANOSECONDS)
@@ -45,7 +47,7 @@ public class HOTLeafCodecBenchmark {
   /** Fixed inner bytes of keys longer than one byte. */
   private static final byte[] MIDDLE = {23, 1, 90, 16, 45, 10};
 
-  // The paired runner requests RAW explicitly on the pre-u16 baseline.
+  // The paired runner requests RAW explicitly on the baseline build.
   @Param({"ENCODED"})
   public String encoding;
   @Param({"ZERO", "REPEATED"})
@@ -83,29 +85,14 @@ public class HOTLeafCodecBenchmark {
           throw new IllegalStateException("Benchmark leaf overflow");
         }
       }
-      if (encoding.equals("ENCODED")) {
-        PageKind.HOT_LEAF_PAGE.serializePage(config, sink, original, SerializationType.DATA);
-      } else {
-        sink.writeByte((byte) 12);
-        sink.writeByte((byte) 0); // V0
-        sink.writeByte((byte) 0); // raw payload, no side references
-        Utils.putVarLong(sink, original.getPageKey());
-        sink.writeInt(original.getRevision());
-        sink.writeByte(original.getIndexType().getID());
-        sink.writeShort((short) original.getCommonPrefixLen());
-        sink.write(original.getCommonPrefix(), 0, original.getCommonPrefixLen());
-        sink.writeInt(original.getEntryCount());
-        sink.writeInt(original.getUsedSlotsSize());
-        for (int i = 0; i < original.getEntryCount(); i++) {
-          sink.writeInt(original.getSlotOffset(i));
-        }
-        sink.writeSegment(original.slots(), 0, original.getUsedSlotsSize());
-      }
+      PageKind.HOT_LEAF_PAGE.serializePage(config, sink, original, SerializationType.DATA);
       final byte[] bytes = sink.toByteArray();
-      // FMT-217: the 1.0 writer emits every leaf in mode zero with the u16 directory, so the ENCODED
-      // arm measures that frame against the retired i32-directory RAW layout.
-      if (encoding.equals("ENCODED") && (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != 0x04)) {
-        throw new IllegalStateException("Unexpected fixture envelope");
+      // The label names the arm, and each arm is written by its own build: RAW by main, whose slots
+      // have a u16 directory (flag 0x04), ENCODED by the sections of FMT-233, which have no flag.
+      if (bytes[0] != 12 || bytes[1] != 0 || bytes[2] != (encoding.equals("ENCODED")
+          ? 0
+          : 4)) {
+        throw new IllegalStateException("The running build does not write the leaf form of arm " + encoding);
       }
       arena = Arena.ofConfined();
       wire = arena.allocate(bytes.length);
@@ -145,8 +132,8 @@ public class HOTLeafCodecBenchmark {
   }
 
   public static void main(final String[] args) throws Exception {
-    if (args.length != 1 || !args[0].equals("--verify-packed")) {
-      throw new IllegalArgumentException("Expected --verify-packed");
+    if (args.length != 1 || !args[0].equals("--verify")) {
+      throw new IllegalArgumentException("Expected --verify");
     }
     for (final String content : new String[] {"ZERO", "REPEATED"}) {
       final HOTLeafCodecBenchmark fixture = new HOTLeafCodecBenchmark();

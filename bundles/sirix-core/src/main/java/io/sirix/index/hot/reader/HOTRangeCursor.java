@@ -520,10 +520,9 @@ public final class HOTRangeCursor implements Iterator<HOTRangeCursor.Entry>, Aut
   }
 
   /**
-   * Ordinary value representation for the positioned entry. For frame-of-reference postings, read the
-   * encoded value through the leaf's {@link HOTLeafPage#valueRef(int)} to avoid a copy. Consume the
-   * result and confirm it via {@link #validateLeaf()}, retrying through {@link #refreshLeaf()} on
-   * failure.
+   * Ordinary value representation for the positioned entry. Read a posting through the leaf's
+   * {@link HOTLeafPage#valueRef(int)} to avoid a copy. Consume the result and confirm it via
+   * {@link #validateLeaf()}, retrying through {@link #refreshLeaf()} on failure.
    */
   public MemorySegment currentValueSlice() {
     if (!positionedValid) {

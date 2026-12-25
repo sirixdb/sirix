@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Pins the mode-zero image selected for fixed-width projection keys. */
+/** Pins the smallest leaf: one key, which is the common prefix, and one value of one byte. */
 final class HOTLeafRawWriterTest {
   @Test
-  void fixedWidthProjectionKeyKeepsTheModeZeroImage() {
+  void theOnlyKeyOfALeafIsItsPrefix() {
     Allocators.getInstance().init(1L << 30);
     final ResourceConfiguration config =
         new ResourceConfiguration.Builder("raw-leaf").versioningApproach(VersioningType.FULL).build();
@@ -23,7 +23,7 @@ final class HOTLeafRawWriterTest {
       assertTrue(page.put(new byte[] {1, 2, 3, 4, 5, 6, 7, 8}, new byte[] {42}));
       PageKind.HOT_LEAF_PAGE.serializePage(config, sink, page, SerializationType.DATA);
       final byte[] expected =
-          HexFormat.of().parseHex("0c000401010000000a0800010203040506070801000000050000000000000001002a");
+          HexFormat.of().parseHex("0c000001010000000a08000102030405060708010000000100000100" + "01002a");
       assertArrayEquals(expected, sink.toByteArray());
     }
   }

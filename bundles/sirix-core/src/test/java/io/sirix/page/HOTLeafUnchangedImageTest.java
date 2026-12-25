@@ -53,7 +53,7 @@ final class HOTLeafUnchangedImageTest {
   /** The number of entries in the image that {@code leaf} stores. */
   private static int storedEntries(final VersioningType versioning, final HOTLeafPage leaf) {
     try (BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
-      PageKind.serializeHOTLeaf(config(versioning), sink, leaf, 0);
+      PageKind.serializeHOTLeaf(config(versioning), sink, leaf);
       final ByteArrayBytesIn source = new ByteArrayBytesIn(sink.toByteArray());
       source.position(1);
       try (HOTLeafPage image =
@@ -68,7 +68,7 @@ final class HOTLeafUnchangedImageTest {
   void aCopyInWhichNothingChangedIsRefusedByName(final VersioningType versioning) {
     try (HOTLeafPage copy = stored.copyForRevision(2); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
       final IllegalStateException refusal =
-          assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
+          assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy));
       assertTrue(refusal.getMessage().contains("HOT leaf " + PAGE_KEY), refusal::getMessage);
       assertEquals(0, sink.position(), "nothing of the refused leaf is written");
     }
@@ -79,7 +79,7 @@ final class HOTLeafUnchangedImageTest {
   void theRemovalOfAnAbsentSegmentReferenceIsNoChange(final VersioningType versioning) {
     try (HOTLeafPage copy = stored.copyForRevision(2); BytesOut<?> sink = Bytes.elasticHeapByteBuffer()) {
       assertNull(copy.removePageReference(8));
-      assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy, 0));
+      assertThrows(IllegalStateException.class, () -> PageKind.serializeHOTLeaf(config(versioning), sink, copy));
     }
   }
 

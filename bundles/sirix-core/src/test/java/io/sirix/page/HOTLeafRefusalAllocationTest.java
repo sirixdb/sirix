@@ -28,9 +28,9 @@ final class HOTLeafRefusalAllocationTest {
 
   /**
    * FMT-211 and the persisted-reference rule: a reader checks a declared size against the bytes
-   * present before it allocates from that size. Refusing a frame that declares the largest slot
-   * region (or prefix) and is one byte short must therefore allocate no more than refusing a frame
-   * that declares a few bytes and is one byte short at the same check.
+   * present before it allocates from that size. Refusing a frame that declares the largest key pool
+   * (or prefix) and is one byte short must therefore allocate no more than refusing a frame that
+   * declares a few bytes and is one byte short at the same check.
    */
   @Test
   void refusingATruncatedFrameAllocatesIndependentlyOfItsDeclaredSize() throws IOException {
@@ -44,15 +44,14 @@ final class HOTLeafRefusalAllocationTest {
     final ResourceConfiguration config =
         new ResourceConfiguration.Builder("hot-refusal").versioningApproach(VersioningType.FULL).build();
 
-    final long slotRegion =
-        refusalBytes(config, truncatedSlotRegion(HOTLeafPage.MAX_ENTRIES, HOTLeafPage.DEFAULT_SIZE), bean, thread)
-            - refusalBytes(config, truncatedSlotRegion(1, 2 * Short.BYTES), bean, thread);
+    final long pools = refusalBytes(config, truncatedPools(HOTLeafPage.MAX_ENTRIES, 0xFFFF), bean, thread)
+        - refusalBytes(config, truncatedPools(1, 1), bean, thread);
     final long prefix = refusalBytes(config, truncatedPrefix(0xFFFF), bean, thread)
         - refusalBytes(config, truncatedPrefix(1), bean, thread);
-    System.out.printf("refusalAllocation slotRegion=%d prefix=%d bytes per refusal%n", slotRegion, prefix);
+    System.out.printf("refusalAllocation pools=%d prefix=%d bytes per refusal%n", pools, prefix);
     // One declared byte would already be in proportion; a kibibyte leaves room for allocation
     // accounting noise while staying far below the 64 KiB the declared sizes would cost.
-    assertTrue(slotRegion < 1024, "slot-region refusal allocated " + slotRegion + " more bytes for the larger frame");
+    assertTrue(pools < 1024, "pool refusal allocated " + pools + " more bytes for the larger frame");
     assertTrue(prefix < 1024, "prefix refusal allocated " + prefix + " more bytes for the larger frame");
   }
 
@@ -222,17 +221,22 @@ final class HOTLeafRefusalAllocationTest {
     return image.array();
   }
 
-  /** Mode-zero kind-12 frame: {@code count} zero slot offsets and a slot region one byte short. */
-  private static byte[] truncatedSlotRegion(final int count, final int usedSlotBytes) {
-    final ByteBuffer frame = frameHeader(HOTLeafPage.FLAG_NARROW_SLOT_OFFSETS, 0,
-        2 * Integer.BYTES + count * Short.BYTES + usedSlotBytes - 1);
-    frame.putInt(count).putInt(usedSlotBytes);
+  /**
+   * Kind-12 frame of {@code count} entries whose suffixes are stored as bytes: a key section with a
+   * pool of {@code pool} bytes, all of them the last suffix, one byte short.
+   */
+  private static byte[] truncatedPools(final int count, final int pool) {
+    // Every end but the last is zero, and the last one is the pool: seventeen-bit ends do not exist.
+    final int width = Integer.SIZE - Integer.numberOfLeadingZeros(pool);
+    final int ends = (count * width + 7) / 8;
+    final ByteBuffer frame = frameHeader((byte) 0, 0, Integer.BYTES + 1 + 2 * Short.BYTES + ends + pool - 1);
+    frame.putInt(count).put((byte) 0).putShort((short) 0).putShort((short) pool);
     return frame.array();
   }
 
-  /** Kind-12 frame declaring {@code prefixLength} prefix bytes, one byte short of the dimensions. */
+  /** Kind-12 frame declaring {@code prefixLength} prefix bytes, one byte short of the entry count. */
   private static byte[] truncatedPrefix(final int prefixLength) {
-    return frameHeader((byte) 0, prefixLength, prefixLength + 2 * Integer.BYTES - 1).array();
+    return frameHeader((byte) 0, prefixLength, prefixLength + Integer.BYTES - 1).array();
   }
 
   /** Kind, version, flags, page key 7, revision 3, projection index and the prefix length. */

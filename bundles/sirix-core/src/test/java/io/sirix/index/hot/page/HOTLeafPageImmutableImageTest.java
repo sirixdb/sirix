@@ -3,10 +3,10 @@
  */
 package io.sirix.index.hot.page;
 
+import io.sirix.page.HOTLeafFrames;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.node.ByteArrayBytesIn;
-import io.sirix.page.HOTLeafPackingPolicy;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 import org.junit.jupiter.api.Test;
@@ -40,15 +40,14 @@ final class HOTLeafPageImmutableImageTest {
     return new byte[] {(byte) row, 7};
   }
 
-  /** A leaf read back from a frame written under a packing writer policy keeps its packed body. */
+  /** A leaf read back from a frame written keeps the stored sections. */
   private static HOTLeafPage packed() throws Exception {
     try (HOTLeafPage leaf = new HOTLeafPage(9, 1, IndexType.NAME)) {
       for (int row = 0; row < 8; row++) {
         assertTrue(leaf.put(key(row), value(row)));
       }
       return (HOTLeafPage) new PagePersister().deserializePage(CONFIG,
-          new ByteArrayBytesIn(HOTLeafPackingPolicy.serialize(CONFIG, leaf, HOTLeafPackingPolicy.ALL_MODES)),
-          SerializationType.DATA);
+          new ByteArrayBytesIn(HOTLeafFrames.write(CONFIG, leaf)), SerializationType.DATA);
     }
   }
 
