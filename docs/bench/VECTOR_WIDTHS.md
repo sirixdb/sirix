@@ -256,6 +256,10 @@ Run 51849096722: both versions in one job, Neoverse-N2, 1 job of three rounds. R
 
 The repaired loops win every case, so the second amendment's test is passed and the rule stands.
 
+With 512 bits (EPYC 9V74, run 51850781642, one job) the repaired selection loop comes close to the vectors: 0.81
+to 1.19 of their time over all rounds. It wins two of six cases, so nothing follows from it. The repaired loop has
+no result against 256 bits yet; the old one tied there.
+
 ## Instructions and bytes
 
 Counted, not timed; one call after warm-up, length 1,023 (64 for the match words). Before and after are the
