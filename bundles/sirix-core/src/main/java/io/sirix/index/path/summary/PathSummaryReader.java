@@ -671,18 +671,18 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
     if (newNode == null) {
       throw unreadablePathNode(nodeKey, null);
-    }
-
-    if (DEBUG_PATH_SUMMARY) {
-      if (newNode instanceof PathNode pn) {
-        LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}, refCount={}, level={}", nodeKey,
-            pn.getReferences(), pn.getLevel());
-      } else {
-        LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}", nodeKey);
+    } else {
+      if (DEBUG_PATH_SUMMARY) {
+        if (newNode instanceof PathNode pn) {
+          LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}, refCount={}, level={}", nodeKey,
+              pn.getReferences(), pn.getLevel());
+        } else {
+          LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}", nodeKey);
+        }
       }
+      currentNode = newNode;
+      return true;
     }
-    currentNode = newNode;
-    return true;
   }
 
   /**

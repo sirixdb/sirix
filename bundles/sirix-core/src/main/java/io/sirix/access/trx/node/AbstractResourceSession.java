@@ -892,7 +892,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return new CatalogueRevisions(Arrays.copyOf(revisions, retained), current.listed());
     });
     invalidateIndexControllers(revision + 1);
-    ProjectionIndexCatalog.invalidateAfter(resourceConfig.getResource().toString(), revision);
+    // Its columns are keyed by revision numbers that the next commits issue again (TXN-404).
+    ProjectionIndexCatalog.invalidateUnder(resourceConfig.getResource().toString());
   }
 
   protected abstract void invalidateIndexControllers(int firstRevision);

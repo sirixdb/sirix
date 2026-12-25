@@ -469,19 +469,4 @@ final class StoreBoundExecutorCache implements AutoCloseable {
           : null;
     }
   }
-
-  /**
-   * Whether an executor for the given resource and revision is currently cached — for tests.
-   * Iterating the keys does not count as an access, so asking leaves the LRU order untouched.
-   */
-  boolean isCached(final String database, final String resource, final int revision) {
-    synchronized (lock) {
-      for (final ExecutorKey key : executors.keySet()) {
-        if (key.revision() == revision && key.database().equals(database) && key.resource().equals(resource)) {
-          return true;
-        }
-      }
-      return false;
-    }
-  }
 }

@@ -1,14 +1,22 @@
 package io.sirix.cache;
 
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.axis.DescendantAxis;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
 import io.sirix.index.name.Names;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -22,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -89,6 +98,36 @@ final class ReissuedRevisionCacheTest {
     }
   }
 
+  @Test
+  void aProjectionOfARevisionIssuedAgainHasItsOwnColumns() {
+    final IndexDef projection = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+        List.of(parse("/[]/value", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
+    final Path path = directory.resolve("projection");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("res").build());
+      try (final var session = database.beginResourceSession("res")) {
+        try (final var writer = session.beginNodeTrx()) {
+          final var indexes = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+          indexes.createProjectionIndexAtLoadStart(projection, writer, -1L);
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"value\":1}]"), JsonNodeTrx.Commit.NO);
+          indexes.applyPendingIndexMaintenance(false);
+          writer.commit();
+        }
+        appendValue(session, 100);
+        assertEquals(List.of(1L, 100L), column(session, projection));
+
+        try (final var writer = session.beginNodeTrx()) {
+          writer.truncateTo(1);
+        }
+        appendValue(session, 7);
+
+        assertEquals(2, session.getMostRecentRevisionNumber());
+        assertEquals(List.of(1L, 7L), column(session, projection));
+      }
+    }
+  }
+
   /** The sweeps drop their own scope and leave a sibling's entries, which are still right. */
   @Test
   void theSweepsReachPathSummariesAndNamesOfTheirScopeOnly() {
@@ -140,6 +179,27 @@ final class ReissuedRevisionCacheTest {
       assertTrue(reader.moveToFirstChild() && reader.moveToFirstChild());
       return String.valueOf(reader.getName());
     }
+  }
+
+  private static void appendValue(final JsonResourceSession session, final int value) {
+    try (final var writer = session.beginNodeTrx()) {
+      assertTrue(writer.moveToFirstChild());
+      writer.insertSubtreeAsLastChild(JsonShredder.createStringReader("{\"value\":" + value + "}"));
+    }
+  }
+
+  /** The values the projection holds at revision 2. */
+  private static List<Long> column(final JsonResourceSession session, final IndexDef projection) {
+    final var handle = ProjectionIndexCatalog.load(session, 2, projection);
+    final List<Long> values = new ArrayList<>();
+    for (final byte[] payload : handle.rowGroupPayloads(
+        ProjectionIndexCatalog.rowGroupMaterializer(session, 2, projection.getID(), handle.rowGroupCount()))) {
+      final var rows = ProjectionIndexRowGroupPage.deserialize(payload);
+      for (int row = 0; row < rows.getRowCount(); row++) {
+        values.add(rows.numericColumn(0)[row]);
+      }
+    }
+    return values;
   }
 
   private static void renameRoot(final XmlResourceSession session, final String name) {

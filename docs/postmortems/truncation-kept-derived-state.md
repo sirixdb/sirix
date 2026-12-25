@@ -21,8 +21,8 @@
   read a cache that had been repaired before. No test read a revision before it was removed and again
   after its number was issued to other content.
 - Fix: `BufferManagerImpl` drops the path summaries and names of the resource or database with its
-  pages. `ProjectionIndexCatalog.invalidateAfter` drops what belongs to the removed revisions of the
-  resource and keeps the older columns. The executor key carries the incarnation id, which a
+  pages. The step that forgets the removed index catalogues also drops the resource's entries of
+  `ProjectionIndexCatalog`; columns of older revisions are decoded again at their next use. The executor key carries the incarnation id, which a
   truncation and a replacement change (FMT-209).
 - Siblings, read and found covered: `RevisionInfo`, `RevisionFileData`, revision roots, `JsonPCRCollector`,
   index catalogues and controllers, `ValidTimeReadCache` (generation of the HOT lookups),

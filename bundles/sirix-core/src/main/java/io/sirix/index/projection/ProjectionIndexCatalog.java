@@ -1636,24 +1636,6 @@ public final class ProjectionIndexCatalog {
     DESCRIPTOR_STATS.asMap().keySet().removeIf(key -> key.resourceKey.startsWith(pathPrefix));
   }
 
-  /**
-   * Drop what was derived from the revisions of one resource after {@code revision}. A truncation
-   * removes them and the next commit issues their numbers again for other content (TXN-404). Columns
-   * built at {@code revision} or before stay cached: the truncation leaves their row groups in place.
-   *
-   * @param resourceKey the resource path the lookups use
-   * @param revision the last revision that is kept
-   */
-  public static void invalidateAfter(final String resourceKey, final int revision) {
-    Objects.requireNonNull(resourceKey, "resourceKey");
-    DEFS.asMap().keySet().removeIf(key -> key.revision > revision && key.resourceKey.equals(resourceKey));
-    PROBES.asMap().keySet().removeIf(key -> key.revision > revision && key.resourceKey.equals(resourceKey));
-    DATA.asMap().keySet().removeIf(key -> key.buildRevision > revision && key.resourceKey.equals(resourceKey));
-    DESCRIPTOR_STATS.asMap()
-                    .keySet()
-                    .removeIf(key -> key.buildRevision > revision && key.resourceKey.equals(resourceKey));
-  }
-
   /** Drop all cached decodes — for test isolation. */
   public static void clearCache() {
     ProjectionOpenRowGroupTail.clearCacheForTesting();
