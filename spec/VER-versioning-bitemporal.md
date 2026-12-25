@@ -305,6 +305,64 @@ verification flags.
 
 - **Verified by:** [ValidTimeSortedRunTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSortedRunTest.java).
 
+### VER-402 — XML valid-time records
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlValidTimePaths.java](../bundles/sirix-core/src/main/java/io/sirix/access/XmlValidTimePaths.java); [XmlValidTimeBounds.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeBounds.java); [XmlValidTimeScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/temporal/XmlValidTimeScan.java); [ValidTimeSupport.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ValidTimeSupport.java)
+- **Verified by:** [XmlValidTimeRecordTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeRecordTest.java); [XmlValidTimeOracleProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/temporal/XmlValidTimeOracleProperty.java); [XmlAbsentValidTimeBoundAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlAbsentValidTimeBoundAllocationBudgetTest.java)
+- **Evidence class:** code+test (source inspection)
+- **Gap/note:** Implemented by the exact scan. The index that has to agree with it is VER-403, which is not implemented. Bounds follow the JSON rules on purpose, including the permissive reading of malformed values.
+
+The records of an XML resource MUST be the element children of its document element. The document
+element itself, text, comments and processing instructions are not records.
+
+A record's two bounds are found by the configured paths (CONF-112), relative to the record element: the
+value of an attribute, or the string value of a direct child element. If several direct children
+have the configured name, the first in document order MUST be the bound. Names MUST be compared by
+namespace URI and local name, never by prefix.
+
+The reading of a bound MUST equal the JSON reading. The rules below are part of this requirement:
+
+| Bounds of the record | Validity |
+|---|---|
+| both present and parseable | from the first to the second instant |
+| one missing or not parseable | unbounded on that side |
+| both missing or not parseable | none; the record matches no point |
+| start after end | matches no point |
+
+A bound MUST be parsed by the same parser as a JSON bound, with no trimming of white space. Instants
+keep their full precision in comparisons, whatever the index stores.
+
+### VER-403 — XML valid-time index
+
+- **Level:** MUST
+- **Status:** proposed
+- **Since:** 1.0
+- **Code:** [JsonValidTimeIndexListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/interval/json/JsonValidTimeIndexListener.java); [ValidTimeIntervalIndexFactory.java](../bundles/sirix-core/src/main/java/io/sirix/index/interval/ValidTimeIntervalIndexFactory.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`notifyPrimitiveIndexChange`; [AbstractIndexController.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractIndexController.java):`validateSupportedIndexLifecycles`
+- **Verified by:** No existing test mapped. **Planned:** XmlValidTimeIndexMaintenanceTest; XmlValidTimeIndexDifferentialProperty; XmlValidTimeIndexFormatTest; XmlValidTimeWorkBudgetTest.
+- **Evidence class:** doc-only (unverified)
+- **Gap/note:** Not implemented: creating the index on an XML resource is refused, and the temporal functions use the scan. The storage part was exercised by a probe on an XML resource, which is not a conformance test. An index over child-element bounds is deferred: it needs events two levels below the record, and merging of adjacent texts, for a layout that is not the default.
+
+An XML resource whose two bounds are attributes MUST be able to carry the VALIDTIME index of JSON
+resources, with the same index type, pages, keys, posting values and catalogue format. No format
+version, feature bit or page-extension entry is involved.
+
+The index MUST register every element that carries at least one parseable bound attribute, at any
+depth, under the node key of its parent, so that a lookup under the document element excludes nested
+elements. At every revision, an answer from the index MUST contain the same records as the scan of
+VER-402. The index MUST stay correct through these changes, whatever other indexes exist: import,
+subtree copy, attribute insert, value change, attribute rename, attribute removal, element rename,
+record removal, move of a record or of an ancestor, replacement, rollback, revert and truncate. A
+failure while the index is maintained MUST leave the transaction rollback-only.
+
+Creating the index on a resource whose bounds are child elements MUST fail before any change, and
+the error MUST name the layout. Temporal functions then use the scan.
+
+The behaviour, work budgets and allocation bounds of JSON resources MUST NOT change. An XML resource
+without a VALIDTIME index MUST NOT do more work per node than before.
+
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
@@ -330,3 +388,5 @@ verification flags.
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | VER-304 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevertTruncateDifferentialConformance: identical JSON/XML fixtures, intervening history preserved by revert; protected reader prevents truncate without changing state; closing it permits truncate while older readers remain usable. | partial |
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |
+| VER-402 | See [VER-402 verification](#ver-402--xml-valid-time-records). | partial |
+| VER-403 | See [VER-403 verification](#ver-403--xml-valid-time-index). | proposed |

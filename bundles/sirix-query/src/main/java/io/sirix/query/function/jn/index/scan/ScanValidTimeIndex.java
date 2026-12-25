@@ -26,6 +26,7 @@ import io.sirix.access.ValidTimeConfig;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.function.DateTimeToInstant;
+import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.function.jn.temporal.ValidTimeFilter;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex;
 import io.sirix.query.json.JsonDBItem;
@@ -88,12 +89,7 @@ public final class ScanValidTimeIndex extends AbstractFunction {
 
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
-    final ValidTimeConfig validTimeConfig = resourceSession.getResourceConfig().getValidTimeConfig();
-
-    if (validTimeConfig == null) {
-      throw new QueryException(new QNm("Resource does not have valid time configuration. "
-          + "Configure valid time paths when creating the resource."));
-    }
+    final ValidTimeConfig validTimeConfig = ValidTimeSupport.requireConfig(resourceSession.getResourceConfig());
 
     final Instant validTime = dateTimeToInstant.convert((DateTime) args[1]);
     // Fast path: the persistent interval index.

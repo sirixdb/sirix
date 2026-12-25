@@ -2046,6 +2046,12 @@ public final class ResourceConfiguration {
      * setting the paths alone does not create any index.
      * </p>
      *
+     * <p>
+     * In an XML database the paths are those of {@link XmlValidTimePath}: {@code "@validFrom"} is an
+     * attribute of the record element, {@code "validFrom"} a direct child element. Creating the
+     * resource refuses any other path (CONF-112).
+     * </p>
+     *
      * @param validFromPath JSON path to the validFrom field (e.g., "$.validFrom" or "validFrom")
      * @param validToPath JSON path to the validTo field (e.g., "$.validTo" or "validTo")
      * @return reference to the builder object
@@ -2060,7 +2066,8 @@ public final class ResourceConfiguration {
      * Enable valid time support using convention-based field names.
      *
      * <p>
-     * This uses the standard field names "_validFrom" and "_validTo".
+     * This uses the standard JSON field names "_validFrom" and "_validTo". For an XML resource pass
+     * {@link ValidTimeConfig#withConventionalXmlPaths()} to {@link #validTimeConfig(ValidTimeConfig)}.
      * </p>
      *
      * <p>

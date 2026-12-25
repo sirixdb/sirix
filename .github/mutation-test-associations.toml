@@ -94,7 +94,7 @@ tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.access.XmlValidTimePathTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
@@ -225,7 +225,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest"]
+tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.RestValidTimeSplitTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -238,7 +238,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.XMLFun"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
 
 # FMT-305: the level split, the NAME key bound and the exact re-check are behaviour-tested from the
 # names and the geometry that reach them, so none of these tests carries the name of the class it
@@ -493,7 +493,7 @@ tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.i
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
-tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.node.XmlResourceOptionsTest"]
+tests = ["io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.node.XmlCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.node.XmlResourceOptionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeCreationTest"]
 
 [[association]]
 class = "io.sirix.query.function.FunUtil"
@@ -805,7 +805,7 @@ tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCol
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"
-tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlResourceOptionsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
+tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlResourceOptionsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeCreationTest"]
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayGraphValidator"
@@ -1230,3 +1230,145 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
+
+# VTP-203: the operations and values of a patch are tested through the patch.
+[[association]]
+class = "io.sirix.service.validtime.JsonPatchOperation"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.ValidTimeSplitPatchProperty"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeSplit"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest", "io.sirix.service.validtime.XmlValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.JsonValidTimeRecords"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.ValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeRecords"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.XmlValidTimeRecords"
+tests = ["io.sirix.service.validtime.XmlValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitAtomicityTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.XmlNames"
+tests = ["io.sirix.service.validtime.XmlValidTimeSplitTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.XmlPatchOperation"
+tests = ["io.sirix.service.validtime.XmlValidTimeSplitPatchTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchProperty"]
+
+[[association]]
+class = "io.sirix.service.validtime.PatchKind"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeSplitPatch"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.XmlValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.ValidTimeSplitResult"
+tests = ["io.sirix.service.validtime.JsonValidTimeSplitTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.MemberName"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest"]
+
+[[association]]
+class = "io.sirix.service.validtime.JsonPatchValue"
+tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.ValidTimeSplitPatchProperty"]
+
+[[association]]
+class = "io.sirix.query.ValidTimeSplitRunner"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.SplitValidTimePortion"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.optimizer.ValidTimeSplitCallStage"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.SirixTranslator"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.SirixQueryContext"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.ValidTimeSplitHandler"
+tests = ["io.sirix.rest.crud.RestValidTimeSplitTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.ValidTimeSplitRequest"
+tests = ["io.sirix.rest.crud.RestValidTimeSplitTest"]
+
+# VER-402, CONF-112, QRY-910: the XML valid-time suites are named after the requirements, not the classes.
+[[association]]
+class = "io.sirix.access.XmlValidTimePaths"
+tests = ["io.sirix.access.XmlValidTimePathTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.temporal.XmlValidTimeBounds"
+tests = ["io.sirix.query.function.xml.temporal.XmlValidTimeRecordTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeOracleProperty", "io.sirix.query.budget.XmlAbsentValidTimeBoundAllocationBudgetTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.temporal.XmlValidTimeScan"
+tests = ["io.sirix.query.function.xml.temporal.XmlValidTimeRecordTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeOracleProperty", "io.sirix.query.budget.XmlAbsentValidTimeBoundAllocationBudgetTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.temporal.XmlTemporalSource"
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.temporal.ValidAt"
+tests = ["io.sirix.query.function.xml.temporal.XmlValidTimeRecordTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeOracleProperty"]
+
+[[association]]
+class = "io.sirix.query.function.xml.temporal.OpenBitemporal"
+tests = ["io.sirix.query.function.xml.temporal.XmlValidTimeRecordTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeOracleProperty"]
+
+[[association]]
+class = "io.sirix.query.function.ValidTimeSupport"
+tests = ["io.sirix.query.function.xml.temporal.XmlValidTimeRecordTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.temporal.XmlValidTimeOracleProperty", "io.sirix.query.function.jn.temporal.ValidTimeIsValidAtTimePredicateTest", "io.sirix.query.function.jn.temporal.StoredValidTimePredicateTest", "io.sirix.query.budget.XmlAbsentValidTimeBoundAllocationBudgetTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.ValidTimeBoundReader"
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest", "io.sirix.query.budget.XmlAbsentValidTimeBoundAllocationBudgetTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.ValidAt"
+tests = ["io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.OpenBitemporal"
+tests = ["io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.ValidTimeIndexScan"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIsValidAtTimePredicateTest", "io.sirix.query.function.jn.temporal.StoredValidTimePredicateTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.scan.ScanValidTimeIndex"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexScanDifferentialTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateValidTimeIndex"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexEndToEndTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.GetValidFrom"
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.GetValidTo"
+tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest"]
+
+[[association]]
+class = "io.sirix.access.ValidTimeConfig"
+tests = ["io.sirix.access.XmlValidTimePathTest"]

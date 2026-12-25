@@ -56,9 +56,20 @@
 - Add the [VTP](VTP-valid-time-split.md) chapter: update and delete of a JSON or XML record for a part of
   its valid time. An update keeps the record's node key on the changed piece; a delete ends the record
   and every remaining piece is a new one. The response maps originals to pieces; nothing about the
-  origin is stored, and no stored byte changes. The interface is stable from 1.0. The interval planner,
-  the range type, the strict reading and canonical writing of bounds and the error codes are
-  implemented; no surface performs a split yet.
+  origin is stored, and no stored byte changes. The interface is stable from 1.0. The Java service
+  for JSON and XML records, and the query functions and the REST route for JSON records, are
+  implemented; the functions and the route for XML records are missing.
+- Make [VTP-203](VTP-valid-time-split.md#vtp-203--the-patch) precise for JSON: a repeated member name in
+  the patch text and a path that leads through a bound are malformed, a stored member name that occurs
+  more than once on a path does not apply, and a replacement by the same JSON text writes nothing.
+- Make [VTP-203](VTP-valid-time-split.md#vtp-203--the-patch) and
+  [VTP-103](VTP-valid-time-split.md#vtp-103--stored-bounds-are-checked-strictly) precise for XML: what a
+  path may name, what a text-only element is, which prefix a new name gets, and that a record is refused
+  with `VTP0003` if it needs a bound for whose namespace no prefix is in scope.
+- Say in [VTP-305](VTP-valid-time-split.md#vtp-305--the-response-maps-originals-to-pieces) that the ranges
+  of the response are canonical UTC text, and in
+  [VTP-401](VTP-valid-time-split.md#vtp-401--one-call-one-revision) that an index created or dropped and
+  not committed is a pending change.
 - Add [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second)
   and [QRY-902](QRY-query-execution.md#qry-902--a-diff-borrows-the-session-of-the-resource): the update
   script of `xn:diff`, run on the first revision, yields the second, and a diff leaves the session of
@@ -66,6 +77,16 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
+  [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
+  [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML
+  resource), [QRY-910](QRY-query-execution.md#qry-910--xml-temporal-functions) (`xn:` functions) and
+  [REST-225](REST-api.md#rest-225--valid-time-parameters-when-creating-an-xml-resource) (creation
+  parameters). The records, the paths and the read functions are implemented on the exact scan; the
+  index, its functions and the REST parameters are not. The disk format does not change.
+- Change the XML bound paths of the
+  [native library](NATIVE-embedded-c-api.md) from paths of several steps to the one step of CONF-112,
+  which is what the JSON readers support.
 - Change [CONF-111](CONF-configuration.md#conf-111--supported-hash-kinds) and
   [JAPI-113](JAPI-java-api.md#japi-113--hash-kind-api-domain): every creation surface names the
   hash choice `hashType`. `ResourceConfiguration.Builder.hashKind` becomes `hashType` without an
