@@ -6,6 +6,7 @@ import io.sirix.spec.Verifies;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -205,7 +206,8 @@ final class XmlValidTimeRecordTest {
     assertEquals("comment-first wrapped", fixture.validAt("2026-03-02T00:00:00Z"));
   }
 
-  private static String record(final boolean attributes, final String id, final String from, final String to) {
+  private static String record(final boolean attributes, final String id, final @Nullable String from,
+      final @Nullable String to) {
     final StringBuilder record = new StringBuilder("<p id='").append(id).append('\'');
     if (attributes) {
       record.append(from == null
