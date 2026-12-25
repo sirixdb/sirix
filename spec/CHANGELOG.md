@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-102](FMT-disk-format.md#fmt-102--superblock-bytes). A reader compares the two offsets of the
+  superblock with those of the file role; they were written and hashed but not read.
 - Add [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain). A length or a
   number of entries in a metadata page, a string or an integer is compared with the bytes that remain before
   anything is allocated for it.

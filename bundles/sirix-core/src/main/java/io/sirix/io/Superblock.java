@@ -83,21 +83,31 @@ public final class Superblock {
     // The spare bytes stay the zeros of the fresh buffer.
     buf.position(SPARE_BYTES_OFFSET + SPARE_BYTES_LENGTH);
     buf.putInt(ENDIAN_CHECK);
-    if (fileRole == ROLE_DATA) {
-      buf.putInt(IOStorage.BEACON_SLOT_BYTES);
-      buf.putLong(IOStorage.PRIMARY_BEACON_OFFSET);
-      buf.putLong(IOStorage.DATA_REGION_START);
-    } else {
-      buf.putInt(IOStorage.REVISIONS_FILE_RECORD_SIZE);
-      buf.putLong(0L);
-      buf.putLong(IOStorage.REVISIONS_RECORDS_START);
-    }
+    buf.putInt(fileRole == ROLE_DATA
+        ? IOStorage.BEACON_SLOT_BYTES
+        : IOStorage.REVISIONS_FILE_RECORD_SIZE);
+    buf.putLong(firstOffset(fileRole));
+    buf.putLong(secondOffset(fileRole));
     buf.putLong(uuidMsb);
     buf.putLong(uuidLsb);
     final long hash = LongHashFunction.xx3().hashBytes(buf.array(), 0, HASHED_PREFIX_BYTES);
     buf.putLong(hash);
     buf.flip();
     return buf;
+  }
+
+  /** Offset of the first beacon; the revisions file has none. */
+  private static long firstOffset(final byte fileRole) {
+    return fileRole == ROLE_DATA
+        ? IOStorage.PRIMARY_BEACON_OFFSET
+        : 0L;
+  }
+
+  /** Offset at which the pages, or the revision records, begin. */
+  private static long secondOffset(final byte fileRole) {
+    return fileRole == ROLE_DATA
+        ? IOStorage.DATA_REGION_START
+        : IOStorage.REVISIONS_RECORDS_START;
   }
 
   /**
@@ -165,6 +175,13 @@ public final class Superblock {
     if (role == ROLE_DATA && slotSize != IOStorage.BEACON_SLOT_BYTES) {
       throw new SirixIOException(fileLabel + ": beacon slot size " + slotSize + " does not match this build's "
           + IOStorage.BEACON_SLOT_BYTES + "-byte slots — file written by an incompatible version");
+    }
+    final long firstOffset = buf.getLong();
+    final long secondOffset = buf.getLong();
+    if (firstOffset != firstOffset(role) || secondOffset != secondOffset(role)) {
+      throw new SirixIOException(
+          fileLabel + ": the superblock names the offsets " + firstOffset + " and " + secondOffset + " (expected "
+              + firstOffset(role) + " and " + secondOffset(role) + ") — file written by an incompatible version");
     }
     final long storedUuidMsb = buf.getLong(40);
     final long storedUuidLsb = buf.getLong(48);
