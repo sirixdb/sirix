@@ -4,24 +4,24 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.xml.xmlmovedeweyidtest",
       "kind": "fail-before",
-      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.xml.XmlMoveDeweyIdTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 49,
+      "head_tests": 50,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 49,
-      "base_failed": 47
+      "base_tests": 50,
+      "base_failed": 48
     },
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.xml.xmldeweyidhistorytest",
       "kind": "fail-before",
-      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.xml.XmlDeweyIdHistoryTest",
       "verdict": "proven",
@@ -36,8 +36,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.property.xmldeweyidhistorypropertytest",
       "kind": "fail-before",
-      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.property.XmlDeweyIdHistoryPropertyTest",
       "verdict": "proven",
@@ -47,13 +47,13 @@
       "head_failed": 0,
       "head_skipped": 0,
       "base_tests": 2,
-      "base_failed": 2
+      "base_failed": 1
     },
     {
       "id": "fail-before-sirix-core-test-io.sirix.node.sirixdeweyidrelationstest",
       "kind": "fail-before",
-      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.node.SirixDeweyIDRelationsTest",
       "verdict": "proven",
@@ -68,8 +68,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.xml.xmlautocommitmoveandimporttest",
       "kind": "fail-before",
-      "commit": "b6d59670b18bd8ae815edcd23adb14b39b2242cc",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest",
       "verdict": "proven",
@@ -80,6 +80,38 @@
       "head_skipped": 0,
       "base_tests": 40,
       "base_failed": 8
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.deweyidlengthlimittest",
+      "kind": "fail-before",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.DeweyIdLengthLimitTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 8,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 8,
+      "base_failed": 6
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.refusedmovetest",
+      "kind": "fail-before",
+      "commit": "606e4f0ff4565d7915acb8174aff290f7a3f27c8",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.access.trx.node.RefusedMoveTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 2,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 2,
+      "base_failed": 2
     }
   ]
 }
