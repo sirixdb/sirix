@@ -80,8 +80,10 @@ final class DiffReadPageLoadCancellationTest extends CoreDiffReadFixture {
     scattered();
     final Loads whole = new Loads();
     run(whole, Long.MAX_VALUE);
-    final long leaves = WIDTH / 1024;
-    assertTrue(whole.pages >= 2 * PAGES_PER_RECORD * leaves, "page loads of the walk: " + whole.pages);
+    // The document node, the array and its numbers: every leaf holds an updated number, the last too.
+    final long leaves = (WIDTH + 2 + 1023) / 1024;
+    final long leafLoads = 2 * PAGES_PER_RECORD * leaves;
+    assertTrue(whole.pages >= leafLoads + 2, "both revisions also load the index above the leaves: " + whole.pages);
     assertEquals(0, whole.pages % 2, "both revisions are loaded in step");
   }
 

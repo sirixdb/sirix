@@ -28,6 +28,7 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.Size;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * REST-312 over REST-302 to REST-304: for generated histories of nested arrays, the diff tree of
@@ -237,6 +238,11 @@ final class DiffTreePropertyTest {
 
   private static String actual(final String tree) {
     final JsonObject answer = JsonParser.parseString(tree).getAsJsonObject();
+    assertEquals("sirix-diff-tree", answer.get("format").getAsString());
+    assertEquals(1, answer.get("version").getAsInt());
+    assertEquals("db", answer.get("database").getAsString());
+    assertEquals("r", answer.get("resource").getAsString());
+    assertTrue(answer.get("old-revision").getAsInt() < answer.get("new-revision").getAsInt());
     final JsonObject counts = answer.getAsJsonObject("totalChangeCounts");
     final StringBuilder text = new StringBuilder("total ").append(answer.get("totalChanges").getAsInt());
     counts(counts, text).append('\n');

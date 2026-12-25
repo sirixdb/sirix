@@ -1055,7 +1055,8 @@ perform at most 4,096 further record reads and at most 4,096 further page loads,
 further update-operations file. A *page load* is one dereference of an indirect or leaf page of
 either revision by one of the request's readers, whether or not the page cache serves it. A record
 read counts as 16 page loads, whatever it needs: at most eight levels of the document index and at
-most eight fragments of the record's page. The
+most eight fragments of the record's page.
+Looking for the close MUST take at most one question per 128 record reads. The
 request MUST NOT write or replace any file on behalf of the request and MUST NOT affect any other
 request. A cancelled request MUST leave no state that changes a later response.
 
