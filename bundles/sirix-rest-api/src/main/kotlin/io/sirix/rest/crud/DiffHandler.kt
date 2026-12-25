@@ -42,7 +42,6 @@ import java.io.StringWriter
 import io.sirix.access.trx.node.InternalResourceSession
 import io.vertx.kotlin.coroutines.coAwait
 import java.util.concurrent.Callable
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * [LogWrapper] reference.
@@ -69,17 +68,14 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         logger.debug("Open databases before: ${DatabasesInternals.getOpenDatabases()}")
 
         val observer = DiffReadObservers.lookup(ctx)
-        val cancelled = AtomicBoolean()
+        val cancelled = DiffReadHandler.cancelledOnClose(ctx, observer)
         val work = DiffReadWork(cancelled::get, observer)
-        ctx.response().closeHandler {
-            cancelled.set(true)
-            observer?.httpClosed()
-        }
         try {
             var pendingCache: PendingCache? = null
             val diff = ctx.vertx().orCreateContext.executeBlocking(Callable {
                 observer?.workerStarted()
                 try {
+                    work.check()
                     compute(ctx, databaseName, resourceName, work) { pendingCache = it }
                 } finally {
                     observer?.workerFinished()

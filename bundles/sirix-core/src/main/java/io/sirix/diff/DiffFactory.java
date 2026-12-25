@@ -368,7 +368,7 @@ public final class DiffFactory {
    *
    * @param builder {@link Builder} reference
    */
-  public static synchronized void invokeFullXmlDiff(final Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder) {
+  public static void invokeFullXmlDiff(final Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder) {
     DiffAlgorithm.XML_FULL.invoke(builder);
   }
 
@@ -377,7 +377,7 @@ public final class DiffFactory {
    *
    * @param builder {@link Builder} reference
    */
-  public static synchronized void invokeStructuralXmlDiff(final Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder) {
+  public static void invokeStructuralXmlDiff(final Builder<XmlNodeReadOnlyTrx, XmlNodeTrx> builder) {
     DiffAlgorithm.XML_STRUCTURAL.invoke(builder);
   }
 }

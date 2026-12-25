@@ -58,19 +58,14 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         val newRevision = ctx.queryParam("revision").firstOrNull()
         val newTimestamp = ctx.queryParam("revision-timestamp").firstOrNull()
         val pretty = ctx.queryParam("prettyPrint").isNotEmpty()
-        val cancelled = AtomicBoolean()
+        val cancelled = cancelledOnClose(ctx, observer)
         val work = DiffReadWork(cancelled::get, observer)
-        // The close notification runs on the event loop even while comparison is
-        // on the IO pool. Both revision readers remain owned by this request.
-        ctx.response().closeHandler {
-            cancelled.set(true)
-            observer?.httpClosed()
-        }
 
         try {
             val body = withContext(Dispatchers.IO) {
                 observer?.workerStarted()
                 try {
+                    work.check()
                     read(database, resource, nodeId, rootSide, oldRevision, newRevision, newTimestamp,
                         first, firstSide == "old", last, lastSide == "old", maxLevel, budget, runMin, pretty, work)
                 } finally {
@@ -167,6 +162,21 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
             "start-revision", "end-revision", "start-revision-timestamp", "end-revision-timestamp"
         )
         private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
+
+        /**
+         * REST-310: a flag that turns true once the client of [ctx] is gone. The notification runs on the
+         * event loop, also while the request computes on another thread. Vert.x reports a close only to a
+         * handler installed before it, so a client that left during authentication is asked for here.
+         */
+        fun cancelledOnClose(ctx: RoutingContext, observer: DiffReadWork.Observer?): AtomicBoolean {
+            val cancelled = AtomicBoolean()
+            val onClose = {
+                if (cancelled.compareAndSet(false, true)) observer?.httpClosed()
+            }
+            ctx.response().closeHandler { onClose() }
+            if (ctx.response().closed()) onClose()
+            return cancelled
+        }
 
         fun rejectWithoutDiff(ctx: RoutingContext) {
             for (parameter in DIFF_ONLY) {
