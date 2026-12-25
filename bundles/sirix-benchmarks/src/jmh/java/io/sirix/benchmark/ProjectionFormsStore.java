@@ -30,6 +30,7 @@ import io.sirix.query.scan.SirixVectorizedExecutor;
 import io.sirix.settings.VersioningType;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -301,9 +302,28 @@ final class ProjectionFormsStore {
     }
   }
 
-  /** Bytes of the resource's data file. */
+  /**
+   * Bytes of the resource's data file up to its last byte that is not zero. The file grows by extents
+   * filled with zeros, so that its length says nothing about one commit.
+   */
   static long dataBytes(final Path store) throws IOException {
-    return Files.size(store.resolve("resources").resolve(RESOURCE).resolve("data").resolve("sirix.data"));
+    final Path data = store.resolve("resources").resolve(RESOURCE).resolve("data").resolve("sirix.data");
+    try (RandomAccessFile file = new RandomAccessFile(data.toFile(), "r")) {
+      final byte[] block = new byte[1 << 16];
+      long end = file.length();
+      while (end > 0) {
+        final int length = (int) Math.min(block.length, end);
+        file.seek(end - length);
+        file.readFully(block, 0, length);
+        for (int at = length - 1; at >= 0; at--) {
+          if (block[at] != 0) {
+            return end - length + at + 1;
+          }
+        }
+        end -= length;
+      }
+      return 0;
+    }
   }
 
   // ==================== commits ====================
