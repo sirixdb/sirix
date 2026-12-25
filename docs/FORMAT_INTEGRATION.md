@@ -282,12 +282,14 @@ and the variables. Start with `count`, which needs no quiet machine.
   state). Pull request 1692 has later commits of part 1 than this branch.
 * The mutation report of the joined lists has 156 survivors among 1,868 mutants of the five classes they touch. The 50
   in `NodeHistoryJoiner` are nearly all limits that decide how much the writer tries. Survivors in two other places
-  showed behaviour without a test, which has one now. None of them has a disposition yet, and the dispositions of part 5 for `NodeHistoryEncoder` need new positions, which only the report of the pull request can
-  confirm ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
+  showed behaviour without a test, which has one now. None has a disposition yet, and the dispositions of part 5 for
+  `NodeHistoryEncoder` need new positions, which only the report of the pull request can confirm
+  ([CONV-202](../spec/CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions)).
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
-* The evidence manifest of part 5 (`.github/evidence/revert-history.json`) names the commit it was recorded on. Its
-  11 entries are stale on every later head and have to be recorded again on the last one
+* The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
+  `.github/evidence/revert-history.json`) was recorded again on the last code of this branch, against main `0f01d501e`.
+  Every later merge or change of code makes it stale, and it has to be recorded once more
   ([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)).
 * Part 1 will get later commits. They replace the refusal of TXN-313, see [above](#decisions-where-the-parts-met).
 * The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
