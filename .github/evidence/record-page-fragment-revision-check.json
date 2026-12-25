@@ -4,8 +4,8 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.page.recordpagefragmentrevisionchecktest",
       "kind": "fail-before",
-      "commit": "08d44ea0ab5c2b1cfe6c5f5ebb50072bca8468a1",
-      "base": "c5d1f4d14c0c253b54bc5901bd1c7e6cc8f53cb3",
+      "commit": "b21d6b766159398e3b4d24eb35d28d27b324c8cc",
+      "base": "c8c4e0537cdeebcb84ce0624bc3b1074c50840c0",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.page.RecordPageFragmentRevisionCheckTest",
       "verdict": "proven",
