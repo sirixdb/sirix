@@ -338,7 +338,8 @@ final class SubtreeImportPositionCountTest {
   @CsvSource(delimiter = '|',
       value = {"COUNTS_NONE|RIGHT_SIBLING|<r><b/><d/></r>|2", "COUNTS_NONE|LEFT_SIBLING|<r><b/><d/></r>|2",
           "COUNTS_NONE|RIGHT_SIBLING|<r><b/>x<d/></r>|1", "COUNTS_NONE|LEFT_SIBLING|<r>x<b/><d/></r>|1",
-          "COUNTS_NONE|FIRST_CHILD|<r><b>x</b><d/></r>|1", "COUNTS_ROLLING|RIGHT_SIBLING|<r><b/>x<d/></r>|1",
+          "COUNTS_NONE|FIRST_CHILD|<r><b>x</b><d/></r>|1", "COUNTS_NONE|RIGHT_SIBLING|<r><b/>x</r>|1",
+          "COUNTS_NONE|FIRST_CHILD|<r><b>x</b></r>|1", "COUNTS_ROLLING|RIGHT_SIBLING|<r><b/>x<d/></r>|1",
           "COUNTS_ROLLING|LEFT_SIBLING|<r>x<b/><d/></r>|1", "COUNTS_ROLLING|FIRST_CHILD|<r><b>x</b><d/></r>|1"})
   void aLeadingTextOfAnEventQueueIsCounted(final CountModel.Settings settings, final Position position,
       final String base, final long added) throws Exception {

@@ -36,6 +36,12 @@ import static io.sirix.access.node.xml.XmlSubtreeDescription.describe;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /**
  * JAPI-304: an element becomes a child of the document node exactly when the document has no root
@@ -394,6 +400,81 @@ final class XmlRootElementTest {
       assertEquals(2, session.getMostRecentRevisionNumber());
       assertDocument(session, List.of("<!--c-->", NEW, "<?p x?>"));
     }
+  }
+
+  /**
+   * Clause 7: a copy whose source fails after its first node leaves nothing that can be committed.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aCopyThatFailsPartWayCommitsNothing(final boolean replace) {
+    final List<String> document = List.of("<!--c-->", OLD);
+    try (final XmlResourceSession session = database.beginResourceSession(TARGET);
+        final XmlResourceSession sourceSession = database.beginResourceSession(SOURCE)) {
+      write(session, document);
+      write(sourceSession, List.of(NEW));
+      try (final XmlNodeReadOnlyTrx source = sourceSession.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertTrue(source.moveToFirstChild());
+        final XmlNodeReadOnlyTrx reader =
+            mock(XmlNodeReadOnlyTrx.class, delegatesTo(sourceSession.beginNodeReadOnlyTrx()));
+        doThrow(new SirixIOException("the source cannot be read")).when(reader).moveToFirstChild();
+        final XmlNodeReadOnlyTrx failing = failingSource(source, sourceSession, reader);
+        moveToRootElement(writer);
+
+        assertThrows(SirixIOException.class, () -> {
+          if (replace) {
+            writer.replaceNode(failing);
+          } else {
+            writer.moveToFirstChild();
+            writer.copySubtreeAsRightSibling(failing);
+          }
+        });
+
+        verify(reader).close();
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+      assertDocument(session, document);
+    }
+  }
+
+  /** Clause 7: a text that is gone before its replacement can be read is not lost by a commit. */
+  @Test
+  void aTextWhoseReplacementCannotBeReadIsNotLost() {
+    final List<String> document = List.of("<r>text</r>");
+    try (final XmlResourceSession session = database.beginResourceSession(TARGET);
+        final XmlResourceSession sourceSession = database.beginResourceSession(SOURCE)) {
+      write(session, document);
+      write(sourceSession, List.of(NEW));
+      try (final XmlNodeReadOnlyTrx source = sourceSession.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertTrue(source.moveToFirstChild());
+        final XmlNodeReadOnlyTrx reader =
+            mock(XmlNodeReadOnlyTrx.class, delegatesTo(sourceSession.beginNodeReadOnlyTrx()));
+        doThrow(new SirixIOException("the source cannot be read")).when(reader).getName();
+        final XmlNodeReadOnlyTrx failing = failingSource(source, sourceSession, reader);
+        moveToRootElement(writer);
+        assertTrue(writer.moveToFirstChild());
+
+        assertThrows(SirixIOException.class, () -> writer.replaceNode(failing));
+
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+      }
+      assertDocument(session, document);
+    }
+  }
+
+  /** A source on the node of {@code source} that the copy reads through {@code reader}. */
+  private static XmlNodeReadOnlyTrx failingSource(final XmlNodeReadOnlyTrx source, final XmlResourceSession session,
+      final XmlNodeReadOnlyTrx reader) {
+    final XmlResourceSession sourceSession = mock(XmlResourceSession.class, delegatesTo(session));
+    doReturn(reader).when(sourceSession).beginNodeReadOnlyTrx(anyInt());
+    final XmlNodeReadOnlyTrx failing = mock(XmlNodeReadOnlyTrx.class, delegatesTo(source));
+    doReturn(sourceSession).when(failing).getResourceSession();
+    return failing;
   }
 
   /** Below the root element elements stand beside each other as before, a replaced one included. */
