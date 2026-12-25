@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 
@@ -151,6 +152,20 @@ final class HOTLargeValueInsertTest {
       trie.check();
       trie.put(key("00"), value(LARGEST_VALUE, 3));
       trie.put(key("ff"), value(LARGEST_VALUE, 4));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /** The one leaf of the index has to be split for a value which fills a page alone. */
+  @ParameterizedTest
+  @ValueSource(strings = {"40", "42"})
+  void theLargestValueGoesBesideASmallOne(final String key) {
+    try (HOTRawTrie trie =
+        new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, VersioningType.INCREMENTAL)) {
+      trie.put(key("41"), value(10, 1));
+      trie.put(key(key), value(LARGEST_VALUE, 2));
       trie.check();
       trie.commit();
       trie.reopen();

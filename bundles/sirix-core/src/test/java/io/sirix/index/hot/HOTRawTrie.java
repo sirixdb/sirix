@@ -190,6 +190,22 @@ final class HOTRawTrie implements AutoCloseable {
     compare(writer.getRootReference(), transaction.getStorageEngineWriter(), model);
   }
 
+  /** How many leaf pages the trie of the open transaction has. */
+  int leaves() {
+    return leaves(Objects.requireNonNull(writer.getRootReference()));
+  }
+
+  private int leaves(final PageReference reference) {
+    if (!(transaction.getStorageEngineWriter().loadHOTPage(reference) instanceof HOTIndirectPage node)) {
+      return 1;
+    }
+    int leaves = 0;
+    for (int slot = 0; slot < node.getNumChildren(); slot++) {
+      leaves += leaves(node.getChildReference(slot));
+    }
+    return leaves;
+  }
+
   private void compare(final PageReference root, final StorageEngineReader reader,
       final NavigableMap<byte[], byte[]> expected) {
     final NavigableMap<byte[], byte[]> stored = new TreeMap<>(Arrays::compareUnsigned);

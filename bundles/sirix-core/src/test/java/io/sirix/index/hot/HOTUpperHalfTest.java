@@ -90,4 +90,59 @@ final class HOTUpperHalfTest {
       splitAndGoOn(trie, next);
     }
   }
+
+  /** The child is a full node; the insert splits it at a bit its parent has for other children. */
+  @ParameterizedTest
+  @ValueSource(strings = {"0800", "0900", "0c00", "0e00"})
+  void aFullNodeIsTheSplitChild(final String next) {
+    try (HOTRawTrie trie = trie()) {
+      final PageReference[] children = new PageReference[32];
+      final int[] partials = new int[32];
+      children[0] = trie.leaf(32_000, "0200", "0201");
+      for (int i = 1; i < 31; i++) {
+        children[i] = trie.leaf(0, "02%02x".formatted(i << 3));
+        partials[i] = i;
+      }
+      children[31] = trie.leaf(0, "0a00");
+      partials[31] = 0b1_00000;
+      final PageReference full = trie.node(new int[] {4, 8, 9, 10, 11, 12}, partials, children);
+      trie.install(trie.node(new int[] {0, 4, 6}, new int[] {0b000, 0b001, 0b100, 0b110}, trie.leaf(0, "0000"), full,
+          trie.leaf(0, "8000"), trie.leaf(0, "8800")));
+      trie.put(key("0204"), value(32_000, 2));
+      trie.check();
+      trie.put(key(next), value(1, 3));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /**
+   * The upper half needs two pages: its node is a level taller, and the one above it as well. The new
+   * key parts from the leaf above the last bits of the node, or below all of them.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"0b00", "0a01"})
+  void theNodeAboveCountsAHalfOfTwoPages(final String next) {
+    try (HOTRawTrie trie = trie()) {
+      final PageReference[] children = new PageReference[31];
+      final int[] partials = new int[31];
+      children[0] = trie.leaf(0, "0000");
+      children[1] = trie.leaf(32_000, "0200", "0a00");
+      partials[1] = 0b001_00000;
+      for (int i = 0; i < 28; i++) {
+        children[2 + i] = trie.leaf(0, "20%02x".formatted(i << 3));
+        partials[2 + i] = 0b100_00000 | i;
+      }
+      children[30] = trie.leaf(0, "2800");
+      partials[30] = 0b110_00000;
+      final PageReference node = trie.node(new int[] {2, 4, 6, 8, 9, 10, 11, 12}, partials, children);
+      trie.install(
+          trie.node(new int[] {0, 1}, new int[] {0b00, 0b10, 0b11}, node, trie.leaf(0, "8000"), trie.leaf(0, "c000")));
+      trie.put(key(next), value(60_000, 2));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
 }

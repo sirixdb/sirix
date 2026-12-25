@@ -12,12 +12,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 
 import static io.sirix.index.hot.HOTRawTrie.key;
 import static io.sirix.index.hot.HOTRawTrie.value;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * FMT-309 for leaves with keys on both sides of a bit which their parent does not branch on, or
@@ -148,6 +150,50 @@ final class HOTStraddlingLastChildTest {
           trie.leaf(20_000, "470000", "590000", "590001")));
       trie.put(key("590002"), value(20_000, 2));
       trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /**
+   * The new key parts from the first two children at bit 5 (04) and needs a leaf of its own, for
+   * which the full node is split. One key of the two is on the side of the new one: the last if that
+   * is above them, the first if it is below. A lookup must not go to the new leaf for it.
+   */
+  @ParameterizedTest
+  @CsvSource({"0000, 0080 0480, 0600", "0200 0600, 0680, 0080"})
+  void aFullNodeIsSplitForAKeyBesideTheLeaf(final String first, final String second, final String next) {
+    try (HOTRawTrie trie = trie()) {
+      final PageReference[] children = new PageReference[32];
+      final int[] partials = new int[32];
+      children[0] = trie.leaf(1, first.split(" "));
+      children[1] = trie.leaf(1, second.split(" "));
+      partials[1] = 0b010000;
+      for (int i = 0; i < 30; i++) {
+        children[2 + i] = trie.leaf(1, "80%02x".formatted(i << 3));
+        partials[2 + i] = 0b100000 | i;
+      }
+      trie.install(trie.node(new int[] {0, 8, 9, 10, 11, 12}, partials, children));
+      trie.put(key(next), value(1, 2));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /**
+   * A key which parts from the leaf at bit 12 (08), which the node has for its second child only,
+   * goes into the leaf. While that has room, it is not split, and it does not matter that its keys
+   * span bit 5 (04), above the first bit of the node.
+   */
+  @Test
+  void theLeafTakesAKeyInPlace() {
+    try (HOTRawTrie trie = trie()) {
+      trie.install(trie.node(new int[] {8, 12}, new int[] {0b00, 0b01, 0b10}, trie.leaf(1, "0000"),
+          trie.leaf(1, "0008"), trie.leaf(1, "0088", "0488")));
+      trie.put(key("0080"), value(1, 2));
+      trie.check();
+      assertEquals(3, trie.leaves());
       trie.commit();
       trie.reopen();
     }
