@@ -12,6 +12,9 @@
   derived from a removed revision, such as its path summary, its names, the columns of its projections
   and results computed over it, never answers for a later revision that is issued the same number.
   No new default.
+- Clarify [QRY-403](QRY-query-execution.md#qry-403--result-and-plan-caches): an unchanged page count
+  does not make a page-skip bitmap valid for another revision, and a revision is identified by the
+  incarnation of the resource and its number. The rule itself was there; the scans broke it.
 - Amend [REST-501](REST-api.md#rest-501--path-summary-request-and-revision-selection) and
   [REST-503](REST-api.md#rest-503--empty-summaries-and-refusal): the path summary is JSON whatever
   `Accept` names, and a failure while reading it is a 500 whatever type the engine reports it with.
