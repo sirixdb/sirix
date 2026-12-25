@@ -5731,6 +5731,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
     final PageReference pageReference =
         storageEngineReader.getPageReference(newRevisionRootPage, indexType, indexNumber);
+    if (pageReference == null) {
+      return readPageResolution;
+    }
     final PageReference reference = storageEngineReader.getReferenceToLeafOfSubtree(pageReference, recordPageKey,
         indexNumber, indexType, newRevisionRootPage);
     if (reference == null) {

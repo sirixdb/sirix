@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [VER-501](VER-versioning-bitemporal.md#ver-501--a-vector-index-finds-every-vector-that-is-not-deleted)
+  to [VER-504](VER-versioning-bitemporal.md#ver-504--work-of-the-vector-index-does-not-grow-with-the-vectors-deleted-before),
+  the first requirements for vector indexes: every vector that is not deleted can be found whatever was
+  deleted before, a revision without the index finds nothing, the recall with the default parameters,
+  and bounds for the work of a search, an insertion and a deletion. A vector index with `M` 1 is refused.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

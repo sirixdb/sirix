@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 revision numbering, timestamps, point-in-time reads, tombstones, versioning equivalence and revert. Complete valid-time query semantics remain P1; VER-401 fixes their boundary with transaction time.
+P0 revision numbering, timestamps, point-in-time reads, tombstones, versioning equivalence and revert, and what a vector index finds in each revision. Complete valid-time query semantics remain P1; VER-401 fixes their boundary with transaction time.
 
 ## Requirements
 
@@ -305,6 +305,102 @@ verification flags.
 
 - **Verified by:** [ValidTimeSortedRunTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeSortedRunTest.java).
 
+### VER-501 — A vector index finds every vector that is not deleted
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java):`delete`, `attach`; [JsonVectorIndexImpl.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/json/JsonVectorIndexImpl.java):`deleteVector`
+- **Verified by:** [HnswGraphDeletionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphDeletionPropertyTest.java); [VectorIndexHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexHistoryPropertyTest.java); [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The vectors of an index written before this requirement by a development version are not relinked; such an index has to be built again. A document node that is removed does not remove its vector: the application deletes it.
+
+A search looks at the vectors of the selected revision. If `efSearch` is at least the number of
+vectors that are not deleted there, the answer MUST be exact: the `k` nearest of them, or all if there
+are fewer, nearest first. A deleted vector MUST NOT be in any answer. This MUST hold after every
+sequence of insertions, deletions, commits, rollbacks and reverts, whatever was deleted before: the
+first vector, the entry point, a whole cluster, or all. An older revision MUST keep its answers.
+Deleting a deleted vector MUST change nothing.
+
+The rule that carries this, for each layer of the graph:
+
+- Every vector but the oldest has a *mutual* link with an older one: each of the two lists the other.
+  Older means a smaller node key; keys grow with each insertion. So the mutual links hold all vectors
+  of the layer together.
+- A deleted vector is no part of the graph. It lists nobody, and nobody is reached through it. The
+  entry point is a vector that is not deleted, on the highest layer that has one.
+- No list is longer than its bound, `M` links and `2 M` on layer 0. `M` MUST be at least 2, because a
+  shorter list cannot hold the vectors together; a smaller one is refused with an
+  `IllegalArgumentException`.
+
+The rule needs nothing that is not stored already; the persisted form is unchanged.
+
+### VER-502 — A revision without the vector index finds nothing
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getPageReference`; [PageBackedVectorStore.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/PageBackedVectorStore.java):`loadMetadata`
+- **Verified by:** [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java):`aRevisionWithoutTheIndexFindsNothing`, `anIndexThatWasNotCreatedRefusesChanges`
+- **Evidence class:** code+test
+- **Gap/note:** None.
+
+A search in a revision that does not have the index yet MUST answer with an empty result, whether the
+revision has no vector index at all or has others, and whether it is asked through a committed
+revision or through the write transaction. Inserting into or deleting from an index that was not created
+MUST fail with an `IllegalStateException` that names it.
+
+### VER-503 — Recall of the vector index
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java)
+- **Verified by:** [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java)
+- **Evidence class:** code+test (fixed seeds, compared with a search of all vectors)
+- **Gap/note:** Measured beyond the promise, for 5,000 vectors with `efSearch` 50, 100 and 200: 0.83, 0.95 and 0.99 for evenly spread vectors of 128 dimensions; 0.99, 1.00 and 1.00 for 32 dimensions; 1.00 for clusters.
+
+*Recall* is the share of the ten nearest vectors that a search for ten returns, on average over the
+queries. With the default parameters (`M` 16, `efConstruction` 200, `efSearch` 50) it MUST be at least
+0.95 for an index of up to 1,000 vectors, and with `efSearch` 100 for one of up to 2,000. The vectors have
+2 to 128 dimensions and are spread evenly or in clusters that are inserted in mixed order; the distance is
+`L2`, `COSINE`, or, from 8 dimensions on, `INNER_PRODUCT`. This MUST hold
+
+- after inserting,
+- after deleting 10, 50 and 90 percent,
+- after deleting everything and inserting again,
+- after replacing every vector,
+- when the changes are spread over many commits, and in each of the older revisions.
+
+The search is approximate, and these cases are outside the promise. More and higher-dimensional random
+vectors lower the recall. A group of vectors that is as large as `efSearch`, such as copies of one
+vector or a cluster inserted in one go, and lies far from the others can be missed as a whole, because
+the search fills up with another such group. `INNER_PRODUCT` below 8 dimensions prefers the same few long
+vectors for most queries. A larger `efSearch` raises the recall in all of them, up to the exact answer
+of VER-501.
+
+### VER-504 — Work of the vector index does not grow with the vectors deleted before
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [HnswGraph.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/hnsw/HnswGraph.java):`searchLayer`, `delete`; [PageBackedVectorStore.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/PageBackedVectorStore.java); [ReadOnlyPageBackedVectorStore.java](../bundles/sirix-core/src/main/java/io/sirix/index/vector/ReadOnlyPageBackedVectorStore.java)
+- **Verified by:** [VectorIndexWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/VectorIndexWorkBudgetTest.java)
+- **Evidence class:** code+test (counted reads and changes)
+- **Gap/note:** A deletion repairs the links around the vector, so it costs more than setting its flag did.
+
+Let `L` be the number of vectors on a layer that are not deleted and `B` the bound of the lists there.
+
+- A search MUST read at most `L` lists on a layer and at most `B` vectors for each of them. An insertion
+  MUST do no more to find the place of the new vector. So the vectors deleted before cannot make either
+  slower than `L * B` per layer; links left over to a deleted vector are read, not followed, and are
+  the first to go when a list is full.
+- A deletion MUST NOT search. It MUST touch only the lists of the deleted vector and of those it was
+  linked with, unless one of them finds no older vector there that has room; then it walks through older
+  vectors to the nearest that has. With the default parameters, deleting all of 1,000 vectors MUST on
+  average read at most 100 vectors to compare and change at most 100 lists for each.
+- The stores MUST ask the storage engine once for a vector whose properties are read in a row.
+
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
@@ -330,3 +426,7 @@ verification flags.
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |
 | VER-304 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** RevertTruncateDifferentialConformance: identical JSON/XML fixtures, intervening history preserved by revert; protected reader prevents truncate without changing state; closing it permits truncate while older readers remain usable. | partial |
 | VER-401 | [DerivedRevisionMappingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedRevisionMappingTest.java); [ValidTimeIndexScanDifferentialTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/temporal/ValidTimeIndexScanDifferentialTest.java) | partial |
+| VER-501 | [HnswGraphDeletionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/hnsw/HnswGraphDeletionPropertyTest.java); [VectorIndexHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexHistoryPropertyTest.java); [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java) | partial |
+| VER-502 | [VectorIndexDeletionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexDeletionTest.java) | partial |
+| VER-503 | [VectorIndexRecallAfterChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/vector/VectorIndexRecallAfterChangesTest.java) | partial |
+| VER-504 | [VectorIndexWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/VectorIndexWorkBudgetTest.java) | partial |

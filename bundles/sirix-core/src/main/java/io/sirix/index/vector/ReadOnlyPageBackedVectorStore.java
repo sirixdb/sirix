@@ -35,9 +35,11 @@ import io.sirix.index.vector.hnsw.VectorStore;
 /**
  * Read-only VectorStore implementation for querying historical revisions of an HNSW graph.
  *
- * <p>This store uses the read-only {@link StorageEngineReader} to access
- * {@link VectorNode} and {@link VectorIndexMetadataNode} records from a committed revision.
- * All mutation methods throw {@link UnsupportedOperationException}.</p>
+ * <p>
+ * This store uses the read-only {@link StorageEngineReader} to access {@link VectorNode} and
+ * {@link VectorIndexMetadataNode} records from a committed revision. All mutation methods throw
+ * {@link UnsupportedOperationException}.
+ * </p>
  *
  * @author Johannes Lichtenberger
  */
@@ -64,16 +66,19 @@ public final class ReadOnlyPageBackedVectorStore implements VectorStore {
   /** Whether metadata has been loaded. */
   private boolean metadataLoaded;
 
+  /** The vector read last. The graph asks for several of its properties in a row. */
+  private VectorNode lastNode;
+
   /**
    * Construct a new ReadOnlyPageBackedVectorStore.
    *
    * @param storageEngineReader the storage engine reader (must not be null)
-   * @param indexNumber         the index number within the VectorPage
-   * @param metadataNodeKey     the node key of the metadata record
+   * @param indexNumber the index number within the VectorPage
+   * @param metadataNodeKey the node key of the metadata record
    * @throws IllegalArgumentException if storageEngineReader is null
    */
-  public ReadOnlyPageBackedVectorStore(final StorageEngineReader storageEngineReader,
-      final int indexNumber, final long metadataNodeKey) {
+  public ReadOnlyPageBackedVectorStore(final StorageEngineReader storageEngineReader, final int indexNumber,
+      final long metadataNodeKey) {
     if (storageEngineReader == null) {
       throw new IllegalArgumentException("storageEngineReader must not be null");
     }
@@ -82,8 +87,8 @@ public final class ReadOnlyPageBackedVectorStore implements VectorStore {
     this.metadataNodeKey = metadataNodeKey;
 
     // Eagerly load metadata to cache dimension, entry point, and max level.
-    final VectorIndexMetadataNode metadata = storageEngineReader.getRecord(
-        metadataNodeKey, IndexType.VECTOR, indexNumber);
+    final VectorIndexMetadataNode metadata =
+        storageEngineReader.getRecord(metadataNodeKey, IndexType.VECTOR, indexNumber);
     if (metadata != null) {
       this.cachedEntryPointKey = metadata.getEntryPointKey();
       this.cachedMaxLevel = metadata.getMaxLevel();
@@ -97,54 +102,45 @@ public final class ReadOnlyPageBackedVectorStore implements VectorStore {
     }
   }
 
+  private VectorNode node(final long nodeKey) {
+    VectorNode node = lastNode;
+    if (node == null || node.getNodeKey() != nodeKey) {
+      node = storageEngineReader.getRecord(nodeKey, IndexType.VECTOR, indexNumber);
+      if (node == null) {
+        throw new IllegalArgumentException("No vector node at key: " + nodeKey);
+      }
+      lastNode = node;
+    }
+    return node;
+  }
+
   @Override
   public float[] getVector(final long nodeKey) {
-    final VectorNode node = storageEngineReader.getRecord(
-        nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
+    final VectorNode node = node(nodeKey);
     if (cachedDimension > 0 && node.getDimension() != cachedDimension) {
       throw new IllegalStateException(
-          "Dimension mismatch: expected " + cachedDimension
-              + " but got " + node.getDimension());
+          "Dimension mismatch: expected " + cachedDimension + " but got " + node.getDimension());
     }
     return node.getVector();
   }
 
   @Override
   public long[] getNeighbors(final long nodeKey, final int layer) {
-    final VectorNode node = storageEngineReader.getRecord(
-        nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getNeighbors(layer);
+    return node(nodeKey).getNeighbors(layer);
   }
 
   @Override
   public int getNeighborCount(final long nodeKey, final int layer) {
-    final VectorNode node = storageEngineReader.getRecord(
-        nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getNeighborCount(layer);
+    return node(nodeKey).getNeighborCount(layer);
   }
 
   @Override
   public int getMaxLayer(final long nodeKey) {
-    final VectorNode node = storageEngineReader.getRecord(
-        nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.getMaxLayer();
+    return node(nodeKey).getMaxLayer();
   }
 
   @Override
-  public void setNeighbors(final long nodeKey, final int layer,
-      final long[] neighbors, final int count) {
+  public void setNeighbors(final long nodeKey, final int layer, final long[] neighbors, final int count) {
     throw new UnsupportedOperationException("Read-only vector store does not support mutations");
   }
 
@@ -180,11 +176,6 @@ public final class ReadOnlyPageBackedVectorStore implements VectorStore {
 
   @Override
   public boolean isDeleted(final long nodeKey) {
-    final VectorNode node = storageEngineReader.getRecord(
-        nodeKey, IndexType.VECTOR, indexNumber);
-    if (node == null) {
-      throw new IllegalArgumentException("No vector node at key: " + nodeKey);
-    }
-    return node.isDeleted();
+    return node(nodeKey).isDeleted();
   }
 }

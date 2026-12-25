@@ -1,0 +1,25 @@
+# Bug: vectors inserted after deletions were not found
+
+- Fix / issue: `HnswGraph.delete` and `HnswGraph.searchLayer`; for the second symptom
+  `NodeStorageEngineReader.getPageReference`; found by the validation of the
+  [vectors of later commits](2026-12-vectors-of-later-commits.md), before any release.
+- Symptom: a search found none of three vectors inserted after the only one had been deleted. In larger
+  indexes nearly all were lost after everything had been deleted, and up to a tenth after 90 percent. The records
+  were stored, and no error was raised. A search in a revision that had no vector index yet threw
+  `IllegalArgumentException: Negative position`.
+- Trigger: create a vector index, insert a vector, delete it, insert three more, search.
+- Root cause: a deletion only set a flag. The deleted vector stayed the entry point and kept its links,
+  but the search that looks for neighbours of a new vector leaves deleted ones out of its result, so a
+  vector that reached only deleted ones was linked with nobody. The same search stopped as soon as the next
+  candidate was farther than the farthest result, although deleted candidates had kept the result
+  short. Even without deletions a full list dropped its worst link without asking whether that was the last
+  one to the vector on the other end. Nothing stated what holds the graph together, so nothing could keep
+  it. The search without an index followed the reference to a page that was never written.
+- Why tests missed it: the deletion tests asked that a deleted vector is not found, never that the
+  others still are, and none inserted after a deletion. Recall was measured only for a new index.
+- Regression test: `HnswGraphDeletionPropertyTest` and `VectorIndexHistoryPropertyTest` compare random
+  histories with a map, `VectorIndexDeletionTest` names the cases above,
+  `VectorIndexRecallAfterChangesTest` measures the recall after each kind of change and
+  `VectorIndexWorkBudgetTest` counts the work. The runs before and after the change are in the
+  [evidence](../../.github/evidence/vectors-after-deletions.json).
+- Lesson: see the fragment `vectors-after-deletions.md` in [lessons.d](../lessons.d/README.md).

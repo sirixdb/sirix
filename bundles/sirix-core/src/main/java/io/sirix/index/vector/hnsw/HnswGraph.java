@@ -1,27 +1,47 @@
 package io.sirix.index.vector.hnsw;
 
 import io.sirix.index.vector.ops.DistanceFunction;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
+import java.util.Arrays;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Core HNSW (Hierarchical Navigable Small World) graph implementation.
  *
- * <p>Implements the algorithm described in "Efficient and robust approximate nearest neighbor
- * search using Hierarchical Navigable Small World graphs" (Malkov &amp; Yashunin, 2018).
+ * <p>
+ * Implements the algorithm described in "Efficient and robust approximate nearest neighbor search
+ * using Hierarchical Navigable Small World graphs" (Malkov &amp; Yashunin, 2018).
  *
- * <p>This implementation focuses on:
+ * <p>
+ * This implementation focuses on:
  * <ul>
- *   <li>Zero-allocation hot paths — reuses heap objects via clear+refill pattern</li>
- *   <li>Primitive arrays instead of boxed collections</li>
- *   <li>Roaring64Bitmap for memory-efficient visited sets</li>
- *   <li>SIMD-accelerated distance computation via {@link DistanceFunction}</li>
+ * <li>Zero-allocation hot paths — reuses heap objects via clear+refill pattern</li>
+ * <li>Primitive arrays instead of boxed collections</li>
+ * <li>Roaring64Bitmap for memory-efficient visited sets</li>
+ * <li>SIMD-accelerated distance computation via {@link DistanceFunction}</li>
  * </ul>
  *
- * <p>Not thread-safe. Callers must synchronize externally for concurrent insert/search.
+ * <p>
+ * A deleted vector is no part of the graph. Deleting takes it out of every layer and repairs what
+ * hung on it, so neither a search nor an insert ever has to pass a deleted vector to reach others,
+ * and neither gets slower with the number of vectors deleted before.
+ *
+ * <p>
+ * What keeps every vector within reach is one rule per layer: <em>every vector but the oldest of
+ * the layer has a mutual link with an older one</em>, older meaning a smaller node key and mutual
+ * that each of the two lists the other. Those links form a tree, so from the entry point, whichever
+ * it is, there is a way to every vector. A link of the tree is only given up when the younger end
+ * has another one.
+ *
+ * <p>
+ * Not thread-safe. Callers must synchronize externally for concurrent insert/search.
  */
 public final class HnswGraph {
+
+  private static final long[] NO_LINKS = new long[0];
 
   private final VectorStore store;
   private final HnswParams params;
@@ -32,14 +52,18 @@ public final class HnswGraph {
   private final PrimitiveLongFloatMaxHeap resultHeap;
   private final Roaring64Bitmap visited;
 
-  // Temporary buffer for neighbor selection
-  private final long[] neighborBuffer;
-  private final float[] neighborDistBuffer;
+  /**
+   * Vectors to link to, nearest first. Only changes of the graph need them, so a search does not
+   * allocate them.
+   */
+  private long[] candidateKeys = NO_LINKS;
+  private float[] candidateDistances;
+  private float[][] candidateVectors;
 
   /**
    * Creates an HNSW graph with the given store and parameters.
    *
-   * @param store  the vector storage backend
+   * @param store the vector storage backend
    * @param params HNSW parameters
    */
   public HnswGraph(final VectorStore store, final HnswParams params) {
@@ -58,16 +82,11 @@ public final class HnswGraph {
     this.candidateHeap = new PrimitiveLongFloatMinHeap(heapCapacity);
     this.resultHeap = new PrimitiveLongFloatMaxHeap(heapCapacity);
     this.visited = new Roaring64Bitmap();
-
-    // Buffer for neighbor selection heuristic
-    final int maxNeighbors = Math.max(params.mMax0(), params.m()) + 1;
-    this.neighborBuffer = new long[maxNeighbors * 2];
-    this.neighborDistBuffer = new float[maxNeighbors * 2];
   }
 
   /**
-   * Inserts a node into the HNSW graph. The node must already exist in the VectorStore
-   * (created via {@link VectorStore#createNode}).
+   * Inserts a node into the HNSW graph. The node must already exist in the VectorStore (created via
+   * {@link VectorStore#createNode}).
    *
    * @param nodeKey the key of the node to insert (must already exist in VectorStore)
    */
@@ -84,9 +103,10 @@ public final class HnswGraph {
     long epKey = store.getEntryPointKey();
     int currentMaxLevel = store.getMaxLevel();
 
-    // Defensive check: if the entry point vector is missing, treat this node as the new entry point.
+    // Defensive check: if the entry point is missing or was deleted past this graph, treat this node
+    // as the new entry point.
     final float[] epVector = store.getVector(epKey);
-    if (epVector == null) {
+    if (epVector == null || store.isDeleted(epKey)) {
       store.updateEntryPoint(nodeKey, nodeMaxLayer);
       return;
     }
@@ -103,7 +123,7 @@ public final class HnswGraph {
         for (int i = 0; i < neighborCount; i++) {
           final long neighborKey = neighbors[i];
           final float dist = distanceFunction.distance(vector, store.getVector(neighborKey));
-          if (dist < epDist) {
+          if (dist < epDist && !store.isDeleted(neighborKey)) {
             epDist = dist;
             epKey = neighborKey;
             changed = true;
@@ -119,34 +139,11 @@ public final class HnswGraph {
       // Search for nearest neighbors at this layer
       searchLayer(epKey, vector, params.efConstruction(), level);
 
-      // Select neighbors using heuristic
-      final int maxNeighbors = params.maxNeighbors(level);
-      final int selectedCount = selectNeighborsHeuristic(nodeKey, vector, maxNeighbors);
-
-      // Set bidirectional links
-      final long[] selectedNeighbors = new long[selectedCount];
-      System.arraycopy(neighborBuffer, 0, selectedNeighbors, 0, selectedCount);
-      store.setNeighbors(nodeKey, level, selectedNeighbors, selectedCount);
-
-      // Add reverse links and trim if needed
-      for (int i = 0; i < selectedCount; i++) {
-        final long neighborKey = selectedNeighbors[i];
-        addReverseLink(neighborKey, nodeKey, vector, level, maxNeighbors);
-      }
-
-      // Update entry point for next layer down: use the closest selected neighbor.
-      // (resultHeap is drained by selectNeighborsHeuristic, so use the buffers directly.)
-      if (selectedCount > 0) {
-        float bestDist = Float.MAX_VALUE;
-        for (int i = 0; i < selectedCount; i++) {
-          final float d = neighborDistBuffer[i];
-          if (d < bestDist) {
-            bestDist = d;
-            epKey = selectedNeighbors[i];
-          }
-        }
-        epDist = bestDist;
-      }
+      final int found = drainResults();
+      // The nearest one is where the search of the next layer starts.
+      epKey = candidateKeys[0];
+      preferDiverse(found, params.maxNeighbors(level));
+      link(nodeKey, vector, level, Math.min(found, params.maxNeighbors(level)));
     }
 
     // Update entry point if new node has a higher layer
@@ -159,7 +156,7 @@ public final class HnswGraph {
    * Finds the k nearest neighbors to the query vector using the default efSearch parameter.
    *
    * @param query the query vector
-   * @param k     the number of nearest neighbors to return
+   * @param k the number of nearest neighbors to return
    * @return array of node keys sorted by distance ascending (nearest first), length &lt;= k
    */
   public long[] searchKnn(final float[] query, final int k) {
@@ -169,8 +166,8 @@ public final class HnswGraph {
   /**
    * Finds the k nearest neighbors to the query vector with a caller-provided efSearch override.
    *
-   * @param query           the query vector
-   * @param k               the number of nearest neighbors to return
+   * @param query the query vector
+   * @param k the number of nearest neighbors to return
    * @param efSearchOverride the efSearch value to use (overrides the default from params)
    * @return array of node keys sorted by distance ascending (nearest first), length &lt;= k
    */
@@ -209,11 +206,8 @@ public final class HnswGraph {
         final int neighborCount = store.getNeighborCount(currentEp, level);
         for (int i = 0; i < neighborCount; i++) {
           final long neighborKey = neighbors[i];
-          if (store.isDeleted(neighborKey)) {
-            continue;
-          }
           final float dist = distanceFunction.distance(query, store.getVector(neighborKey));
-          if (dist < epDist) {
+          if (dist < epDist && !store.isDeleted(neighborKey)) {
             epDist = dist;
             currentEp = neighborKey;
             changed = true;
@@ -226,33 +220,11 @@ public final class HnswGraph {
     final int ef = Math.max(efSearchOverride, k);
     searchLayer(currentEp, query, ef, 0);
 
-    // Filter out deleted nodes and extract top-k from result heap.
-    // resultHeap is a max-heap; drain all, filter deleted, keep closest k.
-    final int totalResults = resultHeap.size();
-    final long[] allKeys = new long[totalResults];
-    final float[] allDists = new float[totalResults];
-    for (int i = totalResults - 1; i >= 0; i--) {
-      allDists[i] = resultHeap.peekDistance();
-      allKeys[i] = resultHeap.poll();
+    // Drop the farthest until k are left.
+    while (resultHeap.size() > k) {
+      resultHeap.poll();
     }
-
-    // Filter deleted and collect up to k results (already sorted ascending by distance).
-    final long[] filteredKeys = new long[Math.min(k, totalResults)];
-    int filteredCount = 0;
-    for (int i = 0; i < totalResults && filteredCount < k; i++) {
-      if (!store.isDeleted(allKeys[i])) {
-        filteredKeys[filteredCount] = allKeys[i];
-        filteredCount++;
-      }
-    }
-
-    if (filteredCount == filteredKeys.length) {
-      return filteredKeys;
-    }
-    // Trim to actual count.
-    final long[] trimmed = new long[filteredCount];
-    System.arraycopy(filteredKeys, 0, trimmed, 0, filteredCount);
-    return trimmed;
+    return resultHeap.toSortedKeysAscending();
   }
 
   /**
@@ -268,13 +240,15 @@ public final class HnswGraph {
   /**
    * Searches a single layer of the HNSW graph, populating the internal resultHeap.
    *
-   * <p>After this method returns, {@link #resultHeap} contains up to ef nearest neighbors
-   * found at the specified layer (as a max-heap ordered by distance descending).
+   * <p>
+   * After this method returns, {@link #resultHeap} contains up to ef nearest neighbors found at the
+   * specified layer (as a max-heap ordered by distance descending). Deleted vectors are neither found
+   * nor followed.
    *
    * @param entryPointKey the entry point to start searching from
-   * @param query         the query vector
-   * @param ef            the search width (number of candidates to track)
-   * @param layer         the layer to search
+   * @param query the query vector
+   * @param ef the search width (number of candidates to track)
+   * @param layer the layer to search
    */
   private void searchLayer(final long entryPointKey, final float[] query, final int ef, final int layer) {
     visited.clear();
@@ -285,8 +259,7 @@ public final class HnswGraph {
 
     visited.add(entryPointKey);
     candidateHeap.insert(entryPointKey, epDist);
-    // Only add to result heap if not deleted; still add to candidate heap
-    // so we can explore the deleted node's neighbors for graph connectivity.
+    // Only a store changed past this graph has a deleted entry point.
     if (!store.isDeleted(entryPointKey)) {
       resultHeap.insert(entryPointKey, epDist);
     }
@@ -296,8 +269,7 @@ public final class HnswGraph {
       final long candidateKey = candidateHeap.poll();
 
       // Stop if the closest candidate is farther than the farthest result.
-      // If result heap is empty (all seen nodes were deleted), keep exploring.
-      if (resultHeap.size() > 0 && candidateDist > resultHeap.peekDistance()) {
+      if (!resultHeap.isEmpty() && candidateDist > resultHeap.peekDistance()) {
         break;
       }
 
@@ -314,24 +286,13 @@ public final class HnswGraph {
         visited.add(neighborKey);
 
         final float dist = distanceFunction.distance(query, store.getVector(neighborKey));
-        final boolean neighborDeleted = store.isDeleted(neighborKey);
 
-        // Use the farthest result distance as threshold, or allow everything if results are
-        // not yet full. This ensures graph traversal continues through deleted nodes.
-        final boolean resultNotFull = resultHeap.size() < ef;
-        final boolean closerThanFarthest = resultHeap.size() > 0
-            && dist < resultHeap.peekDistance();
-
-        if (closerThanFarthest || resultNotFull) {
-          // Always add to candidate heap so we can explore through deleted nodes.
+        // A link to a deleted vector leads nowhere: what hung on it was linked elsewhere.
+        if ((resultHeap.size() < ef || dist < resultHeap.peekDistance()) && !store.isDeleted(neighborKey)) {
           candidateHeap.insert(neighborKey, dist);
-
-          // Only add non-deleted nodes to the result heap.
-          if (!neighborDeleted) {
-            resultHeap.insert(neighborKey, dist);
-            if (resultHeap.size() > ef) {
-              resultHeap.poll();
-            }
+          resultHeap.insert(neighborKey, dist);
+          if (resultHeap.size() > ef) {
+            resultHeap.poll();
           }
         }
       }
@@ -339,194 +300,371 @@ public final class HnswGraph {
   }
 
   /**
-   * Selects neighbors using the HNSW heuristic (Algorithm 4 from the paper).
-   * Prefers diverse neighbors that are closer to the node than to each other.
+   * Deletes a vector. Takes it out of every layer, links those it was linked with to each other, and
+   * replaces it as entry point. Deleting a deleted vector changes nothing.
    *
-   * <p>Reads candidates from {@link #resultHeap} (which is populated by searchLayer).
-   * Writes selected neighbors into {@link #neighborBuffer} and distances into
-   * {@link #neighborDistBuffer}.
-   *
-   * @param nodeKey the node being inserted
-   * @param vector  the node's vector
-   * @param m       the maximum number of neighbors to select
-   * @return the number of selected neighbors
+   * @param nodeKey the key of the node to delete
    */
-  private int selectNeighborsHeuristic(final long nodeKey, final float[] vector, final int m) {
-    // Drain resultHeap into temporary arrays (sorted ascending by distance)
-    final int candidateCount = resultHeap.size();
-    if (candidateCount == 0) {
-      return 0;
+  public void delete(final long nodeKey) {
+    if (store.isDeleted(nodeKey)) {
+      return;
     }
+    final boolean isEntryPoint = nodeKey == store.getEntryPointKey();
+    long successorKey = -1;
+    int successorLevel = -1;
 
-    // Collect all candidates sorted ascending by distance
-    final long[] candKeys = new long[candidateCount];
-    final float[] candDists = new float[candidateCount];
-    // resultHeap is max-heap, so drain and reverse
-    for (int i = candidateCount - 1; i >= 0; i--) {
-      candDists[i] = resultHeap.peekDistance();
-      candKeys[i] = resultHeap.poll();
-    }
-
-    int selected = 0;
-
-    for (int i = 0; i < candidateCount && selected < m; i++) {
-      final long candKey = candKeys[i];
-      final float candDist = candDists[i];
-
-      if (candKey == nodeKey) {
-        continue; // Skip self
-      }
-
-      // Heuristic: accept candidate if it's closer to the node than to any already-selected neighbor
-      boolean good = true;
-      final float[] candVector = store.getVector(candKey);
-
-      for (int j = 0; j < selected; j++) {
-        final float distToSelected = distanceFunction.distance(candVector, store.getVector(neighborBuffer[j]));
-        if (distToSelected < candDist) {
-          good = false;
-          break;
-        }
-      }
-
-      if (good) {
-        neighborBuffer[selected] = candKey;
-        neighborDistBuffer[selected] = candDist;
-        selected++;
+    for (int level = store.getMaxLayer(nodeKey); level >= 0; level--) {
+      final long[] ring = unlink(nodeKey, level);
+      // Who shares a layer with others is linked with one of them, so this is the highest one in use.
+      if (successorKey == -1 && ring.length > 0) {
+        successorKey = ring[0];
+        successorLevel = level;
       }
     }
-
-    // If heuristic was too aggressive and we have fewer than m neighbors,
-    // fill remaining slots with the closest unused candidates
-    if (selected < m) {
-      for (int i = 0; i < candidateCount && selected < m; i++) {
-        final long candKey = candKeys[i];
-        if (candKey == nodeKey) {
-          continue;
-        }
-
-        // Check if already selected
-        boolean alreadySelected = false;
-        for (int j = 0; j < selected; j++) {
-          if (neighborBuffer[j] == candKey) {
-            alreadySelected = true;
-            break;
-          }
-        }
-
-        if (!alreadySelected) {
-          neighborBuffer[selected] = candKey;
-          neighborDistBuffer[selected] = candDists[i];
-          selected++;
-        }
-      }
+    if (isEntryPoint) {
+      store.updateEntryPoint(successorKey, successorLevel);
     }
-
-    return selected;
+    store.markDeleted(nodeKey);
   }
 
   /**
-   * Adds a reverse link from neighborKey back to nodeKey, trimming if needed.
+   * Takes a vector out of one layer and repairs the layer around it.
+   *
+   * @return the vectors it was linked to, oldest first
    */
-  private void addReverseLink(final long neighborKey, final long nodeKey, final float[] nodeVector,
-                              final int layer, final int maxNeighbors) {
-    final long[] existingNeighbors = store.getNeighbors(neighborKey, layer);
-    final int existingCount = store.getNeighborCount(neighborKey, layer);
+  private long[] unlink(final long nodeKey, final int level) {
+    final long[] ring = liveNeighbors(nodeKey, level);
+    Arrays.sort(ring);
+    store.setNeighbors(nodeKey, level, NO_LINKS, 0);
+    for (final long key : ring) {
+      removeLink(key, level, nodeKey);
+    }
 
-    if (existingCount < maxNeighbors) {
-      // Room available — simply append
-      final long[] newNeighbors;
-      if (existingNeighbors == null) {
-        newNeighbors = new long[1];
-      } else if (existingNeighbors.length > existingCount) {
-        newNeighbors = existingNeighbors;
-      } else {
-        newNeighbors = new long[existingCount + 1];
-        System.arraycopy(existingNeighbors, 0, newNeighbors, 0, existingCount);
+    loadLiveCandidates(ring, ring.length, store.getVector(nodeKey));
+    final long[] nearestFirst = Arrays.copyOf(candidateKeys, ring.length);
+
+    // Oldest first: all older ones are connected again when the next one looks for a place.
+    for (int i = 1; i < ring.length; i++) {
+      final long key = ring[i];
+      if (key > nodeKey && !hasOlderLink(key, level, -1)) {
+        attach(key, level, olderOnes(nearestFirst, key));
       }
-      newNeighbors[existingCount] = nodeKey;
-      store.setNeighbors(neighborKey, layer, newNeighbors, existingCount + 1);
+    }
+    linkStandIns(nearestFirst, level);
+    return ring;
+  }
+
+  private static LongArrayList olderOnes(final long[] keys, final long than) {
+    final LongArrayList older = new LongArrayList(keys.length);
+    for (final long key : keys) {
+      if (key < than) {
+        older.add(key);
+      }
+    }
+    return older;
+  }
+
+  /**
+   * Gives each of the vectors that were linked to a deleted one another of them in its place, the one
+   * nearest to the deleted vector that has room for a link back. What the deleted vector connected,
+   * such as two clusters, stays connected that way; the nearest to each other would only close ranks
+   * within their cluster.
+   *
+   * @param standIns the vectors that were linked to the deleted one, nearest to it first
+   */
+  private void linkStandIns(final long[] standIns, final int level) {
+    final int max = params.maxNeighbors(level);
+    // The farthest first: they have the fewest other ways, and the room of the nearest is limited.
+    for (int i = standIns.length - 1; i >= 0; i--) {
+      final long key = standIns[i];
+      if (store.getNeighborCount(key, level) < max) {
+        final long standIn = standInFor(key, level, standIns);
+        if (standIn != -1) {
+          append(key, level, standIn);
+          if (store.getNeighborCount(standIn, level) < max && !hasLink(standIn, level, key)) {
+            append(standIn, level, key);
+          }
+        }
+      }
+    }
+  }
+
+  private long standInFor(final long key, final int level, final long[] standIns) {
+    final int max = params.maxNeighbors(level);
+    long full = -1;
+    for (final long standIn : standIns) {
+      if (standIn != key && !hasLink(key, level, standIn)) {
+        if (store.getNeighborCount(standIn, level) < max || hasLink(standIn, level, key)) {
+          return standIn;
+        }
+        if (full == -1) {
+          full = standIn;
+        }
+      }
+    }
+    return full;
+  }
+
+  private long[] liveNeighbors(final long key, final int level) {
+    final long[] links = store.getNeighbors(key, level);
+    final int count = store.getNeighborCount(key, level);
+    final long[] live = new long[count];
+    int liveCount = 0;
+    for (int i = 0; i < count; i++) {
+      if (!store.isDeleted(links[i])) {
+        live[liveCount++] = links[i];
+      }
+    }
+    return Arrays.copyOf(live, liveCount);
+  }
+
+  /**
+   * Links a new vector with the first count candidates, all of them older, and makes sure that one of
+   * them links back.
+   */
+  private void link(final long nodeKey, final float[] vector, final int level, final int count) {
+    final long[] links = Arrays.copyOf(candidateKeys, count);
+    store.setNeighbors(nodeKey, level, links, count);
+    boolean attached = false;
+    for (final long neighborKey : links) {
+      attached |= addLink(neighborKey, nodeKey, vector, level, false);
+    }
+    if (!attached) {
+      attach(nodeKey, level, new LongArrayList(links));
+    }
+  }
+
+  /**
+   * Gives a vector a mutual link with an older one.
+   *
+   * <p>
+   * If every older one is full of links that a younger vector needs, the youngest of them passes one
+   * of those on: it takes the vector in place of a still younger one, which then looks for a place
+   * itself. The youngest vector of a layer always finds one, because no list is shorter than two and
+   * its older ones need fewer links than their lists hold.
+   *
+   * @param orphan the vector without a mutual link to an older one
+   * @param hosts older ones to try first, in this order
+   */
+  private void attach(final long orphan, final int level, final LongArrayList hosts) {
+    long key = orphan;
+    while (!attachToAny(key, level, hosts)) {
+      long host = -1;
+      for (int i = 0; i < hosts.size(); i++) {
+        host = Math.max(host, hosts.getLong(i));
+      }
+      final int count = store.getNeighborCount(host, level);
+      final long[] links = Arrays.copyOf(store.getNeighbors(host, level), count);
+      int passedOn = 0;
+      while (links[passedOn] <= key) {
+        passedOn++;
+      }
+      final long next = links[passedOn];
+      links[passedOn] = key;
+      store.setNeighbors(host, level, links, count);
+      linkBack(key, host, level);
+
+      key = next;
+      hosts.clear();
+      hosts.add(host);
+    }
+  }
+
+  /**
+   * Walks through the older ones, starting with the given hosts, to the first that takes the vector.
+   * Adds those it came by to the hosts.
+   */
+  private boolean attachToAny(final long key, final int level, final LongArrayList hosts) {
+    final float[] vector = store.getVector(key);
+    final LongOpenHashSet seen = new LongOpenHashSet(hosts);
+    for (int i = 0; i < hosts.size(); i++) {
+      final long host = hosts.getLong(i);
+      if (addLink(host, key, vector, level, true)) {
+        linkBack(key, host, level);
+        return true;
+      }
+      final long[] links = store.getNeighbors(host, level);
+      final int count = store.getNeighborCount(host, level);
+      for (int j = 0; j < count; j++) {
+        if (links[j] < key && !store.isDeleted(links[j]) && seen.add(links[j])) {
+          hosts.add(links[j]);
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Lets a vector that has no mutual link to an older one list the host that has just taken it. */
+  private void linkBack(final long key, final long host, final int level) {
+    addLink(key, host, store.getVector(host), level, true);
+  }
+
+  /**
+   * Adds a link. A full list gives up the least useful one: a deleted vector, else what the choice of
+   * diverse neighbors ranks last and nobody needs to be reached.
+   *
+   * @param force whether the new link has to stay if any other one can go
+   * @return false if the list is full and the new link was the one to give up
+   */
+  private boolean addLink(final long owner, final long key, final float[] keyVector, final int level,
+      final boolean force) {
+    if (hasLink(owner, level, key)) {
+      return true;
+    }
+    final int max = params.maxNeighbors(level);
+    final int count = store.getNeighborCount(owner, level);
+    if (count < max) {
+      append(owner, level, key);
+      return true;
+    }
+
+    final float[] ownerVector = store.getVector(owner);
+    int live = loadLiveCandidates(store.getNeighbors(owner, level), count, ownerVector);
+    if (live == max) {
+      insertCandidate(live, key, keyVector, distanceFunction.distance(ownerVector, keyVector));
+      preferDiverse(live + 1, max);
+      int last = live;
+      while (last >= 0 && (candidateKeys[last] == key
+          ? force
+          : !isDroppable(owner, candidateKeys[last], level))) {
+        last--;
+      }
+      if (last < 0 || candidateKeys[last] == key) {
+        return false;
+      }
+      System.arraycopy(candidateKeys, last + 1, candidateKeys, last, live - last);
     } else {
-      // Over capacity — need to trim using heuristic
-      // Build candidate set: existing neighbors + new node
-      final float[] neighborVector = store.getVector(neighborKey);
-      final int totalCandidates = existingCount + 1;
+      candidateKeys[live++] = key;
+    }
+    store.setNeighbors(owner, level, Arrays.copyOf(candidateKeys, live), live);
+    return true;
+  }
 
-      // Use temporary arrays for trimming
-      final long[] trimKeys = new long[totalCandidates];
-      final float[] trimDists = new float[totalCandidates];
+  /** Whether both ends of a link stay within reach without it. */
+  private boolean isDroppable(final long owner, final long key, final int level) {
+    return !hasLink(key, level, owner) || hasOlderLink(Math.max(owner, key), level, Math.min(owner, key));
+  }
 
-      for (int i = 0; i < existingCount; i++) {
-        trimKeys[i] = existingNeighbors[i];
-        trimDists[i] = distanceFunction.distance(neighborVector, store.getVector(existingNeighbors[i]));
+  /** Whether a vector has a mutual link with an older one other than the given one. */
+  private boolean hasOlderLink(final long key, final int level, final long except) {
+    final long[] links = store.getNeighbors(key, level);
+    final int count = store.getNeighborCount(key, level);
+    for (int i = 0; i < count; i++) {
+      final long older = links[i];
+      if (older < key && older != except && hasLink(older, level, key)) {
+        return true;
       }
-      trimKeys[existingCount] = nodeKey;
-      trimDists[existingCount] = distanceFunction.distance(neighborVector, nodeVector);
+    }
+    return false;
+  }
 
-      // Sort by distance ascending
-      sortByDistance(trimKeys, trimDists, totalCandidates);
-
-      // Apply heuristic selection
-      final long[] selectedKeys = new long[maxNeighbors];
-      int selected = 0;
-
-      for (int i = 0; i < totalCandidates && selected < maxNeighbors; i++) {
-        final long candKey = trimKeys[i];
-        final float candDist = trimDists[i];
-
-        boolean good = true;
-        final float[] candVec = store.getVector(candKey);
-
-        for (int j = 0; j < selected; j++) {
-          final float distToSelected = distanceFunction.distance(candVec, store.getVector(selectedKeys[j]));
-          if (distToSelected < candDist) {
-            good = false;
-            break;
-          }
-        }
-
-        if (good) {
-          selectedKeys[selected] = candKey;
-          selected++;
-        }
+  private boolean hasLink(final long owner, final int level, final long key) {
+    final long[] links = store.getNeighbors(owner, level);
+    final int count = store.getNeighborCount(owner, level);
+    for (int i = 0; i < count; i++) {
+      if (links[i] == key) {
+        return true;
       }
+    }
+    return false;
+  }
 
-      // If heuristic was too aggressive, fill with closest unused
-      if (selected < maxNeighbors) {
-        for (int i = 0; i < totalCandidates && selected < maxNeighbors; i++) {
-          boolean alreadySelected = false;
-          for (int j = 0; j < selected; j++) {
-            if (selectedKeys[j] == trimKeys[i]) {
-              alreadySelected = true;
-              break;
-            }
-          }
-          if (!alreadySelected) {
-            selectedKeys[selected] = trimKeys[i];
-            selected++;
-          }
-        }
+  private void append(final long owner, final int level, final long key) {
+    final int count = store.getNeighborCount(owner, level);
+    final long[] links = count == 0
+        ? new long[1]
+        : Arrays.copyOf(store.getNeighbors(owner, level), count + 1);
+    links[count] = key;
+    store.setNeighbors(owner, level, links, count + 1);
+  }
+
+  private void removeLink(final long owner, final int level, final long key) {
+    final long[] links = store.getNeighbors(owner, level);
+    final int count = store.getNeighborCount(owner, level);
+    final long[] left = new long[count];
+    int leftCount = 0;
+    for (int i = 0; i < count; i++) {
+      if (links[i] != key) {
+        left[leftCount++] = links[i];
       }
+    }
+    if (leftCount < count) {
+      store.setNeighbors(owner, level, Arrays.copyOf(left, leftCount), leftCount);
+    }
+  }
 
-      store.setNeighbors(neighborKey, layer, selectedKeys, selected);
+  /** Makes those of the keys that are not deleted the candidates, nearest to the vector first. */
+  private int loadLiveCandidates(final long[] keys, final int count, final float[] vector) {
+    ensureCapacity(count + 1);
+    int live = 0;
+    for (int i = 0; i < count; i++) {
+      final long key = keys[i];
+      if (!store.isDeleted(key)) {
+        final float[] keyVector = store.getVector(key);
+        insertCandidate(live++, key, keyVector, distanceFunction.distance(vector, keyVector));
+      }
+    }
+    return live;
+  }
+
+  private void insertCandidate(final int count, final long key, final float[] vector, final float distance) {
+    int i = count;
+    for (; i > 0 && candidateDistances[i - 1] > distance; i--) {
+      candidateKeys[i] = candidateKeys[i - 1];
+      candidateDistances[i] = candidateDistances[i - 1];
+      candidateVectors[i] = candidateVectors[i - 1];
+    }
+    setCandidate(i, key, vector, distance);
+  }
+
+  /** Makes the results of {@link #searchLayer} the candidates, nearest first. */
+  private int drainResults() {
+    final int count = resultHeap.size();
+    ensureCapacity(count);
+    for (int i = count - 1; i >= 0; i--) {
+      final float distance = resultHeap.peekDistance();
+      final long key = resultHeap.poll();
+      setCandidate(i, key, store.getVector(key), distance);
+    }
+    return count;
+  }
+
+  private void ensureCapacity(final int count) {
+    if (candidateKeys.length < count) {
+      // Never more than the results of an insert or a full list and one more, so this happens once.
+      final int capacity = Math.max(count, Math.max(params.efConstruction(), params.mMax0() + 1));
+      candidateKeys = new long[capacity];
+      candidateDistances = new float[capacity];
+      candidateVectors = new float[capacity][];
     }
   }
 
   /**
-   * Simple insertion sort for small arrays — sorts both keys and dists by distance ascending.
+   * Moves up to max of the candidates to the front, in their order, that are nearer to the owner than
+   * to each of those before them, as in algorithm 4 of the paper. The others follow, nearest first.
    */
-  private static void sortByDistance(final long[] keys, final float[] dists, final int count) {
-    for (int i = 1; i < count; i++) {
-      final long key = keys[i];
-      final float dist = dists[i];
-      int j = i - 1;
-      while (j >= 0 && dists[j] > dist) {
-        keys[j + 1] = keys[j];
-        dists[j + 1] = dists[j];
-        j--;
+  private void preferDiverse(final int count, final int max) {
+    int selected = 0;
+    for (int i = 0; i < count && selected < max; i++) {
+      final long key = candidateKeys[i];
+      final float distance = candidateDistances[i];
+      final float[] vector = candidateVectors[i];
+      boolean diverse = true;
+      for (int j = 0; j < selected && diverse; j++) {
+        diverse = distanceFunction.distance(vector, candidateVectors[j]) > distance;
       }
-      keys[j + 1] = key;
-      dists[j + 1] = dist;
+      if (diverse) {
+        System.arraycopy(candidateKeys, selected, candidateKeys, selected + 1, i - selected);
+        System.arraycopy(candidateDistances, selected, candidateDistances, selected + 1, i - selected);
+        System.arraycopy(candidateVectors, selected, candidateVectors, selected + 1, i - selected);
+        setCandidate(selected++, key, vector, distance);
+      }
     }
+  }
+
+  private void setCandidate(final int index, final long key, final float[] vector, final float distance) {
+    candidateKeys[index] = key;
+    candidateVectors[index] = vector;
+    candidateDistances[index] = distance;
   }
 }
