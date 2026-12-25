@@ -497,7 +497,7 @@ tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.Condition
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadTreeTest", "io.sirix.rest.crud.DiffReadHistoryTest", "io.sirix.rest.crud.DiffReadGroupingTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest", "io.sirix.rest.crud.DiffTreeFormatTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadTreeTest", "io.sirix.rest.crud.DiffReadHistoryTest", "io.sirix.rest.crud.DiffReadGroupingTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest", "io.sirix.rest.crud.DiffTreeFormatTest", "io.sirix.rest.crud.DiffTreeSelectionTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadObservers"
@@ -542,7 +542,7 @@ tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadCandidates"
-tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedEvidenceWorkBudgetTest", "io.sirix.service.json.serialize.DiffTreePropertyTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadChildren"
@@ -558,7 +558,7 @@ tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.se
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadPageCandidates"
-tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest", "io.sirix.service.json.serialize.CoreDiffReadPageEvidenceTest", "io.sirix.budget.DiffReadSharedLeafWorkBudgetTest", "io.sirix.service.json.serialize.DiffReadPageLoadCancellationTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest", "io.sirix.service.json.serialize.CoreDiffReadPageEvidenceTest", "io.sirix.budget.DiffReadSharedLeafWorkBudgetTest", "io.sirix.service.json.serialize.DiffReadPageLoadCancellationTest", "io.sirix.budget.DiffReadScopedEvidenceWorkBudgetTest", "io.sirix.service.json.serialize.DiffTreePropertyTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadSerializer"
@@ -566,7 +566,7 @@ tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.se
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadTree"
-tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest", "io.sirix.service.json.serialize.CoreDiffReadMatchingTest", "io.sirix.service.json.serialize.CoreDiffReadTreeShapeTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest", "io.sirix.service.json.serialize.CoreDiffReadMatchingTest", "io.sirix.service.json.serialize.CoreDiffReadTreeShapeTest", "io.sirix.service.json.serialize.DiffTreePropertyTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadValues"
@@ -1214,3 +1214,7 @@ tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
 tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.ResourceDeletePolicyTest"]
+
+[[association]]
+class = "io.sirix.service.json.serialize.DiffReadAllowance"
+tests = ["io.sirix.budget.DiffReadScopedEvidenceWorkBudgetTest"]
