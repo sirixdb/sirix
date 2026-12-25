@@ -257,6 +257,7 @@ final class HOTIndexHistory implements AutoCloseable {
       final List<StoredPage> unchanged = new ArrayList<>(now.unchangedSince(base));
       unchanged.removeIf(page -> changed.contains(page.content()));
       assertEquals(List.of(), unchanged, "revision " + revision + " stored pages which no operation had changed");
+      assertEquals(List.of(), now.staleChains(), "revision " + revision);
       for (final StoredPage page : now.all()) {
         final StoredPage before = base.at(page.offset());
         if (before != null) {

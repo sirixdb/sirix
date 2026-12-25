@@ -67,6 +67,7 @@ final class HOTCommittedPages {
   private final Map<Long, StoredPage> byOffset = new LinkedHashMap<>();
 
   private final Set<String> uncommitted = new HashSet<>();
+  private final List<String> staleChains = new ArrayList<>();
   private int pending;
   private int leaves;
 
@@ -87,6 +88,11 @@ final class HOTCommittedPages {
       }
     }
     return pages;
+  }
+
+  /** The indirect pages whose parents name older fragments, which only a leaf can have. */
+  List<String> staleChains() {
+    return staleChains;
   }
 
   /** The digests of all pages of the trie which an open transaction sees. */
@@ -142,7 +148,7 @@ final class HOTCommittedPages {
           content.append(node.getPartialKey(i)).append("->").append(collect(reader, node.getChildReference(i)));
         }
         if (!chain.isEmpty()) {
-          throw new IllegalStateException("an indirect page has no fragments, but its parent names " + chain);
+          staleChains.add("the indirect page at " + offset + " is stored whole, but its parent names " + chain);
         }
         yield put(offset, false, digest(content), List.of(), 0);
       }

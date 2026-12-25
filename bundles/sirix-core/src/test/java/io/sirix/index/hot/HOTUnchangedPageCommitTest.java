@@ -107,6 +107,7 @@ final class HOTUnchangedPageCommitTest {
     int unchangedIndirects;
     long bytes;
     long unchangedBytes;
+    final List<String> staleChains = new ArrayList<>();
 
     void add(final Path dataFile, final HOTCommittedPages base, final HOTCommittedPages now) throws IOException {
       final List<StoredPage> stored = now.storedSince(base);
@@ -117,6 +118,7 @@ final class HOTUnchangedPageCommitTest {
       unchangedIndirects += (int) unchanged.stream().filter(page -> !page.leaf()).count();
       bytes += HOTCommittedPages.frameBytes(dataFile, stored);
       unchangedBytes += HOTCommittedPages.frameBytes(dataFile, unchanged);
+      staleChains.addAll(now.staleChains());
     }
 
     @Override
@@ -147,6 +149,8 @@ final class HOTUnchangedPageCommitTest {
       run(kind, versioning, "second", neverGone);
       assertEquals(List.of(), neverGone, "the large commit stored leaves which no put had changed");
     }
+    assertEquals(List.of(), outcome.small.staleChains);
+    assertEquals(List.of(), outcome.large.staleChains);
   }
 
   /**
