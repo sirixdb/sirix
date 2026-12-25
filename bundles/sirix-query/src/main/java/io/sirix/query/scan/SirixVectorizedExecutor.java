@@ -10,6 +10,7 @@ import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
 import io.sirix.access.ReadTransactionScope;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.index.projection.GroupBuffer;
 
@@ -586,7 +587,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * The resource's incarnation when this executor was built. A truncation ends it and lets later
-   * commits reuse {@link #revision} for other content (TXN-404).
+   * commits reuse {@link #revision} for other content (TXN-404). Meaningless while
+   * {@link #projectionRegistryKey} is {@code null}.
    */
   private final long incarnationId;
 
@@ -620,10 +622,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Whether this executor answers for {@code revision} of the resource {@code current} is open on.
    * After a truncation the number may name another revision than the one this executor memoised
    * (TXN-404). Asked of a session the caller has open: this executor's own may be closed, and a
-   * closed one no longer learns of a truncation.
+   * closed one no longer learns of a truncation. An executor that could not learn its resource
+   * answers for none.
    */
   public boolean answersFor(final JsonResourceSession current, final int revision) {
-    return this.revision == revision && incarnationId == current.getResourceConfig().getIncarnationId();
+    return this.revision == revision && projectionRegistryKey != null
+        && incarnationId == current.getResourceConfig().getIncarnationId();
   }
 
   private final int threads;
@@ -1214,13 +1218,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (threads <= 0) {
       throw new IllegalArgumentException("threads must be positive: " + threads);
     }
-    this.incarnationId = session.getResourceConfig().getIncarnationId();
     this.revision = revision;
     this.threads = threads;
     this.wtx = wtx;
     this.executionLifecycle = executionLifecycle;
     this.ownsExecutionLifecycle = ownsExecutionLifecycle;
-    this.projectionRegistryKey = computeProjectionRegistryKey(session);
+    final ResourceConfiguration configuration = configurationOf(session);
+    this.projectionRegistryKey = configuration == null
+        ? null
+        : configuration.getResource().toString();
+    this.incarnationId = configuration == null
+        ? 0L
+        : configuration.getIncarnationId();
     workerPoolThreadIds = new LongArrayList(threads);
     final ThreadFactory tf = r -> {
       Thread t = new Thread(r, "sirix-vec-exec");
@@ -1246,10 +1255,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  private static String computeProjectionRegistryKey(final JsonResourceSession session) {
+  /** The resource's settings, or {@code null} if the session does not give them, as a closed one. */
+  private static @Nullable ResourceConfiguration configurationOf(final JsonResourceSession session) {
     try {
-      return session.getResourceConfig().getResource().toString();
-    } catch (final Exception e) {
+      return session.getResourceConfig();
+    } catch (final RuntimeException e) {
       return null;
     }
   }
