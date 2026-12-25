@@ -577,6 +577,16 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     return queryContextDelegate.getDefaultJsonCollection();
   }
 
+  /**
+   * Drops the instant that {@link #getDateTime()} captured. For a session that runs one query after
+   * the other in this context, between two of them; within a query the instant must not change.
+   */
+  public void forgetDateTime() {
+    dateTime = null;
+    date = null;
+    time = null;
+  }
+
   @Override
   public DateTime getDateTime() {
     if (dateTime == null) {

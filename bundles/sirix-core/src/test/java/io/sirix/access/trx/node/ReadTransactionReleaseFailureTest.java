@@ -5,6 +5,7 @@ import io.sirix.JsonTestHelper.PATHS;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,9 @@ import static org.mockito.Mockito.spy;
  * QRY-802: a transaction that fails to close keeps no other open and does not replace the failure.
  */
 final class ReadTransactionReleaseFailureTest {
+  /** Far above what a healthy read takes. */
+  private static final Duration BOUND = Duration.ofSeconds(30);
+
   @BeforeEach
   void setUp() {
     JsonTestHelper.deleteEverything();
@@ -39,7 +43,7 @@ final class ReadTransactionReleaseFailureTest {
     final var session =
         (AbstractResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx>) (AbstractResourceSession<?, ?>) database.beginResourceSession(
             JsonTestHelper.RESOURCE);
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(BOUND);
     final List<JsonNodeReadOnlyTrx> readers = new ArrayList<>();
     scope.run(() -> {
       for (int i = 0; i < 3; i++) {

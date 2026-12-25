@@ -123,6 +123,21 @@ final class ShellOutputTest {
   }
 
   @Test
+  void readsThatStillRunAreNamedOnALineEachAndFlushed() {
+    for (final ShellPalette palette : ShellPalette.values()) {
+      final StringWriter err = new StringWriter();
+      final ShellOutput shell =
+          new ShellOutput(palette, new PrintWriter(Writer.nullWriter()), new PrintWriter(new BufferedWriter(err)));
+      shell.stillRunning(List.of());
+      assertEquals("", err.toString());
+      shell.stillRunning(List.of("read of 'a\nb'", "read of 'c'"));
+      final String nl = System.lineSeparator();
+      assertEquals(palette.red() + "Still running: read of 'a\\nb'" + palette.reset() + nl + palette.red()
+          + "Still running: read of 'c'" + palette.reset() + nl, err.toString());
+    }
+  }
+
+  @Test
   void errorReportsEscapeEveryLineTerminatorWithoutChangingTheException() {
     final String message = "first\r\nsecond\u000bthird\ffourth\u0085fifth\u2028sixth\u2029seventh % \\n";
     final String escaped = "first\\r\\nsecond\\u000bthird\\ffourth\\u0085fifth\\u2028sixth\\u2029seventh % \\n";

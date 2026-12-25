@@ -1,5 +1,9 @@
 package io.sirix.access;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.sirix.JsonTestHelper;
 import io.sirix.JsonTestHelper.PATHS;
 import io.sirix.api.Database;
@@ -7,7 +11,10 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.temporal.PrefetchedAllTimeAxis;
+import io.sirix.spec.Verifies;
+import java.lang.reflect.Proxy;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +24,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** QRY-802: which read transactions the release of a failed query closes, and when. */
+/** QRY-802 and QRY-806: which read transactions the release of a failed query closes, and when. */
 final class ReadTransactionScopeTest {
   private static final Duration HANG = Duration.ofSeconds(30);
 
@@ -58,7 +66,7 @@ final class ReadTransactionScopeTest {
   @Test
   void releaseClosesWhatTheScopeStillHoldsAndNothingElse() {
     final JsonNodeReadOnlyTrx earlier = session.beginNodeReadOnlyTrx();
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final AtomicReference<JsonNodeReadOnlyTrx> opened = new AtomicReference<>();
     final AtomicReference<JsonNodeReadOnlyTrx> atInstant = new AtomicReference<>();
     final AtomicReference<JsonNodeReadOnlyTrx> longLived = new AtomicReference<>();
@@ -91,8 +99,8 @@ final class ReadTransactionScopeTest {
   @Test
   void aScopeThatIsNotReleasedLeavesItsTransactionsOpen() {
     final AtomicReference<JsonNodeReadOnlyTrx> succeeded = new AtomicReference<>();
-    new ReadTransactionScope().run(() -> succeeded.set(session.beginNodeReadOnlyTrx()));
-    final ReadTransactionScope failed = new ReadTransactionScope();
+    new ReadTransactionScope(HANG).run(() -> succeeded.set(session.beginNodeReadOnlyTrx()));
+    final ReadTransactionScope failed = new ReadTransactionScope(HANG);
     failed.run(() -> session.beginNodeReadOnlyTrx());
     failed.release(failure);
     assertFalse(succeeded.get().isClosed());
@@ -101,7 +109,7 @@ final class ReadTransactionScopeTest {
 
   @Test
   void aWriterBegunInTheScopeStaysWithItsOwner() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     scope.run(() -> session.beginNodeTrx());
     scope.release(failure);
     assertTrue(session.hasRunningNodeWriteTrx());
@@ -111,7 +119,7 @@ final class ReadTransactionScopeTest {
   /** The query context's derived-aggregate readers are of this kind and serve later queries. */
   @Test
   void aPageLevelReaderBegunInTheScopeStaysWithItsHolder() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final AtomicReference<StorageEngineReader> held = new AtomicReference<>();
     scope.run(() -> {
       held.set(session.beginStorageEngineReader());
@@ -125,7 +133,7 @@ final class ReadTransactionScopeTest {
 
   @Test
   void releaseIgnoresASessionClosedByTheFailureItself() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     scope.run(() -> {
       session.beginNodeReadOnlyTrx();
       session.close();
@@ -136,23 +144,24 @@ final class ReadTransactionScopeTest {
 
   @Test
   void releaseWaitsForARunningTaskAndThenClosesWhatItOpened() throws Exception {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final CountDownLatch running = new CountDownLatch(1);
     final CountDownLatch proceed = new CountDownLatch(1);
     final AtomicBoolean usableInTask = new AtomicBoolean();
     final AtomicReference<CompletableFuture<JsonNodeReadOnlyTrx>> task = new AtomicReference<>();
-    scope.run(() -> task.set(CompletableFuture.supplyAsync(ReadTransactionScope.carry(() -> {
-      final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx();
-      running.countDown();
-      await(proceed);
-      usableInTask.set(!reader.isClosed() && reader.moveToFirstChild());
-      return reader;
-    }), Thread::startVirtualThread)));
+    scope.run(() -> task.set(
+        CompletableFuture.supplyAsync(ReadTransactionScope.carry("read", 2, session.getResourceConfig(), () -> {
+          final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx();
+          running.countDown();
+          await(proceed);
+          usableInTask.set(!reader.isClosed() && reader.moveToFirstChild());
+          return reader;
+        }), Thread::startVirtualThread)));
     await(running);
 
     final Thread releasing = Thread.ofPlatform().start(() -> scope.release(failure));
     assertTimeoutPreemptively(HANG, () -> {
-      while (releasing.getState() != Thread.State.WAITING) {
+      while (releasing.getState() != Thread.State.TIMED_WAITING) {
         assertTrue(releasing.isAlive(), "The release must wait for the running task");
         Thread.onSpinWait();
       }
@@ -172,10 +181,10 @@ final class ReadTransactionScopeTest {
 
   @Test
   void anInterruptDuringTheWaitIsRestored() throws Exception {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final CountDownLatch running = new CountDownLatch(1);
     final CountDownLatch proceed = new CountDownLatch(1);
-    scope.run(() -> Thread.startVirtualThread(ReadTransactionScope.carry(() -> {
+    scope.run(() -> Thread.startVirtualThread(ReadTransactionScope.carry("read", 2, session.getResourceConfig(), () -> {
       running.countDown();
       await(proceed);
     })));
@@ -194,9 +203,10 @@ final class ReadTransactionScopeTest {
 
   @Test
   void aTaskThatStartsAfterTheReleaseOpensNothing() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final AtomicReference<Supplier<JsonNodeReadOnlyTrx>> task = new AtomicReference<>();
-    scope.run(() -> task.set(ReadTransactionScope.carry(() -> session.beginNodeReadOnlyTrx())));
+    scope.run(() -> task.set(
+        ReadTransactionScope.carry("read", 2, session.getResourceConfig(), () -> session.beginNodeReadOnlyTrx())));
     scope.release(failure);
     assertThrows(IllegalStateException.class, () -> task.get().get());
     assertEquals(0, session.activeTrxCount());
@@ -204,14 +214,14 @@ final class ReadTransactionScopeTest {
 
   @Test
   void aFailedTaskDoesNotBlockTheRelease() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final RuntimeException taskFailure = new IllegalArgumentException("task");
     final Runnable task = () -> {
       session.beginNodeReadOnlyTrx();
       throw taskFailure;
     };
     scope.run(() -> {
-      final Runnable carried = ReadTransactionScope.carry(task);
+      final Runnable carried = ReadTransactionScope.carry("read", 2, session.getResourceConfig(), task);
       assertSame(taskFailure, assertThrows(IllegalArgumentException.class, carried::run));
     });
     assertTimeoutPreemptively(HANG, () -> scope.release(failure));
@@ -220,7 +230,7 @@ final class ReadTransactionScopeTest {
 
   @Test
   void lookAheadOfAnAbandonedTemporalAxisIsReleased() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     scope.run(() -> {
       final JsonNodeReadOnlyTrx start = session.beginNodeReadOnlyTrx();
       final var axis = new PrefetchedAllTimeAxis<>(session, start);
@@ -232,7 +242,7 @@ final class ReadTransactionScopeTest {
 
   @Test
   void transactionsOnEverySessionAreReleased() {
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     final var databaseTwo = JsonTestHelper.getDatabase(PATHS.PATH2.getFile());
     final JsonResourceSession second = databaseTwo.beginResourceSession(JsonTestHelper.RESOURCE);
     scope.run(() -> {
@@ -250,9 +260,9 @@ final class ReadTransactionScopeTest {
   void codeOutsideAnyScopeIsUnaffected() {
     assertNull(ReadTransactionScope.current());
     final Supplier<String> task = () -> "result";
-    assertSame(task, ReadTransactionScope.carry(task));
+    assertSame(task, ReadTransactionScope.carry("read", 2, session.getResourceConfig(), task));
     assertEquals("result", ReadTransactionScope.outside(task));
-    final ReadTransactionScope scope = new ReadTransactionScope();
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
     scope.run(() -> {
       assertSame(scope, ReadTransactionScope.current());
       ReadTransactionScope.outside(() -> {
@@ -260,9 +270,165 @@ final class ReadTransactionScopeTest {
         return "";
       });
       assertSame(scope, ReadTransactionScope.current());
-      assertEquals("result", ReadTransactionScope.carry(task).get());
+      assertEquals("result", ReadTransactionScope.carry("read", 2, session.getResourceConfig(), task).get());
     });
     assertNull(ReadTransactionScope.current());
+  }
+
+  @Test
+  @Verifies("QRY-806")
+  void aTaskThatOutlastsTheBoundIsNamedAndTheLastOneClosesEverything() throws Exception {
+    final ReadTransactionScope scope = new ReadTransactionScope(Duration.ofMillis(20));
+    final AtomicReference<JsonNodeReadOnlyTrx> ofTheQuery = new AtomicReference<>();
+    scope.run(() -> ofTheQuery.set(session.beginNodeReadOnlyTrx()));
+    final Stalled first = new Stalled(scope, "first read", 1);
+    final Stalled second = new Stalled(scope, "second read", 2);
+
+    final String resource = " of resource '" + JsonTestHelper.RESOURCE + "'";
+    assertEquals(List.of("first read of revision 1" + resource, "second read of revision 2" + resource),
+        scope.release(failure));
+    assertFalse(ofTheQuery.get().isClosed());
+
+    final JsonNodeReadOnlyTrx openedLate = first.finish();
+    assertEquals(List.of("second read of revision 2" + resource), scope.awaitTasks(0));
+    assertFalse(openedLate.isClosed());
+    assertTrue(ofTheQuery.get().moveToFirstChild());
+
+    final JsonNodeReadOnlyTrx openedLast = second.finish();
+    assertEquals(List.of(), scope.awaitTasks(HANG.toNanos()));
+    for (final JsonNodeReadOnlyTrx reader : List.of(ofTheQuery.get(), openedLate, openedLast)) {
+      assertTrue(reader.isClosed());
+    }
+    assertEquals(0, session.activeTrxCount());
+    assertEquals(0, failure.getSuppressed().length);
+  }
+
+  /**
+   * The end of the shell closes the stores when no task runs, so the closing must be over by then.
+   */
+  @Test
+  @Verifies("QRY-806")
+  void theLastTaskRunsUntilTheTransactionsAreClosed() {
+    final ReadTransactionScope scope = new ReadTransactionScope(Duration.ZERO);
+    final CountDownLatch closing = new CountDownLatch(1);
+    final CountDownLatch proceed = new CountDownLatch(1);
+    final AtomicReference<Throwable> reported = new AtomicReference<>();
+    scope.enlist((closed, ended) -> {
+      reported.set(ended);
+      closing.countDown();
+      await(proceed);
+      throw new IllegalArgumentException("close failed");
+    });
+    final Stalled task = new Stalled(scope, "read", 2);
+    assertEquals(1, scope.release(failure).size());
+    task.proceed.countDown();
+    await(closing);
+    assertSame(failure, reported.get());
+    assertEquals(1, scope.awaitTasks(TimeUnit.MILLISECONDS.toNanos(20)).size());
+    proceed.countDown();
+    assertEquals(List.of(), scope.awaitTasks(HANG.toNanos()));
+  }
+
+  @Test
+  @Verifies("QRY-806")
+  void onceAWaitReachedTheBoundNoOtherFollowsUntilTheTasksEnd() throws Exception {
+    final ReadTransactionScope scope = new ReadTransactionScope(HANG);
+    assertEquals(HANG.toNanos(), scope.remainingWaitNanos());
+    scope.waitExpired();
+    assertEquals(HANG.toNanos(), scope.remainingWaitNanos(), "The tasks had ended when the wait gave up");
+
+    final Stalled task = new Stalled(scope, "read", 2);
+    scope.waitExpired();
+    assertEquals(0, scope.remainingWaitNanos());
+    task.finish();
+    assertEquals(List.of(), scope.awaitTasks(HANG.toNanos()));
+    assertEquals(HANG.toNanos(), scope.remainingWaitNanos());
+  }
+
+  @Test
+  @Verifies("QRY-806")
+  void anInterruptDoesNotShortenAWaitThatExpires() {
+    final Duration bound = Duration.ofMillis(200);
+    final ReadTransactionScope scope = new ReadTransactionScope(bound);
+    final Stalled task = new Stalled(scope, "read", 2);
+    Thread.currentThread().interrupt();
+    final long started = System.nanoTime();
+    assertEquals(1, scope.release(failure).size());
+    final long waited = System.nanoTime() - started;
+    assertTrue(Thread.interrupted());
+    assertTrue(waited >= bound.toNanos(), "waited " + waited);
+    task.proceed.countDown();
+    assertEquals(List.of(), scope.awaitTasks(HANG.toNanos()));
+  }
+
+  @Test
+  @Verifies("QRY-806")
+  void aStalledLookAheadHoldsNeitherTheAxisNorTheReleaseBeyondTheBound() {
+    final ReadTransactionScope scope = new ReadTransactionScope(Duration.ofMillis(20));
+    final CountDownLatch stalled = new CountDownLatch(1);
+    final CountDownLatch proceed = new CountDownLatch(1);
+    final JsonResourceSession stalling = (JsonResourceSession) Proxy.newProxyInstance(getClass().getClassLoader(),
+        new Class<?>[] {JsonResourceSession.class}, (proxy, method, arguments) -> {
+          if (method.getName().equals("beginNodeReadOnlyTrx") && arguments != null
+              && Integer.valueOf(2).equals(arguments[0])) {
+            stalled.countDown();
+            await(proceed);
+          }
+          return method.invoke(session, arguments);
+        });
+    final ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    final Logger logger = (Logger) LoggerFactory.getLogger("io.sirix.axis.temporal.RevisionPrefetcher");
+    logger.addAppender(log);
+    try {
+      // The axis itself would wait for 30 seconds.
+      assertTimeoutPreemptively(Duration.ofSeconds(20), () -> scope.run(() -> {
+        final JsonNodeReadOnlyTrx start = session.beginNodeReadOnlyTrx();
+        final var axis = new PrefetchedAllTimeAxis<>(stalling, start);
+        assertNotNull(axis.next());
+        await(stalled);
+        axis.close();
+        assertEquals(0, scope.remainingWaitNanos());
+      }));
+    } finally {
+      logger.detachAppender(log);
+    }
+    assertEquals(1, log.list.size());
+    assertEquals(Level.WARN, log.list.getFirst().getLevel());
+    assertTrue(log.list.getFirst().getFormattedMessage().contains("within 20ms"), log.list.toString());
+    assertEquals(List.of("look-ahead read of revision 2 of resource '" + JsonTestHelper.RESOURCE + "'"),
+        scope.release(failure));
+    proceed.countDown();
+    assertEquals(List.of(), scope.awaitTasks(HANG.toNanos()));
+    assertEquals(0, session.activeTrxCount());
+  }
+
+  @Test
+  void aNegativeBoundIsRejected() {
+    assertThrows(IllegalArgumentException.class, () -> new ReadTransactionScope(Duration.ofNanos(-1)));
+  }
+
+  /** A running task of {@code scope} that opens a reader once the test lets it. */
+  private final class Stalled {
+    private final CountDownLatch proceed = new CountDownLatch(1);
+    private final CompletableFuture<JsonNodeReadOnlyTrx> opened;
+
+    Stalled(final ReadTransactionScope scope, final String purpose, final int revision) {
+      final CountDownLatch running = new CountDownLatch(1);
+      final AtomicReference<Supplier<JsonNodeReadOnlyTrx>> task = new AtomicReference<>();
+      scope.run(() -> task.set(ReadTransactionScope.carry(purpose, revision, session.getResourceConfig(), () -> {
+        running.countDown();
+        ReadTransactionScopeTest.await(proceed);
+        return session.beginNodeReadOnlyTrx(revision);
+      })));
+      opened = CompletableFuture.supplyAsync(task.get(), Thread::startVirtualThread);
+      ReadTransactionScopeTest.await(running);
+    }
+
+    JsonNodeReadOnlyTrx finish() throws Exception {
+      proceed.countDown();
+      return opened.get(HANG.toSeconds(), TimeUnit.SECONDS);
+    }
   }
 
   private static void await(final CountDownLatch latch) {

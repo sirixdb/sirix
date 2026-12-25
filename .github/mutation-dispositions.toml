@@ -1614,3 +1614,20 @@ contract admits, returning null for a negative anchor and the same
 WritePrecondition.insertionPointUnchanged otherwise, so the request is answered with the same
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
+
+# QRY-806: the bounded wait of a query's scope for its running reads.
+[[mutant]]
+class = "io.sirix.access.ReadTransactionScope"
+method = "awaitTasks"
+descriptor = "(J)Ljava/util/List;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
+justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
+remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
+monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
+since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
+tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
+state and what is closed are the same. The path is only reached while a read outlasts its bound."""

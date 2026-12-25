@@ -63,6 +63,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -85,9 +86,23 @@ import org.jspecify.annotations.Nullable;
  */
 
 public final class Main {
+  static {
+    // Two jars hold a logback.xml. Logback prints a warning about it, with every other note on its
+    // set-up, on standard output, where the results go. It has to be told before the first logger.
+    if (System.getProperty("logback.configurationFile") == null
+        && System.getProperty("logback.statusListenerClass") == null)
+      System.setProperty("logback.statusListenerClass", "ch.qos.logback.core.status.NopStatusListener");
+  }
+
   private static final Logger logger = LoggerFactory.getLogger(Main.class);
   private static final String USER_HOME = System.getProperty("user.home");
   private static final Path LOCATION = Paths.get(USER_HOME, "sirix-data");
+
+  /**
+   * The longest wait for the reads of a failed query, and for those that still run at the end
+   * (QRY-806).
+   */
+  private static final Duration TASK_WAIT = Duration.ofSeconds(2);
 
   private static final List<Option> options = initializeOptions();
 
@@ -110,8 +125,8 @@ public final class Main {
       try (Terminal terminal = tty
           ? TerminalBuilder.builder().system(true).build()
           : null;
-          BasicXmlDBStore nodeStore = BasicXmlDBStore.newBuilder().build();
-          BasicJsonDBStore jsonStore = BasicJsonDBStore.newBuilder().build()) {
+          Stores stores =
+              new Stores(config, BasicXmlDBStore.newBuilder().build(), BasicJsonDBStore.newBuilder().build())) {
         config.terminal = terminal;
         final Integer colours = terminal == null
             ? null
@@ -122,9 +137,9 @@ public final class Main {
         config.output = new ShellOutput(config.palette, terminal == null
             ? outputWriter(System.out)
             : terminal.writer(), outputWriter(System.err));
-        QueryContext ctx = createQueryContext(nodeStore, jsonStore, config);
+        SirixQueryContext ctx = createQueryContext(stores.xml, stores.json, config);
 
-        CompileChain compileChain = SirixCompileChain.createWithNodeAndJsonStore(nodeStore, jsonStore);
+        CompileChain compileChain = SirixCompileChain.createWithNodeAndJsonStore(stores.xml, stores.json);
         succeeded = executeUserQueries(config, compileChain, ctx);
       }
     } catch (Exception e) {
@@ -134,7 +149,8 @@ public final class Main {
         handleException(e);
       return -1;
     }
-    return succeeded
+    // Reads that still run are named by now. The status also makes main end the process under them.
+    return succeeded && !config.readsOutlastedSession
         ? 0
         : -1;
   }
@@ -145,9 +161,9 @@ public final class Main {
     return new PrintWriter(stream, true, stream.charset());
   }
 
-  private static QueryContext createQueryContext(BasicXmlDBStore nodeStore, BasicJsonDBStore jsonStore, Config config)
-      throws IOException, QueryException, URISyntaxException {
-    QueryContext ctx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(nodeStore, jsonStore,
+  private static SirixQueryContext createQueryContext(BasicXmlDBStore nodeStore, BasicJsonDBStore jsonStore,
+      Config config) throws IOException, QueryException, URISyntaxException {
+    SirixQueryContext ctx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(nodeStore, jsonStore,
         SirixQueryContext.CommitStrategy.AUTO);
     initializeContextWithFile(config, ctx, nodeStore, jsonStore);
     return ctx;
@@ -189,7 +205,7 @@ public final class Main {
   }
 
   /** Runs the requested queries; false when a query script had a failing query. */
-  private static boolean executeUserQueries(Config config, CompileChain compileChain, QueryContext ctx)
+  private static boolean executeUserQueries(Config config, CompileChain compileChain, SirixQueryContext ctx)
       throws IOException {
     if (config.isSet("-qf") && !"-".equals(config.getValue("-qf"))) {
       executeFileQuery(config, compileChain, ctx);
@@ -235,7 +251,7 @@ public final class Main {
       config.prompt.observe(query, ctx);
   }
 
-  private static void executeInteractiveQuery(Config config, CompileChain compileChain, QueryContext ctx)
+  private static void executeInteractiveQuery(Config config, CompileChain compileChain, SirixQueryContext ctx)
       throws IOException {
     final boolean ownTerminal = config.terminal == null;
     try (Terminal terminal = ownTerminal
@@ -273,7 +289,7 @@ public final class Main {
    *
    * @return true if every query succeeded
    */
-  private static boolean executeQueryScript(Config config, CompileChain compileChain, QueryContext ctx)
+  private static boolean executeQueryScript(Config config, CompileChain compileChain, SirixQueryContext ctx)
       throws IOException {
     final String file = config.getValue("-iqf");
     final String script = "-".equals(file)
@@ -300,22 +316,30 @@ public final class Main {
    * Runs one query of an interactive session. Whatever runtime failure the query raises while it is
    * compiled, evaluated, applied or serialized ends only that query: it is reported with an error
    * code and the session continues with the next query, which finds neither pending updates nor open
-   * read transactions of the failed one (QRY-802). Errors are not caught.
+   * read transactions of the failed one (QRY-802). A read of the query that does not end is named and
+   * keeps its transactions until it does (QRY-806). Errors are not caught.
    *
    * @return true if the query succeeded
    */
-  private static boolean executeInteractively(Config config, CompileChain compileChain, QueryContext ctx,
+  private static boolean executeInteractively(Config config, CompileChain compileChain, SirixQueryContext ctx,
       String query) {
-    final ReadTransactionScope readers = new ReadTransactionScope();
+    ctx.forgetDateTime();
+    final ReadTransactionScope readers = new ReadTransactionScope(TASK_WAIT);
     try {
       readers.run(() -> executeQuery(config, compileChain, ctx, query));
+      if (!readers.awaitTasks(0).isEmpty())
+        config.withRunningReads.add(readers);
       return true;
     } catch (final RuntimeException failure) {
       // The session reuses one context: a failed query's pending updates must never be applied
       // by a later query.
       ctx.setUpdateList(null);
-      readers.release(failure);
+      final List<String> stillRunning = readers.release(failure);
       handleQueryException(config, asQueryException(failure));
+      if (!stillRunning.isEmpty()) {
+        config.output.stillRunning(stillRunning);
+        config.withRunningReads.add(readers);
+      }
       return false;
     }
   }
@@ -400,6 +424,8 @@ public final class Main {
       String s = args[i];
       Option option = findOption(s);
       if (option != null) {
+        if (option.hasValue && i + 1 == args.length)
+          throw new Exception("Missing value of parameter: " + s);
         String val = option.hasValue
             ? args[++i]
             : null;
@@ -422,7 +448,6 @@ public final class Main {
   }
 
   private static void printUsage() {
-    System.out.println("No query provided");
     System.out.printf("Usage: java %s [options]%n", Main.class.getName());
     System.out.println("Options:");
 
@@ -437,8 +462,6 @@ public final class Main {
       System.out.print("- ");
       System.out.println(o.desc);
     }
-
-    System.exit(-1);
   }
 
   private static List<Option> initializeOptions() {
@@ -455,11 +478,33 @@ public final class Main {
     return opts;
   }
 
+  /** Closes the stores at the end of the session, but not under a read that still runs (QRY-806). */
+  private record Stores(Config config, BasicXmlDBStore xml, BasicJsonDBStore json) implements AutoCloseable {
+    @Override
+    public void close() {
+      final long started = System.nanoTime();
+      final List<String> stillRunning = new ArrayList<>(0);
+      for (final ReadTransactionScope query : config.withRunningReads) {
+        stillRunning.addAll(query.awaitTasks(TASK_WAIT.toNanos() - (System.nanoTime() - started)));
+      }
+      config.output.stillRunning(stillRunning);
+      config.readsOutlastedSession = !stillRunning.isEmpty();
+      if (stillRunning.isEmpty()) {
+        try (xml; json) {
+          logger.debug("Closing the stores.");
+        }
+      }
+    }
+  }
+
   private static class Config {
     final Map<String, String> options = new HashMap<>();
     Terminal terminal;
     ShellPalette palette = ShellPalette.NONE;
     ShellPrompt prompt;
+    /** The queries of an interactive session that had ended while one of their reads still ran. */
+    final List<ReadTransactionScope> withRunningReads = new ArrayList<>(0);
+    boolean readsOutlastedSession;
     ShellOutput output = new ShellOutput(ShellPalette.NONE, outputWriter(System.out), outputWriter(System.err));
 
     boolean isSet(String option) {

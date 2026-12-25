@@ -1,0 +1,5 @@
+---
+kind: row
+---
+| The release of a failed shell query waited for its running reads without a limit, after the closing axis had already waited 30 seconds for the same reads; one read that hung took the prompt away for good. | A wait that protects a resource needs an answer for the case that it does not end: bound it, and let the last task close what the waiter had to leave. Look for every wait on the same thing. Give each release test a task that never goes on. | [Shell release waits for ever](postmortems/2026-12-25-shell-release-waits-forever.md), `StalledTaskReleaseTest` |
+| Five faults of the shell command survived a full test suite: set-up notes on standard output, a lock error without its reason, one system call for each byte, an index error for a missing argument, a clock that stood still for the whole session. | Run the packaged command with nothing configured and look at each stream alone. Do not build an exception from another one's cause only. | [Shell faults found by hand](postmortems/2026-12-25-shell-hands-on-faults.md), `ShellCommandLineTest` |
