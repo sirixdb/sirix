@@ -21,8 +21,10 @@
   that all finish by themselves.
 - Regression test: `WriterAdmissionWaitTest`, `WriterPermitOrderPropertyTest` (`:sirix-core:test`),
   `WaitingWriteRequestTest` (`:sirix-rest-api:offlineTest`). `.github/evidence/waiting-writer.json`
-  records that each fails on the base and passes with the change. The cases for what #1353 repaired
-  pass on both and are guards.
+  records that the two core suites fail on the base and pass with the change; the cases for what #1353
+  repaired pass on both and are guards. `fail_before.py` cannot judge the REST module, because other
+  tests of the module name classes this change adds. `WaitingWriteRequestTest` alone, added to the
+  base, fails in 8 of its 10 cases there.
 - Lesson: list what a waiting call holds, threads included, against what the call it waits for needs;
   [`../LESSONS.md`](../LESSONS.md) is the permanent destination
   (see the [fragment convention](../../changelog.d/README.md)).
