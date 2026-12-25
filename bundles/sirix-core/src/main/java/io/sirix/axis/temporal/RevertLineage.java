@@ -5,6 +5,8 @@ import io.sirix.index.IndexType;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Arrays;
+
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -21,37 +23,53 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * It exists only for a pin whose revision root carries a last-revert revision; {@link #of} returns
  * {@code null} otherwise and the stored entry is the history. An instance opens one reader per
- * revert it walks and keeps it until {@link #close()}, so that many keys of one pin share them. Not
- * thread-safe.
+ * revert it walks; one for many keys keeps them until {@link #close()}, so that the keys share them.
+ * Not thread-safe.
  */
 public final class RevertLineage implements AutoCloseable {
 
   /** The caller's reader; never closed here. */
   private final StorageEngineReader pin;
 
+  /** Whether the readers stay open for further keys, or each is closed once it has been read. */
+  private final boolean shared;
+
   /**
    * Readers this lineage opened. {@code readers[i]} reads the revision just before the revert that is
    * the last one of the revision read by {@code readers[i - 1]}, or by the pin for {@code i == 0}.
    */
-  private StorageEngineReader[] readers = new StorageEngineReader[4];
+  private @Nullable StorageEngineReader[] readers = new StorageEngineReader[4];
 
   private int opened;
 
   /** The history under construction, newest revision first; reused across keys. */
   private final IntArrayList descending = new IntArrayList();
 
-  private RevertLineage(final StorageEngineReader pin) {
+  private RevertLineage(final StorageEngineReader pin, final boolean shared) {
     this.pin = pin;
+    this.shared = shared;
   }
 
   /**
-   * The lineage of the revision {@code pin} reads, or {@code null} when no revert was published at or
+   * The lineage of the revision {@code pin} reads, for many keys, or {@code null} when no revert was published at or
    * before it. The check reads one field of the revision root the reader already holds.
    */
   public static @Nullable RevertLineage of(final StorageEngineReader pin) {
+    return of(pin, true);
+  }
+
+  /**
+   * As {@link #of}, for a single {@link #complete}: it holds at most two readers at a time, because an
+   * open reader takes one of a limited number of slots and there can be many reverts.
+   */
+  static @Nullable RevertLineage forOneKey(final StorageEngineReader pin) {
+    return of(pin, false);
+  }
+
+  private static @Nullable RevertLineage of(final StorageEngineReader pin, final boolean shared) {
     return requireNonNull(pin).getActualRevisionRootPage().getLastRevertRevision() == 0
         ? null
-        : new RevertLineage(pin);
+        : new RevertLineage(pin, shared);
   }
 
   /**
@@ -108,6 +126,11 @@ public final class RevertLineage implements AutoCloseable {
       if (before == null) {
         break;
       }
+      if (!shared && level > 1) {
+        // The reader above has been read for the last time.
+        reader.close();
+        readers[level - 2] = null;
+      }
       reader = before;
       entries = entriesBefore;
     }
@@ -128,12 +151,10 @@ public final class RevertLineage implements AutoCloseable {
 
   private StorageEngineReader readerOf(final int level, final int revision) {
     if (level < opened) {
-      return readers[level];
+      return requireNonNull(readers[level]);
     }
     if (level == readers.length) {
-      final StorageEngineReader[] grown = new StorageEngineReader[level << 1];
-      System.arraycopy(readers, 0, grown, 0, level);
-      readers = grown;
+      readers = Arrays.copyOf(readers, level << 1);
     }
     final StorageEngineReader reader = pin.getResourceSession().beginStorageEngineReader(revision);
     readers[opened++] = reader;
@@ -145,7 +166,9 @@ public final class RevertLineage implements AutoCloseable {
     while (opened > 0) {
       final StorageEngineReader reader = readers[--opened];
       readers[opened] = null;
-      reader.close();
+      if (reader != null) {
+        reader.close();
+      }
     }
   }
 }

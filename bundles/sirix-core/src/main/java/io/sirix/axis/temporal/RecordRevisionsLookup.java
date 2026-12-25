@@ -99,7 +99,7 @@ public final class RecordRevisionsLookup {
   private static int @Nullable [] complete(final StorageEngineReader reader, final long nodeKey) {
     final int[] stored = storedRevisions(reader, nodeKey);
     // Without a revert this is a field read of the root the reader holds: no page, no allocation.
-    final RevertLineage lineage = RevertLineage.of(reader);
+    final RevertLineage lineage = RevertLineage.forOneKey(reader);
     if (lineage == null) {
       return stored;
     }
