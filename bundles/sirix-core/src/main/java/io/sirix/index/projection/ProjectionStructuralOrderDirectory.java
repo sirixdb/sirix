@@ -627,24 +627,22 @@ final class ProjectionStructuralOrderDirectory {
       long lower = labelledSibling(nodeKey, true, nodeLookup);
       long upper = labelledSibling(nodeKey, false, nodeLookup);
       long rows = sink.relabelled(nodeKey);
-      int shared = MAX_LOCAL_DIVISIONS;
-      long bound;
-      do {
-        shared--;
-        bound = shared == 2
-            ? Long.MAX_VALUE
-            : CLUSTER_ROWS << CLUSTER_GROWTH_BITS * (MAX_LOCAL_DIVISIONS - 1 - shared);
-        while (rows <= bound && lower != NULL_NODE_KEY && sharesPrefix(lower, divisions, shared)) {
+      int shared = MAX_LOCAL_DIVISIONS - 1;
+      for (;;) {
+        if (rows > clusterBound(shared)) {
+          shared--;
+        } else if (lower != NULL_NODE_KEY && sharesPrefix(lower, divisions, shared)) {
           before.add(lower);
           rows += sink.relabelled(lower);
           lower = labelledSibling(lower, true, nodeLookup);
-        }
-        while (rows <= bound && upper != NULL_NODE_KEY && sharesPrefix(upper, divisions, shared)) {
+        } else if (upper != NULL_NODE_KEY && sharesPrefix(upper, divisions, shared)) {
           after.add(upper);
           rows += sink.relabelled(upper);
           upper = labelledSibling(upper, false, nodeLookup);
+        } else {
+          break;
         }
-      } while (rows > bound);
+      }
 
       // This place is split again and again, so its siblings get as much room as the division has.
       final Spread spread =
@@ -657,6 +655,13 @@ final class ProjectionStructuralOrderDirectory {
       for (int index = 0; index < after.size(); index++) {
         putLocalLabel(after.getLong(index), new SirixDeweyID(spread.at(item++)));
       }
+    }
+
+    /** Rows a cluster of siblings that share so many divisions may hold. */
+    private static long clusterBound(final int shared) {
+      return shared == 2
+          ? Long.MAX_VALUE
+          : CLUSTER_ROWS << CLUSTER_GROWTH_BITS * (MAX_LOCAL_DIVISIONS - 1 - shared);
     }
 
     private boolean sharesPrefix(final long siblingKey, final int[] divisions, final int shared) {

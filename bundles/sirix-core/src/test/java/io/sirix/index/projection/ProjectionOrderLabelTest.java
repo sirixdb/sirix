@@ -17,6 +17,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.ShrinkingMode;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -273,12 +274,14 @@ final class ProjectionOrderLabelTest {
    * Clause 4 against a plain model of it: when a label gets more than eight divisions, exactly the
    * siblings that share its longest prefix with few enough rows are relabelled, below that prefix.
    */
-  @Property(tries = 60, shrinking = ShrinkingMode.OFF)
+  @Property(tries = 120, shrinking = ShrinkingMode.OFF)
   void aTooLongLabelIsShortenedWithItsCluster(@ForAll final long seed) {
     final Random random = new Random(seed);
-    // Rows below each sibling. Large ones reach the widest cluster, and powers of two its exact bound.
-    final int[] weights = {1, 2, 4, 8, 16, 5000};
-    final long weight = weights[random.nextInt(weights.length)];
+    // Rows below each sibling: few of them reach a bound exactly, many the widest cluster.
+    final int[] mostRows = {1, 2, 5, 5, 9, 5000};
+    final long[] rows = random.longs(605, 1, 1L + mostRows[random.nextInt(mostRows.length)]).toArray();
+    // How often the next sibling is placed after the newest one, not before it.
+    final int after = 1 + random.nextInt(7);
     final Siblings siblings = new Siblings(603);
     long left = siblings.insertAfter(Siblings.NONE);
     siblings.label(siblings.insertAfter(siblings.insertAfter(left)));
@@ -287,9 +290,7 @@ final class ProjectionOrderLabelTest {
       final long placed = siblings.insertAfter(left);
       final LongArrayList crowded = new LongArrayList();
       siblings.label(placed, crowded);
-      if (random.nextInt(16) != 0
-          ? insert % 2 == 0
-          : random.nextBoolean()) {
+      if (random.nextInt(8) < after) {
         left = placed;
       }
       final Map<Long, int[]> before = siblings.labels();
@@ -312,10 +313,11 @@ final class ProjectionOrderLabelTest {
                             && Arrays.equals(entry.getValue(), 0, prefix, label, 0, prefix))
                         .map(Map.Entry::getKey)
                         .collect(Collectors.toSet());
-      } while (cluster.size() * weight > ProjectionOrderHistory.clusterBound(shared));
+      } while (cluster.stream().mapToLong(key -> rows[key.intValue()]).sum() > ProjectionOrderHistory.clusterBound(
+          shared));
 
       final Set<Long> relabelled = new HashSet<>();
-      siblings.shorten(placed, relabelled, weight);
+      siblings.shorten(placed, relabelled, rows);
       assertEquals(cluster, relabelled);
       siblings.assertOrderedAndShort();
       for (final Map.Entry<Long, int[]> entry : siblings.labels().entrySet()) {
@@ -364,6 +366,7 @@ final class ProjectionOrderLabelTest {
     for (final long item : new long[] {0L, 1L, longest / 2L, longest / 2L + 1L, longest - 2L, longest - 1L}) {
       final SirixDeweyID label = new SirixDeweyID((int[]) at.invoke(spread, item));
       assertTrue(previous == null || previous.compareTo(label) < 0, previous + " comes before " + label);
+      assertEquals(label, new SirixDeweyID(label.toBytes()), "a label can be stored");
       previous = label;
     }
     assertTrue(previous.compareTo(new SirixDeweyID(fixed)) < 0);
@@ -440,15 +443,15 @@ final class ProjectionOrderLabelTest {
 
     /** Label a sibling and note the ones whose labels are too long. */
     private void label(final long key, final LongArrayList crowded) {
-      directory.fullLabel(key, this::node, sink(crowded, new HashSet<>(), 1L));
+      directory.fullLabel(key, this::node, sink(crowded, new HashSet<>(), null));
     }
 
-    private void shorten(final long key, final Set<Long> relabelled, final long rowsPerSibling) {
-      directory.relabelCluster(key, this::node, sink(new LongArrayList(), relabelled, rowsPerSibling));
+    private void shorten(final long key, final Set<Long> relabelled, final long[] rows) {
+      directory.relabelCluster(key, this::node, sink(new LongArrayList(), relabelled, rows));
     }
 
     private static ProjectionStructuralOrderDirectory.RelabelSink sink(final LongArrayList crowded,
-        final Set<Long> relabelled, final long rowsPerSibling) {
+        final Set<Long> relabelled, final long @Nullable [] rows) {
       return new ProjectionStructuralOrderDirectory.RelabelSink() {
         @Override
         public void crowded(final long nodeKey) {
@@ -458,7 +461,7 @@ final class ProjectionOrderLabelTest {
         @Override
         public long relabelled(final long nodeKey) {
           assertTrue(relabelled.add(nodeKey), "a sibling is relabelled once");
-          return rowsPerSibling;
+          return rows[(int) nodeKey];
         }
       };
     }
