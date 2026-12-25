@@ -307,6 +307,16 @@ tasks.register('verifyProjectionFoldKernels', JavaExec) {
     jvmArgs = ['--enable-preview', '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED']
 }
 
+tasks.register('verifyVectorWidthKernels', JavaExec) {
+    group = 'verification'
+    description = 'Check every case of the vector width benchmark against its plain loop without timing.'
+    dependsOn 'jmhClasses'
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'io.sirix.index.projection.VectorWidthBenchmark'
+    args = ['check']
+    jvmArgs = ['--enable-preview', '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED']
+}
+
 tasks.register('verifyJoinKernelMerges', JavaExec) {
     group = 'verification'
     description = 'Check join merge benchmark results and reusable state without timing.'

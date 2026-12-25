@@ -51,6 +51,9 @@ import java.util.regex.Pattern;
  * {@code main count} warms the cases up and prints the bytes each call allocates. Under
  * {@code scripts/stepcount.c} it also yields the instructions of each call.
  *
+ * <p>
+ * {@code main check} builds every case, which compares each kernel with its loop, and measures nothing.
+ *
  * <pre>
  *   java -jar sirix-benchmarks-jmh.jar VectorWidthBenchmark -p name=countPlain-1023-a   # one case with JMH
  *   java -cp sirix-benchmarks-jmh.jar io.sirix.index.projection.VectorWidthBenchmark rounds 3 '.*'
@@ -148,8 +151,14 @@ public class VectorWidthBenchmark {
       rounds(Integer.parseInt(arguments[1]), Pattern.compile(arguments[2]));
     } else if (arguments.length == 3 && arguments[0].equals("count")) {
       count(arguments[1], Pattern.compile(arguments[2]));
+    } else if (arguments.length == 1 && arguments[0].equals("check")) {
+      try (Arena arena = Arena.ofShared()) {
+        for (final String name : VectorWidthKernels.cases()) {
+          VectorWidthKernels.create(name, arena);
+        }
+      }
     } else {
-      throw new IllegalArgumentException("usage: rounds <number> <cases> | count <form> <cases>");
+      throw new IllegalArgumentException("usage: check | rounds <number> <cases> | count <form> <cases>");
     }
   }
 

@@ -340,7 +340,7 @@ final class VectorWidthKernels {
     final SplittableRandom steps = new SplittableRandom(SEED);
     values[0] = 1_700_000_000_000L;
     for (int i = 1; i < n; i++) {
-      values[i] = values[i - 1] + steps.nextInt(1000);
+      values[i] = values[i - 1] + (1L << 30) + steps.nextInt(16);
     }
     NumberRegion.setDeltaWriteEnabled(true);
     final byte[] encoded = NumberRegion.encode(values, new int[n], n);
