@@ -38,6 +38,45 @@
   difference of 0 to 64 bits, sums of up to 128 bits. This replaces the eight-byte form (format 5) and
   the integer and string items of group keys, which the change log shares;
   [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure) lists both as removed.
+- Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
+  [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
+  [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).
+  A leaf page of the record-to-revisions index has a page kind of its own, `21`, and stores runs of
+  neighbouring nodes with the same history instead of one record per node. It is read in place.
+  Record pages (page kind 1) with index type 3 are refused; [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)
+  lists the removed form. The maintainer accepted the layout and its 13 choices on 2026-12-25, until
+  the freeze and on the condition that neither reads nor commits become measurably slower than on
+  main; the three requirements stay partial until a paired timing has shown it. One choice was changed
+  the same day because of that condition: a list of more than 10 revisions is a packed history, in
+  the page and in a record of kind 35, instead of the integer encoding used before, which made a
+  commit of many such lists up to 2.8 times as large as on main. A block of a packed history can say
+  that its gaps repeat, because lists of a node that changes at regular intervals took up to 6.9
+  times the bytes of main without it. FMT-243 also says
+  how a page read for modification and a merged page take the entries of their fragments: a run is
+  decoded once, and a merged page has the frame of a page read from storage.
+- Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),
+  [VER-208](VER-versioning-bitemporal.md#ver-208--temporal-axes-across-reverts) and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision).
+  The history of a node lists every revision in which the node changed, also the revisions between
+  a revert's target and the revert, and the revert itself; a reader completes the stored
+  record-to-revisions entry from the last-revert revisions and does the work of one lookup when
+  there was no revert. A temporal axis yields every revision of its range that holds the node; a
+  gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
+  2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
+  `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
+  copied revert. No stored byte changes.
+- Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
+- Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
+  Within one resource incarnation a node key is allocated at most once among committed revisions.
+  The node-key frontier never decreases from one revision to the next, and a revert allocates from
+  the frontier of the last committed revision, not from the one of its target. Path node keys, name
+  keys and index-internal identifiers stay scoped to one revision.
+- Amend [TXN-311](TXN-transactions-durability.md#txn-311--conditional-write-preconditions) and
+  [TXN-403](TXN-transactions-durability.md#txn-403--revert-appends-without-rewriting-history).
+  Both said that a revert restores the node-key frontier of its target, so that later keys may
+  denote other nodes. The engine never did that, and VER-104 now forbids it. The last-revert gate
+  stays, for the remaining reason: a revert republishes records with their older stamps.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every

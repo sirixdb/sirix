@@ -8,6 +8,7 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -103,6 +104,26 @@ final class HeapBitsTest {
       Arrays.fill(actual, FILL);
       HeapBits.unpackBytes(image(values, width, offset, behind), offset, width, actual, from, count);
       assertArrayEquals(expected, actual);
+    }
+  }
+
+  /**
+   * FMT-241 reads single values with one load, in lanes that end eight bytes before the page does.
+   */
+  @ParameterizedTest
+  @MethodSource("everyWidth")
+  void oneLoadReadsEveryPackedValueOfUpToFiftySixBits(final int width) {
+    Assumptions.assumeTrue(width <= BitUnpackSimd.MAX_BIT_WIDTH);
+    final long mask = HeapBits.maskFor(width);
+    for (final int count : COUNTS) {
+      final long[] values = values(new Random(31L * width + count), count);
+      final byte[] page = new byte[3 + HeapBits.packedBytes(count, width) + Long.BYTES];
+      HeapBits.pack(page, 3, values, 0, count, 0, width);
+      final MemorySegment segment = MemorySegment.ofArray(page);
+      for (int i = 0; i < count; i++) {
+        assertEquals(values[i] & mask, BitUnpackSimd.decodeOneLoad(segment, 3, width, mask, i));
+        assertEquals(values[i] & mask, BitUnpackSimd.decodeAt(segment, 3, width, mask, i));
+      }
     }
   }
 

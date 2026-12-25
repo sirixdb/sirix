@@ -287,6 +287,20 @@ public final class BitUnpackSimd {
   }
 
   /**
+   * Scalar unpack of one value with a single unconditional load, for point lookups in lanes the
+   * caller keeps at least {@code Long.BYTES} bytes away from the end of {@code payload}.
+   *
+   * <p>
+   * Serves widths 0 to {@value #MAX_BIT_WIDTH}: such a value and the up to seven bits before it fit
+   * one word. Wider columns and lanes that may end the buffer need {@link #decodeAt}.
+   */
+  public static long decodeOneLoad(final MemorySegment payload, final long valuesByteOffset, final int bitWidth,
+      final long mask, final int index) {
+    final int bitOff = index * bitWidth;
+    return (payload.get(LE.LONG, valuesByteOffset + (bitOff >>> 3)) >>> (bitOff & 7)) & mask;
+  }
+
+  /**
    * Little-endian 64-bit load that tolerates running into the end of the buffer, composing the final
    * partial word byte by byte and zeroing what lies past it.
    *

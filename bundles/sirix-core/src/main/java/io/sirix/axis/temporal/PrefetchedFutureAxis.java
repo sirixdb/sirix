@@ -13,8 +13,9 @@ import static java.util.Objects.requireNonNull;
 /**
  * Look-ahead-prefetch variant of {@link FutureAxis}. Walks revisions ascending from
  * (currentRevision + 1) (or currentRevision when {@code includeSelf == YES}) up to the most-recent
- * revision, yielding the rtx in each revision in which {@code moveTo(nodeKey)} succeeds. Terminates
- * on the first failure (deletion).
+ * revision, yielding the rtx in each revision in which {@code moveTo(nodeKey)} succeeds. A revision
+ * without the node does not end the axis when a later revision published a revert: the axis
+ * continues at that revision (VER-208). Without one it ends there.
  *
  * <p>
  * The look-ahead overlaps the per-revision trx-open cost with consumer-side work via
@@ -24,7 +25,9 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
     extends AbstractTemporalAxis<R, W> {
 
   private final ResourceSession<R, W> resourceSession;
-  private final RevisionPrefetcher<R, W> prefetcher;
+  private final long nodeKey;
+  private final int maxRevision;
+  private RevisionPrefetcher<R, W> prefetcher;
   private boolean drained;
 
   public PrefetchedFutureAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -41,12 +44,18 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
       throw new IllegalArgumentException("maxRevision must be nonnegative");
     }
     this.resourceSession = requireNonNull(resourceSession);
-    final long nodeKey = rtx.getNodeKey();
+    this.nodeKey = rtx.getNodeKey();
+    this.maxRevision = maxRevision;
     final int startRevision = requireNonNull(includeSelf) == IncludeSelf.YES
         ? rtx.getRevisionNumber()
         : rtx.getRevisionNumber() + 1;
+    this.prefetcher = ascendingFrom(startRevision);
+  }
+
+  /** A prefetcher over {@code startRevision}, {@code startRevision + 1}, ... up to the bound. */
+  private RevisionPrefetcher<R, W> ascendingFrom(final int startRevision) {
     final int[] cursor = new int[] {startRevision};
-    this.prefetcher = new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
+    return new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
       final int next = cursor[0];
       if (next > maxRevision) {
         return -1;
@@ -58,21 +67,28 @@ public final class PrefetchedFutureAxis<R extends NodeReadOnlyTrx & NodeCursor, 
 
   @Override
   protected R computeNext() {
-    if (drained) {
-      return endOfData();
-    }
-    final RtxResult<R> result = prefetcher.poll();
-    if (result == null) {
-      drained = true;
+    while (!drained) {
+      final RtxResult<R> result = prefetcher.poll();
+      if (result == null) {
+        break;
+      }
+      if (result.nodeFound) {
+        return result.rtx;
+      }
+      // VER-208: only a revert can bring the node back, so the walk continues at the next revision
+      // that published one. A resource without a revert ends here, as it always did.
+      final int next = RevertRevisions.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
+      result.rtx.close();
+      if (next == RevertRevisions.NONE) {
+        break;
+      }
+      // Release what was fetched ahead inside the gap, then fetch from the revert on.
       prefetcher.close();
-      return endOfData();
+      prefetcher = ascendingFrom(next);
     }
-    if (result.nodeFound) {
-      return result.rtx;
-    }
-    result.rtx.close();
-    prefetcher.close();
+    // The end: release what was fetched ahead and not consumed.
     drained = true;
+    prefetcher.close();
     return endOfData();
   }
 

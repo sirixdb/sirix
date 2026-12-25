@@ -2576,3 +2576,67 @@ smallest > largest becomes >=, which differs only when both are equal, that is f
 distinct value. The original then returns bits(largest - smallest) = bits(0) = 0 and the mutant
 returns 0. The stored width, base and bytes are the same, and at this single boundary input the
 mutant leaves out one constant-time step."""
+
+# VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
+[[mutant]]
+class = "io.sirix.axis.temporal.FutureAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [75]
+description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
+kind = "equivalent"
+checked_at = "d6f21b53fbd8ca7d8fc89d18299f1dd3247a6837"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
+
+[[mutant]]
+class = "io.sirix.axis.temporal.PastAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [63]
+description = "replaced return value with null for io/sirix/axis/temporal/PastAxis::computeNext"
+kind = "equivalent"
+checked_at = "d6f21b53fbd8ca7d8fc89d18299f1dd3247a6837"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
+
+# FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeStarts"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
+justification = """FMT-241: the loop that lists the starts runs at most 128 times, because more
+runs take the start map. One more pass writes the byte at startsAt + runs, the first byte behind the
+starts. With long lists it is the first byte of their ends, which encodeLanes assigns afterwards;
+without them it lies at the end of the lanes and is not written out. The buffer has at least 16 KB
+and lanes without long lists stay below 6 KB (128 codes, 127 lists of nine gaps), so the byte always
+exists. The image is the same, and the cost is one constant-time step at the end of the loop."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "intern"
+descriptor = "(IZI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [75]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
+justification = """The table of lists is probed one place at a time. The mutant probes downwards
+instead of upwards, for insertion and search alike. Either way the search meets every list of the
+same hash before the first empty place, and there always is one, because the table has twice as many
+places as a page has lists. equalsList alone decides which list is found, so the numbers given to
+lists and the page image are the same. The expected length of a probe does not depend on its
+direction, and one step costs the same arithmetic operation."""

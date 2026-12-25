@@ -32,13 +32,17 @@ public final class RecordRevisionsLookup {
   private RecordRevisionsLookup() {}
 
   /**
-   * Fetch the ascending sorted list of revisions in which {@code nodeKey} was created or modified.
-   * Returns {@code null} when the resource has no {@code RECORD_TO_REVISIONS} index entry for the key
-   * (either because {@code storeNodeHistory} is disabled, or the record never existed).
+   * The history of {@code nodeKey} at the revision the cursor reads (VER-207): the ascending list,
+   * without repeats, of the revisions up to that one in which the node was created, written, removed,
+   * or brought back or taken away by a revert. Returns {@code null} when the resource stores no node
+   * history ({@code storeNodeHistory} off, or a writer that records none) or the node changed in no
+   * revision.
    *
    * <p>
-   * The returned array is the live array stored on the {@link RevisionReferencesNode} — callers must
-   * treat it as read-only. Mutating it would corrupt the index.
+   * When no revert was published at or before that revision, this is one lookup and the returned
+   * array is the live array stored on the {@link RevisionReferencesNode}: callers must treat it as
+   * read-only, mutating it would corrupt the index. After a revert the stored entry is completed
+   * through a {@link RevertLineage} and the array is a new one.
    */
   public static int @Nullable [] revisionsFor(final NodeReadOnlyTrx rtx, final long nodeKey) {
     // Resources without storeNodeHistory have no RECORD_TO_REVISIONS index. The
@@ -47,17 +51,54 @@ public final class RecordRevisionsLookup {
     if (!rtx.getResourceSession().getResourceConfig().storeNodeHistory()) {
       return null;
     }
-    return readRevisions(rtx.getStorageEngineReader(), nodeKey);
+    return complete(rtx.getStorageEngineReader(), nodeKey);
   }
 
+  /** As {@link #revisionsFor(NodeReadOnlyTrx, long)}, for the revision {@code reader} reads. */
   public static int @Nullable [] revisionsFor(final StorageEngineReader reader, final long nodeKey) {
     if (!reader.getResourceSession().getResourceConfig().storeNodeHistory()) {
       return null;
     }
-    return readRevisions(reader, nodeKey);
+    return complete(reader, nodeKey);
   }
 
-  private static int @Nullable [] readRevisions(final StorageEngineReader reader, final long nodeKey) {
+  /**
+   * As {@link #revisionsFor(StorageEngineReader, long)}, for a caller that reads many keys of one
+   * reader and shares one lineage among them.
+   *
+   * @param lineage {@link RevertLineage#of} of {@code reader}; {@code null} when it has none
+   */
+  public static int @Nullable [] revisionsFor(final StorageEngineReader reader, final @Nullable RevertLineage lineage,
+      final long nodeKey) {
+    if (!reader.getResourceSession().getResourceConfig().storeNodeHistory()) {
+      return null;
+    }
+    final int[] stored = storedRevisions(reader, nodeKey);
+    return lineage == null
+        ? stored
+        : lineage.complete(nodeKey, stored);
+  }
+
+  private static int @Nullable [] complete(final StorageEngineReader reader, final long nodeKey) {
+    final int[] stored = storedRevisions(reader, nodeKey);
+    // Without a revert this is a field read of the root the reader holds: no page, no allocation.
+    final RevertLineage lineage = RevertLineage.of(reader);
+    if (lineage == null) {
+      return stored;
+    }
+    try {
+      return lineage.complete(nodeKey, stored);
+    } finally {
+      lineage.close();
+    }
+  }
+
+  /**
+   * The record-to-revisions entry stored for {@code nodeKey} in the reader's revision: the writes on
+   * the line of commits that revision descends from. It is the history only when no revert was
+   * published at or before that revision.
+   */
+  static int @Nullable [] storedRevisions(final StorageEngineReader reader, final long nodeKey) {
     final DataRecord record = reader.getRecord(nodeKey, IndexType.RECORD_TO_REVISIONS, 0);
     if (!(record instanceof RevisionReferencesNode rrn)) {
       // Defensive — RECORD_TO_REVISIONS may return a placeholder of a different

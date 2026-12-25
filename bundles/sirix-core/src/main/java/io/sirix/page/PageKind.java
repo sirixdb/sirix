@@ -176,7 +176,7 @@ public enum PageKind {
       out[4] = 0L;
       out[0] = Utils.getVarLong(source); // recordPageKey
       out[1] = source.readInt(); // revision
-      IndexType.getType(source.readByte());
+      readSlottedIndexType(source, out[0]);
       // Read the header even when the caller does not need its bitmap: its positive completeness
       // certificate says whether bounded column reads may trust that no value lives in overflow.
       final byte[] headerBitmapBytes = headerBitmapScratch.get();
@@ -247,7 +247,7 @@ public enum PageKind {
       final long recordPageKey = Utils.getVarLong(source);
       final int revision = source.readInt();
       // indexType: read (not skipped) so the byte is consumed exactly like the full parse does.
-      IndexType.getType(source.readByte());
+      readSlottedIndexType(source, recordPageKey);
 
       // The regions carry their own slot ids, so a single-fragment read needs nothing from here —
       // but a FRAGMENT's populated-slot bitmap decides which fragment owns a slot during versioned
@@ -327,6 +327,15 @@ public enum PageKind {
         }
         throw failure;
       }
+    }
+
+    /** Node history has a page kind of its own (FMT-241); in a slotted page it is damage. */
+    private static IndexType readSlottedIndexType(final BytesIn<?> source, final long pageKey) {
+      final IndexType indexType = IndexType.getType(source.readByte());
+      if (indexType == IndexType.RECORD_TO_REVISIONS) {
+        throw new SirixIOException("page " + pageKey + " holds node history in a slotted record page");
+      }
+      return indexType;
     }
 
     /** Validate the fixed header before it can index any page-sized scratch array. */
@@ -446,7 +455,7 @@ public enum PageKind {
       final boolean offsetTableDedup = true;
       final long recordPageKey = Utils.getVarLong(source);
       final int revision = source.readInt();
-      final IndexType indexType = IndexType.getType(source.readByte());
+      final IndexType indexType = readSlottedIndexType(source, recordPageKey);
 
       final MemorySegmentAllocator memorySegmentAllocator = Allocators.getInstance();
 
@@ -1819,6 +1828,13 @@ public enum PageKind {
       // copies preserved slots from completePageRef for DIFFERENTIAL/INCREMENTAL versioning
       keyValueLeafPage.addReferences(resourceConfig);
 
+      if (keyValueLeafPage.getIndexType() == IndexType.RECORD_TO_REVISIONS) {
+        writeNodeHistory(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null);
+        finishEncoding(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null, encodeStartNanos,
+            encodeStartPosition);
+        return;
+      }
+
       if (TRIE_LANE_DIAG && keyValueLeafPage.getIndexType() == IndexType.DOCUMENT
           && keyValueLeafPage.globalStringDictionaries() != null) {
         // [DIAG] slot 0 as STAGED, before the body encode: the one-page-per-load 22-byte slot is
@@ -2009,6 +2025,31 @@ public enum PageKind {
         PageSectionDiag.recordRecords(populatedCount);
       }
 
+      finishEncoding(resourceConfig, sink, keyValueLeafPage, disposableWriterTable == null, encodeStartNanos,
+          encodeStartPosition);
+    }
+
+    /** Write the page as runs (FMT-241). The salt is kept only on a frame the caller still owns. */
+    private static void writeNodeHistory(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
+        final KeyValueLeafPage page, final boolean ownsFrame) {
+      final MemorySegment frame = page.getSlottedPage();
+      if (ownsFrame) {
+        PageLayout.initializeSalt(frame, resourceConfig.saltRecordPages);
+      }
+      final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
+      encoder.add(page);
+      encoder.write(sink, page.getPageKey(), page.getRevision(),
+          PageLayout.saltForWrite(frame, resourceConfig.saltRecordPages), page.getReferencesMap());
+    }
+
+    /**
+     * Cache the finished encoding where that is allowed and release what only the encoding needed.
+     *
+     * @param ownsFrame whether the page's own frame was encoded, not a disposable copy
+     */
+    private static void finishEncoding(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
+        final KeyValueLeafPage keyValueLeafPage, final boolean ownsFrame, final long encodeStartNanos,
+        final long encodeStartPosition) {
       // Compress the serialized data — but NOT when the page still carries unresolved overflow
       // references (#1076). Their disk keys are only assigned when the OverflowPages are written
       // during the recursive commit, which runs AFTER the parallel pre-serialization pass;
@@ -2017,7 +2058,7 @@ public enum PageKind {
       // time with the real keys (compressStringValues/addReferences are idempotent for the
       // second pass; the revision's symbol table was handed to the page before the first).
       boolean hasUnresolvedOverflowReferences = false;
-      for (final PageReference overflowReference : references.values()) {
+      for (final PageReference overflowReference : keyValueLeafPage.getReferencesMap().values()) {
         if (overflowReference.getKey() == Constants.NULL_ID_LONG || IOStorage.isSpillKey(overflowReference.getKey())) {
           hasUnresolvedOverflowReferences = true;
           break;
@@ -2033,7 +2074,7 @@ public enum PageKind {
       keyValueLeafPage.clearRecordsForGC();
 
       if (PAGE_SECTION_DIAG) {
-        PageSectionDiag.recordFullEncode(keyValueLeafPage.getIndexType().getID(), disposableWriterTable == null
+        PageSectionDiag.recordFullEncode(keyValueLeafPage.getIndexType().getID(), ownsFrame
             ? PageSectionDiag.SER_PATH_WRITE
             : PageSectionDiag.SER_PATH_SNAPSHOT, System.nanoTime() - encodeStartNanos,
             sink.writePosition() - encodeStartPosition, keyValueLeafPage.getPageKey());
@@ -6230,6 +6271,26 @@ public enum PageKind {
       PageKind.serializeDelegate(sink, delegate, type);
 
       PageKind.serializeMaxHotPageKeys(sink, changeLogPage.maxHotPageKeysForSerialization());
+    }
+  },
+
+  /**
+   * A leaf of the record-to-revisions index (FMT-241). In memory it is a {@link KeyValueLeafPage}
+   * whose frame keeps the runs and lists of the image; {@link #KEYVALUELEAFPAGE} writes it, because a
+   * page is chosen for writing by its class.
+   */
+  NODE_HISTORY_PAGE((byte) 21) {
+    @Override
+    public Page deserializePage(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
+        final SerializationType type, final ByteHandler.DecompressionResult decompressionResult) {
+      return NodeHistoryFrame.read(resourceConfig, source,
+          readVersionAndFlagsAllowing(source, NodeHistoryFrame.ALLOWED_FLAGS));
+    }
+
+    @Override
+    public void serializePage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink, final Page page,
+        final SerializationType type) {
+      KEYVALUELEAFPAGE.serializePage(resourceConfig, sink, page, type);
     }
   };
 

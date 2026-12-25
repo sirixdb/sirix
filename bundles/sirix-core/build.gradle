@@ -12,7 +12,7 @@ dependencies {
     api implLibraries.tink
     api implLibraries.fastUtil
     api implLibraries.roaringbitmap
-    implementation implLibraries.integercompression
+    testImplementation implLibraries.integercompression
     implementation implLibraries.zeroAllocationHashing
 
     runtimeOnly implLibraries.logbackClassic
@@ -395,6 +395,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.InlineSlotCopyAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.LifecycleLockAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.NodeHistoryReadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.page.NodeHistoryLookupAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.ValidTimeTimestampAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.CompactImageAllocationBudgetTest'
         includeTestsMatching 'io.sirix.cache.PressureReliefAllocationBudgetTest'
@@ -715,6 +717,8 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/hot/page/HOTLeafLookupAllocationTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/NodeHistoryReadAllocationBudgetTest*.class'
+    exclude 'io/sirix/page/NodeHistoryLookupAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'

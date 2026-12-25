@@ -217,7 +217,7 @@ An empty feature set MUST retain the original seven-byte uber image (kind, V0, z
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Salt reduces identical page images; no uniqueness proof or adversarial tamper-resistance claim is made. CONF owns the default.
 
-A salted record page MUST persist a nonzero 64-bit salt at offset 24 of its 32-byte slotted header. Existing nonzero salt MUST survive copy, reload and rewrite. An unsalted write MUST emit zero. Salt initialization MUST occur on writing, not reading; a random zero is mapped to one. Disabling node hashing MUST NOT remove the page-integrity checksum or salt fields.
+A salted record page MUST persist a nonzero 64-bit salt at offset 24 of its 32-byte slotted header. A salted node-history page (FMT-241) MUST persist it in the salt field of its header; the rest of this requirement holds for it as well. Existing nonzero salt MUST survive copy, reload and rewrite. An unsalted write MUST emit zero. Salt initialization MUST occur on writing, not reading; a random zero is mapped to one. Disabling node hashing MUST NOT remove the page-integrity checksum or salt fields.
 
 ### FMT-207 — Strict reference decoding
 
@@ -1379,6 +1379,195 @@ that of its plain form. Repeat updates, deletes, revert, reopen and an interrupt
 all four versioning strategies against a model. Count allocations, page reads and executed
 instructions against the plain form.
 
+### FMT-241 — Node-history page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryLanes.java); [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NODE_HISTORY_PAGE`, `writeNodeHistory`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`REVISION_REFERENCES_NODE`
+- **Verified by:** [RevisionListCodecConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RevisionListCodecConformanceTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java); [NodeHistoryCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/NodeHistoryCrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [NodeHistoryFirstPageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-24. The maintainer decided on 2026-12-25 on the layout and on the recommendation in each of its [13 choices](../docs/NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently); they can change until the format is frozen, and hold on the condition that neither a read nor a commit is measurably slower than on main. The encoding of long lists was changed after that decision to hold the condition, and awaits confirmation. It stays partial until a paired timing has shown that. It replaces the slotted record page (page kind 1) for index type 3; stores written before are not read (FMT-401, FMT-404). The counts behind it and the choices a maintainer could take differently are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md). XML resources write no node history ([VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)), so the page holds JSON history only.
+
+A leaf page of the record-to-revisions index (index type 3) MUST be written as a *node-history
+page*: page kind `21`. A page of kind 1 MUST NOT carry index type 3 and a reader MUST refuse one
+that does. A node-history page covers the 1,024 consecutive node keys of its page key. For each of
+them it says one of three things: *no entry*, *removed*, or a *revision list*, which is one or more
+strictly ascending revisions from 0 to 2^31 - 1. "Removed" and "no entry" differ in a page
+fragment: a removed entry hides an older fragment's entry, a missing one does not. The document
+root, node 0, has no history. The first page of a new resource MUST say "removed" for it and
+nothing else: a fragment that says something of all 1,024 nodes is complete and is read without
+older ones, and the first page would otherwise never be.
+
+*Runs.* A *run* is a maximal group of neighbouring node keys that say the same. Only the first slot
+of a run and what the run says are stored. Slots before the first stored run have no entry, and the
+first stored run is never "no entry". Every distinct list is stored once per page.
+
+*Bytes.* All multi-byte integers are little-endian. `varint` is an unsigned LEB128 integer of
+minimal length. `bits(n)` is the number of bits of n without leading zeros, and `bits(0)` is 0. A
+*packed lane* of n values of width w occupies ceil(n·w / 8) bytes; value i starts at bit i·w, least
+significant bit first, and the unused bits of the last byte are zero. The image consists of the
+fields below in this order and ends after the last one.
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| page kind, version, flags | 3 | FMT-201. Flag `0x01`: some run is removed. `0x02`: the page has long lists. `0x04`: the page has overflow references. `0x80`: an extension block follows (FMT-203). Every other bit is zero |
+| page key | varint | 0 to 2^53 - 1 |
+| page revision | varint | 0 to 2^31 - 1 |
+| salt | 8 | FMT-206 |
+| run counts | 4 varints | how many runs start in slots 0–255, 256–511, 512–767 and 768–1023; each 0 to 256. Their sum is R |
+| short lists | varint | S, the lists of 1 to 10 revisions, 0 to R |
+| base, first width, delta count, delta width | varint, byte, varint, byte | only when S > 0. The smallest first revision of a short list; the width F of the lane *firsts*; the number T of deltas, 0 to 9·S; the width W of the lane *deltas*, a byte that is present only when T > 0. F and W are 0 to 31 |
+| long lists | 2 varints | only with flag `0x02`: L, the lists of 11 or more revisions, 1 to R, and the number B of the bytes of all of them |
+| codes | lane, R values | what each run says: 0 no entry, 1 to S a short list, S+1 to S+L a long list, S+L+1 removed. The width is bits(S + L), or bits(S + L + 1) with flag `0x01` |
+| firsts | lane, S values, width F | first revision of each short list minus the base |
+| ends | lane, S+1 values, width bits(T) | only when T > 0: value 0 is 0, value i the number of deltas of the short lists 1 to i |
+| deltas | lane, T values, width W | for each short list in turn, each revision after the first minus its predecessor minus 1 |
+| starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
+| long ends | lane, L+1 values, width bits(B) | only with flag `0x02`: value 0 is 0, value i the number of bytes of the long lists 1 to i |
+| long bytes | B | only with flag `0x02`: each long list as a *packed history* |
+| overflow count, slots, keys | varint, 2 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the slots in ascending order; the keys of their overflow pages in the same order. Such a slot has no entry in the runs |
+
+*Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
+first revision, and then blocks for the gaps in front of the further revisions, each gap a revision
+minus its predecessor minus 1. The gaps are taken in groups of 32; the last group is what is left. A
+block covers one group and holds its g gaps, or it covers several groups whose gaps repeat, and holds
+the first g of them:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| head | 1 | Bits 0–4: the width w. Bit 5: the block has outliers. Bit 6: its gaps repeat. Bit 7 is zero |
+| period, groups | 2 | only when gaps repeat. Bits 0–5 of the first byte: the period p, 1 to 32. Bit 6: the first gap of the block stands alone in front of the repetition, only in the first block of a list. Bit 7 is zero. The block holds g = p gaps, or p + 1 with bit 6, at most 32 and fewer than it covers. The second byte: how many groups it covers, 1 to 64, none of them empty |
+| outlier width, outlier count | 2 | only with outliers: e, 1 to 31 - w, and x, 1 to g |
+| low bits | lane, g values, width w | the lowest w bits of each gap |
+| outliers | lane, x values, width 5 + e | only with outliers, for each gap of more than w bits, in ascending order: its number in the block in the lowest 5 bits, and above them the gap without its lowest w bits |
+
+Each further gap that a repeating block covers equals the gap p places before it.
+
+A few long gaps among short ones therefore do not widen the others, and a node that changes at
+regular intervals costs the same few bytes however often it changed. The width e MUST be the
+smallest that holds the outliers. Of all widths w the writer MUST take the one that makes the block
+shortest, and of several the largest. Of all repetitions that begin at a block and cover at least 8
+gaps more than they hold the writer MUST look at the one that covers the most groups, among these at
+the one with the shortest period, and with a gap standing alone only if that period does not hold
+for it. It MUST write that repetition if it takes fewer bytes than the block of the first group
+alone would, plus one for each further group, and the block of one group otherwise. A repetition
+therefore never makes a list longer. A record of kind 35 with more than 10 revisions, which exists
+in overflow pages and in pages under modification, carries the same bytes behind its kind, a
+compression flag of 1 and their number as an i32, so a list moves between record and page without
+being decoded.
+
+Short lists MUST be numbered from 1 in the order in which the runs first use them, and long lists
+likewise from S+1. The first and delta widths MUST be the smallest that hold their lane. One
+content therefore has one image, apart from the salt.
+
+*Limits.* A list whose record image (record kind 35) exceeds the inline limit of 1,023 bytes MUST be
+kept in an overflow page, as every oversized record is. No list takes more bytes as a packed history
+than in the integer encoding of the record kind before 1.0, so no list needs an overflow page that
+did not need one. A page whose slotted working form had no room for an entry
+keeps that entry in an overflow page as well. Every entry costs fewer bytes here than in the
+slotted form, so whatever that form holds fits a node-history page and its largest page frame. A
+writer MUST refuse to write, before any byte of the page is emitted, an entry that is neither a
+removed marker nor a revision list, and a list that is empty, not strictly ascending or holds a
+negative revision.
+
+*Room left.* Flag bits `0x08` to `0x40` are unassigned, and a 1.0 reader refuses them. A lane of
+values beside the lists, or an encoding of the whole page, would take one of them under FMT-403.
+
+**Acceptance criteria.** Pin the bytes of an empty page, a full page of one run, a page with every
+section, and a page whose lists use width 0 and width 31. For arbitrary contents compare the page
+with a plain map after writing and reading; cover every width, 0, 1, 128, 129 and 1,024 runs, lists of 10 and
+11 revisions, blocks of 31, 32 and 33 gaps with and without outliers, gaps that repeat with every period up to 34 in front of, behind and between others, revisions 0 and 2^31 - 1 and both sides of the inline limit. Require equal images
+for equal contents whatever the order of the writes. Require the same histories under each
+versioning strategy, after deletes, reverts, a crash and a cold reopen. Require that a page of kind
+1 with index type 3 is refused.
+
+### FMT-242 — Refusal of a damaged node-history page
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`read`, `checkRunsAndMarkSlots`, `checkShortLists`, `checkLongLists`, `lookup`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readSlottedIndexType`
+- **Verified by:** [NodeHistoryPageRefusalConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageRefusalConformanceTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-24 with FMT-241, and decided with it on 2026-12-25. The page checksum (FMT-202) finds accidental damage first; these rules hold when the checksum is off or matches.
+
+A reader MUST check a node-history page before it exposes any entry, and MUST refuse the page with
+an error that names the page key and what is wrong when one of the following does not hold. A
+refused page keeps no memory frame. It MUST check a count
+against its limit and against the bytes that remain before it allocates for the count or reads the
+field it describes, and it MUST NOT return an empty or shortened history for a refused page.
+
+1. The envelope, every count and every width of FMT-241 is within its limits, every varint has its
+   minimal length, and the image ends exactly after its last field. The lanes fit the largest page
+   frame, 256 KiB.
+2. Within each quarter of the slots the starts ascend strictly. A map of starts has in each quarter
+   as many bits as the run count of the quarter says.
+3. No run's code exceeds the largest code of the page, neighbouring runs have different codes, and
+   the first run has an entry.
+4. Lists are numbered in the order of first use and every list is used. With flag `0x01` some run is
+   removed.
+5. The smallest value of *firsts* is 0; the widths F and W are the smallest that hold their lanes;
+   unused bits are zero.
+6. *Ends* starts at 0, never descends, gives no list more than 9 deltas and ends at T. No revision
+   of a short list exceeds 2^31 - 1.
+7. *Long ends* starts at 0, ascends strictly and ends at B. A long list has at most 1,017 bytes, its
+   number of revisions is a varint of minimal length and at least 11, and no more than its bytes can
+   hold: 1 plus 683 for each byte behind the number and the first revision, because the shortest
+   block that covers 64 groups has three bytes.
+8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs.
+
+The revisions inside a long list are decoded by the lookup that asks for the list. That lookup MUST
+refuse a list whose bytes do not follow the rules of a packed history, do not end with its last block,
+or lead to a revision above 2^31 - 1. A width that is not the best one is no damage that a lookup has
+to find. A revision above the page revision is not damage: the first pages of a resource carry an
+earlier revision than their entries.
+
+**Acceptance criteria.** For each rule write by hand an image that breaks only this rule and
+require a refusal. Refuse every proper prefix of a valid image and every image with a byte
+appended. For seeded single-byte changes require a refusal or a page whose every lookup returns or
+refuses; no other error and no allocation beyond the bounds above.
+
+### FMT-243 — Node history is read in place
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeHistoryFrame.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryFrame.java):`lookup`; [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`readNodeHistory`, `mergeNodeHistory`, `copyNodeHistoryRuns`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getEncodedNodeHistory`
+- **Verified by:** [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryLookupAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryLookupAllocationBudgetTest.java); [NodeHistoryReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadWorkBudgetTest.java); [NodeHistoryReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryReadAllocationBudgetTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-24 with FMT-241. Instruction and cache-line counts are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md#work-per-lookup); they are counts of named pages on one machine. The maintainer accepted the form on 2026-12-25 on the condition that neither reads nor commits are measurably slower than on main; the paired timing that shows it has to follow, and the requirement is partial until then.
+
+A page read from storage MUST keep the lanes of FMT-241 encoded in memory, as they are stored. A
+lookup finds its run without a search, so that its work does not grow with the runs of the page,
+and reads the run's code and its list; it MUST NOT expand the page or a lane. The memory frame MAY
+hold, in front of the lanes, the ordinary page header, a populated-slot bitmap, the offsets of the
+lanes, and a map of the 1,024 slots with one bit for each start and the number of starts before
+each word, all derived on load. A lookup does not read the lane *starts*, which therefore stands
+behind the lanes that it reads. A page under modification keeps the slotted form of an
+uncommitted page and is encoded when it is written.
+
+A lookup of one node's history MUST allocate nothing beyond the record it returns and its revision
+array, for a list of at most 10 revisions, and MUST read no page that the same lookup in a slotted
+page would not read. Reading a page whose fragments have to be merged MUST combine them in the
+encoded form: for each node key the newest fragment that says something wins, whether it says a
+list, "removed" or an overflow reference. The result MUST answer as the pages of the versioning
+strategy (VER chapter) answer, and its frame MUST be the one that a page with the same entries has
+when it is read from storage. A merged page that exceeds the largest page frame takes the slotted
+form of a page under modification, and an entry without room there an overflow page in memory.
+
+A fragment that is read for modification gives its entries to the slotted page run by run: the list
+of a run MUST be decoded at most once, whatever the number of its nodes. The slotted page MUST then
+hold what it would hold if each node had been copied by itself: the slots that a newer fragment has
+filled keep their entries, the heap counts no byte of a replaced entry as used, and the marks of the
+slots to preserve stand for the same nodes.
+
+**Acceptance criteria.** Budgets for page reads and for allocated bytes of a lookup, cold and warm.
+For arbitrary fragments, in which a newer one adds, replaces, removes and moves entries to overflow
+pages, compare the merged page with a plain map, and its frame with the frame of the same entries
+read from one page. Copy arbitrary choices of slots from an arbitrary page into an arbitrary slotted
+page and compare entries, heap counters, marks and the written image with a plain model.
+
 ### FMT-301 — HOT fanout legality
 
 - **Level:** MUST
@@ -1807,6 +1996,7 @@ The forms removed with this requirement:
 | change-log flags | two slots per exceptional record, keys of 13 bytes | never looks these keys up; the header of format 4 is refused first |
 | change-log header and slab | format 4, entries as rows | refuses every format other than 5 |
 | group keys of temporal aggregates and of the change log | item codes 1, 2 and 3 with eight-byte integers and four-byte string lengths; change-log slab format 4 | refuses the codes (FMT-603) and the slab format |
+| leaf page of the record-to-revisions index | a record page (page kind 1) with index type 3 (replaced by FMT-241) | refuses the page |
 | temporal aggregate slots | format 5: parts with the `TAP1` and `TAD1` magic, heads and part keys with eight-byte numbers | refuses the header slot, and each such part and head by itself (FMT-602, FMT-604) |
 
 **Acceptance criteria.** For each row write, by hand, an image in the removed form and require a
@@ -2182,6 +2372,9 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-238 | See [FMT-238 evidence and remaining gaps](#fmt-238--change-log-flag-blocks). | partial |
 | FMT-239 | No existing test mapped. **Planned:** ChangeLogLeafLaneTest, disabled until HOT leaves can be stored as lanes. | proposed |
 | FMT-240 | See [FMT-240 evidence and remaining gaps](#fmt-240--integer-lane-of-a-projection-column-body). | partial |
+| FMT-241 | See [FMT-241 evidence and remaining gaps](#fmt-241--node-history-page). | partial |
+| FMT-242 | See [FMT-242 evidence and remaining gaps](#fmt-242--refusal-of-a-damaged-node-history-page). | partial |
+| FMT-243 | See [FMT-243 evidence and remaining gaps](#fmt-243--node-history-is-read-in-place). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

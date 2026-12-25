@@ -1,7 +1,7 @@
 Immutable compatibility fixture: compat-1-0-store.zip
 Producer: the sirix-core 1.0 format writer, through FormatCompatibilityFixtureTest.writeFixture
 (run with -Dsirix.format.writeCompatFixture=<directory>).
-SHA-256: 7d28b3a4bf40bdaaa9b09651d5c6fad2f4e1b3c6e652afce2dfcb1e2731f1bc6
+SHA-256: 395e7b919d532749cdb5c9d03d4986eca40a5bb121a1d3363aaef8504357e24d
 
 A whole database as a 1.0 writer leaves it: database settings, one JSON resource "fixture"
 with its resource settings, data file, revisions file, index definitions and update-operation
@@ -12,6 +12,10 @@ Revision 1 holds:
 [{"name":"first","from":1,"to":100},{"name":"second","from":2,"to":200}]
 The first name becomes "revised" in revision 2 and "third" in revision 3.
 The uber page carries no feature word and no extension block.
+
+It replaces the first archive (SHA-256 7d28b3a4...1bc6), whose node-history pages were slotted
+record pages of kind 1. FMT-241 retired that form, and 1.0 keeps one format and reads no older
+development store.
 
 Do not regenerate with a later writer: FMT-403 makes this the store an earlier writer left.
 FormatCompatibilityFixtureTest compares the archive with the SHA-256 above, so a regenerated
@@ -25,5 +29,5 @@ The test extracts a private copy for each rule and never changes the archive:
   incompat, readOnlyCompat or compat word.
 The beacons and the settings change are written by hand from FMT-107, FMT-205 and CONF-102.
 
-readers-1-0-format.zip stays the page-reader oracle of LegacyPageReadersFixtureTest; its
-settings file predates FMT-209, so it is not a whole 1.0 store.
+readers-1-0-format.zip is the page-reader oracle of LegacyPageReadersFixtureTest, with Dewey IDs
+and without node hashes.

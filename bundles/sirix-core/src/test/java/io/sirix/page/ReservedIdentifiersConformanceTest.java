@@ -168,7 +168,7 @@ final class ReservedIdentifiersConformanceTest {
         "page kind ID 20 is reserved for redirect pages", "page kind 20");
     assertEquals(1, source.position(), "the refusal comes before any byte behind the kind is read");
 
-    for (final int id : new int[] {0, 21, 22, 127, 128, 255}) {
+    for (final int id : new int[] {0, 22, 23, 127, 128, 255}) {
       final String what = "page kind " + id;
       final String message = refusalOf(IllegalStateException.class, () -> PageKind.getKind((byte) id), what);
       // An ID that is neither assigned, retired nor reserved keeps the refusal it always had.

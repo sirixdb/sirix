@@ -46,7 +46,14 @@ public final class RevisionReferencesNode implements DataRecord {
     throw new UnsupportedOperationException();
   }
 
+  /**
+   * Record that {@code revision} wrote the record. A revision is listed once however often its commit
+   * writes the record (VER-207).
+   */
   public RevisionReferencesNode addRevision(final int revision) {
+    if (revisions.length > 0 && revisions[revisions.length - 1] == revision) {
+      return this;
+    }
     final int[] copy = new int[revisions.length + 1];
     System.arraycopy(revisions, 0, copy, 0, revisions.length);
     copy[copy.length - 1] = revision;

@@ -4817,6 +4817,13 @@ final class JsonNodeTrxImpl extends
       moveToDocumentRoot();
       replayCheckpoint("derived-state-finalized");
       replayCheckpoint("before-publish");
+      if (source.getStorageEngineReader()
+                .getActualRevisionRootPage()
+                .getLastRevertRevision() == manifest.targetRevision()) {
+        // TXN-406: the source commit published a revert, so its copy publishes one too. History
+        // readers and the conditional-write gate then answer in the copy as in the source.
+        storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+      }
       commit();
       replaySourceResource = manifest.sourceResource();
       replaySourceIdentity = manifest.sourceIdentity();

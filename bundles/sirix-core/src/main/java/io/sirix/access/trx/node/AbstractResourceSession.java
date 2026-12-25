@@ -1,5 +1,6 @@
 package io.sirix.access.trx.node;
 
+import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.page.StoreFeatures;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.ResourceAccessScope;
@@ -55,7 +56,6 @@ import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.StorageType;
 import io.sirix.io.Writer;
 import io.sirix.metrics.TransactionMetrics;
-import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.Node;
 import io.sirix.page.RevisionRootPage;
@@ -1277,9 +1277,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     assertNotClosed();
 
     // The RECORD_TO_REVISIONS index only exists when the resource was created with
-    // storeNodeHistory; otherwise the trie infrastructure is shared across index types and a
-    // lookup could return an unrelated record, so guard up-front (mirrors RecordRevisionsLookup).
-    if (!resourceConfig.storeNodeHistory()) {
+    // storeNodeHistory and its writer records it; otherwise the trie infrastructure is shared across
+    // index types and a lookup could return an unrelated record, so guard up-front.
+    if (!storesNodeHistory()) {
       return EMPTY_INT_ARRAY;
     }
 
@@ -1288,19 +1288,24 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return EMPTY_INT_ARRAY;
     }
 
-    // RECORD_TO_REVISIONS is itself versioned; reading it at the most recent revision yields the
-    // complete set of revisions in which the record was ever created or modified.
+    // VER-207: the history at the most recent revision. The entry stored there is the history only
+    // while no revert was published; the lookup completes it otherwise.
     try (final StorageEngineReader reader = beginStorageEngineReader(newest)) {
-      final DataRecord record = reader.getRecord(nodeKey, IndexType.RECORD_TO_REVISIONS, 0);
-      if (record instanceof RevisionReferencesNode revisionReferences) {
-        final int[] revisions = revisionReferences.getRevisions();
-        if (revisions != null && revisions.length > 0) {
-          // Defensive copy — the array on the node is the live, read-only index entry.
-          return revisions.clone();
-        }
-      }
-      return EMPTY_INT_ARRAY;
+      final int[] revisions = RecordRevisionsLookup.revisionsFor(reader, nodeKey);
+      // Defensive copy — without a revert the array is the live, read-only index entry.
+      return revisions == null
+          ? EMPTY_INT_ARRAY
+          : revisions.clone();
     }
+  }
+
+  /**
+   * Whether this resource keeps a stored node history (VER-207): the resource was created with
+   * {@code storeNodeHistory} and its writer records the record-to-revisions index. Without one the
+   * history scans visit every revision.
+   */
+  protected boolean storesNodeHistory() {
+    return resourceConfig.storeNodeHistory();
   }
 
   @Override
@@ -1308,7 +1313,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     requireNonNull(visitor);
     assertNotClosed();
 
-    if (resourceConfig.storeNodeHistory()) {
+    if (storesNodeHistory()) {
       // Fast path: only the revisions in which the record actually changed need to be read; its
       // value is unchanged in between.
       for (final int revision : getRecordChangeRevisions(nodeKey)) {
@@ -1348,7 +1353,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return;
     }
 
-    if (resourceConfig.storeNodeHistory()) {
+    if (storesNodeHistory()) {
       // Each entry in the change set starts a run that holds until the revision before the next
       // change (or the most recent revision for the final entry). The record is read once per run.
       final int[] changeRevisions = getRecordChangeRevisions(nodeKey);

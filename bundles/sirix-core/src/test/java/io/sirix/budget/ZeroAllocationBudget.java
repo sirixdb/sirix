@@ -226,7 +226,7 @@ public final class ZeroAllocationBudget {
   }
 
   /** CONV-306 clauses 1 and 2: refuse a JVM this lane does not describe. */
-  static void checkLane(final Lane lane) {
+  public static void checkLane(final Lane lane) {
     final HotSpotDiagnosticMXBean vm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
     final String tiered = option(vm, "TieredCompilation");
     final String stopAtLevel = option(vm, "TieredStopAtLevel");
