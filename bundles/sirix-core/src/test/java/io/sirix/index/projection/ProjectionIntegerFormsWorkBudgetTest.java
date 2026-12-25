@@ -127,7 +127,7 @@ final class ProjectionIntegerFormsWorkBudgetTest {
   @Test
   void aLoadForEachCodeIsCounted() throws Exception {
     WorkCapture.of(EngineWorkCounters.PROJECTION_CODES_LOADED_ONE_BY_ONE).call(() -> {
-      ProjectionIndexRowGroupCodec.unpackLoaded(new byte[5 * ROWS], 0, ROWS, 40, 0, new long[ROWS], 0);
+      ProjectionIndexRowGroupCodec.unpackInto(new byte[5 * ROWS], 0, ROWS, 40, 0, new long[ROWS], 0, 57);
       return null;
     })
                .work()

@@ -1727,11 +1727,11 @@ final class ProjectionIndexRowGroupCodec {
   }
 
   /**
-   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} for codes of 1 to 56 bits with a
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} for codes of 29 to 56 bits with a
    * load for each. Where a load is one instruction, that takes fewer of them than to carry the rest
    * of a word from code to code. The run has to lie inside {@code src}.
    */
-  static void unpackLoaded(final byte[] src, final int pos, final int count, final int width, final long base,
+  private static void unpackLoaded(final byte[] src, final int pos, final int count, final int width, final long base,
       final long[] out, final int outOff) {
     if (ProjectionColumnStore.segmentDiagEnabled()) {
       CODES_LOADED_ONE_BY_ONE.add(count);
@@ -1744,9 +1744,9 @@ final class ProjectionIndexRowGroupCodec {
       out[outOff + i] = base + ((getLongLE(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask);
       bitPos += width;
     }
-    for (; i < count; i++) {
+    // The first code that is not loadable has 56 bits or fewer behind its start: room for one.
+    if (i < count) {
       out[outOff + i] = base + ((lastWord(src, pos + (bitPos >>> 3)) >>> (bitPos & 7)) & mask);
-      bitPos += width;
     }
   }
 
