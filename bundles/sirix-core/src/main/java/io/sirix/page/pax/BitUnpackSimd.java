@@ -390,6 +390,46 @@ public final class BitUnpackSimd {
     }
   }
 
+  /**
+   * Unpack {@code count} values of at most eight bits into one byte each of {@code out}, from index
+   * {@code from}. Reads the layout of {@link #pack}, eight values at a time without a loop over them.
+   *
+   * @param bitWidth bits per value, 0 to 8; 0 reads nothing and yields zeros
+   * @throws IllegalArgumentException if the width is out of range
+   * @throws IndexOutOfBoundsException if a range leaves its array
+   */
+  public static void unpackBytes(final byte[] in, final int inOffset, final int bitWidth, final byte[] out,
+      final int from, final int count) {
+    if (bitWidth < 0 || bitWidth > Byte.SIZE) {
+      throw new IllegalArgumentException("Bit width " + bitWidth);
+    }
+    Objects.checkFromIndexSize(from, count, out.length);
+    Objects.checkFromIndexSize((long) inOffset, ((long) count * bitWidth + 7L) >>> 3, in.length);
+    if (bitWidth == 0) {
+      Arrays.fill(out, from, from + count, (byte) 0);
+      return;
+    }
+    // Eight values lie side by side in the low bits. Halves move apart, then quarters, then values.
+    final long fours = maskFor(4 * bitWidth);
+    final long twos = maskFor(2 * bitWidth) * 0x0000_0001_0000_0001L;
+    final long ones = maskFor(bitWidth) * 0x0001_0001_0001_0001L;
+    int position = inOffset;
+    int at = from;
+    for (int left = count; left > 0; left -= Byte.SIZE, position += bitWidth, at += Byte.SIZE) {
+      long word = heapWord(in, position);
+      word = word & fours | (word & fours << 4 * bitWidth) << Integer.SIZE - 4 * bitWidth;
+      word = word & twos | (word & twos << 2 * bitWidth) << Short.SIZE - 2 * bitWidth;
+      word = word & ones | (word & ones << bitWidth) << Byte.SIZE - bitWidth;
+      if (left >= Byte.SIZE) {
+        HEAP_LONG.set(out, at, word);
+      } else {
+        for (int i = 0; i < left; i++, word >>>= Byte.SIZE) {
+          out[at + i] = (byte) word;
+        }
+      }
+    }
+  }
+
   private static void checkRanges(final long[] values, final int from, final int count, final int bitWidth,
       final byte[] packed, final int packedOffset) {
     if (bitWidth < 0 || bitWidth > Long.SIZE) {
@@ -400,8 +440,12 @@ public final class BitUnpackSimd {
   }
 
   private static long heapWord(final byte[] in, final int position) {
-    if (position <= in.length - Long.BYTES) {
+    final int last = in.length - Long.BYTES;
+    if (position <= last) {
       return (long) HEAP_LONG.get(in, position);
+    }
+    if (last >= 0) {
+      return (long) HEAP_LONG.get(in, last) >>> (position - last) * Byte.SIZE;
     }
     long word = 0L;
     for (int k = in.length - position - 1; k >= 0; k--) {

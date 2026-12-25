@@ -59,6 +59,44 @@ final class BitPackHeapTest {
     }
   }
 
+  @Property(tries = 2000)
+  void narrowValuesUnpackToBytes(@ForAll @IntRange(max = 8) final int width,
+      @ForAll @IntRange(max = 100) final int count, @ForAll @IntRange(max = 9) final int offset,
+      @ForAll @IntRange(max = 3) final int from, @ForAll final long seed) {
+    final long[] values = values(new Random(seed), count);
+    final int end = offset + NumberRegion.packedBytes(count, width);
+    final byte[] packed = new byte[end + 9];
+    Arrays.fill(packed, FILL);
+    BitUnpackSimd.pack(values, 0, count, width, packed, offset);
+    final byte[] expected = new byte[from + count + 2];
+    Arrays.fill(expected, FILL);
+    for (int i = 0; i < count; i++) {
+      expected[from + i] = (byte) (values[i] & BitUnpackSimd.maskFor(width));
+    }
+    // Once with bytes behind the run and once with the run ending the array.
+    for (final byte[] source : new byte[][] {packed, Arrays.copyOf(packed, end)}) {
+      final byte[] actual = new byte[expected.length];
+      Arrays.fill(actual, FILL);
+      BitUnpackSimd.unpackBytes(source, offset, width, actual, from, count);
+      assertArrayEquals(expected, actual);
+    }
+  }
+
+  @Test
+  void rangesAndWidthsOfBytesAreChecked() {
+    final byte[] bytes = new byte[4];
+    final byte[] values = new byte[4];
+    for (final int width : new int[] {-1, 9}) {
+      assertThrows(IllegalArgumentException.class, () -> BitUnpackSimd.unpackBytes(bytes, 0, width, values, 0, 1));
+    }
+    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.unpackBytes(bytes, 1, 8, values, 0, 4));
+    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.unpackBytes(bytes, 4, 1, values, 0, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.unpackBytes(bytes, 0, 1, values, 1, 4));
+    assertThrows(IndexOutOfBoundsException.class, () -> BitUnpackSimd.unpackBytes(bytes, 0, 1, values, -1, 1));
+    BitUnpackSimd.unpackBytes(bytes, 0, 8, values, 0, 4);
+    BitUnpackSimd.unpackBytes(bytes, 4, 0, values, 4, 0);
+  }
+
   @Test
   void layoutIsFrozen() {
     final byte[] three = new byte[2];
