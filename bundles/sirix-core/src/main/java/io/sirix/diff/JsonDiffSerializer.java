@@ -256,9 +256,6 @@ public final class JsonDiffSerializer {
   private void select(final JsonArray operations, final SirixDeweyID root, final long maxDepth,
       final List<SelectedOperation> selected) {
     for (final var element : operations) {
-      if (requestWork != null) {
-        requestWork.check();
-      }
       final JsonObject operation = element.getAsJsonObject();
       final SirixDeweyID id = deweyId(operation);
       if (id.isDescendantOrSelfOf(root) && id.getLevel() - root.getLevel() <= maxDepth) {

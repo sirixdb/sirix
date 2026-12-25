@@ -190,7 +190,7 @@ final class DiffReadPageCandidates {
 
   /**
    * A removed record is stored in serialized form: the slot directory names no kind for it, its first
-   * byte does.
+   * byte does. A live record close to the largest inline size can be stored in that form as well.
    */
   private static boolean isTombstone(final KeyValueLeafPage page, final int slot) {
     if (page.getSlotNodeKindId(slot) != 0 || !page.isSlotSet(slot)) {

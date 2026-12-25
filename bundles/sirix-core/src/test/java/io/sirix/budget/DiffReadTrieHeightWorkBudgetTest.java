@@ -10,6 +10,8 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.counts.CountModel;
 import io.sirix.io.StorageType;
+import io.sirix.page.ChunkedBodyConfig;
+import io.sirix.page.PageKind;
 import io.sirix.service.json.serialize.DiffReadSerializer;
 import io.sirix.service.json.serialize.DiffReadWork;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -49,7 +51,7 @@ final class DiffReadTrieHeightWorkBudgetTest {
   @TempDir
   Path directory;
 
-  private record Work(long reads, long hiddenReads, JsonObject body) {
+  private record Work(long reads, long hiddenReads, long checks, JsonObject body) {
   }
 
   private record Keys(long branch, long tail) {
@@ -58,6 +60,28 @@ final class DiffReadTrieHeightWorkBudgetTest {
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void aPairOfDifferentTrieHeightsReadsInProportionToTheChange(final StorageType storage) {
+    assertReadsFollowTheChange(storage);
+  }
+
+  /**
+   * The same under the opt-in chunk-framed body, where a removed record is known only once its part
+   * of the page is expanded.
+   */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void aPairOfDifferentTrieHeightsReadsTheSameUnderTheChunkFramedBody(final StorageType storage) {
+    final boolean previous = ChunkedBodyConfig.setEnabledForTesting(true);
+    try {
+      final long written = PageKind.chunkedBodiesWritten();
+      assertReadsFollowTheChange(storage);
+      assertTrue(PageKind.chunkedBodiesWritten() > written,
+          "no record page was written chunk-framed, so this case would prove nothing");
+    } finally {
+      ChunkedBodyConfig.setEnabledForTesting(previous);
+    }
+  }
+
+  private void assertReadsFollowTheChange(final StorageType storage) {
     final Path path = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (var database = Databases.openJsonDatabase(path)) {
@@ -95,6 +119,11 @@ final class DiffReadTrieHeightWorkBudgetTest {
               final long children = 2 + 2 + APPENDED;
               final long bound = 8 * (APPENDED * (2 + 1) + (2 + children) + children + (2 + 2 + APPENDED)) + 16;
               assertTrue(work.reads <= bound, message + ": " + work.reads + " record reads, allowed " + bound);
+              // The request looks for its cancellation once for each page reference and each leaf it
+              // compares: here those of one inner page and three leaves, and a few times beside them.
+              final long comparisons = Constants.INP_REFERENCE_COUNT + 3 + 16;
+              assertTrue(work.checks <= comparisons,
+                  message + ": " + work.checks + " page comparisons, allowed " + comparisons);
               if (history == 0) {
                 baseline[pair] = work.reads;
               } else {
@@ -147,7 +176,7 @@ final class DiffReadTrieHeightWorkBudgetTest {
 
   private static Work read(final JsonResourceSession session, final int oldRevision, final int newRevision,
       final Keys keys) {
-    final long[] reads = new long[2];
+    final long[] reads = new long[3];
     final var observer = new DiffReadWork.Observer() {
       @Override
       public void recordRead(final long key) {
@@ -161,9 +190,12 @@ final class DiffReadTrieHeightWorkBudgetTest {
     try (var before = session.beginNodeReadOnlyTrx(oldRevision);
         var after = session.beginNodeReadOnlyTrx(newRevision)) {
       new DiffReadSerializer(before, after, "db", session.getResourceConfig().getName(), 0, false, -1, false, -1, false,
-          3, 5000, 8, false, output, new DiffReadWork(() -> false, observer)).serialize();
+          3, 5000, 8, false, output, new DiffReadWork(() -> {
+            reads[2]++;
+            return false;
+          }, observer)).serialize();
     }
-    return new Work(reads[0], reads[1],
+    return new Work(reads[0], reads[1], reads[2],
         JsonParser.parseString(output.toString(StandardCharsets.UTF_8)).getAsJsonObject());
   }
 }

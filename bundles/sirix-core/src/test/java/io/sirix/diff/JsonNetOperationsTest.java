@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -176,6 +177,60 @@ class JsonNetOperationsTest {
       assertEquals("c", update.get("name").getAsString());
       assertTrue(!update.has("value") && !update.has("type"), "an unchanged value is not reported: " + update);
     });
+  }
+
+  /** An earlier build compared the notation of numbers, and its files stay as they are. */
+  @Test
+  @Verifies("JAPI-307")
+  void aFileThatRecordsAnEqualNumberAsUpdateIsServedWithoutIt() throws IOException {
+    afterCommit("{\"a\":1,\"b\":2,\"c\":3}", writer -> {
+      writer.moveTo(2);
+      writer.setNumberValue(new BigDecimal("1.0"));
+      writer.moveTo(3);
+      writer.setNumberValue(new BigDecimal("2.0"));
+      writer.setObjectKeyName("renamed");
+      writer.moveTo(4);
+      writer.setNumberValue(9);
+    }, (session, recorded) -> {
+      final JsonArray ofAnEarlierBuild = JsonDiffReplay.operations("""
+          {"diffs": [
+            {"update": {"nodeKey": 2, "type": "number", "value": 1.0}},
+            {"update": {"nodeKey": 3, "name": "renamed", "type": "number", "value": 2.0}},
+            {"update": {"nodeKey": 4, "type": "number", "value": 9}}
+          ]}""");
+      assertEquals(List.of("update 3", "update 4"), net(session, ofAnEarlierBuild));
+    });
+  }
+
+  @Test
+  void anUndoneMoveKeepsTheNewNameOfTheNode() throws IOException {
+    // The keys: first object 2 with 3, 4, 5, second object 6.
+    afterCommit("[{\"a\":1,\"b\":2,\"c\":3},{}]", writer -> {
+      writer.moveTo(4);
+      writer.setObjectKeyName("renamed");
+      writer.moveTo(6);
+      writer.moveSubtreeToFirstChild(4);
+      writer.moveTo(4);
+      writer.moveSubtreeToRightSibling(5);
+      writer.moveTo(3);
+      writer.moveSubtreeToRightSibling(4);
+      writer.moveTo(4);
+      writer.moveSubtreeToRightSibling(5);
+    }, (session, recorded) -> assertEquals(List.of("update 4"), net(session, recorded)));
+  }
+
+  @Test
+  void undoneMovesInSeveralChildListsAreNoChange() throws IOException {
+    // The keys of [[1,2],3,4,[5,6]]: first array 2 with 3 and 4, then 5 and 6, second array 7 with 8
+    // and 9. Each pair changes places twice, before a list's first child and behind another node.
+    afterCommit("[[1,2],3,4,[5,6]]", writer -> {
+      for (final long first : new long[] {3, 5, 8}) {
+        writer.moveTo(first + 1);
+        writer.moveSubtreeToRightSibling(first);
+        writer.moveTo(first);
+        writer.moveSubtreeToRightSibling(first + 1);
+      }
+    }, (session, recorded) -> assertEquals(List.of(), net(session, recorded)));
   }
 
   @Test

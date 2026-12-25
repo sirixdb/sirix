@@ -975,7 +975,9 @@ REST-308 establishes equality without descending. A matching ROLLING hash alone 
    number of records. This holds for the recorded and accumulated sources and for the computed
    source when the unchanged subtrees whose sizes differ are prunable. It holds as well for a pair
    of revisions across which the page trie of the document grew or shrank in height, and a record
-   that exists in neither of the two revisions costs the computed source no read. If child counts are
+   that exists in neither of the two revisions costs the computed source no read. The leaf pages whose
+   records the computed source compares are those the two tries reach by different references, and no
+   others. If child counts are
    omitted, the assertion applies when the widths of the child lists required for count
    recovery are also identical; otherwise only the additional direct-child recovery work
    allowed by `C` may differ.

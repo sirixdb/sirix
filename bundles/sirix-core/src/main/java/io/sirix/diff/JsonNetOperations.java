@@ -69,7 +69,6 @@ final class JsonNetOperations {
 
     private Side(final JsonNodeReadOnlyTrx revision) {
       this.revision = revision;
-      changed.defaultReturnValue(ABSENT);
     }
 
     private void moveTo(final long key) {
@@ -99,7 +98,7 @@ final class JsonNetOperations {
         path.add(current);
         moveTo(current);
         final long left = revision.getLeftSiblingKey();
-        if (left == NO_KEY || !changed.containsKey(left)) {
+        if (!changed.containsKey(left)) {
           anchor = left;
           break;
         }
@@ -144,7 +143,7 @@ final class JsonNetOperations {
    * Derives the net effect.
    *
    * @param recorded the validated operations of one commit; the array is not changed, its updates may
-   *        lose a name or value that does not differ
+   *        lose a value that does not differ
    * @return {@code recorded} itself when every operation stands as recorded
    * @throws IllegalStateException if an operation names a node its revision does not hold
    */
@@ -280,8 +279,8 @@ final class JsonNetOperations {
       final long anchor = before.anchors.get(oldKey);
       if (anchor == NO_KEY) {
         before.moveTo(oldKey);
-        // Below every node key and NO_KEY, so that a first child's group is no other node's.
-        groups[position] = NO_KEY - 1 - before.revision.getParentKey();
+        // Not positive, so that the group of a first child is that of no anchor.
+        groups[position] = -before.revision.getParentKey();
       } else {
         groups[position] = anchor;
       }
@@ -338,11 +337,11 @@ final class JsonNetOperations {
         : newKeys[index];
   }
 
-  /** Removes a name or value that does not differ and says whether the update still changes one. */
+  /**
+   * Says whether an update changes a name or a value. An earlier build recorded a number that only
+   * got another notation (JAPI-307); such a value is removed from the update.
+   */
   private boolean changes(final JsonObject update, final long key) {
-    if (update.has("name") && !hasOtherName(key)) {
-      update.remove("name");
-    }
     if (update.has("type") && !hasOtherValue(key)) {
       update.remove("type");
       update.remove("value");
