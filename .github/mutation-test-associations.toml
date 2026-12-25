@@ -195,7 +195,7 @@ tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.Load
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"

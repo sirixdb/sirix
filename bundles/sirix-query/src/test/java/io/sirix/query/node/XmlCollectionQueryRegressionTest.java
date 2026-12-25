@@ -20,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.stubbing.Answer;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -300,7 +301,7 @@ class XmlCollectionQueryRegressionTest {
       final Instant time = Instant.parse("2100-01-01T00:00:00Z");
       final SirixIOException failure = new SirixIOException("timestamp reader unavailable");
       final AtomicReference<XmlNodeReadOnlyTrx> acquired = new AtomicReference<>();
-      doAnswer(call -> {
+      final Answer<Object> open = call -> {
         if (!afterAcquisition) {
           throw failure;
         }
@@ -309,7 +310,9 @@ class XmlCollectionQueryRegressionTest {
         final XmlNodeReadOnlyTrx view = mock(XmlNodeReadOnlyTrx.class, delegatesTo(reader));
         doThrow(failure).when(view).getNodeKey();
         return view;
-      }).when(failing).beginNodeReadOnlyTrx(time);
+      };
+      doAnswer(open).when(failing).beginNodeReadOnlyTrx(time);
+      doAnswer(open).when(failing).beginNodeReadOnlyTrx(anyInt());
       final XmlDBCollection collection = new XmlDBCollectionImpl("collection", boundary);
       assertSame(failure, assertThrows(SirixIOException.class, () -> collection.getDocument("resource1", time)));
       assertEquals(baseline, session.activeTrxCount(), "no unreturned document may retain a reader");

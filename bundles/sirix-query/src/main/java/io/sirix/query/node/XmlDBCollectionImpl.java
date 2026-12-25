@@ -73,14 +73,9 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private final int id;
 
   /**
-   * "Caches" document nodes.
+   * QRY-805: the document of each revision a query selected, for later selections of that revision.
    */
-  private final Map<DocumentData, XmlDBNode> documentDataToXmlDBNodes;
-
-  /**
-   * "Caches" document nodes.
-   */
-  private final Map<InstantDocumentData, XmlDBNode> instantDocumentDataToXmlDBNodes;
+  private final Map<DocumentData, CachedDocument> documents;
 
   /** QRY-801: the revision a selection that names none reads; the store's resolver. */
   private final ImplicitRevisionResolver implicitRevisions;
@@ -102,8 +97,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     this.resourceOptions = requireNonNull(resourceOptions);
     this.implicitRevisions = requireNonNull(implicitRevisions);
     id = ID_SEQUENCE.incrementAndGet();
-    documentDataToXmlDBNodes = new HashMap<>();
-    instantDocumentDataToXmlDBNodes = new HashMap<>();
+    documents = new HashMap<>();
   }
 
   @Override
@@ -160,34 +154,17 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     return getDocumentInternal(name, pointInTime);
   }
 
-  private XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
-    final XmlDBNode cached = instantDocumentDataToXmlDBNodes.get(new InstantDocumentData(resName, pointInTime));
-    if (cached != null) {
-      return cached;
-    }
-    final XmlResourceSession resource = database.beginResourceSession(resName);
-    final String canonicalName = resource.getResourceConfig().getName();
-    return instantDocumentDataToXmlDBNodes.computeIfAbsent(new InstantDocumentData(canonicalName, pointInTime),
-        unused -> {
-          XmlNodeReadOnlyTrx trx = null;
-          try {
-            // Cached for later queries, so no single query owns it.
-            trx = ReadTransactionScope.outside(() -> resource.beginNodeReadOnlyTrx(pointInTime));
-
-            if (trx.getRevisionNumber() == 0) {
-              // Revision 0 is the internal empty state, before the first committed document.
-              trx.close();
-              return null;
-            }
-
-            return new XmlDBNode(new ThreadSafeXmlReadOnlyTrx(trx), this);
-          } catch (final RuntimeException | Error failure) {
-            if (trx != null) {
-              FailedLookupCleanup.closeAfter(failure, trx::close);
-            }
-            throw failure;
-          }
-        });
+  /**
+   * QRY-805: the instant is resolved for every selection, because a commit or a truncation may change
+   * the revision it selects.
+   */
+  private @Nullable XmlDBNode getDocumentInternal(final String resName, final Instant pointInTime) {
+    final XmlResourceSession session = database.beginResourceSession(resName);
+    final int revision = session.getRevisionNumber(pointInTime);
+    // Revision 0 is the internal empty state, before the first committed document.
+    return revision == 0
+        ? null
+        : documentAt(session, revision);
   }
 
   private XmlDBNode getDocumentInternal(final String resName, final int revision) {
@@ -200,13 +177,26 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       }
       return createXmlDBNode(resolved, session);
     }
-    final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
-    if (cached != null) {
-      return cached;
+    final CachedDocument cached = documents.get(new DocumentData(resName, revision));
+    return cached != null && cached.isCurrent()
+        ? cached.document()
+        : documentAt(database.beginResourceSession(resName), revision);
+  }
+
+  /** The kept document of {@code revision}, or a new one, which is kept instead (QRY-805). */
+  private XmlDBNode documentAt(final XmlResourceSession session, final int revision) {
+    final DocumentData key = new DocumentData(session.getResourceConfig().getName(), revision);
+    final CachedDocument cached = documents.get(key);
+    if (cached != null && cached.isCurrent()) {
+      return cached.document();
     }
-    final XmlResourceSession resource = database.beginResourceSession(resName);
-    return documentDataToXmlDBNodes.computeIfAbsent(new DocumentData(resource.getResourceConfig().getName(), revision),
-        unused -> ReadTransactionScope.outside(() -> createXmlDBNode(revision, resource)));
+    // Before the reader opens: a truncation in between then makes this document stale, never current.
+    final long incarnationId = session.getResourceConfig().getIncarnationId();
+    // Kept for later queries, so no single query owns it.
+    final XmlDBNode document = ReadTransactionScope.outside(() -> createXmlDBNode(revision, session));
+    // The reader of a replaced document stays open: its caller may still read a retained revision.
+    documents.put(key, new CachedDocument(document, incarnationId));
+    return document;
   }
 
   @Override
@@ -238,8 +228,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   private void closeResourceSession(final XmlResourceSession resource) {
     final String canonicalName = resource.getResourceConfig().getName();
-    documentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
-    instantDocumentDataToXmlDBNodes.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
+    documents.keySet().removeIf(documentData -> documentData.name.equals(canonicalName));
     resource.close();
   }
 
@@ -478,6 +467,15 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   private record DocumentData(String name, int revision) {
   }
 
-  private record InstantDocumentData(String name, Instant revision) {
+  /**
+   * A document and the incarnation (FMT-209) its revision number belongs to. A truncation ends the
+   * incarnation and lets a later commit use the number again.
+   */
+  private record CachedDocument(XmlDBNode document, long incarnationId) {
+    /** Whether the revision number still names this document and the document can be read. */
+    boolean isCurrent() {
+      final XmlNodeReadOnlyTrx reader = document.getTrx();
+      return !reader.isClosed() && incarnationId == reader.getResourceSession().getResourceConfig().getIncarnationId();
+    }
   }
 }
