@@ -107,7 +107,12 @@ jobs:
           for pid in $pids; do wait "$pid"; done
       - name: Report the ratios to the widest form
         if: always()
-        run: python3 bundles/sirix-benchmarks/vector_width_report.py --cases times.txt counts-*.txt | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          shopt -s nullglob # a run that failed in its rounds has no counts
+          python3 bundles/sirix-benchmarks/vector_width_report.py --cases times.txt counts-*.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Print the measurements for a report over several jobs
+        if: always()
+        run: grep -hE '^(PREFERRED|TIME|BYTES|STEPS|CASE) ' times.txt counts-*.txt || true
       - name: Upload the measurements
         # The rounds take long on a shared machine; keep them when a later step fails.
         if: always()
