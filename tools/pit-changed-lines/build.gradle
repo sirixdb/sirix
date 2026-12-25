@@ -6,7 +6,8 @@
 //     instruction shapes (CONV-205), after CHANGEDLINES, and records each with its shape.
 //   * STREAM       — writes every analysed class's results as they arrive, so a run killed
 //     by its deadline still reports what finished.
-//   * The controlling-JVM agent drains PIT units in completion order, before STREAM sees them.
+//   * The agent raises the frame computation limit of PIT's ASM in every PIT JVM. In the
+//     controlling one it also drains units in completion order, before STREAM sees them.
 // CI-only tooling: it ships with no Sirix artifact and is never published.
 // Scope and rules: spec/CONV-conventions.md, docs/VERIFICATION.md#pr-mutation-testing.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -43,7 +44,7 @@ dependencies {
 }
 
 jar {
-    manifest { attributes('Premain-Class': 'io.sirix.pit.StreamingCompletionAgent') }
+    manifest { attributes('Premain-Class': 'io.sirix.pit.FrameComputationLimit') }
 }
 
 test {
