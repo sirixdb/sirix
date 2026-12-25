@@ -28,6 +28,7 @@
 
 package io.sirix.index.hot;
 
+import io.sirix.utils.NativeVectors;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.ShortVector;
 import jdk.incubator.vector.IntVector;
@@ -78,6 +79,9 @@ public final class SparsePartialKeys<T extends Number> {
 
   /** Maximum number of entries in a HOT node (from reference). */
   public static final int MAX_ENTRIES = 32;
+
+  // The three species are used behind NativeVectors.WIDTH_256 only; NarrowSubsetSearch has the forms
+  // for processors with narrower vectors (CONV-310).
 
   /** SIMD species for 8-bit partial keys (32 lanes on AVX2). */
   private static final VectorSpecies<Byte> BYTE_SPECIES = ByteVector.SPECIES_256;
@@ -180,7 +184,8 @@ public final class SparsePartialKeys<T extends Number> {
    * SIMD search for 8-bit partial keys.
    * 
    * <p>
-   * Uses AVX2 to compare 32 entries in a single instruction.
+   * Uses AVX2 to compare 32 entries in a single instruction, and narrower blocks on a processor
+   * without 256-bit vectors.
    * </p>
    * 
    * @param densePartialKey the search key
@@ -190,7 +195,7 @@ public final class SparsePartialKeys<T extends Number> {
     if (numEntries <= Long.BYTES) {
       return ByteLaneSearch.subset(byteEntries, numEntries, densePartialKey);
     }
-    if (BYTE_SPECIES.length() >= MAX_ENTRIES) {
+    if (NativeVectors.WIDTH_256) {
       // Full SIMD path: compare all 32 entries at once
       ByteVector searchReg = ByteVector.broadcast(BYTE_SPECIES, densePartialKey);
       ByteVector haystack = ByteVector.fromArray(BYTE_SPECIES, byteEntries, 0);
@@ -205,22 +210,8 @@ public final class SparsePartialKeys<T extends Number> {
           : ((1L << numEntries) - 1);
       return (int) (matches.toLong() & mask);
     } else {
-      // Scalar fallback
-      return searchBytesScalar(densePartialKey);
+      return NarrowSubsetSearch.search(byteEntries, numEntries, densePartialKey);
     }
-  }
-
-  /**
-   * Scalar fallback for 8-bit search.
-   */
-  private int searchBytesScalar(byte densePartialKey) {
-    int result = 0;
-    for (int i = 0; i < numEntries; i++) {
-      if ((densePartialKey & byteEntries[i]) == byteEntries[i]) {
-        result |= (1 << i);
-      }
-    }
-    return result;
   }
 
   /**
@@ -232,7 +223,7 @@ public final class SparsePartialKeys<T extends Number> {
    * equivalent — see {@link #searchInts} for why that matters on the descent hot path.
    */
   private int searchShorts(short densePartialKey) {
-    if (SHORT_SPECIES.length() >= 16) {
+    if (NativeVectors.WIDTH_256) {
       // Process 16 entries at a time
       ShortVector searchReg = ShortVector.broadcast(SHORT_SPECIES, densePartialKey);
 
@@ -252,18 +243,8 @@ public final class SparsePartialKeys<T extends Number> {
           : ((1L << numEntries) - 1);
       return (int) (result & mask);
     } else {
-      return searchShortsScalar(densePartialKey);
+      return NarrowSubsetSearch.search(shortEntries, numEntries, densePartialKey);
     }
-  }
-
-  private int searchShortsScalar(short densePartialKey) {
-    int result = 0;
-    for (int i = 0; i < numEntries; i++) {
-      if ((densePartialKey & shortEntries[i]) == shortEntries[i]) {
-        result |= (1 << i);
-      }
-    }
-    return result;
   }
 
   /**
@@ -279,7 +260,7 @@ public final class SparsePartialKeys<T extends Number> {
    * CAS index the mask extraction alone was 10% of a point lookup.
    */
   private int searchInts(int densePartialKey) {
-    if (INT_SPECIES.length() >= 8) {
+    if (NativeVectors.WIDTH_256) {
       IntVector searchReg = IntVector.broadcast(INT_SPECIES, densePartialKey);
       int result = 0;
 
@@ -296,18 +277,8 @@ public final class SparsePartialKeys<T extends Number> {
           : ((1L << numEntries) - 1);
       return (int) (result & mask);
     } else {
-      return searchIntsScalar(densePartialKey);
+      return NarrowSubsetSearch.search(intEntries, numEntries, densePartialKey);
     }
-  }
-
-  private int searchIntsScalar(int densePartialKey) {
-    int result = 0;
-    for (int i = 0; i < numEntries; i++) {
-      if ((densePartialKey & intEntries[i]) == intEntries[i]) {
-        result |= (1 << i);
-      }
-    }
-    return result;
   }
 
   /**

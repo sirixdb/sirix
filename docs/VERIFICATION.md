@@ -960,8 +960,20 @@ options before disabling JVMCI; verify this fork on the CI Temurin JDK as well a
 the workstation JDK, since invalid ordering prevents any test from running.
 It retains the strict raw/encoded codec
 allocation gate and checks both cached lookup overloads against unsigned key ordering
-and zero allocation for byte, short and int partial keys. The normal-width clean fork
+and zero allocation for byte, short and int partial keys. It holds the routing through an indirect
+page to the same zero (`HOTNodeLookupAllocationTest`). The normal-width clean fork
 also runs those lookup cases, so narrower-vector coverage does not replace wider-vector coverage.
+
+A processor with 128-bit vectors runs another form of the HOT kernels
+([CONV-310](../spec/CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width)).
+`:sirix-core:hotNarrowVectorEquivalenceTest`, also started by the normal core task, runs the suites
+that define the kernels' answers with 16-byte vectors; `test` runs them at the machine's width.
+`python3 .github/scripts/pinned_vectors.py` checks the sources: a file that pins a vector species uses
+the shared decision, and no guard compares the size of a pinned species with a constant. Its unit
+tests run it over the repository in the Python tooling job.
+`HotPartialKeyKernelBenchmark` holds the forms of these kernels side by side, and the workflow
+`hot-kernel-bench.yml`, started by hand, prints their ratios to the plain loop on hosted AArch64 and
+x86-64 machines.
 
 The normal core task also runs `StorageEpochStoreIdentityTest`,
 `StorageEpochDifferentialTest` and `StorageEpochFsstInlineDecisionTest` in a separate JVM

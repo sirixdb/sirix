@@ -1,6 +1,7 @@
 package io.sirix.index.hot.page;
 
 import io.sirix.page.PageReference;
+import jdk.incubator.vector.ByteVector;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.Executors;
@@ -26,9 +27,12 @@ final class HOTGatherPublicationTest {
     }
 
     // Eager construction: every multi-mask page built its shuffle before it existed anywhere else,
-    // copies of an unchanged layout share it, and no lookup builds anything.
+    // copies of an unchanged layout share it, and no lookup builds anything. A processor with
+    // narrower vectors gathers without one, so it builds none (CONV-310).
     final long built = HOTIndirectPage.gatherConstructionCount() - constructionsBefore;
-    assertEquals(pages.length, built, "one shuffle per created multi-mask page");
+    assertEquals(ByteVector.SPECIES_PREFERRED.vectorBitSize() >= 256
+        ? pages.length
+        : 0, built, "one shuffle per created multi-mask page, and none without 256-bit vectors");
     final HOTIndirectPage[] copies = new HOTIndirectPage[pages.length];
     for (int round = 0; round < pages.length; round++) {
       copies[round] = round % 2 == 0

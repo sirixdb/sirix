@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), kernels with a pinned vector width (CONV-310), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -905,6 +905,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `FrameReuseAllocationBudgetTest` | an optimistic read | drained top tier: the class's reuse budgets are bounded by handles the top tier scalar-replaces |
 | `sirix-core` `HOTCommitAllocationBudgetTest` | session workspace acquisition, clean-root and resident-dirty normalization, spine metadata propagation, a refused fold | drained top tier: the class's fold and publication budgets hold only in top-tier code |
 | `sirix-core` `HOTLeafLookupAllocationTest` | prepared cached lookups | drained top tier: the lookup's vectors exist only in top-tier code |
+| `sirix-core` `HOTNodeLookupAllocationTest` (CONV-310) | the routing of a key through an indirect HOT page, for one, two and four bytes per partial key, with and without a gather of key bytes | drained top tier: the search's vectors exist only in top-tier code |
 | `sirix-core` `HOTLeafCodecAllocationTest` | the raw leaf writer and the cached leaf lookup | drained top tier: the class's arm-to-arm comparison needs the same JVM |
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
@@ -1078,6 +1079,51 @@ anything else exits 2 naming the option and the value, before git runs.
    is a whole-component prefix of it: `sirix-bench-other/` is not inside `sirix-bench/`.
 5. **Heap.** `--heap` MUST be a positive decimal number of ASCII digits followed by `m` or `g`; the
    value passed to Gradle is rebuilt from that number and unit.
+
+### CONV-310 — Kernels with a pinned vector width
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NativeVectors.java](../bundles/sirix-core/src/main/java/io/sirix/utils/NativeVectors.java) `WIDTH_256`, `WIDTH_128`;
+  [SparsePartialKeys.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/SparsePartialKeys.java)
+  `searchBytes`, `searchShorts`, `searchInts`;
+  [NarrowSubsetSearch.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NarrowSubsetSearch.java) `search`;
+  [HOTIndirectPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTIndirectPage.java)
+  `gatherFitsInVector`;
+  [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java) `SIMD_256_SUPPORTED`;
+  [pinned_vectors.py](../.github/scripts/pinned_vectors.py)
+- **Verified by:** [HOTNodeLookupAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTNodeLookupAllocationTest.java)
+  and [HOTLeafLookupAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafLookupAllocationTest.java)
+  (clause 3, in the lanes `topTierAllocationBudgetTest` and `hotLeafNarrowVectorAllocationTest`);
+  [SubsetSearchPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/SubsetSearchPropertyTest.java)
+  and [HOTNodeRoutingPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTNodeRoutingPropertyTest.java)
+  (clause 2, in `test` and in `hotNarrowVectorEquivalenceTest`);
+  [NativeVectorsTest.java](../bundles/sirix-core/src/test/java/io/sirix/utils/NativeVectorsTest.java) (clause 1);
+  [test_pinned_vectors.py](../.github/scripts/tests/test_pinned_vectors.py) (clauses 1 and 4)
+- **Evidence class:** code+test
+- **Gap/note:** Added on 2026-12-25 from a measured failure: with 16-byte vectors a lookup allocated
+  304 bytes for each indirect HOT page it passed
+  ([write-up](../docs/postmortems/2026-12-25-hot-node-vector-width.md)). Partial for one reason: on a
+  processor with 256-bit vectors, the gather of a node whose discriminative bits lie in nine or more key
+  bytes allocates one vector (64 bytes) per call, as it did before this requirement. The machine code
+  of that path was left as it is, so clause 3 is not yet kept there.
+
+A **pinned species** has a width that the source fixes, such as `ByteVector.SPECIES_256`. It reports
+the same number of lanes on every machine. Where the processor's vectors are narrower, the Vector API
+runs it in Java code that allocates several objects per operation.
+
+1. **The processor decides.** A kernel MUST run a pinned species only on a processor whose preferred
+   species is at least as wide. The decision MUST be a static final constant taken from the preferred
+   species (`NativeVectors`), so the compiler removes the form that is not used. The lane count or the
+   size of a pinned species MUST NOT take part in it, because it is a constant.
+2. **One answer.** Every form of a kernel MUST return the same result for every input.
+3. **No allocation on either side.** A warmed-up HOT lookup MUST allocate nothing in its kernels, at the
+   processor's normal width and with 16-byte vectors. It is measured as an exact-zero budget (CONV-306)
+   in a JVM of each width.
+4. **The sources are checked.** The repository checks MUST refuse a main source that pins a species
+   without naming the shared decision, and a comparison of a pinned species' size with a constant.
+   `pinned_vectors.py` states the check as VEC-101 to VEC-105.
 
 ### CONV-401 — Requirement references
 
@@ -1365,6 +1411,7 @@ remain required follow-up work.
 | CONV-307 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py): manifest format, freshness, neutral paths, comment-only changes, scope, ledger entries, re-running, recording, fail-closed input and output. | partial |
 | CONV-308 | [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): test selection, test sources, the two arms against a fixture repository with a stand-in Gradle wrapper, outcomes, restoring the checkout, the build limiter and fail-closed input; [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `FailBeforeEntryTest`. | partial |
 | CONV-309 | [test_evidence_manifest.py](../.github/scripts/tests/test_evidence_manifest.py) `ConfinementTest`: manifest and ledger roots on each side of each boundary (inside, outside, symbolic-link and `..` escapes, `XDG_STATE_HOME` set, unset and relative), revisions accepted and refused; [test_fail_before.py](../.github/scripts/tests/test_fail_before.py): a refused `--base` and `--heap`. | partial |
+| CONV-310 | `HOTNodeLookupAllocationTest` and `HOTLeafLookupAllocationTest` at both vector widths; `SubsetSearchPropertyTest` and `HOTNodeRoutingPropertyTest` against a plain reference; `NativeVectorsTest`; [test_pinned_vectors.py](../.github/scripts/tests/test_pinned_vectors.py): sources, decision, guards, result, fail-closed input and the sources of this repository. | partial |
 | CONV-401 | [VerifiesTest.java](../bundles/sirix-core/src/test/java/io/sirix/spec/VerifiesTest.java); [test_spec_trace.py](tools/tests/test_spec_trace.py) `ReferenceTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ReferencePropertyTest`. | partial |
 | CONV-402 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest` (the fixture repository's three gaps), `ChapterTest`, `FindingTest`, `TouchedTest`, `FailClosedTest`, `CommandLineTest`; [test_spec_trace_properties.py](tools/tests/test_spec_trace_properties.py) `ChapterPropertyTest`. | partial |
 | CONV-403 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `AcceptanceTest`, `LaneTest`, `BuildScriptTest`, `GateTest`. | partial |

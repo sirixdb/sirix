@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
+  for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
+  that allocates nothing and returns the same result.
 - Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   After every write and every commit, every link a path node stores resolves in both directions,
   every record with a path names a live path node of its kind and name below its parent's, every
