@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Query index contents against independent document walks of every generated source revision. */
-final class JsonIdentityIndexOracle {
+public final class JsonIdentityIndexOracle {
   private JsonIdentityIndexOracle() {}
 
   private static IndexDef projection() {
@@ -42,7 +42,7 @@ final class JsonIdentityIndexOracle {
         List.of(parse("/[]/Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
   }
 
-  static void declare(final JsonNodeTrx writer) {
+  public static void declare(final JsonNodeTrx writer) {
     final var controller =
         (JsonIndexController) writer.getResourceSession().getWtxIndexController(writer.getRevisionNumber());
     controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
@@ -51,12 +51,12 @@ final class JsonIdentityIndexOracle {
     controller.createProjectionIndexesAtLoadStart(Set.of(projection()), writer);
   }
 
-  static void clearCaches() {
+  public static void clearCaches() {
     ProjectionIndexCatalog.clearCache();
     ProjectionIndexRegistry.clear();
   }
 
-  static void assertIndexes(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
+  public static void assertIndexes(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
     final Map<String, LongSet> names = new HashMap<>();
     final Map<String, LongSet> values = new HashMap<>();
     final LongSet paths = new LongOpenHashSet();

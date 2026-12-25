@@ -397,6 +397,9 @@ class McpContractTest {
           "declare namespace j='" + JSONFun.JSON_NSURI + "'; j:store('db','secret','{}')",
           "declare function local:change() { jn:store('db','secret','{}') }; local:change()",
           "if (false()) then jn:store('db','secret','{}') else ()",
+          "jn:update-valid-time-portion(" + DOC + ",(),(),[])", "jn:delete-valid-time-portion(" + DOC + ",(),())",
+          "xn:update-valid-time-portion(xn:doc('db','xml')/r/c,(),(),[])",
+          "xn:delete-valid-time-portion(xn:doc('db','xml')/r/c,(),())",
           "xn:serialize(<a/>,false(),'" + directory.resolve("unexpected.xml") + "')")) {
         final var result = h.query(null, request(Map.of("query", query)));
         assertThat(result.isError()).as(query + ": " + text(result)).isTrue();

@@ -181,6 +181,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   private long mutationSequence;
 
   /**
+   * {@link #mutationSequence} when the revision being written last equalled the head: at the start,
+   * after a commit and after a rollback, but not after a revert or a storage-only epoch.
+   */
+  private long cleanMutationSequence;
+
+  /**
    * Monotonic sequence of changes to document order and transaction lineage.
    */
   private long structuralMutationSequence;
@@ -197,6 +203,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   protected final void markStructuralMutation() {
     structuralMutationSequence++;
+  }
+
+  /** Implements {@code InternalNodeTrx.hasPendingChanges()} for both document models. */
+  public final boolean hasPendingChanges() {
+    // Creating or dropping an index changes the catalogue and no document node.
+    return mutationSequence != cleanMutationSequence || indexController.getIndexes().differsFromPersisted();
   }
 
   /**
@@ -1562,6 +1574,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // FlyweightNode getters read from the page MemorySegment; after closing the old transaction,
       // that MemorySegment is stale. Re-reading creates a fresh node from the new transaction.
       nodeReadOnlyTrx.moveTo(currentNodeKey);
+      cleanMutationSequence = mutationSequence;
 
       final long r3 = timing
           ? System.nanoTime()
@@ -1719,6 +1732,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // Re-read the current node from the new page transaction (FlyweightNode binding is stale).
       nodeReadOnlyTrx.moveTo(rollbackNodeKey);
       mutationSequence++;
+      cleanMutationSequence = mutationSequence;
       markStructuralMutation();
       afterRollback();
 

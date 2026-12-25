@@ -360,6 +360,13 @@ internal class WriteTarget private constructor(
 class PreconditionFailureException(val statusCode: Int, message: String, val currentEntityTag: String?) :
     RuntimeException(message)
 
+/** The 412 of a check that a query function made for the items it was given, not for a request header. */
+internal fun preconditionFailureOf(failure: SirixPreconditionFailedException) = PreconditionFailureException(
+    HttpResponseStatus.PRECONDITION_FAILED.code(),
+    failure.message ?: "Precondition failed",
+    ConditionalToken.entityTag(failure.currentIncarnationId, failure.headRevision)
+)
+
 /**
  * Evaluates the request's precondition for [target] on [wtx], which must already be the admitted
  * writer of the resource and must not have mutated yet (REST-204): after authorization and writer

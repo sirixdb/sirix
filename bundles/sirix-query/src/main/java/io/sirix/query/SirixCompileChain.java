@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
+import io.sirix.query.compiler.optimizer.ValidTimeSplitCallStage;
 import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.compiler.optimizer.mesh.Mesh;
 import io.sirix.query.compiler.translator.SirixPipelineStrategy;
@@ -535,11 +536,16 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
 
   @Override
   protected Optimizer getOptimizer(Map<QNm, Str> options) {
+    final Optimizer optimizer;
     if (!OPTIMIZE) {
-      return super.getOptimizer(options);
+      optimizer = super.getOptimizer(options);
+    } else {
+      lastOptimizer = new SirixOptimizer(options, nodeStore, jsonItemStore);
+      optimizer = lastOptimizer;
     }
-    lastOptimizer = new SirixOptimizer(options, nodeStore, jsonItemStore);
-    return lastOptimizer;
+    // Not an optimization: a split must run exactly once. Last, so that no rewrite follows it.
+    optimizer.getStages().add(new ValidTimeSplitCallStage());
+    return optimizer;
   }
 
   /** The store-resolved executor cache, or {@code null} when this chain does not auto-wire. */

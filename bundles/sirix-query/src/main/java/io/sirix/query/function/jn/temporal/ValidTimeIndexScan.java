@@ -6,9 +6,9 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.json.Object;
 import io.sirix.query.function.DateTimeToInstant;
+import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.AtomicStrJsonDBItem;
 import io.sirix.query.json.StoredDateTimeParser;
-import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 
@@ -47,49 +47,22 @@ public final class ValidTimeIndexScan {
     // Open-ended intervals: a null (absent/unparseable) bound is unbounded on that side. This mirrors
     // the interval index exactly — its writer maps a null bound to the domain min/max and registers
     // the record (ValidTimeIntervalIndexWriter.toInterval) — so all paths still return the same set.
-    final int fromComparison = compareBound(validTime, validFromSeq);
-    final int toComparison = compareBound(validTime, validToSeq);
-    if (fromComparison == Integer.MIN_VALUE && toComparison == Integer.MIN_VALUE) {
-      return false;
-    }
-    if (fromComparison != Integer.MIN_VALUE && (fromComparison < 0 || (strictStart && fromComparison == 0))) {
-      return false;
-    }
-    if (toComparison != Integer.MIN_VALUE && (toComparison > 0 || (strictEnd && toComparison == 0))) {
-      return false;
-    }
-    return true;
+    return ValidTimeSupport.contains(compareBound(validTime, validFromSeq), compareBound(validTime, validToSeq),
+        strictStart, strictEnd);
   }
 
   private static int compareBound(final Instant validTime, final Sequence value) {
     if (value instanceof AtomicStrJsonDBItem stored) {
       final long millis = stored.epochMillis();
       if (millis != StoredDateTimeParser.NOT_FIXED_UTC) {
-        final int seconds = Long.compare(validTime.getEpochSecond(), millis / 1_000);
-        return seconds != 0
-            ? seconds
-            : Integer.compare(validTime.getNano(), 0);
+        return ValidTimeSupport.compare(validTime, millis);
       }
     }
-    final Instant bound = value == null
-        ? null
-        : parseInstant(value);
-    return bound == null
-        ? Integer.MIN_VALUE
-        : validTime.compareTo(bound);
-  }
-
-  private static @Nullable Instant parseInstant(final Sequence seq) {
-    if (seq instanceof DateTime dt) {
-      return DATE_TIME_TO_INSTANT.convert(dt);
+    if (value instanceof DateTime dateTime) {
+      return validTime.compareTo(DATE_TIME_TO_INSTANT.convert(dateTime));
     }
-    if (seq instanceof Str str) {
-      try {
-        return Instant.parse(str.stringValue());
-      } catch (Exception e) {
-        return null;
-      }
-    }
-    return null;
+    return value instanceof Str text
+        ? ValidTimeSupport.compare(validTime, text.stringValue())
+        : ValidTimeSupport.UNBOUNDED;
   }
 }
