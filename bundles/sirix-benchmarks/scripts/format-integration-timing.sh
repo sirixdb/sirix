@@ -31,7 +31,17 @@
 # machine. Then `write`, where all parts work together, then `warm`. A kit that fails, or that judges a
 # regression, does not stop the others; the driver names it at the end and exits with status 1.
 #
-# @DURATIONS@
+# Minutes each stage took with SMALL=1, on a container with 4 processors and beside other work. They show that
+# every stage runs; at full size, with 10 to 40 pairs, a timed stage takes far longer, and that was not tried:
+#
+#   build 3 to 4            count   warm   cold   write
+#   change-log                 29      4      1       2
+#   temporal-aggregate         16      9      2       2
+#   projection-forms           25     25      1       3
+#   hot-leaf                   16     15      2       1
+#   node-history               21     35      1       4
+#   parent-page                 1      7      1       -
+#   bytes                       1
 #
 # Everything is written below <directory>: two clones, Gradle's home, the stores, one directory of
 # results per kit, temporary files and, unless SIRIX_BENCH_LEDGER names the durable one, the ledger. It

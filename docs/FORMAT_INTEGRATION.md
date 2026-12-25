@@ -279,3 +279,10 @@ and the variables. Start with `count`, which needs no quiet machine.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.
+* An error of main, found by the write stage and not repaired here: **a commit fails when batches of records are
+  inserted again and again at the front of an array with a projection**, with `projection structural-order spread
+  exceeded 8 descents`. Each batch is spread evenly over the gap before the first label and leaves the next one only
+  the part of that gap before its own first label; the rebalancing moves at most 512 siblings on a side. On the kit's
+  store of 20,000 records 30 commits of 200 changes succeed and 35 do not, on main and here alike; with 10,000 records
+  the 65th commit failed. 2,500 commits of one record succeed. `ProjectionStructuralOrderDirectory` is the same file on both. The
+  kit therefore times commits of 200 records with 25 commits per process.

@@ -49,7 +49,8 @@
 #   PERF                 the perf binary, default perf
 #   MIN_PAIRS, MAX_PAIRS pairs of a campaign, default 10 (the least CONV-302 allows) and 40; fewer
 #                        than 10 only test the kit, and no verdict is given
-#   JMH_WARM, JMH_COLD, JMH_WRITE, JMH_LOAD  JMH arguments of the campaigns; bulk loads have their own
+#   JMH_WARM, JMH_COLD, JMH_WRITE, JMH_BATCH, JMH_LOAD  JMH arguments of the campaigns; commits of 200 records
+#                        and bulk loads have their own
 #   MAX_BUSY_PERCENT     default 5
 #   MIN_FREE_GIB         free disk space below which no stage starts, default 25
 #   RUNNER               passed to the ledger as `--runner`
@@ -359,7 +360,12 @@ measure() { # <campaign> <arm> <pair>: every operation of a campaign, each in a 
     write)
       mapfile -t list < <(matching "${write_operations[@]}" | grep -v '^load/')
       mapfile -t loads < <(matching "${write_operations[@]}" | grep '^load/')
+      mapfile -t batches < <(printf '%s\n' "${list[@]}" | grep '/200$')
+      mapfile -t list < <(printf '%s\n' "${list[@]}" | grep -v -e '/200$' -e '^$')
       ((${#list[@]} == 0)) || jmh write "$arm" "$run/$pair-$arm-commits.json" "${JMH_WRITE:--wi 40 -i 60}" "${list[@]}"
+      # At most 30 commits per process: the projection of 20,000 rows runs out of order labels after that,
+      # see "Left for a pull request" in docs/FORMAT_INTEGRATION.md.
+      ((${#batches[@]} == 0)) || jmh write "$arm" "$run/$pair-$arm-batches.json" "${JMH_BATCH:--wi 10 -i 15}" "${batches[@]}"
       ((${#loads[@]} == 0)) || jmh write "$arm" "$run/$pair-$arm-loads.json" "${JMH_LOAD:--wi 4 -i 6}" "${loads[@]}"
       merge "$run/$pair-$arm.json" "$run/$pair-$arm"-*.json
       ;;
