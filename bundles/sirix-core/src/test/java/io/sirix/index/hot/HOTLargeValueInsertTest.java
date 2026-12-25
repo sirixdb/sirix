@@ -1,0 +1,164 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.index.hot;
+
+import io.sirix.access.Databases;
+import io.sirix.index.IndexType;
+import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.nio.file.Path;
+
+import static io.sirix.index.hot.HOTRawTrie.LARGEST_VALUE;
+import static io.sirix.index.hot.HOTRawTrie.key;
+import static io.sirix.index.hot.HOTRawTrie.value;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * FMT-309: every value a leaf page can hold goes into a HOT index, whatever else is there. A few
+ * large values fill a leaf, so a trie of one or two dozen keys has the shapes for which small
+ * values need thousands.
+ */
+@Verifies("FMT-309")
+final class HOTLargeValueInsertTest {
+  @TempDir
+  private Path directory;
+
+  @AfterEach
+  void clearCaches() {
+    Databases.clearGlobalCaches();
+  }
+
+  /**
+   * Inserts in their order, each as a key and the size of its value. No insert can be left out
+   * without losing what the sequence is about.
+   */
+  enum Inserts {
+    /** Seed 100000178 of the search, shrunk to 17 inserts. */
+    LEAF_SPLIT_1("""
+        03c000/20000 03e000/20000 03d000/20000 03c001/20000 07f000/20000 07e000/20000 028000/0
+        07f001/20000 07f004/20000 040000/0 000000/0 008000/0 07f005/20000 07c000/20000 061000/0
+        07c001/20000 07c008/20000
+        """),
+    /** Seed 100000420 of the search, shrunk to 15 inserts. */
+    CUT_NODE_1("""
+        150080/20000 350181/20000 350184/20000 200000/20000 350180/20000 350000/20000 151000/0
+        3501c0/20000 340000/0 1500c0/0 140080/0 158000/0 001000/0 140000/0 180000/0
+        """),
+    /** Seed 100000649 of the search, shrunk to 19 inserts. */
+    LEAF_SPLIT_2("""
+        03c108/20000 03c100/20000 034000/20000 03c10c/20000 070000/20000 03c000/20000 034100/0
+        024000/0 078000/20000 020000/0 060000/20000 000000/0 048000/20000 038000/20000 03c104/20000
+        032000/0 038001/20000 030000/0 038008/20000
+        """),
+    /** Seed 100001113 of the search, shrunk to 18 inserts. */
+    LEAF_SPLIT_3("""
+        00d501/20000 004000/20000 00d500/20000 00d520/20000 009400/20000 00d521/20000 004800/0
+        000000/0 00f400/20000 009000/0 00f700/0 00f000/20000 000100/0 008000/0 00f600/0 00e200/0
+        00f001/20000 00f020/20000
+        """),
+    /** Seed 100002758 of the search, shrunk to 19 inserts. */
+    LEAF_SPLIT_4("""
+        010000/20000 00074c/20000 000740/20000 002680/20000 018000/20000 000741/20000 000780/20000
+        01a000/20000 008000/0 000400/0 002700/0 000744/20000 012000/20000 002740/0 000000/0
+        002400/20000 002404/20000 002100/0 002401/20000
+        """),
+    /** Seed 100004543 of the search, shrunk to 12 inserts. */
+    CUT_NODE_2("""
+        008000/20000 008100/20000 002900/20000 008001/20000 002801/20000 00a000/20000 002902/20000
+        002800/20000 000800/0 000000/0 003800/0 001000/0
+        """),
+    /** The last insert splits a leaf of which one half needs two pages. */
+    HALF_OF_TWO_PAGES("""
+        2943d1/2513 29c5e9/51649 29c5f8/41 29c7e8/27738 29c5e3/20000
+        """);
+
+    private final String[] puts;
+
+    Inserts(final String puts) {
+      this.puts = puts.strip().split("\\s+");
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Inserts.class)
+  @Verifies("FMT-306")
+  void everyInsertSucceedsAndLeavesAValidTrie(final Inserts inserts) {
+    try (HOTRawTrie trie =
+        new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, VersioningType.INCREMENTAL)) {
+      for (int i = 0; i < inserts.puts.length; i++) {
+        final String[] put = inserts.puts[i].split("/");
+        trie.put(key(put[0]), value(Integer.parseInt(put[1]), i + 1));
+        trie.check();
+      }
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = IndexType.class, names = {"PROJECTION", "TEMPORAL_AGGREGATE", "CHANGE_LOG"})
+  void twoValuesWhichNeedAPageEachGoIntoOneIndex(final IndexType kind) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), kind, VersioningType.FULL)) {
+      trie.put(key("40"), value(40_000, 1));
+      trie.put(key("41"), value(40_000, 2));
+      trie.check();
+      trie.put(key("00"), value(LARGEST_VALUE, 3));
+      trie.put(key("ff"), value(LARGEST_VALUE, 4));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /** The old and the new value do not fit one page together, in the open transaction and after it. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aValueIsReplacedByALargerOneThoughBothDoNotFitOnePage(final VersioningType versioning) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), IndexType.PROJECTION, versioning)) {
+      trie.put(key("40"), value(30_000, 1));
+      trie.put(key("40"), value(50_000, 2));
+      trie.check();
+      trie.commit();
+      trie.put(key("40"), value(LARGEST_VALUE, 3));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  /** Two entries stay on one page as long as the new value fits beside the other entry. */
+  @ParameterizedTest
+  @EnumSource(value = IndexType.class, names = {"PROJECTION", "TEMPORAL_AGGREGATE", "CHANGE_LOG"})
+  void aLargerValueReplacesOneOfSeveralEntries(final IndexType kind) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), kind, VersioningType.DIFFERENTIAL)) {
+      trie.put(key("40"), value(20_000, 1));
+      trie.put(key("41"), value(20_000, 2));
+      trie.put(key("40"), value(LARGEST_VALUE - 20_004, 3));
+      trie.check();
+      trie.put(key("41"), value(30_000, 4));
+      trie.check();
+      trie.commit();
+      trie.reopen();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = IndexType.class, names = {"PROJECTION", "TEMPORAL_AGGREGATE", "CHANGE_LOG"})
+  void aValueWhichNeedsMoreThanAPageIsRefusedAndNothingChanges(final IndexType kind) {
+    try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), kind, VersioningType.FULL)) {
+      trie.refuse(key("40"), value(LARGEST_VALUE + 1, 1));
+      trie.put(key("40"), value(10, 1));
+      trie.refuse(key("41"), value(LARGEST_VALUE + 1, 2));
+      trie.refuse(key("40"), value(LARGEST_VALUE + 1, 3));
+      trie.put(key("41"), value(60_000, 4));
+      trie.refuse(key("ff"), value(LARGEST_VALUE + 1, 5));
+      trie.refuse(key("41"), value(LARGEST_VALUE + 4, 6));
+    }
+  }
+}

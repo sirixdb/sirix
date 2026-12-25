@@ -1,0 +1,332 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.index.hot;
+
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.PageContainer;
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTIndirectPage;
+import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
+import io.sirix.page.PageConstants;
+import io.sirix.page.PageReference;
+import io.sirix.page.ProjectionIndexPage;
+import io.sirix.page.interfaces.Page;
+import io.sirix.settings.VersioningType;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.TreeMap;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * One HOT index of any kind, written with raw keys and values, beside a sorted map which takes the
+ * same operations. {@link #check()} compares the two and validates the trie.
+ *
+ * <p>
+ * The kinds with opaque values replace a value and read an empty one as deleted. The posting kinds
+ * unite the postings of a key; there a value is a set of node keys below 65,536.
+ * </p>
+ */
+final class HOTRawTrie implements AutoCloseable {
+  /** The largest value which fits a leaf page: 64 KiB less the two length fields of an entry. */
+  static final int LARGEST_VALUE = 65_532;
+
+  private static final String RESOURCE = "raw-hot-trie";
+
+  private final IndexType kind;
+  private final Path databasePath;
+  private final NavigableMap<byte[], byte[]> model = new TreeMap<>(Arrays::compareUnsigned);
+  private final Map<Integer, NavigableMap<byte[], byte[]>> published = new TreeMap<>();
+  private Database<JsonResourceSession> database;
+  private JsonResourceSession session;
+  private JsonNodeTrx transaction;
+  private RawWriter writer;
+
+  HOTRawTrie(final Path databasePath, final IndexType kind, final VersioningType versioning) {
+    this.databasePath = databasePath;
+    this.kind = kind;
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(databasePath)));
+    database = Databases.openJsonDatabase(databasePath);
+    assertTrue(
+        database.createResource(ResourceConfiguration.newBuilder(RESOURCE).versioningApproach(versioning).build()));
+    open();
+  }
+
+  private void open() {
+    session = database.beginResourceSession(RESOURCE);
+    transaction = session.beginNodeTrx();
+    writer = new RawWriter(transaction.getStorageEngineWriter(), kind);
+  }
+
+  /** The smallest key of {@code length} bytes which holds the bits of {@code hex}. */
+  static byte[] key(final String hex) {
+    return HexFormat.of().parseHex(hex);
+  }
+
+  /** A value of {@code size} bytes which tells {@code fill} at both ends. */
+  static byte[] value(final int size, final int fill) {
+    final byte[] value = new byte[size];
+    if (size > 0) {
+      value[0] = (byte) fill;
+      value[size - 1] = (byte) (fill >>> 8 | 1);
+    }
+    return value;
+  }
+
+  static byte[] postings(final int count, final int first, final int step) {
+    final NodeReferences references = new NodeReferences();
+    for (int i = 0; i < count; i++) {
+      references.addNodeKey(first + (long) i * step & 0xFFFF);
+    }
+    return NodeReferencesSerializer.serialize(references);
+  }
+
+  void put(final byte[] key, final byte[] value) {
+    writer.put(key, value);
+    if (kind.hasOpaqueValues()) {
+      model.put(key, value);
+    } else {
+      model.merge(key, value, HOTRawTrie::united);
+    }
+  }
+
+  /** The put has to fail and to leave the index as it was. */
+  void refuse(final byte[] key, final byte[] value) {
+    assertThrows(RuntimeException.class, () -> writer.put(key, value));
+    check();
+  }
+
+  private static byte[] united(final byte[] first, final byte[] second) {
+    final NodeReferences references = NodeReferencesSerializer.deserialize(first);
+    for (final long nodeKey : NodeReferencesSerializer.deserialize(second).toSortedArray()) {
+      references.addNodeKey(nodeKey);
+    }
+    return NodeReferencesSerializer.serialize(references);
+  }
+
+  /** Delete the value of a key, or for postings the smallest one. */
+  void delete(final byte[] key) {
+    if (kind.hasOpaqueValues()) {
+      put(key, new byte[0]);
+      return;
+    }
+    final byte[] stored = model.get(key);
+    final long[] nodeKeys = stored == null
+        ? new long[0]
+        : NodeReferencesSerializer.deserialize(stored).toSortedArray();
+    if (nodeKeys.length == 0) {
+      assertFalse(writer.remove(key, 1), "there is no posting to remove");
+      return;
+    }
+    assertTrue(writer.remove(key, nodeKeys[0]), "the posting is there");
+    final NodeReferences rest = new NodeReferences();
+    for (int i = 1; i < nodeKeys.length; i++) {
+      rest.addNodeKey(nodeKeys[i]);
+    }
+    model.put(key, nodeKeys.length == 1
+        ? new byte[0]
+        : NodeReferencesSerializer.serialize(rest));
+  }
+
+  /** Commit, and compare the new revision with the map. */
+  void commit() {
+    transaction.commit();
+    published.put(session.getMostRecentRevisionNumber(), new TreeMap<>(model));
+    writer = new RawWriter(transaction.getStorageEngineWriter(), kind);
+    check();
+  }
+
+  /** Close the database, read every published revision from disk and go on writing. */
+  void reopen() {
+    close();
+    Databases.clearGlobalCaches();
+    database = Databases.openJsonDatabase(databasePath);
+    open();
+    for (final Map.Entry<Integer, NavigableMap<byte[], byte[]>> revision : published.entrySet()) {
+      try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision.getKey())) {
+        compare(root(reader.getStorageEngineReader()), reader.getStorageEngineReader(), revision.getValue());
+      }
+    }
+  }
+
+  /** The trie of the open transaction is valid and holds what the map holds. */
+  void check() {
+    compare(writer.getRootReference(), transaction.getStorageEngineWriter(), model);
+  }
+
+  private void compare(final PageReference root, final StorageEngineReader reader,
+      final NavigableMap<byte[], byte[]> expected) {
+    final NavigableMap<byte[], byte[]> stored = new TreeMap<>(Arrays::compareUnsigned);
+    if (root != null && reader.loadHOTPage(root) != null) {
+      HOTInvariantValidator.validate(root, reader).assertOk();
+      collect(root, reader, stored);
+    }
+    final NavigableMap<byte[], byte[]> live = new TreeMap<>(Arrays::compareUnsigned);
+    expected.forEach((key, value) -> {
+      if (!deleted(value)) {
+        live.put(key, value);
+      }
+    });
+    assertEquals(live.size(), stored.size(), "number of keys");
+    live.forEach((key, value) -> assertArrayEquals(value, stored.get(key), () -> HexFormat.of().formatHex(key)));
+  }
+
+  /** Walk the leaves in order; a commit may drop the entry of a deleted key or keep it. */
+  private void collect(final PageReference reference, final StorageEngineReader reader,
+      final NavigableMap<byte[], byte[]> stored) {
+    final Page page = Objects.requireNonNull(reader.loadHOTPage(reference));
+    if (page instanceof HOTIndirectPage node) {
+      for (int slot = 0; slot < node.getNumChildren(); slot++) {
+        collect(node.getChildReference(slot), reader, stored);
+      }
+      return;
+    }
+    final HOTLeafPage leaf = (HOTLeafPage) page;
+    for (int slot = 0; slot < leaf.getEntryCount(); slot++) {
+      final byte[] value = leaf.copyStoredValue(slot);
+      if (!deleted(value)) {
+        stored.put(leaf.getKey(slot), kind.hasOpaqueValues()
+            ? value
+            : NodeReferencesSerializer.serialize(NodeReferencesSerializer.deserialize(value)));
+      }
+    }
+  }
+
+  private boolean deleted(final byte[] value) {
+    return value.length == 0 || !kind.hasOpaqueValues() && NodeReferencesSerializer.isTombstone(value, 0, value.length);
+  }
+
+  private PageReference root(final StorageEngineReader reader) {
+    for (final HOTIndexKind candidate : HOTIndexKind.values()) {
+      if (candidate.indexType == kind) {
+        return candidate.root(reader);
+      }
+    }
+    throw new AssertionError(kind);
+  }
+
+  // ---- a trie put together by hand; every shape has to pass check() before it is written to
+
+  /** A leaf with a value of {@code size} bytes under each key. */
+  PageReference leaf(final int size, final String... keys) {
+    final HOTLeafPage leaf =
+        new HOTLeafPage(nextPageKey(), transaction.getStorageEngineWriter().getRevisionNumber(), kind);
+    for (final String hex : keys) {
+      final byte[] value = value(size, 1);
+      assertTrue(leaf.put(key(hex), value), "an assembled leaf has to fit its page");
+      model.put(key(hex), value);
+    }
+    return register(new PageReference(), leaf);
+  }
+
+  PageReference node(final int[] bits, final int[] partials, final PageReference... children) {
+    int height = 1;
+    for (final PageReference child : children) {
+      if (transaction.getStorageEngineWriter().loadHOTPage(child) instanceof HOTIndirectPage indirect) {
+        height = Math.max(height, indirect.getHeight() + 1);
+      }
+    }
+    return register(new PageReference(), HOTBulkBuilder.assembleIndirect(bits, partials, children, height,
+        transaction.getStorageEngineWriter().getRevisionNumber(), kind, this::nextPageKey));
+  }
+
+  /** Make the assembled trie the index, and commit it as its first revision. */
+  void install(final PageReference assembled) {
+    register(writer.getRootReference(),
+        Objects.requireNonNull(transaction.getStorageEngineWriter().loadHOTPage(assembled)));
+    check();
+    commit();
+  }
+
+  private PageReference register(final PageReference reference, final Page page) {
+    reference.setPage(page);
+    transaction.getStorageEngineWriter().getLog().put(reference, PageContainer.getInstance(page, page));
+    return reference;
+  }
+
+  private long nextPageKey() {
+    return transaction.getStorageEngineWriter()
+                      .<ProjectionIndexPage>prepareSecondaryIndexPage(IndexType.PROJECTION)
+                      .incrementAndGetMaxHotPageKey(0);
+  }
+
+  @Override
+  public void close() {
+    if (!transaction.isClosed()) {
+      transaction.rollback();
+      transaction.close();
+    }
+    session.close();
+    database.close();
+  }
+
+  /** The writer of the engine with a key that is its own serialized form. */
+  private static final class RawWriter extends AbstractHOTIndexWriter<byte[]> {
+    private byte[] keyBuffer = new byte[64];
+
+    RawWriter(final StorageEngineWriter engine, final IndexType kind) {
+      super(engine, kind, kind == IndexType.NAME
+          ? PageConstants.JSON_NAME_INDEX_OFFSET
+          : 0);
+      switch (kind) {
+        case PATH -> initializePathIndex();
+        case NAME -> initializeNameIndex();
+        case CAS -> initializeCASIndex();
+        case VALIDTIME -> initializeValidTimeIndex();
+        case TEMPORAL_AGGREGATE -> initializeTemporalAggregateIndex();
+        case CHANGE_LOG -> initializeChangeLogIndex();
+        case PROJECTION -> {
+          final ProjectionIndexPage page = engine.prepareSecondaryIndexPage(IndexType.PROJECTION);
+          if (page.getIndirectPageReference(0).isVirginStructuralPlaceholder()) {
+            page.createProjectionIndexTree(engine, 0, engine.getLog());
+          }
+          rootReference = page.getIndirectPageReference(0);
+        }
+        default -> throw new IllegalArgumentException(kind + " is not stored in a HOT trie");
+      }
+    }
+
+    void put(final byte[] key, final byte[] value) {
+      doIndex(key, key.length, value, value.length);
+    }
+
+    boolean remove(final byte[] key, final long nodeKey) {
+      return doRemovePostingBit(key, key.length, nodeKey);
+    }
+
+    @Override
+    protected byte[] getKeyBuffer() {
+      return keyBuffer;
+    }
+
+    @Override
+    protected void setKeyBuffer(final byte[] newBuffer) {
+      keyBuffer = newBuffer;
+    }
+
+    @Override
+    protected int serializeKey(final byte[] key, final byte[] buffer, final int offset) {
+      System.arraycopy(key, 0, buffer, offset, key.length);
+      return key.length;
+    }
+  }
+}
