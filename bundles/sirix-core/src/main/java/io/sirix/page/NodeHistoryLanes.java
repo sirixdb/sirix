@@ -16,7 +16,7 @@ final class NodeHistoryLanes {
   /** Slots per quarter: a run's start fits one byte. */
   static final int QUARTER_SLOTS = PageLayout.SLOT_COUNT / QUARTERS;
 
-  /** The longest list whose revisions are packed; a longer one keeps the words of record kind 35. */
+  /** The longest list whose revisions are packed; a longer one is a packed history. */
   static final int MAX_SHORT_REVISIONS = 10;
 
   /** With more runs the starts are a map of the slots, which has this many bytes. */
@@ -30,7 +30,7 @@ final class NodeHistoryLanes {
   int deltas;
   int deltaWidth;
   int longLists;
-  int longWords;
+  int longBytes;
 
   int runs;
   int codeWidth;
@@ -40,7 +40,8 @@ final class NodeHistoryLanes {
   int deltasAt;
   int startsAt;
   int longEndsAt;
-  int longWordsAt;
+  int longEndWidth;
+  int longBytesAt;
   int length;
 
   /** Derive the widths, offsets and length that follow from the counts. */
@@ -56,8 +57,9 @@ final class NodeHistoryLanes {
     deltasAt = endsAt + laneBytes(shortLists + 1, endWidth);
     startsAt = deltasAt + laneBytes(deltas, deltaWidth);
     longEndsAt = startsAt + Math.min(runs, MAX_LISTED_STARTS);
-    longWordsAt = longEndsAt + longLists * Integer.BYTES;
-    length = longWordsAt + longWords * Integer.BYTES;
+    longEndWidth = bits(longBytes);
+    longBytesAt = longEndsAt + laneBytes(longLists + 1, longEndWidth);
+    length = longBytesAt + longBytes;
   }
 
   boolean hasStartMap() {

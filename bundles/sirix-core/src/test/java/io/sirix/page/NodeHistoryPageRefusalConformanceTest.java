@@ -9,7 +9,6 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.spec.Verifies;
-import me.lemire.integercompression.differential.IntegratedIntCompressor;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
@@ -133,18 +132,19 @@ final class NodeHistoryPageRefusalConformanceTest {
     breaches.add(new Breach("6: a revision above 2^31 - 1", image -> image.base = Integer.MAX_VALUE - 4));
     breaches.add(new Breach("6: a first revision above 2^31 - 1", image -> image.base = Integer.MAX_VALUE - 1));
     // Rule 7.
-    breaches.add(new Breach("7: long ends repeat", image -> image.longEnds[0] = image.longEnds[1]));
-    breaches.add(new Breach("7: long ends start at 0", image -> image.longEnds[0] = 0));
-    breaches.add(new Breach("7: a long list ends beyond the image", image -> image.longEnds[1] = 1 << 28));
-    breaches.add(new Breach("7: long ends are negative", image -> image.longEnds[1] = -1));
-    breaches.add(new Breach("7: a long list of ten revisions", image -> image.longWords[0] = 10));
-    breaches.add(new Breach("7: a long list of a negative number of revisions", image -> image.longWords[0] = -1));
-    breaches.add(new Breach("7: more revisions than its words can hold",
-        image -> image.longWords[0] = 128 * image.longEnds[0] + 1));
-    breaches.add(new Breach("7: a long list of 255 words", image -> {
-      final int[] words = Arrays.copyOf(new IntegratedIntCompressor().compress(ascending(1, 11)), 255);
-      image.setLongLists(List.of(words, new IntegratedIntCompressor().compress(ascending(2, 40))));
+    breaches.add(new Breach("7: long ends start behind 0", image -> image.longEnds[0] = 1));
+    breaches.add(new Breach("7: long ends repeat", image -> image.longEnds[1] = 0));
+    breaches.add(new Breach("7: the last long list is empty", image -> image.longEnds[1] = image.longEnds[2]));
+    breaches.add(new Breach("7: long ends stop before the last byte", image -> image.longEnds[2]--));
+    breaches.add(new Breach("7: a long list of ten revisions", image -> image.longBytes[0] = 10));
+    breaches.add(new Breach("7: a long list whose number is no varint", image -> image.longBytes[0] = -1));
+    breaches.add(new Breach("7: a number of revisions with a needless byte", image -> {
+      final byte[] list = {(byte) 0x8B, 0, 1, 0, 0};
+      image.setLongLists(List.of(list, NodeHistoryImage.packed(ascending(2, 40))));
     }));
+    breaches.add(new Breach("7: more revisions than its bytes can hold", image -> image.longBytes[0] = 34));
+    breaches.add(new Breach("7: a long list of 1,018 bytes",
+        image -> image.setLongLists(List.of(oversized(1018), NodeHistoryImage.packed(ascending(2, 40))))));
     // Rule 8.
     breaches.add(new Breach("8: an overflow slot repeats", image -> image.overflowSlots[1] = 600));
     breaches.add(new Breach("8: an overflow slot of 1,024", image -> image.overflowSlots[1] = SLOTS));
@@ -186,7 +186,7 @@ final class NodeHistoryPageRefusalConformanceTest {
   void refusalsNameTheValueThatIsWrong() {
     assertSaysOfDamage("a lane has width 32", image -> image.firstWidth = 32);
     assertSaysOfDamage("a lane has width 32", image -> image.deltaWidth = 32);
-    assertSaysOfDamage("long lists do not ascend", image -> image.longEnds[0] = 0);
+    assertSaysOfDamage("long lists do not ascend", image -> image.longEnds[1] = 0);
 
     final Object[] entries = new Object[SLOTS];
     entries[0] = ascending(1, 4);
@@ -220,8 +220,15 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertRefused(image.bytes(), "2: the last start repeats");
   }
 
-  /** Lanes of {@code words} words in 259 lists: 292 bytes of codes, a start map and the ends. */
-  private static NodeHistoryImage imageOfLongLists(final int words) {
+  /** A list of eleven revisions by its number, and so many bytes in all. */
+  private static byte[] oversized(final int bytes) {
+    final byte[] list = new byte[bytes];
+    list[0] = 11;
+    return list;
+  }
+
+  /** Lanes with {@code bytes} bytes in 259 lists: 292 bytes of codes, a start map and the ends. */
+  private static NodeHistoryImage imageOfLongLists(final int bytes) {
     final int lists = 259;
     final Object[] entries = new Object[SLOTS];
     for (int slot = 0; slot < lists; slot++) {
@@ -229,10 +236,13 @@ final class NodeHistoryPageRefusalConformanceTest {
     }
     Arrays.fill(entries, lists, SLOTS, entries[lists - 1]);
     final NodeHistoryImage image = NodeHistoryImage.of(PAGE_KEY, 300, 0, entries, new TreeMap<>());
-    final List<int[]> content = new ArrayList<>();
-    for (int list = 0, left = words; list < lists; list++) {
-      final int size = Math.min(254, left - 2 * (lists - 1 - list));
-      content.add(Arrays.copyOf(new int[] {11, list}, size));
+    final List<byte[]> content = new ArrayList<>();
+    for (int list = 0, left = bytes; list < lists; list++) {
+      final int size = Math.min(1017, left - 5 * (lists - 1 - list));
+      final byte[] revisions = oversized(size);
+      revisions[1] = (byte) (list & 0x7F);
+      revisions[2] = (byte) (list >>> 7);
+      content.add(revisions);
       left -= size;
     }
     image.setLongLists(content);
@@ -242,9 +252,10 @@ final class NodeHistoryPageRefusalConformanceTest {
   @Test
   void lanesUpToTheLargestFrameAreReadAndNoMore() {
     final int lanes = 256 * 1024 - NodeHistoryFrame.LANES - Long.BYTES;
-    final int words = (lanes - 292 - 128 - 4 * 259) / 4;
-    assertEquals(lanes, 292 + 128 + 4 * 259 + 4 * words, "fixture: the lanes fill the frame to the byte");
-    final KeyValueLeafPage page = read(UNSALTED, imageOfLongLists(words).bytes());
+    // 260 ends of 18 bits.
+    final int bytes = lanes - 292 - 128 - 585;
+    assertEquals(585, 260 * 18 / 8, "fixture: the ends fill their bytes");
+    final KeyValueLeafPage page = read(UNSALTED, imageOfLongLists(bytes).bytes());
     try {
       assertEquals(SLOTS, page.populatedSlotCount());
       final KeyValueLeafPage empty =
@@ -256,7 +267,7 @@ final class NodeHistoryPageRefusalConformanceTest {
     } finally {
       page.close();
     }
-    assertRefused(imageOfLongLists(words + 1).bytes(), "lanes beyond the largest frame");
+    assertRefused(imageOfLongLists(bytes + 1).bytes(), "lanes beyond the largest frame");
   }
 
   @Test
@@ -351,6 +362,22 @@ final class NodeHistoryPageRefusalConformanceTest {
   }
 
   @Test
+  void unusedBitsBehindTheLongEndsMustBeZero() {
+    final Object[] entries = new Object[SLOTS];
+    entries[0] = ascending(1, 11);
+    final NodeHistoryImage image = NodeHistoryImage.of(PAGE_KEY, 11, 0, entries, new TreeMap<>());
+    final byte[] sound = image.bytes();
+    // Two ends of 2 bits in one byte, then the list of 3 bytes.
+    final int ends = sound.length - 4;
+    assertEquals(0b1100, sound[ends], "fixture: the ends 0 and 3");
+    for (int bit = 4; bit < Byte.SIZE; bit++) {
+      final byte[] damaged = sound.clone();
+      damaged[ends] |= (byte) (1 << bit);
+      assertRefused(damaged, "5: long ends, unused bit " + bit);
+    }
+  }
+
+  @Test
   void unusedBitsMustBeZero() {
     final Object[] entries = new Object[SLOTS];
     entries[0] = new int[] {1};
@@ -390,15 +417,15 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertRefused(Arrays.copyOf(sound, sound.length + 1), "one byte more");
   }
 
+  /** Lists that rule 7 lets pass and that are no packed histories. */
   @Test
   void aLongListThatDoesNotDecodeToAHistoryIsRefusedByItsLookup() {
-    final int[] repeated = ascending(1, 11);
-    repeated[10] = repeated[9];
-    final int[] negative = ascending(-1, 11);
-    for (final int[] damaged : new int[][] {repeated, negative}) {
+    for (final byte[] damaged : new byte[][] {{11, 1, 0, 0}, // a byte behind the last block
+        {11, 1, 1, 0}, // a lane that is cut short
+        {11, (byte) 0x81, 0, 0}, // a first revision with a needless byte
+        {11, 1, 0x40}}) { // an unassigned bit of the head
       final NodeHistoryImage image = image();
-      final IntegratedIntCompressor codec = new IntegratedIntCompressor();
-      image.setLongLists(List.of(codec.compress(damaged), codec.compress(ascending(2, 40))));
+      image.setLongLists(List.of(damaged, NodeHistoryImage.packed(ascending(2, 40))));
       final KeyValueLeafPage page = read(UNSALTED, image.bytes());
       try {
         final SirixIOException refusal =
@@ -411,13 +438,13 @@ final class NodeHistoryPageRefusalConformanceTest {
     }
   }
 
-  /** Rule 7 bounds a long list by its words; what they decode to is for the lookup to judge. */
+  /** Rule 7 bounds a long list by its bytes; what they decode to is for the lookup to judge. */
   @Test
   void aLongListAtTheBoundsOfRuleSevenIsLeftToItsLookup() {
-    final int[] sound = new IntegratedIntCompressor().compress(ascending(2, 40));
-    for (final int[] words : new int[][] {{11}, {128}, {256, 0}}) {
+    final byte[] sound = NodeHistoryImage.packed(ascending(2, 40));
+    for (final byte[] list : new byte[][] {{11, 1, 0x20}, {33, 1, 0x20}, {65, 1, 0, 0x20}, oversized(1017)}) {
       final NodeHistoryImage image = image();
-      image.setLongLists(List.of(sound, words));
+      image.setLongLists(List.of(sound, list));
       final KeyValueLeafPage page = read(UNSALTED, image.bytes());
       try {
         assertArrayEquals(ascending(2, 40),
@@ -427,15 +454,6 @@ final class NodeHistoryPageRefusalConformanceTest {
         page.close();
       }
     }
-    final NodeHistoryImage alone = NodeHistoryImage.of(PAGE_KEY, 11, 0, oneLongList(), new TreeMap<>());
-    alone.setLongLists(List.of(new int[] {11}));
-    read(UNSALTED, alone.bytes()).close();
-  }
-
-  private static Object[] oneLongList() {
-    final Object[] entries = new Object[SLOTS];
-    entries[0] = ascending(1, 11);
-    return entries;
   }
 
   @Test

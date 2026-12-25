@@ -319,13 +319,10 @@ final class NodeHistoryPagePropertyTest {
       for (int fragment = 0; fragment < 4; fragment++) {
         final Object[] entries = new Object[SLOTS];
         for (int slot = 256 * fragment; slot < 256 * fragment + 230; slot++) {
-          // Gaps of about 2^20 in every block of 32: hardly any compression.
-          final int[] list = new int[300];
-          list[0] = slot;
-          for (int i = 1; i < list.length; i++) {
-            list[i] = list[i - 1] + (i % 8 == 0
-                ? (1 << 19) + slot
-                : 1 + i % 3);
+          // Gaps of 20 bits: a bit less than the 1,017 bytes that a long list may have.
+          final int[] list = new int[395];
+          for (int i = 0; i < list.length; i++) {
+            list[i] = slot + (i << 20);
           }
           entries[slot] = list;
           expected[slot] = list;

@@ -116,14 +116,15 @@ final class NodeHistoryPageConformanceTest {
       + "0807060504030201" // salt
       + "04 02 00 01" // runs per quarter: 0 2 3 255 | 257 258 | none | 1000
       + "02 03 00 02 01" // two short lists; base 3, width 0; two deltas of width 1
-      + "01" // one long list
+      + "01 03" // one long list of 3 bytes
       // codes 1 2 0 4 3 0 1 in 3 bits: 001 010 000 100 011 000 001 from the lowest bit
       + "113804"
       // firsts: width 0, no byte; ends 0 0 2 in 2 bits: 00 00 10
       + "20"
       // deltas 5-3-1=1, 6-5-1=0 in 1 bit
       + "01" + "00 02 03 ff 01 02 e8" // starts
-      + "%s" // long ends and long words
+      + "0c" // long ends 0 3 in 2 bits: 11 00
+      + "0b 01 00" // 11 revisions from 1 on, one block of width 0
       + "02 0500 e703 0040000000000000 0100000000000000"; // overflow pages of slots 5 and 999
 
   private static String hex(final String spaced) {
@@ -161,16 +162,7 @@ final class NodeHistoryPageConformanceTest {
     entries[255] = entries[256] = REMOVED;
     entries[257] = ascending(1, 11, 1);
     Arrays.fill(entries, 1000, SLOTS, list(3));
-    // The words of 1 to 11 in the integer encoding of record kind 35, which this page keeps.
-    final NodeHistoryImage words = NodeHistoryImage.of(1, 11, 0, entries, NO_OVERFLOW);
-    final StringBuilder longLists = new StringBuilder();
-    longLists.append("%02x000000".formatted(words.longWords.length));
-    for (final int word : words.longWords) {
-      longLists.append("%08x".formatted(Integer.reverseBytes(word)));
-    }
-    assertEquals(11, words.longWords[0], "the first word is the number of revisions");
-
-    final byte[] image = HexFormat.of().parseHex(hex(EVERY_SECTION).formatted(longLists));
+    final byte[] image = HexFormat.of().parseHex(hex(EVERY_SECTION));
     final KeyValueLeafPage read = read(UNSALTED, image);
     try {
       assertSays(entries, read);
@@ -294,14 +286,11 @@ final class NodeHistoryPageConformanceTest {
   void aListBeyondTheInlineLimitGoesToAnOverflowPage(final boolean deweyIds) {
     final ResourceConfiguration config =
         ResourceConfiguration.newBuilder("node-history").useDeweyIDs(deweyIds).saltRecordPages(false).build();
-    int wide = 0;
-    while (6 + 4 * wordsOf(irregular(319, wide + 1)) <= Constants.MAX_RECORD_SIZE) {
-      wide++;
-    }
-    final int[] fits = irregular(319, wide);
-    final int[] tooLarge = irregular(319, wide + 1);
-    assertEquals(254, wordsOf(fits), "fixture: the longest list that fits");
-    assertEquals(255, wordsOf(tooLarge), "fixture: the shortest list that does not");
+    // Two varints of 2 bytes, twelve full blocks of 81 and one of 41.
+    final int[] fits = wide(401);
+    final int[] tooLarge = wide(402);
+    assertEquals(Constants.MAX_RECORD_SIZE - 6, NodeHistoryImage.packed(fits).length, "fixture: the longest list");
+    assertTrue(NodeHistoryImage.packed(tooLarge).length > Constants.MAX_RECORD_SIZE - 6, "fixture: one too long");
     assertRoundTrip(1, 7, entriesOf(fits));
 
     final Object[] entries = entriesOf(tooLarge);
@@ -330,32 +319,15 @@ final class NodeHistoryPageConformanceTest {
     }
   }
 
-  private static int wordsOf(final int[] list) {
-    return NodeHistoryImage.of(0, 0, 0, entriesOf(list), NO_OVERFLOW).longWords.length;
-  }
-
   private static Object[] entriesOf(final int[] list) {
     final Object[] entries = new Object[SLOTS];
     entries[900] = list;
     return entries;
   }
 
-  /**
-   * Revisions whose gaps span 24 bits in every block of 32. The codec packs blocks and appends the
-   * revisions after the last one byte by byte, so each of the last gaps that is wide adds less than a
-   * word.
-   */
-  private static int[] irregular(final int length, final int wideGapsAtTheEnd) {
-    final int[] list = new int[length];
-    for (int i = 1; i < length; i++) {
-      final int gap = i % 16 == 0
-          ? 1 << 24
-          : 1;
-      list[i] = list[i - 1] + (i >= length - wideGapsAtTheEnd
-          ? Math.max(gap, 1 << 21)
-          : gap);
-    }
-    return list;
+  /** Revisions whose gaps all take 20 bits: 81 bytes for each block of 32, 5 bytes for two more. */
+  private static int[] wide(final int length) {
+    return ascending(200, length, 1 << 20);
   }
 
   @Test
@@ -503,7 +475,7 @@ final class NodeHistoryPageConformanceTest {
   @Test
   void anEncodingIsKeptOnceEveryOverflowPageHasItsKey() throws IOException {
     final ResourceConfiguration salted = ResourceConfiguration.newBuilder("salted").saltRecordPages(true).build();
-    final int[] tooLarge = irregular(400, 60);
+    final int[] tooLarge = wide(402);
     final Object[] entries = entriesOf(tooLarge);
     entries[901] = list(1, 2);
     final KeyValueLeafPage page = workingPage(salted, 1, 7, entries, false);
@@ -582,12 +554,9 @@ final class NodeHistoryPageConformanceTest {
   private static Object[] largeLists(final int from, final int count) {
     final Object[] entries = new Object[SLOTS];
     for (int slot = from; slot < from + count; slot++) {
-      final int[] list = new int[300];
-      list[0] = slot;
-      for (int i = 1; i < list.length; i++) {
-        list[i] = list[i - 1] + (i % 8 == 0
-            ? (1 << 19) + slot
-            : 1 + i % 3);
+      final int[] list = wide(395);
+      for (int i = 0; i < list.length; i++) {
+        list[i] += slot;
       }
       entries[slot] = list;
     }
@@ -615,10 +584,10 @@ final class NodeHistoryPageConformanceTest {
     expected[6] = newer[6];
     expected[5] = null;
     try {
-      // The first list shifts what follows by words, the removals by bytes.
+      // The first list shifts what follows by some bytes, the removals by single ones.
       for (int length = 11; length < 320; length++) {
         for (int removed = 0; removed < 4; removed++) {
-          newer[10] = expected[10] = irregular(length, 0);
+          newer[10] = expected[10] = wide(length);
           for (int i = 0; i < 4; i++) {
             newer[i] = expected[i] = i < removed
                 ? REMOVED
@@ -678,10 +647,10 @@ final class NodeHistoryPageConformanceTest {
     for (int step = 0; step < 512; step++) {
       final Object[] entries = new Object[SLOTS];
       for (int slot = 0; slot < 3; slot++) {
-        entries[slot] = irregular(319 - slot, 20);
+        entries[slot] = wide(390 - slot);
       }
-      // The fourth list grows by words, the runs behind it by a byte or two.
-      entries[3] = irregular(40 + step / 2, 20);
+      // The fourth list grows by two or three bytes, the runs behind it by one or two.
+      entries[3] = wide(40 + step / 2);
       for (int slot = 0; slot < step % 2 + 1; slot++) {
         entries[10 + slot] = list(1 + slot);
       }

@@ -538,8 +538,8 @@ fail-fast lookups, never ordinals.
   record-to-revisions index (index type 3). It stores runs of neighbouring nodes with the same
   revision list: the first slot of each run in one byte with a run count per 256 slots, a bit-packed
   code per run, and every distinct list of the page once. Lists of up to 10 revisions are packed as
-  first revision, end and gaps; longer ones keep the integer encoding of record kind 35. A code of
-  its own says "removed". The lanes stay encoded in memory. A KeyValueLeafPage never carries index
+  first revision, end and gaps; longer ones are packed histories, blocks of 32 gaps with a width of
+  their own and the few wider gaps apart, as in a record of kind 35. A code of its own says "removed". The lanes stay encoded in memory. A KeyValueLeafPage never carries index
   type 3.
 - **String-region tag forms (two optional lanes, both OFF by default).** A tag's dictionary is
   normally text plus a length lane whose width is a two-bit code (1/2/4 bytes). The spare code 3 —

@@ -12,7 +12,7 @@ dependencies {
     api implLibraries.tink
     api implLibraries.fastUtil
     api implLibraries.roaringbitmap
-    implementation implLibraries.integercompression
+    testImplementation implLibraries.integercompression
     implementation implLibraries.zeroAllocationHashing
 
     runtimeOnly implLibraries.logbackClassic

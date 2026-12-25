@@ -1494,20 +1494,34 @@ public enum NodeKind implements DeweyIdSerializer {
     @Override
     public DataRecord deserialize(final BytesIn<?> source, final long recordID, final byte[] deweyID,
         final ResourceConfiguration resourceConfiguration) {
-      final boolean isCompressed = source.readBoolean();
+      final boolean isPacked = source.readBoolean();
       // Use int for length to support nodes with many revision references (> 255)
-      final var length = source.readInt();
-      final var revisions = new int[length];
+      final int length = source.readInt();
+      return new RevisionReferencesNode(recordID, isPacked
+          ? readPacked(source, recordID, length)
+          : readPlain(source, length));
+    }
+
+    private static int[] readPlain(final BytesIn<?> source, final int length) {
+      final int[] revisions = new int[length];
       for (int i = 0; i < length; i++) {
         revisions[i] = source.readInt();
       }
-      final int[] uncompressedRevisions;
-      if (isCompressed) {
-        uncompressedRevisions = INTEGRATED_INT_COMPRESSOR.uncompress(revisions);
-      } else {
-        uncompressedRevisions = revisions;
+      return revisions;
+    }
+
+    private static int[] readPacked(final BytesIn<?> source, final long nodeKey, final int length) {
+      if (length < 0 || length > source.remaining()) {
+        throw new IllegalStateException(
+            "The history of node " + nodeKey + " declares " + length + " bytes, " + source.remaining() + " remain");
       }
-      return new RevisionReferencesNode(recordID, uncompressedRevisions);
+      final byte[] packed = new byte[length + RevisionListCodec.SLACK];
+      source.read(packed, 0, length);
+      final int[] revisions = RevisionListCodec.decode(MemorySegment.ofArray(packed), 0, length);
+      if (revisions == null) {
+        throw new IllegalStateException("The history of node " + nodeKey + " is damaged");
+      }
+      return revisions;
     }
 
     @Override
@@ -1516,20 +1530,23 @@ public enum NodeKind implements DeweyIdSerializer {
       final var revisionRefNode = (RevisionReferencesNode) record;
       final var revisions = revisionRefNode.getRevisions();
       requireHistory(record.getNodeKey(), revisions);
-      final int[] compressedRevisions;
-      if (revisions.length > 10) {
-        compressedRevisions = INTEGRATED_INT_COMPRESSOR.compress(revisions);
+      if (revisions.length > MAX_PLAIN_REVISIONS) {
+        final RevisionListCodec codec = RevisionListCodec.ofThread();
+        final int length = codec.encode(revisions);
         sink.writeBoolean(true);
-      } else {
-        compressedRevisions = revisions;
-        sink.writeBoolean(false);
+        sink.writeInt(length);
+        sink.write(codec.bytes(), 0, length);
+        return;
       }
-      // Use int for length to support nodes with many revision references (> 255)
-      sink.writeInt(compressedRevisions.length);
-      for (int compressedRevision : compressedRevisions) {
-        sink.writeInt(compressedRevision);
+      sink.writeBoolean(false);
+      sink.writeInt(revisions.length);
+      for (final int revision : revisions) {
+        sink.writeInt(revision);
       }
     }
+
+    /** A longer list is a packed history (FMT-241). */
+    private static final int MAX_PLAIN_REVISIONS = 10;
 
     /** FMT-241: a history is one or more strictly ascending revisions, none negative. */
     private static void requireHistory(final long nodeKey, final int[] revisions) {

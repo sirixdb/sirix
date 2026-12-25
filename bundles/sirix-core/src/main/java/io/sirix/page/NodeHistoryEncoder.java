@@ -61,7 +61,9 @@ final class NodeHistoryEncoder {
   private int lists;
   /** List i, from 1, has the integers from end i - 1 to end i. */
   private final int[] listEnds = new int[PageLayout.SLOT_COUNT + 2];
-  private final boolean[] isLong = new boolean[PageLayout.SLOT_COUNT + 2];
+  /** The bytes of the long lists, which stay packed: list i has those from end i - 1 to end i. */
+  private byte[] packed = new byte[INITIAL_LANE_BYTES];
+  private final int[] packedEnds = new int[PageLayout.SLOT_COUNT + 2];
   /** Open addressing over the content of the lists; 0 is a free place. */
   private final int[] table = new int[TABLE_SIZE];
   /** The lists that are in {@link #table}: 1 to this one. */
@@ -122,31 +124,31 @@ final class NodeHistoryEncoder {
   }
 
   private void addRuns(final MemorySegment frame) {
-    final int allLists = NodeHistoryFrame.shortLists(frame) + NodeHistoryFrame.longLists(frame);
+    final long shape = NodeHistoryFrame.shape(frame);
+    final int allLists = NodeHistoryFrame.shortLists(shape) + NodeHistoryFrame.longLists(frame);
     Arrays.fill(numberOf, 0, allLists + 1, NOTHING);
     // The lists of one page differ, so its lists are compared with those of the pages before it only.
     final int listsBefore = lists;
     if (listsBefore > MAX_LISTS_TO_COMPARE) {
       hashLists();
     }
-    final long shape = NodeHistoryFrame.shape(frame);
     int run = 0;
     int from = 0;
     int code = 0;
     for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
       for (long starts = NodeHistoryFrame.startWord(frame, word); starts != 0; starts &= starts - 1) {
         final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
-        addRun(frame, from, slot, code, allLists, listsBefore);
+        addRun(frame, shape, from, slot, code, allLists, listsBefore);
         from = slot;
         code = NodeHistoryFrame.code(frame, shape, run++);
       }
     }
-    addRun(frame, from, PageLayout.SLOT_COUNT, code, allLists, listsBefore);
+    addRun(frame, shape, from, PageLayout.SLOT_COUNT, code, allLists, listsBefore);
   }
 
   /** A list is taken over only for a slot that still needs it, so there are never more than slots. */
-  private void addRun(final MemorySegment frame, final int from, final int to, final int code, final int allLists,
-      final int listsBefore) {
+  private void addRun(final MemorySegment frame, final long shape, final int from, final int to, final int code,
+      final int allLists, final int listsBefore) {
     if (code == 0) {
       return;
     }
@@ -156,9 +158,9 @@ final class NodeHistoryEncoder {
     for (int slot = from; slot < to; slot++) {
       if (says[slot] == NOTHING) {
         if (entry == NOTHING) {
-          reserve(NodeHistoryFrame.MAX_LONG_LIST_WORDS);
-          final int count = NodeHistoryFrame.copyList(frame, code, integers, listEnds[lists]);
-          entry = intern(count, code > NodeHistoryFrame.shortLists(frame), listsBefore);
+          entry = code <= NodeHistoryFrame.shortLists(shape)
+              ? internShort(frame, shape, code, listsBefore)
+              : internLong(frame, code - NodeHistoryFrame.shortLists(shape) - 1, listsBefore);
           numberOf[code] = entry;
         }
         says[slot] = entry;
@@ -206,101 +208,173 @@ final class NodeHistoryEncoder {
       throw new IllegalStateException("Slot " + slot + " of page " + page.getPageKey() + " holds a record of kind "
           + kind + " and " + length + " bytes; a node-history page holds revision lists");
     }
-    final int count = (length - NodeHistoryFrame.REVISIONS_IMAGE_HEADER) / Integer.BYTES;
     final boolean longList = frame.get(ValueLayout.JAVA_BYTE, at + 1) != 0;
-    final long integersAt = at + NodeHistoryFrame.REVISIONS_IMAGE_HEADER;
-    if (previous > 0 && equalsList(previous, frame, integersAt, count, longList)) {
+    final long from = at + NodeHistoryFrame.REVISIONS_IMAGE_HEADER;
+    final int bytes = length - NodeHistoryFrame.REVISIONS_IMAGE_HEADER;
+    if (previous > 0 && equalsList(previous, frame, from, bytes, longList)) {
       return previous;
     }
-    if (other > 0 && equalsList(other, frame, integersAt, count, longList)) {
+    if (other > 0 && equalsList(other, frame, from, bytes, longList)) {
       return other;
     }
     // The list is compared where it is and copied only when it is new to the page.
-    long hash = count;
-    for (int i = 0; i < count; i++) {
-      hash = (hash + frame.get(LE.INT, integersAt + (long) i * Integer.BYTES)) * HASH_FACTOR;
-    }
-    int place = (int) (hash >>> Long.SIZE - TABLE_BITS);
+    int place = longList
+        ? placeOfLong(frame, from, bytes)
+        : placeOfShort(frame, from, bytes / Integer.BYTES);
     while (table[place] != 0) {
-      if (equalsList(table[place], frame, integersAt, count, longList)) {
+      if (equalsList(table[place], frame, from, bytes, longList)) {
         return table[place];
       }
       place = place + 1 & TABLE_SIZE - 1;
     }
-    reserve(count);
-    MemorySegment.copy(frame, LE.INT, integersAt, integers, listEnds[lists], count);
-    table[place] = newList(count, longList);
+    table[place] = longList
+        ? copyLong(frame, from, bytes)
+        : copyShort(frame, from, bytes / Integer.BYTES);
     hashed = lists;
     return lists;
   }
 
-  private void reserve(final int count) {
-    integers = IntArrays.grow(integers, listEnds[lists] + count, listEnds[lists]);
+  private int copyShort(final MemorySegment frame, final long from, final int count) {
+    final int to = listEnds[lists];
+    integers = IntArrays.grow(integers, to + count, to);
+    MemorySegment.copy(frame, LE.INT, from, integers, to, count);
+    return newList(to + count, packedEnds[lists]);
+  }
+
+  private int copyLong(final MemorySegment frame, final long from, final int bytes) {
+    final int to = packedEnds[lists];
+    packed = ByteArrays.grow(packed, to + bytes, to);
+    MemorySegment.copy(frame, ValueLayout.JAVA_BYTE, from, packed, to, bytes);
+    return newList(listEnds[lists], to + bytes);
+  }
+
+  private int newList(final int listEnd, final int packedEnd) {
+    final int list = ++lists;
+    listEnds[list] = listEnd;
+    packedEnds[list] = packedEnd;
+    return list;
+  }
+
+  private boolean isLong(final int list) {
+    return packedEnds[list] != packedEnds[list - 1];
   }
 
   /**
-   * The number of the list whose {@code count} integers wait behind the last list; it can only equal
-   * one of the first {@code listsBefore}.
+   * The number of a short list of a page of runs; it can only equal one of the first
+   * {@code listsBefore}.
    */
-  private int intern(final int count, final boolean longList, final int listsBefore) {
+  private int internShort(final MemorySegment frame, final long shape, final int code, final int listsBefore) {
     final int from = listEnds[lists];
+    integers = IntArrays.grow(integers, from + NodeHistoryLanes.MAX_SHORT_REVISIONS, from);
+    final int to = from + NodeHistoryFrame.copyShortList(frame, shape, code, integers, from);
     if (listsBefore <= MAX_LISTS_TO_COMPARE) {
       for (int list = 1; list <= listsBefore; list++) {
-        if (equalsWaiting(list, from, count, longList)) {
+        if (equalsWaiting(list, from, to)) {
           return list;
         }
       }
-      return newList(count, longList);
-    }
-    for (int place = place(from, count); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
-      if (equalsWaiting(table[place], from, count, longList)) {
-        return table[place];
+    } else {
+      for (int place = placeOfShort(from, to); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
+        if (equalsWaiting(table[place], from, to)) {
+          return table[place];
+        }
       }
     }
-    return newList(count, longList);
+    return newList(to, packedEnds[lists]);
   }
 
-  private boolean equalsWaiting(final int list, final int from, final int count, final boolean longList) {
-    return isLong[list] == longList
-        && Arrays.equals(integers, listEnds[list - 1], listEnds[list], integers, from, from + count);
+  /** The integers of a short list against those that wait behind the last list. */
+  private boolean equalsWaiting(final int list, final int from, final int to) {
+    return !isLong(list) && Arrays.equals(integers, listEnds[list - 1], listEnds[list], integers, from, to);
+  }
+
+  /** As {@link #internShort} for the long list with this number in its page. */
+  private int internLong(final MemorySegment frame, final int longList, final int listsBefore) {
+    final long range = NodeHistoryFrame.longListRange(frame, longList);
+    final long from = range & 0xFFFF_FFFFL;
+    final int bytes = NodeHistoryFrame.rangeLength(range);
+    if (listsBefore <= MAX_LISTS_TO_COMPARE) {
+      for (int list = 1; list <= listsBefore; list++) {
+        if (equalsList(list, frame, from, bytes, true)) {
+          return list;
+        }
+      }
+    } else {
+      for (int place = placeOfLong(frame, from, bytes); table[place] != 0; place = place + 1 & TABLE_SIZE - 1) {
+        if (equalsList(table[place], frame, from, bytes, true)) {
+          return table[place];
+        }
+      }
+    }
+    return copyLong(frame, from, bytes);
   }
 
   /** Put the lists into the table that are not in it yet. */
   private void hashLists() {
+    final MemorySegment allPacked = MemorySegment.ofArray(packed);
     while (hashed < lists) {
-      final int from = listEnds[hashed];
-      int place = place(from, listEnds[hashed + 1] - from);
+      final int list = ++hashed;
+      int place = isLong(list)
+          ? placeOfLong(allPacked, packedEnds[list - 1], packedEnds[list] - packedEnds[list - 1])
+          : placeOfShort(listEnds[list - 1], listEnds[list]);
       while (table[place] != 0) {
         place = place + 1 & TABLE_SIZE - 1;
       }
-      table[place] = ++hashed;
+      table[place] = list;
     }
   }
 
   /** Where the search for the list of these integers starts in the table. */
-  private int place(final int from, final int count) {
-    long hash = count;
-    for (int i = from; i < from + count; i++) {
+  private int placeOfShort(final int from, final int to) {
+    long hash = to - from;
+    for (int i = from; i < to; i++) {
       hash = (hash + integers[i]) * HASH_FACTOR;
     }
     return (int) (hash >>> Long.SIZE - TABLE_BITS);
   }
 
-  private int newList(final int count, final boolean longList) {
-    final int list = ++lists;
-    listEnds[list] = listEnds[list - 1] + count;
-    isLong[list] = longList;
-    return list;
+  private static int placeOfShort(final MemorySegment frame, final long from, final int count) {
+    long hash = count;
+    for (int i = 0; i < count; i++) {
+      hash = (hash + frame.get(LE.INT, from + (long) i * Integer.BYTES)) * HASH_FACTOR;
+    }
+    return (int) (hash >>> Long.SIZE - TABLE_BITS);
   }
 
-  private boolean equalsList(final int list, final MemorySegment frame, final long integersAt, final int count,
+  /** The same for the bytes of a long list, of which there are at least three. */
+  private static int placeOfLong(final MemorySegment source, final long from, final int bytes) {
+    long hash = bytes;
+    int at = 0;
+    for (; at <= bytes - Integer.BYTES; at += Integer.BYTES) {
+      hash = (hash + source.get(LE.INT, from + at)) * HASH_FACTOR;
+    }
+    for (; at < bytes; at++) {
+      hash = (hash + source.get(ValueLayout.JAVA_BYTE, from + at)) * HASH_FACTOR;
+    }
+    return (int) (hash >>> Long.SIZE - TABLE_BITS);
+  }
+
+  /** Whether a list has the content that {@code frame} holds from {@code at} on. */
+  private boolean equalsList(final int list, final MemorySegment frame, final long at, final int bytes,
       final boolean longList) {
+    if (longList) {
+      final int from = packedEnds[list - 1];
+      if (packedEnds[list] - from != bytes) {
+        return false;
+      }
+      for (int i = 0; i < bytes; i++) {
+        if (packed[from + i] != frame.get(ValueLayout.JAVA_BYTE, at + i)) {
+          return false;
+        }
+      }
+      return true;
+    }
     final int from = listEnds[list - 1];
-    if (listEnds[list] - from != count || isLong[list] != longList) {
+    if ((listEnds[list] - from) * Integer.BYTES != bytes) {
       return false;
     }
-    for (int i = 0; i < count; i++) {
-      if (integers[from + i] != frame.get(LE.INT, integersAt + (long) i * Integer.BYTES)) {
+    for (int i = 0; i < listEnds[list] - from; i++) {
+      if (integers[from + i] != frame.get(LE.INT, at + (long) i * Integer.BYTES)) {
         return false;
       }
     }
@@ -346,6 +420,7 @@ final class NodeHistoryEncoder {
     }
     if (lanes.longLists > 0) {
       Utils.putVarLong(sink, lanes.longLists);
+      Utils.putVarLong(sink, lanes.longBytes);
     }
     sink.write(encoded, 0, lanes.length);
     if (overflows > 0) {
@@ -410,7 +485,7 @@ final class NodeHistoryEncoder {
         if (entry == REMOVED) {
           lanes.removed = true;
         } else if (entry != NOTHING && numberOf[entry] == 0) {
-          numberOf[entry] = isLong[entry]
+          numberOf[entry] = isLong(entry)
               ? ++longLists
               : ++shortLists;
         }
@@ -419,15 +494,15 @@ final class NodeHistoryEncoder {
     lanes.shortLists = shortLists;
     lanes.longLists = longLists;
 
-    int longWords = 0;
+    int longBytes = 0;
     for (int list = 1; list <= lists; list++) {
-      if (isLong[list]) {
+      if (isLong(list)) {
         numberOf[list] += shortLists;
-        longWords += listEnds[list] - listEnds[list - 1];
+        longBytes += packedEnds[list] - packedEnds[list - 1];
       }
       inOrder[numberOf[list]] = list;
     }
-    lanes.longWords = longWords;
+    lanes.longBytes = longBytes;
     for (int i = 0; i < run; i++) {
       final int entry = (int) codes[i];
       codes[i] = entry == REMOVED
@@ -475,16 +550,22 @@ final class NodeHistoryEncoder {
     BitUnpackSimd.pack(encoded, lanes.endsAt, ends, 0, lanes.shortLists + 1, 0, lanes.endWidth);
     BitUnpackSimd.pack(encoded, lanes.deltasAt, deltas, 0, lanes.deltas, 0, lanes.deltaWidth);
     encodeStarts();
-    final MemorySegment target = MemorySegment.ofArray(encoded);
-    int words = 0;
-    for (int i = 0; i < lanes.longLists; i++) {
-      final int list = inOrder[lanes.shortLists + 1 + i];
-      final int count = listEnds[list] - listEnds[list - 1];
-      MemorySegment.copy(integers, listEnds[list - 1], target, LE.INT, lanes.longWordsAt + (long) words * Integer.BYTES,
-          count);
-      words += count;
-      target.set(LE.INT, lanes.longEndsAt + (long) i * Integer.BYTES, words);
+    if (lanes.longLists > 0) {
+      encodeLongLists();
     }
+  }
+
+  private void encodeLongLists() {
+    int end = 0;
+    ends[0] = 0;
+    for (int i = 1; i <= lanes.longLists; i++) {
+      final int list = inOrder[lanes.shortLists + i];
+      final int bytes = packedEnds[list] - packedEnds[list - 1];
+      System.arraycopy(packed, packedEnds[list - 1], encoded, lanes.longBytesAt + end, bytes);
+      end += bytes;
+      ends[i] = end;
+    }
+    BitUnpackSimd.pack(encoded, lanes.longEndsAt, ends, 0, lanes.longLists + 1, 0, lanes.longEndWidth);
   }
 
   private void encodeStarts() {

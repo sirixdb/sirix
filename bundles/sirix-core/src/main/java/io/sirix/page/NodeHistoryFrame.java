@@ -13,11 +13,11 @@ import io.sirix.node.DeletedNode;
 import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
+import io.sirix.node.RevisionListCodec;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.node.interfaces.DeweyIdSerializer;
 import io.sirix.page.pax.BitUnpackSimd;
 import io.sirix.settings.Constants;
 import org.jspecify.annotations.Nullable;
@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <pre>
  *   0  page header (32), slot bitmap (128), preservation bitmap (128, always zero)
- * 288  offsets of the long ends and the long words, 2 x i32
+ * 288  offsets of the long ends and the long bytes, 2 x i32; number of the long lists and width of
+ *      their ends, 2 x u16
  * 320  start map, 1,024 bits
  * 448  directory: base, widths and the number of short lists in one word
  * 456             offsets of firsts, ends and deltas, 3 x i32
@@ -49,7 +50,9 @@ import java.util.concurrent.ConcurrentHashMap;
 final class NodeHistoryFrame {
 
   private static final int LONG_ENDS_AT = PageLayout.DIR_OFF;
-  private static final int LONG_WORDS_AT = LONG_ENDS_AT + Integer.BYTES;
+  private static final int LONG_BYTES_AT = LONG_ENDS_AT + Integer.BYTES;
+  private static final int LONG_LISTS = LONG_BYTES_AT + Integer.BYTES;
+  private static final int LONG_END_WIDTH = LONG_LISTS + Short.BYTES;
 
 
   private static final int RUN_STARTS = 320;
@@ -80,14 +83,8 @@ final class NodeHistoryFrame {
   /** Kind, compression flag and length in front of the revisions of a record image of kind 35. */
   static final int REVISIONS_IMAGE_HEADER = 1 + 1 + Integer.BYTES;
 
-  /** Words of the longest list a page may hold: its record image is within the inline limit. */
-  static final int MAX_LONG_LIST_WORDS = (PageConstants.MAX_RECORD_SIZE - REVISIONS_IMAGE_HEADER) / Integer.BYTES;
-
-  /**
-   * No word of the integer encoding of record kind 35 stands for more revisions than this: 32 values
-   * per block at one quarter of a word of header each.
-   */
-  private static final int MAX_REVISIONS_PER_WORD = 128;
+  /** Bytes of the longest list a page may hold: its record image is within the inline limit. */
+  static final int MAX_LONG_LIST_BYTES = PageConstants.MAX_RECORD_SIZE - REVISIONS_IMAGE_HEADER;
 
   private NodeHistoryFrame() {}
 
@@ -122,7 +119,7 @@ final class NodeHistoryFrame {
 
   private static int[] shortList(final MemorySegment frame, final long shape, final int list) {
     final long range = deltasOf(frame, shape, list);
-    final int[] revisions = new int[deltaCount(range) + 1];
+    final int[] revisions = new int[rangeLength(range) + 1];
     copyShortList(frame, shape, list, range, revisions, 0);
     return revisions;
   }
@@ -140,7 +137,8 @@ final class NodeHistoryFrame {
     return ends & endMask | (ends >>> endWidth & endMask) << Integer.SIZE;
   }
 
-  private static int deltaCount(final long range) {
+  /** The length of a range whose start is in the low half and whose end is in the high half. */
+  static int rangeLength(final long range) {
     return (int) (range >>> Integer.SIZE) - (int) range;
   }
 
@@ -168,32 +166,13 @@ final class NodeHistoryFrame {
     if (list == longLists(frame)) {
       return new DeletedNode(new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
     }
-    final int[] words = new int[longListWords(frame, list)];
-    copyLongList(frame, list, words, 0);
-    int[] revisions = null;
-    RuntimeException cause = null;
-    try {
-      revisions = DeweyIdSerializer.INTEGRATED_INT_COMPRESSOR.uncompress(words);
-    } catch (final RuntimeException e) {
-      cause = e;
-    }
-    if (revisions == null || revisions.length != words[0] || !isHistory(revisions)) {
+    final long range = longListRange(frame, list);
+    final int[] revisions = RevisionListCodec.decode(frame, range & 0xFFFF_FFFFL, range >>> Integer.SIZE);
+    if (revisions == null) {
       throw new SirixIOException(damage(nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT,
-          "the revisions of node " + nodeKey + " do not decode to " + words[0] + " ascending revisions"), cause);
+          "the bytes of the long list of node " + nodeKey + " are no packed history"));
     }
     return new RevisionReferencesNode(nodeKey, revisions);
-  }
-
-  /** Whether the decoded revisions of a long list ascend strictly from 0 or more. */
-  static boolean isHistory(final int[] revisions) {
-    int previous = -1;
-    for (final int revision : revisions) {
-      if (revision <= previous) {
-        return false;
-      }
-      previous = revision;
-    }
-    return true;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -218,7 +197,7 @@ final class NodeHistoryFrame {
       return writeLongImage(frame, longList, target, at);
     }
     final long range = deltasOf(frame, shape, code - 1);
-    final int count = deltaCount(range) + 1;
+    final int count = rangeLength(range) + 1;
     final int length = REVISIONS_IMAGE_HEADER + count * Integer.BYTES;
     if (at + length > target.byteSize()) {
       return -length;
@@ -245,12 +224,13 @@ final class NodeHistoryFrame {
   private static int writeLongImage(final MemorySegment frame, final int longList, final MemorySegment target,
       final int at) {
     final boolean removed = longList == longLists(frame);
-    final int words = removed
+    final long range = removed
         ? 0
-        : longListWords(frame, longList);
+        : longListRange(frame, longList);
+    final int bytes = rangeLength(range);
     final int length = removed
         ? 1
-        : REVISIONS_IMAGE_HEADER + words * Integer.BYTES;
+        : REVISIONS_IMAGE_HEADER + bytes;
     if (at + length > target.byteSize()) {
       return -length;
     }
@@ -260,10 +240,8 @@ final class NodeHistoryFrame {
     }
     target.set(ValueLayout.JAVA_BYTE, at, REVISIONS_KIND);
     target.set(ValueLayout.JAVA_BYTE, at + 1, (byte) 1);
-    target.set(LE.INT, at + 2, words);
-    final long from = longEnd(frame, frame.get(LE.INT, LONG_ENDS_AT), longList - 1);
-    MemorySegment.copy(frame, frame.get(LE.INT, LONG_WORDS_AT) + from * Integer.BYTES, target,
-        at + REVISIONS_IMAGE_HEADER, (long) words * Integer.BYTES);
+    target.set(LE.INT, at + 2, bytes);
+    MemorySegment.copy(frame, range & 0xFFFF_FFFFL, target, at + REVISIONS_IMAGE_HEADER, bytes);
     return length;
   }
 
@@ -273,39 +251,28 @@ final class NodeHistoryFrame {
   }
 
   /**
-   * Copy the integers of the list with this code: the revisions of a short one, the words of a long
-   * one.
+   * Copy the revisions of the short list with this code.
    *
-   * @param target room for {@link #MAX_LONG_LIST_WORDS} integers from {@code offset} on
+   * @param target room for {@link NodeHistoryLanes#MAX_SHORT_REVISIONS} integers from {@code offset}
+   *        on
    * @return how many
    */
-  static int copyList(final MemorySegment frame, final int code, final int[] target, final int offset) {
-    final long shape = frame.get(LE.LONG, SHAPE);
-    final int shortLists = shortLists(shape);
-    if (code > shortLists) {
-      return copyLongList(frame, code - shortLists - 1, target, offset);
-    }
+  static int copyShortList(final MemorySegment frame, final long shape, final int code, final int[] target,
+      final int offset) {
     final long range = deltasOf(frame, shape, code - 1);
     copyShortList(frame, shape, code - 1, range, target, offset);
-    return deltaCount(range) + 1;
+    return rangeLength(range) + 1;
   }
 
-  private static int longListWords(final MemorySegment frame, final int list) {
-    final long longEndsAt = frame.get(LE.INT, LONG_ENDS_AT);
-    return longEnd(frame, longEndsAt, list) - longEnd(frame, longEndsAt, list - 1);
-  }
-
-  private static int copyLongList(final MemorySegment frame, final int list, final int[] target, final int offset) {
-    final int words = longListWords(frame, list);
-    final long from = longEnd(frame, frame.get(LE.INT, LONG_ENDS_AT), list - 1);
-    MemorySegment.copy(frame, LE.INT, frame.get(LE.INT, LONG_WORDS_AT) + from * Integer.BYTES, target, offset, words);
-    return words;
-  }
-
-  private static int longEnd(final MemorySegment frame, final long longEndsAt, final int list) {
-    return list < 0
-        ? 0
-        : frame.get(LE.INT, longEndsAt + (long) list * Integer.BYTES);
+  /** The bytes of a long list in the frame: the first in the low half, the end in the high half. */
+  static long longListRange(final MemorySegment frame, final int list) {
+    final int width = frame.get(LE.SHORT, LONG_END_WIDTH);
+    final int bit = list * width;
+    // Two ends of at most 18 bits each, in one load.
+    final long ends = frame.get(LE.LONG, frame.get(LE.INT, LONG_ENDS_AT) + (long) (bit >>> 3)) >>> (bit & 7);
+    final long mask = (1L << width) - 1;
+    final long bytesAt = frame.get(LE.INT, LONG_BYTES_AT);
+    return bytesAt + (ends & mask) | bytesAt + (ends >>> width & mask) << Integer.SIZE;
   }
 
   /** The slots of one word of the start map at which a run starts. */
@@ -317,15 +284,11 @@ final class NodeHistoryFrame {
     return (int) value(frame, LANES, (int) (shape >>> CODE_WIDTH_SHIFT) & 0xF, run);
   }
 
-  static int shortLists(final MemorySegment frame) {
-    return shortLists(frame.get(LE.LONG, SHAPE));
-  }
-
   static int longLists(final MemorySegment frame) {
-    return (frame.get(LE.INT, LONG_WORDS_AT) - frame.get(LE.INT, LONG_ENDS_AT)) / Integer.BYTES;
+    return frame.get(LE.SHORT, LONG_LISTS);
   }
 
-  private static int shortLists(final long shape) {
+  static int shortLists(final long shape) {
     return (int) (shape >>> SHORT_LISTS_SHIFT);
   }
 
@@ -363,7 +326,9 @@ final class NodeHistoryFrame {
     frame.set(LE.INT, ENDS_AT, LANES + lanes.endsAt);
     frame.set(LE.INT, DELTAS_AT, LANES + lanes.deltasAt);
     frame.set(LE.INT, LONG_ENDS_AT, LANES + lanes.longEndsAt);
-    frame.set(LE.INT, LONG_WORDS_AT, LANES + lanes.longWordsAt);
+    frame.set(LE.INT, LONG_BYTES_AT, LANES + lanes.longBytesAt);
+    frame.set(LE.SHORT, LONG_LISTS, (short) lanes.longLists);
+    frame.set(LE.SHORT, LONG_END_WIDTH, (short) lanes.longEndWidth);
     return frame;
   }
 
@@ -571,21 +536,10 @@ final class NodeHistoryFrame {
       if (lanes.longLists == 0) {
         throw new SirixIOException(damage(pageKey, "its flags announce long lists, it has none"));
       }
+      lanes.longBytes = (int) readVarint(source, pageKey, "number of long-list bytes", MAX_LANE_BYTES);
     }
     lanes.layOut();
     requireRemaining(source, pageKey, lanes.length);
-    if (lanes.longLists > 0) {
-      final long position = source.position();
-      source.position(position + lanes.longWordsAt - Integer.BYTES);
-      lanes.longWords = source.readInt();
-      final long available = source.remaining() / Integer.BYTES;
-      source.position(position);
-      if (lanes.longWords < 1 || lanes.longWords > available) {
-        throw new SirixIOException(
-            damage(pageKey, "its long lists have " + lanes.longWords + " words, " + available + " remain"));
-      }
-      lanes.layOut();
-    }
     if (lanes.length > MAX_LANE_BYTES) {
       throw new SirixIOException(
           damage(pageKey, "its lanes have " + lanes.length + " bytes, the largest frame holds " + MAX_LANE_BYTES));
@@ -662,26 +616,34 @@ final class NodeHistoryFrame {
 
   /** Rule 7. The revisions themselves are checked by the lookup that decodes them. */
   private static @Nullable String checkLongLists(final MemorySegment frame, final NodeHistoryLanes lanes) {
-    final long longEndsAt = LANES + lanes.longEndsAt;
-    final long longWordsAt = LANES + lanes.longWordsAt;
+    if (lanes.longLists == 0) {
+      return null;
+    }
+    final int endsAt = LANES + lanes.longEndsAt;
+    final long bytesAt = LANES + lanes.longBytesAt;
+    if (hasUnusedBits(frame, endsAt, lanes.longLists + 1, lanes.longEndWidth)) {
+      return "a bit behind the ends of its long lists is set";
+    }
+    if (value(frame, endsAt, lanes.longEndWidth, 0) != 0) {
+      return "the first of its long lists does not start at byte 0";
+    }
     int from = 0;
-    for (int list = 0; list < lanes.longLists; list++) {
-      final int end = longEnd(frame, longEndsAt, list);
-      // The last end is the number of words, so an end beyond them makes a later one descend.
-      if (end <= from || end > lanes.longWords) {
+    for (int list = 1; list <= lanes.longLists; list++) {
+      final int end = (int) value(frame, endsAt, lanes.longEndWidth, list);
+      if (end <= from || end > lanes.longBytes) {
         return "the ends of its long lists do not ascend";
       }
-      final int words = end - from;
-      if (words > MAX_LONG_LIST_WORDS) {
-        return "a long list has " + words + " words, the limit is " + MAX_LONG_LIST_WORDS;
+      if (end - from > MAX_LONG_LIST_BYTES) {
+        return "a long list has " + (end - from) + " bytes, the limit is " + MAX_LONG_LIST_BYTES;
       }
-      final int revisions = frame.get(LE.INT, longWordsAt + (long) from * Integer.BYTES);
-      if (revisions <= NodeHistoryLanes.MAX_SHORT_REVISIONS || revisions > words * MAX_REVISIONS_PER_WORD) {
-        return "a long list has " + revisions + " revisions in " + words + " words";
+      if (RevisionListCodec.count(frame, bytesAt + from, bytesAt + end) <= NodeHistoryLanes.MAX_SHORT_REVISIONS) {
+        return "the number of revisions of a long list of " + (end - from) + " bytes is wrong";
       }
       from = end;
     }
-    return null;
+    return from == lanes.longBytes
+        ? null
+        : "its long lists use " + from + " of " + lanes.longBytes + " bytes";
   }
 
   private static void readOverflowReferences(final BytesIn<?> source, final long pageKey, final MemorySegment frame,

@@ -1063,8 +1063,8 @@ feature bit the core knows or reserves lies in bits 24 to 31. Pin the positions.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryLanes.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NODE_HISTORY_PAGE`, `writeNodeHistory`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`REVISION_REFERENCES_NODE`
-- **Verified by:** [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java); [NodeHistoryCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/NodeHistoryCrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [NodeHistoryFirstPageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)
+- **Code:** [NodeHistoryEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryEncoder.java):`write`; [NodeHistoryLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeHistoryLanes.java); [RevisionListCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NODE_HISTORY_PAGE`, `writeNodeHistory`; [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`REVISION_REFERENCES_NODE`
+- **Verified by:** [RevisionListCodecConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RevisionListCodecConformanceTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [NodeHistoryPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPagePropertyTest.java); [NodeHistoryRunsStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeHistoryRunsStoreConformanceTest.java); [NodeHistoryCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/NodeHistoryCrashRecoveryTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [NodeHistoryFirstPageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/NodeHistoryFirstPageWorkBudgetTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-24. The maintainer decided on 2026-12-25 on the layout and on the recommendation in each of its [13 choices](../docs/NODE_HISTORY_LAYOUT_STUDY.md#choices-a-maintainer-could-take-differently); they can change until the format is frozen, and hold on the condition that neither a read nor a commit is measurably slower than on main. It stays partial until a paired timing has shown that. It replaces the slotted record page (page kind 1) for index type 3; stores written before are not read (FMT-401, FMT-404). The counts behind it and the choices a maintainer could take differently are in [NODE_HISTORY_LAYOUT_STUDY.md](../docs/NODE_HISTORY_LAYOUT_STUDY.md). XML resources write no node history ([VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts)), so the page holds JSON history only.
 
@@ -1097,23 +1097,41 @@ fields below in this order and ends after the last one.
 | run counts | 4 varints | how many runs start in slots 0–255, 256–511, 512–767 and 768–1023; each 0 to 256. Their sum is R |
 | short lists | varint | S, the lists of 1 to 10 revisions, 0 to R |
 | base, first width, delta count, delta width | varint, byte, varint, byte | only when S > 0. The smallest first revision of a short list; the width F of the lane *firsts*; the number T of deltas, 0 to 9·S; the width W of the lane *deltas*, a byte that is present only when T > 0. F and W are 0 to 31 |
-| long lists | varint | only with flag `0x02`: L, the lists of 11 or more revisions, 1 to R |
+| long lists | 2 varints | only with flag `0x02`: L, the lists of 11 or more revisions, 1 to R, and the number B of the bytes of all of them |
 | codes | lane, R values | what each run says: 0 no entry, 1 to S a short list, S+1 to S+L a long list, S+L+1 removed. The width is bits(S + L), or bits(S + L + 1) with flag `0x01` |
 | firsts | lane, S values, width F | first revision of each short list minus the base |
 | ends | lane, S+1 values, width bits(T) | only when T > 0: value 0 is 0, value i the number of deltas of the short lists 1 to i |
 | deltas | lane, T values, width W | for each short list in turn, each revision after the first minus its predecessor minus 1 |
 | starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
-| long ends | 4·L | only with flag `0x02`: for each long list the number of words of the long lists up to and including it |
-| long words | 4 each | only with flag `0x02`: each long list as the words of the revision list of record kind 35, whose first word is the number of revisions |
+| long ends | lane, L+1 values, width bits(B) | only with flag `0x02`: value 0 is 0, value i the number of bytes of the long lists 1 to i |
+| long bytes | B | only with flag `0x02`: each long list as a *packed history* |
 | overflow count, slots, keys | varint, 2 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the slots in ascending order; the keys of their overflow pages in the same order. Such a slot has no entry in the runs |
+
+*Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
+first revision, and then for each further 32 revisions, or for the rest, one block. A block holds
+the g gaps in front of these revisions, each a revision minus its predecessor minus 1:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| head | 1 | Bits 0–4: the width w. Bit 5: the block has outliers. Bits 6 and 7 are zero |
+| outlier width, outlier count | 2 | only with outliers: e, 1 to 31 - w, and x, 1 to g |
+| low bits | lane, g values, width w | the lowest w bits of each gap |
+| outliers | lane, x values, width 5 + e | only with outliers, for each gap of more than w bits, in ascending order: its number in the block in the lowest 5 bits, and above them the gap without its lowest w bits |
+
+A few long gaps among short ones therefore do not widen the others. The width e MUST be the smallest
+that holds the outliers. Of all widths w the writer MUST take the one that makes the block shortest,
+and of several the largest. A record of kind 35 with more than 10 revisions, which exists in overflow
+pages and in pages under modification, carries the same bytes behind its kind, a compression flag of
+1 and their number as an i32, so a list moves between record and page without being decoded.
 
 Short lists MUST be numbered from 1 in the order in which the runs first use them, and long lists
 likewise from S+1. The first and delta widths MUST be the smallest that hold their lane. One
 content therefore has one image, apart from the salt.
 
 *Limits.* A list whose record image (record kind 35) exceeds the inline limit of 1,023 bytes MUST be
-kept in an overflow page, as every oversized record is, so the choice between page and overflow
-page does not move with this layout. A page whose slotted working form had no room for an entry
+kept in an overflow page, as every oversized record is. No list takes more bytes as a packed history
+than in the integer encoding of the record kind before 1.0, so no list needs an overflow page that
+did not need one. A page whose slotted working form had no room for an entry
 keeps that entry in an overflow page as well. Every entry costs fewer bytes here than in the
 slotted form, so whatever that form holds fits a node-history page and its largest page frame. A
 writer MUST refuse to write, before any byte of the page is emitted, an entry that is neither a
@@ -1126,7 +1144,7 @@ values beside the lists, or an encoding of the whole page, would take one of the
 **Acceptance criteria.** Pin the bytes of an empty page, a full page of one run, a page with every
 section, and a page whose lists use width 0 and width 31. For arbitrary contents compare the page
 with a plain map after writing and reading; cover every width, 0, 1, 128, 129 and 1,024 runs, lists of 10 and
-11 revisions, revisions 0 and 2^31 - 1 and both sides of the inline limit. Require equal images
+11 revisions, blocks of 31, 32 and 33 gaps with and without outliers, revisions 0 and 2^31 - 1 and both sides of the inline limit. Require equal images
 for equal contents whatever the order of the writes. Require the same histories under each
 versioning strategy, after deletes, reverts, a crash and a cold reopen. Require that a page of kind
 1 with index type 3 is refused.
@@ -1160,13 +1178,15 @@ field it describes, and it MUST NOT return an empty or shortened history for a r
    unused bits are zero.
 6. *Ends* starts at 0, never descends, gives no list more than 9 deltas and ends at T. No revision
    of a short list exceeds 2^31 - 1.
-7. *Long ends* ascends strictly. A long list has at most 254 words, and its first word is at least
-   11 and at most 128 times the number of its words.
+7. *Long ends* starts at 0, ascends strictly and ends at B. A long list has at most 1,017 bytes, its
+   number of revisions is a varint of minimal length and at least 11, and no more than its bytes can
+   hold: 1 plus 32 for each byte behind the number and the first revision.
 8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs.
 
 The revisions inside a long list are decoded by the lookup that asks for the list. That lookup MUST
-refuse a list that does not decode to its stated number of strictly ascending, non-negative
-revisions. A revision above the page revision is not damage: the first pages of a resource carry an
+refuse a list whose bytes do not follow the rules of a packed history, do not end with its last block,
+or lead to a revision above 2^31 - 1. A width that is not the best one is no damage that a lookup has
+to find. A revision above the page revision is not damage: the first pages of a resource carry an
 earlier revision than their entries.
 
 **Acceptance criteria.** For each rule write by hand an image that breaks only this rule and

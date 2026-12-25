@@ -10,7 +10,10 @@
   Record pages (page kind 1) with index type 3 are refused; [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure)
   lists the removed form. The maintainer accepted the layout and its 13 choices on 2026-12-25, until
   the freeze and on the condition that neither reads nor commits become measurably slower than on
-  main; the three requirements stay partial until a paired timing has shown it. FMT-243 also says
+  main; the three requirements stay partial until a paired timing has shown it. One choice was changed
+  the same day because of that condition: a list of more than 10 revisions is a packed history, in
+  the page and in a record of kind 35, instead of the integer encoding used before, which made a
+  commit of many such lists up to 2.8 times as large as on main. FMT-243 also says
   how a page read for modification and a merged page take the entries of their fragments: a run is
   decoded once, and a merged page has the frame of a page read from storage.
 - Add [VER-207](VER-versioning-bitemporal.md#ver-207--node-history-across-reverts),

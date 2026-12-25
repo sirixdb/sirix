@@ -3,13 +3,15 @@
  */
 package io.sirix.page;
 
-import me.lemire.integercompression.differential.IntegratedIntCompressor;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.SortedMap;
+import java.util.WeakHashMap;
 
 /**
  * The bytes of a node-history page, written from the table of FMT-241 with plain loops and none of
@@ -52,8 +54,10 @@ final class NodeHistoryImage {
   int endWidth;
   long[] ends = {};
   long[] deltas = {};
-  int[] longEnds = {};
-  int[] longWords = {};
+  long longByteCount;
+  int longEndWidth;
+  long[] longEnds = {};
+  byte[] longBytes = {};
   long overflowCount;
   int[] overflowSlots = {};
   long[] overflowKeys = {};
@@ -134,7 +138,7 @@ final class NodeHistoryImage {
       }
     }
     image.setShortLists(shortLists);
-    image.setLongLists(longLists.stream().map(new IntegratedIntCompressor()::compress).toList());
+    image.setLongLists(longLists.stream().map(list -> PACKED.computeIfAbsent(list, NodeHistoryImage::packed)).toList());
 
     image.overflowCount = overflow.size();
     image.overflowSlots = overflow.keySet().stream().mapToInt(Integer::intValue).toArray();
@@ -161,18 +165,74 @@ final class NodeHistoryImage {
     endWidth = bits(deltaCount);
   }
 
-  void setLongLists(final List<int[]> words) {
-    longEnds = new int[words.size()];
-    int end = 0;
-    final List<Integer> all = new ArrayList<>();
-    for (int i = 0; i < longEnds.length; i++) {
-      end += words.get(i).length;
-      longEnds[i] = end;
-      for (final int word : words.get(i)) {
-        all.add(word);
+  /** By identity: tests build many images from the same arrays and do not change them. */
+  private static final Map<int[], byte[]> PACKED = Collections.synchronizedMap(new WeakHashMap<>());
+
+  void setLongLists(final List<byte[]> lists) {
+    longEnds = new long[lists.size() + 1];
+    final ByteArrayOutputStream all = new ByteArrayOutputStream();
+    for (int i = 0; i < lists.size(); i++) {
+      all.writeBytes(lists.get(i));
+      longEnds[i + 1] = all.size();
+    }
+    longBytes = all.toByteArray();
+    longByteCount = longBytes.length;
+    longEndWidth = bits(longByteCount);
+  }
+
+  /** A packed history: every width is tried and the shortest block, of several the widest, taken. */
+  static byte[] packed(final int[] list) {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    plainVarint(out, list.length);
+    plainVarint(out, list[0]);
+    for (int from = 1; from < list.length; from += 32) {
+      final long[] gaps = new long[Math.min(32, list.length - from)];
+      for (int i = 0; i < gaps.length; i++) {
+        gaps[i] = (long) list[from + i] - list[from + i - 1] - 1;
+      }
+      byte[] shortest = null;
+      for (int width = bits(Arrays.stream(gaps).max().orElseThrow()); width >= 0; width--) {
+        final byte[] block = block(gaps, width);
+        if (shortest == null || block.length < shortest.length) {
+          shortest = block;
+        }
+      }
+      out.writeBytes(shortest);
+    }
+    return out.toByteArray();
+  }
+
+  static byte[] block(final long[] gaps, final int width) {
+    final List<Long> outliers = new ArrayList<>();
+    int outlierWidth = 0;
+    for (int i = 0; i < gaps.length; i++) {
+      final long rest = gaps[i] >> width;
+      if (rest != 0) {
+        outliers.add(rest * 32 + i);
+        outlierWidth = Math.max(outlierWidth, bits(rest));
       }
     }
-    longWords = all.stream().mapToInt(Integer::intValue).toArray();
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    if (outliers.isEmpty()) {
+      out.write(width);
+      lane(out, gaps, width);
+    } else {
+      out.write(32 + width);
+      out.write(outlierWidth);
+      out.write(outliers.size());
+      lane(out, gaps, width);
+      lane(out, outliers.stream().mapToLong(Long::longValue).toArray(), 5 + outlierWidth);
+    }
+    return out.toByteArray();
+  }
+
+  static void plainVarint(final ByteArrayOutputStream out, final long value) {
+    long rest = value;
+    while (rest >= 128) {
+      out.write((int) (rest % 128 + 128));
+      rest /= 128;
+    }
+    out.write((int) rest);
   }
 
   static boolean same(final Object left, final Object right) {
@@ -219,6 +279,7 @@ final class NodeHistoryImage {
     }
     if ((flags & FLAG_LONG_LISTS) != 0) {
       varint(out, longCount);
+      varint(out, longByteCount);
     }
     lane(out, codes, codeWidth);
     lane(out, firsts, firstWidth);
@@ -234,12 +295,8 @@ final class NodeHistoryImage {
       }
     }
     if ((flags & FLAG_LONG_LISTS) != 0) {
-      for (final int end : longEnds) {
-        littleEndian(out, end, 4);
-      }
-      for (final int word : longWords) {
-        littleEndian(out, word, 4);
-      }
+      lane(out, longEnds, longEndWidth);
+      out.writeBytes(longBytes);
     }
     if ((flags & FLAG_OVERFLOW) != 0) {
       varint(out, overflowCount);
