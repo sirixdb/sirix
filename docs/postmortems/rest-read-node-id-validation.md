@@ -63,8 +63,8 @@ per request. Requests without `nodeId` are unchanged.
   nodeId" means "delete the resource". The database and server-wide routes never looked at
   `nodeId` at all.
 - Fix: `requireSubtreeNodeId` parses strictly (400) and rejects a `nodeId` without a resource in
-  the path (400). `DeleteHandler` calls it before any destructive step, including closing open
-  databases; `AbstractDeleteHandler` calls it again for direct callers. An unknown key is a 404
+  the path (400). `DeleteHandler` calls it before any destructive step;
+  `AbstractDeleteHandler` calls it again for direct callers. An unknown key is a 404
   through `moveToOrNotFound`, as above.
 - Regression test: `DeleteNodeIdValidationTest` (JSON and XML; malformed, misplaced, unknown and
   existing keys; asserts the database, resource, revision count and node are unchanged after
@@ -265,6 +265,9 @@ per request. Requests without `nodeId` are unchanged.
   indexes HEAD `etag` for hash-disabled resources. Its nine failures conflict with the accepted
   R5 decision and REST-203 rule that hash-disabled HEAD omits ETag. This repository cannot fix
   that client's code, and restoring a synthetic ETag would undo the recorded decision.
+  Later: the revision token retired that rule. Every resource now answers with the token of the
+  revision served, whatever its `hashType`, so the client finds the header it indexes
+  ([REST-205](../../spec/REST-api.md#rest-205--conditional-write-token-output)).
 - The final REST mutation pass also exposed the absent-parameter sibling: DELETE without
   `nodeId` must retain resource, database and global delete scopes. The new
   `DeleteNodeIdValidationTest.absentNodeIdPreservesResourceDatabaseAndGlobalDeleteScopes`
