@@ -18,19 +18,23 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.File;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Vectors of every commit are stored, and an older revision keeps finding its own only. */
 final class VectorIndexLaterCommitTest {
-  private static final int COMMITS = 6;
+  private static final int COMMITS = 8;
+  /** More than the four that a page keeps in its smallest form. */
+  private static final int INDEXES = 6;
   private static final int DIMENSION = 2;
 
   @TempDir
   File directory;
 
   private final VectorIndex vectors = new JsonVectorIndexImpl();
-  private final IndexDef[] definitions = {definition(0), definition(1)};
+  private final IndexDef[] definitions =
+      IntStream.range(0, INDEXES).mapToObj(VectorIndexLaterCommitTest::definition).toArray(IndexDef[]::new);
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
@@ -42,7 +46,7 @@ final class VectorIndexLaterCommitTest {
       try (JsonResourceSession session = database.beginResourceSession("r");
           JsonNodeTrx writer = session.beginNodeTrx()) {
         for (int commit = 1; commit <= COMMITS; commit++) {
-          // The second index is created beside the first one, which an earlier revision holds.
+          // Each further index is created beside those that an earlier revision holds.
           for (int index = 0; index < definitions.length && index < commit; index++) {
             if (commit == index + 1) {
               vectors.createIndex(writer.getStorageEngineWriter(), definitions[index], DatabaseType.JSON);

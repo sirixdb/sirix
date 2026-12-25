@@ -273,3 +273,5 @@ and the variables. Start with `count`, which needs no quiet machine.
   ([CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check)).
 * Part 1 will get later commits. They replace the refusal of TXN-313, see [above](#decisions-where-the-parts-met).
 * The traceability tool reports the unknown status `implemented` of FMT-307 and FMT-308. That is on main too.
+* One new line has no test: the copy of a vector page in its largest form (`VectorPage`), which a resource reaches with
+  more than 1,023 vector indexes.
