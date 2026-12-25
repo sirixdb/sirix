@@ -10,5 +10,6 @@ section: Fixed
   posting the index already holds copies nothing. In a series of 40 commits of 4 inserts each the
   index pages take 7 to 48 percent fewer bytes, depending on the index and the versioning type. The
   on-disk format, every query result and the public API are the same; stores written before stay
-  readable. New spec requirement TXN-313 defines what counts as a change and what each versioning
-  type stores for it.
+  readable. A leaf that takes the slot of one the same transaction merged away is stored whole;
+  before, its unchanged entries could be missing from the new revision. New spec requirement TXN-313
+  defines what counts as a change and what each versioning type stores for it.

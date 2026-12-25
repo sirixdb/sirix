@@ -357,16 +357,26 @@ enum HOTIndexKind {
         : "[" + Byte.toUnsignedInt(value[value.length - 1]) + "]";
   }
 
+  /**
+   * The value of {@code key}, copied. The slice a trie reader answers with views a leaf that eviction
+   * may take at any time, so a copy counts only once the reader confirms the leaf was still there.
+   */
   private static byte @Nullable [] readRaw(final StorageEngineReader reader, final @Nullable PageReference root,
       final byte[] key) {
     if (root == null) {
       return null;
     }
     try (HOTTrieReader trie = new HOTTrieReader(reader)) {
-      final MemorySegment value = trie.get(root, key);
-      return value == null
-          ? null
-          : value.toArray(ValueLayout.JAVA_BYTE);
+      while (true) {
+        final MemorySegment value = trie.get(root, key);
+        if (value == null) {
+          return null;
+        }
+        final byte[] copy = value.toArray(ValueLayout.JAVA_BYTE);
+        if (trie.validateCurrentLeaf()) {
+          return copy;
+        }
+      }
     }
   }
 }

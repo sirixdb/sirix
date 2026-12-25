@@ -38,6 +38,7 @@ final class HOTStoredNodeObserver implements InvocationHandler {
   private final List<Long> loadedNodes = new ArrayList<>();
   private final Map<Long, Object> handedOut = new HashMap<>();
   private final List<Long> readAgain = new ArrayList<>();
+  private final Map<Long, Integer> requests = new HashMap<>();
   private int loadedLeaves;
   private @Nullable String interceptedCall;
   private @Nullable Consumer<StorageEngineWriter> interceptor;
@@ -82,6 +83,11 @@ final class HOTStoredNodeObserver implements InvocationHandler {
     return List.copyOf(readAgain);
   }
 
+  /** How often the page stored at {@code offset} was asked for, to hold it or not. */
+  int requests(final long offset) {
+    return requests.getOrDefault(offset, 0);
+  }
+
   /** How often a stored leaf was asked for. */
   int loadedLeaves() {
     return loadedLeaves;
@@ -108,6 +114,7 @@ final class HOTStoredNodeObserver implements InvocationHandler {
       throw failure.getCause();
     }
     if (offset >= 0) {
+      requests.merge(offset, 1, Integer::sum);
       final Object earlier = handedOut.put(offset, result);
       if (earlier != null && earlier != result) {
         readAgain.add(offset);

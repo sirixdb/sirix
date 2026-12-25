@@ -32,6 +32,13 @@
   older revision could hold the same node. The halves are now built from a private copy, and
   `HOTStoredNodeSpliceTest` watches the stored nodes on tries built for this. Also, a slot that got
   another page kept the fragment chain of the leaf it had held.
+- Found in the review of the fix: when a leaf is merged away and the page that absorbed it has gone
+  to the file within the same transaction, a later descent logs a copy of that page under the slot of
+  the merged-away leaf. That slot has no older fragments of the page. A changed posting therefore
+  stored only its own entry, and the other entries of the leaf were gone from the new revision; the
+  code before the fix had this defect too. An equal posting made the new check refuse the commit. The
+  copy now stores all its entries (`AbstractHOTIndexWriter.takeLeafIntoSlot`). The random
+  histories of the property test and of the review never reached this state; the test builds it by hand.
 - Why tests missed it: the tests compared what a reader gets, and that was right. No requirement said
   which pages a commit may store, so nothing counted them.
 - Regression test: `HOTUnchangedPageCommitTest` walks the committed trie before and after each
@@ -40,7 +47,9 @@
   windows, automatic commits, rollback, revert, truncation, a crash and eviction;
   `HOTUnchangedPagePropertyTest` runs random operations against a model; `HOTStoredNodeSpliceTest`
   puts keys between stored nodes. Before the fix 28 of 28, 234 of 327, 1 of 1 and 42 of 88 cases
-  fail; with it all pass:
+  fail; with it all pass. `HOTTraversalResolutionTest`
+  (`aLeafThatTookTheSlotOfAMergedAwayOneIsStoredWhole`) pins the slot of a merged-away leaf: three of
+  its eight cases lose an entry before the fix.
 
   ```sh
   ./gradlew :sirix-core:test --tests 'io.sirix.index.hot.HOTUnchangedPage*Test' \

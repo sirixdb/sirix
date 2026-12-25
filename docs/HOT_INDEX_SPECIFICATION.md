@@ -1350,8 +1350,8 @@ The thresholds and stored layout are owned by
    structural change, no validation. On a leaf the intent log does not own, `mergeIntoStoredLeaf`
    first decides on the stored page whether the entry changes it (`postingUnion`, `valueEquals`); if
    not, the operation ends without a copy. The copy enters the log only once it holds the entry.
-2. Otherwise `compact()` and retry once. A copy that still cannot take the entry is dropped and the
-   reference's fragment chain put back.
+2. The leaf repacks itself (`compact()`) before it refuses an entry, so a refusal is final. A copy
+   that cannot take the entry is dropped and the reference's fragment chain put back.
 3. `!canSplit()` → `SirixIOException("single value exceeds page capacity")`.
 4. `splitLeafPage(leaf ∪ {K})` (§2.7; the source leaf is not mutated; side references move to the half
    that owns them). When `K` alone parts from a stored leaf, that leaf keeps its page beside a new

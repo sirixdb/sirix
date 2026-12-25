@@ -1056,7 +1056,7 @@ public abstract class AbstractHOTIndexWriter<K> {
           if (page instanceof HOTIndirectPage indirect) {
             page = prepareIndirectPage(route.leafRef, indirect);
           } else if (page instanceof HOTLeafPage leaf) {
-            page = cowHOTLeafForModification(route.leafRef, leaf);
+            page = takeLeafIntoSlot(route.leafRef, leaf);
           }
           logged = true;
         } else if (hold && guards == null && page instanceof HOTLeafPage leaf) {
@@ -1099,6 +1099,18 @@ public abstract class AbstractHOTIndexWriter<K> {
       }
       route.leafRef = childRef;
     }
+  }
+
+  /**
+   * Log a copy of {@code leaf} under a reference that names no stored image of it. The slot has no
+   * older fragments the copy could build on, so the commit has to store all its entries, whether or
+   * not the operation goes on to change one (TXN-313).
+   */
+  private HOTLeafPage takeLeafIntoSlot(final PageReference slot, final HOTLeafPage leaf) {
+    final HOTLeafPage copy = cowHOTLeafForModification(slot, leaf);
+    slot.setPageFragments(List.of());
+    copy.markAllEntriesDirty();
+    return copy;
   }
 
   /** Whether {@code ref} names a stored page and nothing in the transaction log. */
@@ -5219,8 +5231,8 @@ public abstract class AbstractHOTIndexWriter<K> {
 
   /**
    * The merge outcome of {@link #doIndex}: the key belongs inside the routed leaf/bucket. Merges it
-   * in; on bucket overflow defragments and retries once, then splits the leaf page and integrates the
-   * resulting {@link HOTIncrementalInsert.BiNode} at the leaf's depth.
+   * in; on bucket overflow splits the leaf page and integrates the resulting
+   * {@link HOTIncrementalInsert.BiNode} at the leaf's depth.
    */
   private byte @Nullable [] mergeIntoLeaf(final LeafNavigationResult navResult, final byte[] keyBuf, final int keyLen,
       final byte[] valueBuf, final int valueLen) {
@@ -5261,21 +5273,15 @@ public abstract class AbstractHOTIndexWriter<K> {
    *
    * <p>
    * Both leaf APIs consume the valid key prefix directly. The serializer's spare buffer capacity
-   * never participates in ordering and no exact-size key array is created on this path. When the
-   * bucket is full, compact() only repacks the physically present entries; tombstones remain because
-   * removing them without also publishing a complete version boundary could resurrect an older value.
-   * The store is retried once if the bounded, leaf-local repack reclaimed space.
+   * never participates in ordering and no exact-size key array is created on this path. The leaf
+   * repacks itself when the entry does not fit behind the others, so a refusal is final. The repack
+   * keeps tombstones: removing them without also publishing a complete version boundary could
+   * resurrect an older value.
    * </p>
    *
    * @return {@code false} iff the entry does not fit; the entries of the leaf are then as they were
    */
-  private boolean storeEntry(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen, final byte[] valueBuf,
-      final int valueLen, final byte @Nullable [] opaqueValue) {
-    return storeEntryOnce(leaf, keyBuf, keyLen, valueBuf, valueLen, opaqueValue)
-        || (leaf.compact() > 0 && storeEntryOnce(leaf, keyBuf, keyLen, valueBuf, valueLen, opaqueValue));
-  }
-
-  private static boolean storeEntryOnce(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen,
+  private static boolean storeEntry(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen,
       final byte[] valueBuf, final int valueLen, final byte @Nullable [] opaqueValue) {
     return opaqueValue != null
         ? leaf.putOrReplace(keyBuf, keyLen, opaqueValue)
@@ -5365,8 +5371,8 @@ public abstract class AbstractHOTIndexWriter<K> {
   }
 
   /**
-   * The overflow tail of {@link #mergeIntoLeaf}: the entry fits neither the bucket nor the compacted
-   * bucket. Splits L at msdb(L ∪ {K}) and discharges the resulting
+   * The overflow tail of {@link #mergeIntoLeaf}: the entry does not fit the bucket, which has
+   * repacked itself for it. Splits L at msdb(L ∪ {K}) and discharges the resulting
    * {@link HOTIncrementalInsert.BiNode} -- through {@link #handleOffPathOverflow} when β is already a
    * discriminative bit of L's parent, through {@link HOTIncrementalInsert#integrate} otherwise, and
    * through {@link #spliceOverflowThroughFrontier} when either route's cascade is refused while
