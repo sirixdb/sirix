@@ -230,6 +230,8 @@ counted() { # <operation>: how many times it runs, and how many times before tha
     *code-*-5000 | *code-5000) n=300 warm=1500 ;;
     *code-*-200 | *code-200) n=3000 warm=15000 ;;
     flags-load-* | rows-load-*) n=30 warm=60 ;;
+    # A few microseconds each: with fewer of them the compiler takes a good part of the counted time.
+    *code-1 | flags-*-1 | rows-*-1) n=200000 warm=200000 ;;
     *code-* | flags-* | rows-*) n=20000 warm=30000 ;;
     # A split loads the small nodes beside its path. How many there are swings over hundreds of commits.
     write-*) n=3000 warm=300 ;;
