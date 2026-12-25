@@ -8,6 +8,7 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
 import io.sirix.page.interfaces.Page;
 import io.sirix.spec.Verifies;
+import io.sirix.settings.Constants;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -276,7 +277,7 @@ final class CompactReferenceBlockStrictTest {
   private static byte[] reencode(final BytesIn<?> source) {
     final DeserializedBitmapReferencesPageTuple read;
     try {
-      read = SerializationType.DATA.deserializeBitmapReferencesPage(13, source);
+      read = SerializationType.DATA.deserializeBitmapReferencesPage(Constants.INP_REFERENCE_COUNT, source);
     } catch (final RuntimeException refused) {
       return null;
     }
@@ -323,7 +324,7 @@ final class CompactReferenceBlockStrictTest {
   }
 
   private static DeserializedBitmapReferencesPageTuple readBitmapBody(final BytesIn<?> source) {
-    return SerializationType.DATA.deserializeBitmapReferencesPage(13, source);
+    return SerializationType.DATA.deserializeBitmapReferencesPage(Constants.INP_REFERENCE_COUNT, source);
   }
 
   private static BytesIn<?> offHeap(final byte[] image) {

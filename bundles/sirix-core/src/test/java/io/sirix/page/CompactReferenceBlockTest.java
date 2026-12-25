@@ -52,7 +52,7 @@ final class CompactReferenceBlockTest {
     // Presence: two bytes of length, one byte with slots 0 and 2. Block: base 4096 / 8 = 512,
     // hash form 1, then a child at distance 0 with a hash and a child at distance 96.
     assertImage("0100 05" + "8004 01" + "02 0102030405060708" + "60", bitmapBody(references, slots));
-    assertSameReferences(references, readBitmapBody(13, bitmapBody(references, slots)));
+    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots)));
   }
 
   @Test
@@ -102,7 +102,7 @@ final class CompactReferenceBlockTest {
 
     // Base 2, hash form 0, the special key 0 (X bit only), distance 0.
     assertImage("0100 03" + "02 00" + "04" + "00", bitmapBody(references, slots(0, 1)));
-    assertSameReferences(references, readBitmapBody(13, bitmapBody(references, slots(0, 1))));
+    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
   }
 
   @Test
@@ -112,7 +112,7 @@ final class CompactReferenceBlockTest {
     // No regular head key, so base 0; each child is the special key 1 followed by eight bytes.
     assertImage("0100 07" + "00 00" + "0C 0D00000000000000" + "0C F8FFFFFFFFFFFFFF" + "0C 0000000000000080",
         bitmapBody(references, slots(0, 1, 2)));
-    assertSameReferences(references, readBitmapBody(13, bitmapBody(references, slots(0, 1, 2))));
+    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1, 2))));
   }
 
   @Test
@@ -125,7 +125,7 @@ final class CompactReferenceBlockTest {
     // Base 100, hash form 0; F bit; three fragments, not raw; revision 7 and (800 - 640) / 8 = 20;
     // revision step 0 and 30; revision step 2 and 30. Signed values are doubled.
     assertImage("0100 01" + "64 00" + "01" + "06" + "07 28" + "00 3C" + "04 3C", bitmapBody(List.of(child), slots(0)));
-    assertSameReferences(List.of(child), readBitmapBody(13, bitmapBody(List.of(child), slots(0))));
+    assertSameReferences(List.of(child), readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
   }
 
   @Test
@@ -138,7 +138,7 @@ final class CompactReferenceBlockTest {
     // written as 19, the revision step 3 - 9 = -6 as 11, an unchanged key as 0.
     assertImage("0100 01" + "0A 01" + "03 0000000000000000" + "04" + "03 13" + "0B 00",
         bitmapBody(List.of(child), slots(0)));
-    assertSameReferences(List.of(child), readBitmapBody(13, bitmapBody(List.of(child), slots(0))));
+    assertSameReferences(List.of(child), readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(List.of(child), slots(0))));
   }
 
   @Test
@@ -154,7 +154,7 @@ final class CompactReferenceBlockTest {
     // F; two fragments, raw; revision -1 as unsigned 32 bit; key 9; step -1 - MIN = 2^31 - 1; key 0.
     assertImage("0100 03" + "08 00" + "05" + "03" + "01 0800000000000000" + "01" + "05" + "FFFFFFFF0F 0900000000000000"
         + "FEFFFFFF0F 0000000000000000", bitmapBody(references, slots(0, 1)));
-    assertSameReferences(references, readBitmapBody(13, bitmapBody(references, slots(0, 1))));
+    assertSameReferences(references, readBitmapBody(Constants.INP_REFERENCE_COUNT, bitmapBody(references, slots(0, 1))));
   }
 
   @Test
@@ -167,7 +167,7 @@ final class CompactReferenceBlockTest {
     // Presence 3 bytes, base 2, hash form 1, key 1, count 2, first revision 2 and gap 1, then 254
     // times a revision step and a gap of one byte each.
     assertEquals(3 + 2 + 1 + 1 + 2 + 2 + 1 + 254 * 2, image.length);
-    assertSameReferences(List.of(child), readBitmapBody(13, image));
+    assertSameReferences(List.of(child), readBitmapBody(Constants.INP_REFERENCE_COUNT, image));
 
     fragment(child, 1, 0);
     final IllegalStateException refusal =
