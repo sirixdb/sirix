@@ -3085,6 +3085,9 @@ final class JsonNodeTrxImpl extends
       if (fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Can't move itself to right sibling of itself!");
       }
+      if (getNodeKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
+      }
 
       final DataRecord node = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
       if (node == null) {
@@ -3205,12 +3208,20 @@ final class JsonNodeTrxImpl extends
       if (hasLeftSibling() && getLeftSiblingKey() == fromKey) {
         return this;
       }
-      if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
-        moveToLeftSibling();
-        return moveSubtreeToRightSibling(fromKey);
-      } else {
+      final long anchorKey = getNodeKey();
+      if (anchorKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
+      }
+      try {
+        if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
+          moveToLeftSibling();
+          return moveSubtreeToRightSibling(fromKey);
+        }
         moveToParent();
         return moveSubtreeToFirstChild(fromKey);
+      } catch (final IllegalArgumentException | IllegalStateException | SirixUsageException refusal) {
+        moveTo(anchorKey);
+        throw refusal;
       }
     } finally {
       if (lock != null) {
@@ -3231,6 +3242,7 @@ final class JsonNodeTrxImpl extends
     while (hasParent()) {
       moveToParent();
       if (getNodeKey() == nodeToMove.getNodeKey()) {
+        moveTo(startNodeKey);
         throw new IllegalStateException("Moving one of the ancestor nodes is not permitted!");
       }
     }

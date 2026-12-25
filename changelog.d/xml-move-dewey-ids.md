@@ -19,3 +19,15 @@ section: Fixed
   between two texts failed when the auto-commit threshold was reached inside it, or published a
   revision that could not be read
   ([TXN-309](spec/TXN-transactions-durability.md#txn-309--compound-mutation-boundary)).
+- **A DeweyID that is too long fails in the edit that needs it, not at the commit.** On a resource that
+  stores DeweyIDs, an insert, a copy, an import or a move whose DeweyID did not fit into a page returned
+  normally, and the later commit failed and lost the whole transaction. About 1,000 levels of nesting
+  or about 4,000 inserts or moves to one place reach that length. Such an edit now throws
+  `SirixUsageException` and asks for a rollback. The limit is 1,021 bytes on XML resources and 893 on
+  JSON resources; on JSON, DeweyIDs of 894 to 1,021 bytes that some values could store before are
+  refused now.
+- **A refused move leaves the cursor where it was.** A move below the moved node itself was refused, but
+  left the cursor on that node, so a caller that went on after the exception edited the wrong place. A
+  move to the right of the document root failed half-way and cost the transaction, and on JSON a move
+  to its left put the node below the root. Both are refused before anything changes
+  ([JAPI-306](spec/JAPI-java-api.md#japi-306--a-refused-move-changes-nothing)).

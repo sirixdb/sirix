@@ -8,6 +8,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.Node;
+import io.sirix.page.PageLayout;
 import io.sirix.settings.Fixed;
 
 /**
@@ -22,7 +23,7 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
   private final InternalXmlNodeTrx nodeTrx;
 
   public XmlDeweyIDManager(InternalXmlNodeTrx nodeTrx) {
-    super(nodeTrx);
+    super(nodeTrx, PageLayout.MAX_DEWEY_ID_BYTES);
     this.nodeTrx = nodeTrx;
   }
 
@@ -132,10 +133,10 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
     if (nodeTrx.storeDeweyIDs()) {
       if (nodeTrx.hasNamespaces()) {
         nodeTrx.moveToNamespace(nodeTrx.getNamespaceCount() - 1);
-        id = SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null);
+        id = requireStorable(SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null));
         nodeTrx.moveToParent();
       } else {
-        id = nodeTrx.getDeweyID().getNewNamespaceID();
+        id = requireStorable(nodeTrx.getDeweyID().getNewNamespaceID());
       }
     }
     return id;
@@ -152,17 +153,17 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
     if (nodeTrx.storeDeweyIDs()) {
       if (nodeTrx.hasAttributes()) {
         nodeTrx.moveToAttribute(nodeTrx.getAttributeCount() - 1);
-        id = SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null);
+        id = requireStorable(SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null));
         nodeTrx.moveToParent();
       } else {
-        id = nodeTrx.getDeweyID().getNewAttributeID();
+        id = requireStorable(nodeTrx.getDeweyID().getNewAttributeID());
       }
     }
     return id;
   }
 
-  private static void setDeweyID(final StorageEngineWriter storageEngineWriter, final long nodeKey,
-      final SirixDeweyID id) {
+  private void setDeweyID(final StorageEngineWriter storageEngineWriter, final long nodeKey, final SirixDeweyID id) {
+    requireStorable(id);
     final Node node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
     node.setDeweyID(id);
   }

@@ -35,12 +35,24 @@
    removal then went on with a hashing object of the closed writer. Without hashes it published a
    revision whose removed subtree was gone but still linked, and reading that revision failed.
 
+6. **A length nobody checked.** The DeweyID of a node always stays in its page slot, which holds 1,021
+   bytes of it. Neither an insert nor a move looked at the length, on XML and JSON. The page noticed at
+   the commit: "DeweyID metadata exceeds the side-slot ceiling". By then the transaction could not be
+   saved. The fields of a JSON object field share the slot, so their limit is lower and depended on the
+   kind of value. A division that overflowed was found as late.
+7. **A walk that threw on its way.** The check that a node is not moved below itself walks the cursor up
+   to the root and moves it back at the end. When it found the moved node, it threw from there. A move
+   to the left is carried out as one behind the left sibling or below the parent, and a refusal left the
+   cursor there. A move beside the document root was not refused at all: to the right it unlinked the
+   node and then failed on the missing parent.
+
 ## Why tests missed it
 
 `UpdateTest` compares the DeweyIDs after single moves of one small document, each in a transaction
 that had not crossed a boundary. The other XML move tests do not read DeweyIDs. No test compared the
 stored DeweyIDs with the document over a sequence of edits, and none removed a node between two texts
-in an auto-committing transaction.
+in an auto-committing transaction. The refused moves were tested for the exception only, not for what
+they leave behind, and no test reached a DeweyID of more than a few dozen bytes.
 
 ## Other places that keep what a boundary replaces
 
@@ -69,7 +81,7 @@ owns that behaviour.
 
 ## Regression tests
 
-`./gradlew :sirix-core:test --tests '*XmlMoveDeweyIdTest' --tests '*XmlDeweyIdHistoryTest' --tests '*XmlDeweyIdHistoryPropertyTest' --tests '*SirixDeweyIDRelationsTest' --tests '*XmlAutoCommitMoveAndImportTest'`
+`./gradlew :sirix-core:test --tests '*XmlMoveDeweyIdTest' --tests '*XmlDeweyIdHistoryTest' --tests '*XmlDeweyIdHistoryPropertyTest' --tests '*SirixDeweyIDRelationsTest' --tests '*XmlAutoCommitMoveAndImportTest' --tests '*DeweyIdLengthLimitTest' --tests '*RefusedMoveTest'`
 
 Each class fails on the code before the fix and passes after it; the runs are recorded in
 `.github/evidence/xml-move-dewey-ids.json`. `JsonMoveDeweyIdTest` guards the JSON counterpart.

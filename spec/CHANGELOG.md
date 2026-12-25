@@ -5,7 +5,11 @@
 - Add [JAPI-305](JAPI-java-api.md#japi-305--stored-deweyids-follow-the-document): on a resource that
   stores DeweyIDs they are distinct, rise in document order and lie below their parent's, in every
   revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
-  falls between commits, rollbacks and reverts.
+  falls between commits, rollbacks and reverts. An edit whose DeweyID is longer than a page holds
+  fails in that call, not at the commit.
+- Add [JAPI-306](JAPI-java-api.md#japi-306--a-refused-move-changes-nothing): a move that is refused,
+  such as one below the moved node or beside the document root, leaves the document, the cursor and
+  the transaction as they were.
 - Amend [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary): an automatic
   commit does not split a removal that merges two texts either.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
