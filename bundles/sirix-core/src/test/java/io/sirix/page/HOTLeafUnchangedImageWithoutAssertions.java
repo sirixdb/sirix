@@ -32,10 +32,10 @@ import java.util.function.Consumer;
  *
  * <p>
  * One line per versioning type on standard output: the name, the number of entries the image of the
- * copy nothing changed holds, and the entries of the combined leaf as {@code <key hex>=<value hex>},
- * in key order, separated by commas. A tombstone is the entry with an empty value.
- * {@link HOTLeafUnchangedImageWithoutAssertionsTest} runs this and compares the lines with the model
- * it writes itself.
+ * copy nothing changed holds, and the entries of the combined leaf as
+ * {@code <key hex>=<value hex>}, in key order, separated by commas. A tombstone is the entry with
+ * an empty value. {@link HOTLeafUnchangedImageWithoutAssertionsTest} runs this and compares the
+ * lines with the model it writes itself.
  * </p>
  */
 public final class HOTLeafUnchangedImageWithoutAssertions {
@@ -67,7 +67,9 @@ public final class HOTLeafUnchangedImageWithoutAssertions {
     return new byte[] {1, 2, (byte) id};
   }
 
-  /** What revision 2 puts in place of entry 1's value — a different length, over a stride boundary. */
+  /**
+   * What revision 2 puts in place of entry 1's value — a different length, over a stride boundary.
+   */
   static byte[] replacement() {
     return new byte[] {9, 9, 9, 9, 9, 9, 9, 9, 9};
   }
@@ -92,7 +94,8 @@ public final class HOTLeafUnchangedImageWithoutAssertions {
         tombstone(leaf, 3);
       }));
       // The case under test: a copy of a stored leaf that no operation changed.
-      final HOTLeafPage unchangedCopy = fragment(config, chain, 3, leaf -> {});
+      final HOTLeafPage unchangedCopy = fragment(config, chain, 3, leaf -> {
+      });
       chain.addFirst(unchangedCopy);
       final int entriesOfTheUnchangedCopy = unchangedCopy.getEntryCount();
       chain.addFirst(fragment(config, chain, 4, leaf -> replace(leaf, 2, lastValue())));

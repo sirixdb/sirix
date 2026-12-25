@@ -24,9 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * TXN-313, the check at the serializer: which leaves without a changed entry may be stored, and what
- * a leaf without one stops with while Java assertions are on. What a user's JVM, which runs with
- * them off, stores instead is in {@link HOTLeafUnchangedImageWithoutAssertionsTest}.
+ * TXN-313, the check at the serializer: which leaves without a changed entry may be stored, and
+ * what a leaf without one stops with while Java assertions are on. What a user's JVM, which runs
+ * with them off, stores instead is in {@link HOTLeafUnchangedImageWithoutAssertionsTest}.
  */
 @Verifies("TXN-313")
 final class HOTLeafUnchangedImageTest {

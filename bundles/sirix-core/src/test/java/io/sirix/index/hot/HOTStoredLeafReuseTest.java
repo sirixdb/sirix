@@ -231,12 +231,13 @@ final class HOTStoredLeafReuseTest {
     return invoke(Arrays.stream(owner.getDeclaredMethods())
                         .filter(candidate -> candidate.getName().equals(name))
                         .findFirst()
-                        .orElseThrow(), arguments);
+                        .orElseThrow(),
+        arguments);
   }
 
   /** As {@link #call}, for an overloaded name: {@code parameterTypes} says which one to call. */
-  private static @Nullable Object callOverload(final Class<?> owner, final String name,
-      final Class<?>[] parameterTypes, final Object... arguments) {
+  private static @Nullable Object callOverload(final Class<?> owner, final String name, final Class<?>[] parameterTypes,
+      final Object... arguments) {
     try {
       return invoke(owner.getDeclaredMethod(name, parameterTypes), arguments);
     } catch (final NoSuchMethodException e) {

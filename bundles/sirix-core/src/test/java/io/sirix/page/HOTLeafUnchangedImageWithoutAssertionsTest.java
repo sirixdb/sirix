@@ -33,10 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Assertions are on in this JVM and {@link PageKind} is initialized long before this test runs, so
  * the fixture runs in one child JVM with {@code -ea -da:io.sirix.page.PageKind}; it refuses to run
  * anywhere else. The image of the copy must hold every entry of the leaf, not the none a sparse
- * fragment of it would hold, and the expected entries below are this
- * test's own model of the fragment merge TXN-313 specifies — the newest fragment owns a key, an
- * older one fills a key the newer ones do not carry, and a tombstone is an entry with an empty
- * value — not a copy of what the fixture computes.
+ * fragment of it would hold, and the expected entries below are this test's own model of the
+ * fragment merge TXN-313 specifies — the newest fragment owns a key, an older one fills a key the
+ * newer ones do not carry, and a tombstone is an entry with an empty value — not a copy of what the
+ * fixture computes.
  * </p>
  */
 @Verifies("TXN-313")
@@ -59,8 +59,8 @@ final class HOTLeafUnchangedImageWithoutAssertionsTest {
   }
 
   /**
-   * The entries revisions 1 to 4 leave behind: the oldest image, then revision 2's replaced value
-   * and tombstone, then nothing (the copy under test), then revision 4's value.
+   * The entries revisions 1 to 4 leave behind: the oldest image, then revision 2's replaced value and
+   * tombstone, then nothing (the copy under test), then revision 4's value.
    */
   private static String chainAfterTheFourRevisions() {
     final HexFormat hex = HexFormat.of();

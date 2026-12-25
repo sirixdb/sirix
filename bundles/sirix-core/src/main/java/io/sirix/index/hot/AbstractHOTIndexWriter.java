@@ -8643,7 +8643,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     if (page instanceof HOTIndirectPage indirect) {
       for (int i = 0; i < indirect.getNumChildren(); i++) {
         final PageReference childRef = indirect.getChildReference(i);
-        if (childRef != null && childRef.getKey() < 0 && childRef.getLogKey() < 0 && childRef.getPage() != null) {
+        if (childRef != null && isUnpublished(childRef) && childRef.getPage() != null) {
           closeFreshHOTSubtree(childRef.getPage());
         }
       }
@@ -9096,13 +9096,12 @@ public abstract class AbstractHOTIndexWriter<K> {
    * of their copies, so that the commit does not store them a second time (TXN-313).
    *
    * <p>
-   * The rebuilt leaf that holds {@code additionalKey} is new and keeps its copy. That key may
-   * already be in a source, where {@code dedupMergeEntries} gives it the value of the operation
-   * while key count and both extremes stay the source's, so the match below cannot tell the two
-   * apart and would put the stored leaf, which still holds the old value, back in its place and lose
-   * what the operation wrote. Every other rebuilt leaf holds entries of the sources alone, for which
-   * the count and the extremes decide. That costs one search per rebuilt leaf and compares no
-   * value.
+   * The rebuilt leaf that holds {@code additionalKey} is new and keeps its copy. That key may already
+   * be in a source, where {@code dedupMergeEntries} gives it the value of the operation while key
+   * count and both extremes stay the source's, so the match below cannot tell the two apart and would
+   * put the stored leaf, which still holds the old value, back in its place and lose what the
+   * operation wrote. Every other rebuilt leaf holds entries of the sources alone, for which the count
+   * and the extremes decide. That costs one search per rebuilt leaf and compares no value.
    *
    * @param rebuilt the unpublished root over exactly the entries of {@code sources} and the new key
    * @param sources the leaves of the frontier, disjoint and resolved

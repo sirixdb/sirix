@@ -198,13 +198,13 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
    * <p>
    * The bound is one smallest object per put and not an exact zero. An exact-zero allocation budget
    * belongs in a lane of CONV-306 and is measured through {@code ZeroAllocationBudget}; this fork is
-   * neither, and a bound in bytes is one of the two kinds that requirement leaves outside itself.
-   * The bound also holds where the writer still copies the leaf into the log before it decides,
-   * which it has to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red
-   * one would leave the fail-before proofs of this change (CONV-308) without a base arm. Measured
-   * over {@link #GROUP_KEYS} puts: 0 bytes with the fix, 888 and in another run 1,464 without it,
-   * where the leaf is in the log and renews its slot memory in a lump now and then, and 10,280 when
-   * every put copies the value.
+   * neither, and a bound in bytes is one of the two kinds that requirement leaves outside itself. The
+   * bound also holds where the writer still copies the leaf into the log before it decides, which it
+   * has to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would
+   * leave the fail-before proofs of this change (CONV-308) without a base arm. Measured over
+   * {@link #GROUP_KEYS} puts: 0 bytes with the fix, 888 and in another run 1,464 without it, where
+   * the leaf is in the log and renews its slot memory in a lump now and then, and 10,280 when every
+   * put copies the value.
    * </p>
    *
    * <p>
@@ -216,8 +216,7 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
    * another value under a key of the measured group follows the bound and is printed as well: it
    * copies the stored leaf (2,656 bytes) where the writer decides first, and finds the leaf in the
    * log, where it costs nothing, where it does not. Both arms run on one writer, because opening a
-   * temporal-aggregate writer prepares its index page, which is work of the opening and not of a
-   * put.
+   * temporal-aggregate writer prepares its index page, which is work of the opening and not of a put.
    * </p>
    */
   @Test
@@ -333,7 +332,9 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
     return value;
   }
 
-  /** {@link #OPAQUE_VALUE} with its last byte changed: the same length, so only the compare decides. */
+  /**
+   * {@link #OPAQUE_VALUE} with its last byte changed: the same length, so only the compare decides.
+   */
   private static byte[] otherValue() {
     final byte[] value = OPAQUE_VALUE.clone();
     value[value.length - 1] ^= (byte) 0xFF;
