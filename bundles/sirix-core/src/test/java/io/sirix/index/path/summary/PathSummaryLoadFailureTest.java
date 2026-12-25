@@ -1,5 +1,6 @@
 package io.sirix.index.path.summary;
 
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -9,6 +10,7 @@ import io.sirix.axis.DescendantAxis;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.Fixed;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.mockito.stubbing.Answer;
 
@@ -24,6 +27,7 @@ import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -86,6 +90,33 @@ final class PathSummaryLoadFailureTest {
     }
   }
 
+  /** The root is a class of every summary, so a cursor that cannot reach it has read a failure. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void anOpenSummaryWhoseRootCannotBeReadRefusesThePathLookup(final boolean ioFailure) {
+    try (final var database = Databases.openJsonDatabase(directory);
+        final var session = database.beginResourceSession("res")) {
+      final long a = keyOf(session, "/a");
+      final long c = keyOf(session, "/c");
+      final StorageEngineReader reader = Mockito.spy(session.beginStorageEngineReader(1));
+      final var path = parse("/c", PathParser.Type.JSON);
+      try (final PathSummaryReader paths = PathSummaryReader.getInstance(reader, session)) {
+        assertTrue(paths.moveTo(a));
+        damage(reader, Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), ioFailure);
+
+        final SirixIOException refused = assertThrows(SirixIOException.class, () -> paths.getPCRsForPath(path));
+        if (ioFailure) {
+          assertEquals("unreadable", refused.getCause().getMessage());
+        }
+
+        Mockito.doCallRealMethod()
+               .when(reader)
+               .getRecord(Fixed.DOCUMENT_NODE_KEY.getStandardProperty(), IndexType.PATH_SUMMARY, 0);
+        assertEquals(Set.of(c), paths.getPCRsForPath(path));
+      }
+    }
+  }
+
   @Test
   void aFailureToReleaseTheReaderDoesNotHideWhyTheOpenWasRefused() {
     try (final var database = Databases.openJsonDatabase(directory);
@@ -113,6 +144,11 @@ final class PathSummaryLoadFailureTest {
   private static StorageEngineReader damagedReader(final JsonResourceSession session, final long damaged,
       final boolean ioFailure) {
     final StorageEngineReader reader = Mockito.spy(session.beginStorageEngineReader(1));
+    damage(reader, damaged, ioFailure);
+    return reader;
+  }
+
+  private static void damage(final StorageEngineReader reader, final long damaged, final boolean ioFailure) {
     final Answer<Object> failure = call -> {
       if (ioFailure) {
         throw new SirixIOException("unreadable");
@@ -120,7 +156,6 @@ final class PathSummaryLoadFailureTest {
       return null;
     };
     Mockito.doAnswer(failure).when(reader).getRecord(damaged, IndexType.PATH_SUMMARY, 0);
-    return reader;
   }
 
   private static long keyOf(final JsonResourceSession session, final String label) {

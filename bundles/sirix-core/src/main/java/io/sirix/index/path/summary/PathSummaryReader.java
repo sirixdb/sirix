@@ -662,46 +662,35 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       LOGGER.debug("[PATH_SUMMARY-MOVETO] Loading from page (init={}): nodeKey={}", init, nodeKey);
     }
 
-    // Remember old node and fetch new one.
-    final StructNode oldNode = currentNode;
-    StructNode newNode;
+    // Only the load and a move to the root get here, and both name a node that must exist.
+    final StructNode newNode;
     try {
       newNode = storageEngineReader.getRecord(nodeKey, IndexType.PATH_SUMMARY, 0);
     } catch (final SirixIOException e) {
-      if (init) {
-        throw unreadablePathNode(nodeKey, e);
-      }
-      newNode = null;
+      throw unreadablePathNode(nodeKey, e);
+    }
+    if (newNode == null) {
+      throw unreadablePathNode(nodeKey, null);
     }
 
-    if (newNode == null) {
-      if (init) {
-        throw unreadablePathNode(nodeKey, null);
+    if (DEBUG_PATH_SUMMARY) {
+      if (newNode instanceof PathNode pn) {
+        LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}, refCount={}, level={}", nodeKey,
+            pn.getReferences(), pn.getLevel());
+      } else {
+        LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}", nodeKey);
       }
-      if (DEBUG_PATH_SUMMARY) {
-        LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Failed to load from page: nodeKey={}", nodeKey);
-      }
-      currentNode = oldNode;
-      return false;
-    } else {
-      if (DEBUG_PATH_SUMMARY) {
-        if (newNode instanceof PathNode pn) {
-          LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}, refCount={}, level={}", nodeKey,
-              pn.getReferences(), pn.getLevel());
-        } else {
-          LOGGER.debug("[PATH_SUMMARY-MOVETO]   -> Loaded from page: nodeKey={}", nodeKey);
-        }
-      }
-      currentNode = newNode;
-      return true;
     }
+    currentNode = newNode;
+    return true;
   }
 
   /**
    * While the summary is loaded, every move follows a stored link, so an unanswered one means a
    * damaged summary. Answering it with {@code false} would leave the cursor on the linking node,
    * which the loader would then wire as its own neighbour, and would publish the classes read so far
-   * to the cache as the whole summary (TXN-911 clause 5).
+   * to the cache as the whole summary (TXN-911 clause 5). The root of an open summary must exist too:
+   * a walk that did not reach it would go on below the node the cursor stands on (clause 6).
    */
   private SirixIOException unreadablePathNode(final long nodeKey, final @Nullable SirixIOException cause) {
     return new SirixIOException(
