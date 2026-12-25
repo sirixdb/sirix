@@ -900,6 +900,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `LifecycleLockAllocationBudgetTest` | uncontended lifecycle admission | no top tier |
 | `sirix-core` `ValidTimeTimestampAllocationBudgetTest` | the production `parseNullable` path | no top tier |
 | `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |
+| `sirix-core` `CompactImageReliefAllocationBudgetTest` (MEM-304) | relieving a full compact-image class, with the teardown of the evicted leaf, and a relief that finds only guards | no top tier |
 | `sirix-core` `PressureReliefAllocationBudgetTest` | relieving a byte shortfall from the record-page cache, and from the two fragment caches, inside a clock revolution that has already started | no top tier |
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |

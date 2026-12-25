@@ -369,7 +369,7 @@ ceiling of MEM-301 is therefore what limits how much of *L_f* they can withhold 
 ### MEM-304 — A refused compact-image lease costs a bounded number of steps
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictOneCompactImageOfClass`; [CompactImagePool.java](../bundles/sirix-core/src/main/java/io/sirix/cache/CompactImagePool.java) `leaseImage`, `nextCachedKeyOfClass`, `Block.heldBy`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) `recordCompactImageHolder`
+- **Code:** [ShardedPageCache.java](../bundles/sirix-core/src/main/java/io/sirix/cache/ShardedPageCache.java) `evictOneCompactImageOfClass`; [CompactImagePool.java](../bundles/sirix-core/src/main/java/io/sirix/cache/CompactImagePool.java) `leaseImage`, `nextCachedKeyOfClass`, `Block.heldBy`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java) `tryReleaseRetiredSideReferences`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java) `recordCompactImageHolder`
 - **Verified by:** `CompactImageReliefWorkBudgetTest`: the cached pages one refused decode looks at, with a class whose images are all guarded, all recently used, or beside many images of another class. `CompactImageReliefProperty`: generated sequences of caching, guarding, using, dropping and relieving against a plain model of the class. `CompactImageReliefAllocationBudgetTest` (CONV-306's no-top-tier lane) on decoded HOT leaves: images looked at, and zero bytes per relief that evicts and per relief that finds only guards. `CompactImageOwnershipTest` pins which image goes.
 - **Evidence class:** doc-only
 - **Gap/note:** Until 2026-12-25 the relief walked every page of the compact half, twice when they were recently used, and allocated for each page it visited ([issue 1564](https://github.com/sirixdb/sirix/issues/1564)). The slot relief of page frames (`evictOneFrameOfClass`, MEM-103) still walks its cache; it runs when the allocator is out of slots of a class, not per read. The bound costs exactness: where more than 32 blocks in a row belong to images that readers guard, a lease can be refused although an image further on could go. That decode reads from scratch and is not kept, and the next refusal goes on behind them.
@@ -389,7 +389,8 @@ class, so that its block serves the lease.
 4. **Safety.** An image a reader guards MUST NOT be evicted, and a relief MUST NOT evict an image that
    holds no block of the class. Detaching and closing follow MEM-202: detached and marked orphaned
    under the cache's locks, closed after they are released.
-5. **Allocation.** A relief MUST NOT allocate, whether it evicts or not.
+5. **Allocation.** A relief MUST NOT allocate, whether it evicts or not; that includes tearing down
+   the image it evicts.
 6. **Hot path.** A read answered from the cache, and taking or releasing a guard, MUST do no work for
    this requirement. A decode does one store, which names the page that holds the block.
 

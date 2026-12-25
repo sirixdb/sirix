@@ -604,7 +604,7 @@ public final class BufferManagerImpl implements BufferManager {
     // Preserve heap-only HOT sizing from the former capped split (MEM-201). Only test seams and
     // verification still apply this split as caps on combined leaves and native fragments.
     // Compact fragments live in pool blocks; the pool reserves its slabs from the allocator budget,
-    // up to the heap-derived HOT_IMAGES share, as its own account (MEM-301).
+    // up to the heap-derived HOT_IMAGES share or an eighth of that budget, as its own account (MEM-301).
     //
     // The split is 3:1 in favour of the combined leaves, not even. Combined leaves back every HOT
     // read, and their working set is the whole live index; fragments back only the copy-on-write

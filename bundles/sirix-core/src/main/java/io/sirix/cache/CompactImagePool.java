@@ -245,7 +245,7 @@ public final class CompactImagePool {
 
   // ===== The account =====
 
-  /** The account's ceiling: the owner's share. */
+  /** The account's ceiling: the share its owner gave it. */
   long shareBytes() {
     return shareBytes;
   }

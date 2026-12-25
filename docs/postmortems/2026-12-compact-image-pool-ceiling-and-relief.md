@@ -30,13 +30,14 @@
     every refusal.
   - *Allocation per decode.* The automatic arena per image had gone with the pool
     ([its write-up](2026-11-compact-image-decode-arena.md)); the relief's allocation was what a
-    refused decode still added.
+    refused decode still added. Part of it, 56 B per image, was not the scan: a HOT leaf shrank its
+    side-reference table when it was torn down, and shrinking an empty table allocates a smaller one.
 - Fix: the ceiling is the smaller of the share and an eighth of the budget. The page that a block
   holds is recorded on the block, by one store per decode, so a relief walks the blocks of the refused
   class instead of the cache: at most 32 of them, going on where the last relief of that class
   stopped. The page goes the way every evicted page goes (MEM-202: detached and marked under the
   locks, closed after them, by the last guard if a reader holds one), so there is no new scheme for
-  freeing memory.
+  freeing memory. A torn-down leaf drops its side-reference table instead of shrinking it.
 - Why tests missed it: the pool's tests gave it a share of their own, so none ever met the engine's
   share against a small budget. The relief's work budget had a cached half of sixteen pages and only
   bounded the case in which no block of the class exists, so a cost that grows with the half was

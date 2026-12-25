@@ -53,6 +53,9 @@ final class CompactImageReliefAllocationBudgetTest {
 
   private static final int RELIEFS = 1_024;
 
+  /** Images that fill whole slab units of the class, twice as many as the longest window relieves. */
+  private static final int FULL_CLASS = 4 * RELIEFS;
+
   private final List<HOTLeafPage> cached = new ArrayList<>();
 
   private CompactImagePool.Relief previousRelief;
@@ -119,9 +122,10 @@ final class CompactImageReliefAllocationBudgetTest {
         new Workload() {
           @Override
           public void prepare(final int operations) throws IOException {
+            // The engine relieves a class only when it has no free block, so every block holds an image.
             compactHalf.clear();
             cached.clear();
-            cacheImages(operations);
+            cacheImages(FULL_CLASS);
           }
 
           @Override
@@ -132,7 +136,7 @@ final class CompactImageReliefAllocationBudgetTest {
           @Override
           public void verify(final int operations, final long evicted) {
             assertEquals(operations, evicted, "every relief evicted one image");
-            assertEquals(0L, compactHalf.size());
+            assertEquals(FULL_CLASS - evicted, compactHalf.size());
           }
         });
   }

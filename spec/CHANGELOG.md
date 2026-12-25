@@ -5,6 +5,7 @@
 - Add [MEM-304](MEM-memory-pool.md#mem-304--a-refused-compact-image-lease-costs-a-bounded-number-of-steps):
   a compact-image lease the pool refuses examines at most 32 blocks of its class for one it can take,
   goes on where the last search stopped, allocates nothing and never takes an image a reader guards.
+  CONV-306's inventory gains its suite.
 - Amend [MEM-301](MEM-memory-pool.md#mem-301--one-account-for-the-compact-images): the ceiling of the
   compact-image account is the smaller of its owner's heap-derived share and an eighth of the
   allocator budget, because its slabs stay charged to that budget until shutdown (MEM-302).

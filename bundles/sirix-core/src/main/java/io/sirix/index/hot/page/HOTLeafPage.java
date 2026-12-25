@@ -358,7 +358,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /**
    * Assigned at construction and replaced at most once, by {@link #readSideReferences(long[], int)}
    * on an unpublished decoded image, with a map already sized for its trailer. After publication the
-   * reference never changes and every access runs under the side-reference lifecycle.
+   * reference changes only at teardown, to {@link #RELEASED_SIDE_REFERENCES}, and every access runs
+   * under the side-reference lifecycle.
    */
   private SideReferenceMap pageReferences;
 
@@ -411,6 +412,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /** ACTIVE -> RETIRED -> RELEASING -> RELEASED; retirement prevents any new map access. */
   private final AtomicInteger sideReferenceLifecycle = new AtomicInteger(SIDE_REFERENCES_ACTIVE);
+
+  /** The side map of every torn-down leaf: empty and never written, as teardown ends all map access. */
+  private static final SideReferenceMap RELEASED_SIDE_REFERENCES = new SideReferenceMap(0);
 
   /** Expected side references of a compact raw image; fastutil resizes past it on demand. */
   private static final int COMPACT_SIDE_REFERENCE_CAPACITY = 2;
@@ -505,12 +509,6 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     /** Number of table slots excluding the null-key slot, i.e. fastutil's {@code n}. */
     int tableCapacity() {
       return n;
-    }
-
-    /** Sever retained page references and release the expanded hash-table arrays after teardown. */
-    void releaseRetainedReferences() {
-      clear();
-      trim();
     }
 
     void commitReferences(final StorageEngineWriter pageWriteTrx) {
@@ -4833,18 +4831,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     } catch (final RuntimeException | Error frameReleaseFailure) {
       failure = frameReleaseFailure;
     }
-    final Throwable sideReferenceReleaseFailure = retireAndReleaseSideReferences();
-    try {
-      if (sideReferenceReleaseFailure != null) {
-        if (failure == null) {
-          failure = sideReferenceReleaseFailure;
-        } else {
-          addSuppressedSafely(failure, sideReferenceReleaseFailure);
-        }
-      }
-    } finally {
-      completePageRef = null;
-    }
+    retireAndReleaseSideReferences();
+    completePageRef = null;
     if (failure instanceof RuntimeException runtimeException) {
       throw runtimeException;
     }
@@ -4916,42 +4904,32 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
       throw new IllegalStateException("Side-reference reader count underflow for page " + recordPageKey);
     }
     if (remaining == 0) {
-      // Never surface deferred cleanup failure from a reader's finally block: doing so would replace
-      // that reader's successful result or stable corruption exception. clear() already severs the
-      // PageReference graph before trim() can be the (exceptional) failing operation.
       tryReleaseRetiredSideReferences();
     }
   }
 
   /**
    * Retire the side map after the frame releaser has invalidated its stamp. Retirement itself never
-   * waits: an already-published reader keeps the table stable and the last exit performs the clear.
-   *
-   * @return a synchronous cleanup failure when this thread won reclamation; deferred reader cleanup
-   *         deliberately consumes its own failure
+   * waits: an already-published reader keeps the table stable and the last exit drops it.
    */
-  private @Nullable Throwable retireAndReleaseSideReferences() {
-    if (!sideReferenceLifecycle.compareAndSet(SIDE_REFERENCES_ACTIVE, SIDE_REFERENCES_RETIRED)) {
-      return null;
+  private void retireAndReleaseSideReferences() {
+    if (sideReferenceLifecycle.compareAndSet(SIDE_REFERENCES_ACTIVE, SIDE_REFERENCES_RETIRED)) {
+      tryReleaseRetiredSideReferences();
     }
-    return tryReleaseRetiredSideReferences();
   }
 
-  /** Claim and perform exactly-once reclamation when no published side-map reader remains. */
-  private @Nullable Throwable tryReleaseRetiredSideReferences() {
+  /**
+   * Claim and perform exactly-once reclamation when no published side-map reader remains. Dropping the
+   * table frees it with the references it holds and, unlike shrinking it, allocates nothing, which an
+   * eviction needs (MEM-304).
+   */
+  private void tryReleaseRetiredSideReferences() {
     if (sideReferenceReaders.get() != 0
         || !sideReferenceLifecycle.compareAndSet(SIDE_REFERENCES_RETIRED, SIDE_REFERENCES_RELEASING)) {
-      return null;
+      return;
     }
-    Throwable failure = null;
-    try {
-      pageReferences.releaseRetainedReferences();
-    } catch (final RuntimeException | Error sideReferenceReleaseFailure) {
-      failure = sideReferenceReleaseFailure;
-    } finally {
-      sideReferenceLifecycle.set(SIDE_REFERENCES_RELEASED);
-    }
-    return failure;
+    pageReferences = RELEASED_SIDE_REFERENCES;
+    sideReferenceLifecycle.set(SIDE_REFERENCES_RELEASED);
   }
 
   private FrameReusedException sideReferencesRetiredException() {
