@@ -580,6 +580,24 @@ tasks.register('confinedWriterArenaLeakCheck', JavaExec) {
     systemProperty 'sirix.diagnostics.allowUnsafeLifetime', 'false'
 }
 
+// FMT-406 and FMT-408: both write the frozen corpus with the same generator the tests use.
+['formatCorpusDigest': ['CorpusDigest', 'corpusDigests', 'Writes the digests of the generated format corpus to -PcorpusDigests=<file>.'],
+ 'freezeFormatCorpus': ['CorpusFreeze', 'release', 'Writes the frozen format corpus of -Prelease=<major.minor>, once.']].each { name, corpus ->
+    tasks.register(name, JavaExec) {
+        group = 'verification'
+        description = corpus[2]
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "io.sirix.format.corpus.${corpus[0]}"
+        javaLauncher = javaToolchains.launcherFor(java.toolchain)
+        maxHeapSize = '1g'
+        jvmArgs '--enable-preview', '--enable-native-access=ALL-UNNAMED', '--add-modules=jdk.incubator.vector'
+        systemProperty 'sirix.allocator.maxSize', '256M'
+        if (project.hasProperty(corpus[1])) {
+            args project.property(corpus[1])
+        }
+    }
+}
+
 // Copy the complete fork options after all test conventions are configured, before Gradle
 // finalizes task inputs. This also preserves immutable JVM properties such as java.io.tmpdir.
 gradle.projectsEvaluated {

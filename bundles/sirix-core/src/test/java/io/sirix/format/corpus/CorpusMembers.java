@@ -1,0 +1,685 @@
+package io.sirix.format.corpus;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.Path;
+import io.brackit.query.util.path.PathParser;
+import io.sirix.access.DatabaseType;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.ProjectionSortedSpec;
+import io.sirix.index.projection.ProjectionRankPass;
+import io.sirix.index.aggregate.TemporalAggregateDeclarations;
+import io.sirix.index.vector.json.JsonVectorIndexImpl;
+import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.bytepipe.DeflateCompressor;
+import io.sirix.io.bytepipe.Encryptor;
+import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.settings.RegionCompressionType;
+import io.sirix.settings.StringCompressionType;
+import io.sirix.settings.VersioningType;
+
+import java.io.File;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.SplittableRandom;
+import java.util.function.UnaryOperator;
+
+/**
+ * The stores of the corpus (FMT-405). A script says what a user would do, never what the bytes are:
+ * the code that is current when the corpus is generated decides which forms come out.
+ */
+final class CorpusMembers {
+
+  /** The seed of every random choice in a script. */
+  static final long SEED = 0x5349524958444221L;
+
+  private static final IndexDef.DbType JSON = IndexDef.DbType.JSON;
+  private static final IndexDef.DbType XML = IndexDef.DbType.XML;
+
+  private CorpusMembers() {}
+
+  /** What a JSON member does after its resource exists. */
+  @FunctionalInterface
+  private interface JsonScript {
+    void run(JsonHistory history) throws Exception;
+  }
+
+  /** What an XML member does after its resource exists. */
+  @FunctionalInterface
+  private interface XmlScript {
+    void run(XmlHistory history) throws Exception;
+  }
+
+  static List<CorpusMember> all() {
+    final List<CorpusMember> members = new ArrayList<>();
+    for (final VersioningType versioning : VersioningType.values()) {
+      for (final int window : new int[] {1, 2, 3, 8}) {
+        // Issue 1682: such a resource loses its writer at the fourth commit. The inventory lists both as
+        // open.
+        if (window > 1 || versioning == VersioningType.FULL || versioning == VersioningType.DIFFERENTIAL) {
+          members.add(versioning(versioning, window));
+        }
+      }
+    }
+    defaults(members);
+    extremes(members);
+    settings(members);
+    indexes(members);
+    profiles(members);
+    xml(members);
+    return List.copyOf(members);
+  }
+
+  private static CorpusMember json(final String name, final UnaryOperator<ResourceConfiguration.Builder> settings,
+      final JsonScript script) {
+    return json(name, CorpusProfile.DEFAULT, Set.of(), settings, script);
+  }
+
+  private static CorpusMember json(final String name, final CorpusProfile profile,
+      final Set<CorpusVariation> variations, final UnaryOperator<ResourceConfiguration.Builder> settings,
+      final JsonScript script) {
+    return new CorpusMember(name, profile, variations, member -> {
+      try (JsonHistory history = new JsonHistory(member, settings.apply(CorpusHistory.settings(name)))) {
+        script.run(history);
+      }
+    });
+  }
+
+  private static CorpusMember xml(final String name, final UnaryOperator<ResourceConfiguration.Builder> settings,
+      final XmlScript script) {
+    return new CorpusMember(name, CorpusProfile.DEFAULT, Set.of(), member -> {
+      try (XmlHistory history = new XmlHistory(member, settings.apply(CorpusHistory.settings(name)))) {
+        script.run(history);
+      }
+    });
+  }
+
+  // ----------------------------------------------------------------------------------- content
+
+  /** Flat records with one field of every common type. */
+  private static JsonArray records(final int count) {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final JsonArray records = new JsonArray(count);
+    for (int i = 0; i < count; i++) {
+      final JsonObject record = new JsonObject();
+      record.addProperty("id", i);
+      record.addProperty("name", "name-" + random.nextInt(50));
+      record.addProperty("amount", random.nextInt(1_000_000) / 100.0);
+      record.addProperty("active", random.nextBoolean());
+      records.add(record);
+    }
+    return records;
+  }
+
+  /** Records whose fields have every type an index can hold, and values that repeat. */
+  private static JsonArray typedRecords(final int count) {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final Instant start = Instant.parse("2020-01-01T00:00:00Z");
+    final JsonArray records = new JsonArray(count);
+    for (int i = 0; i < count; i++) {
+      final JsonObject record = new JsonObject();
+      record.addProperty("id", i);
+      record.addProperty("group", "group-" + i % 7);
+      record.addProperty("city", "the city with the international number " + random.nextInt(300));
+      record.addProperty("unique", Long.toString(random.nextLong() >>> 1, Character.MAX_RADIX));
+      record.addProperty("tenant", "the only one");
+      record.addProperty("count", random.nextInt(100_000));
+      record.addProperty("price", random.nextInt(1_000_000) / 100.0);
+      record.addProperty("ratio", random.nextInt(1_000) / 8.0);
+      record.addProperty("noise", random.nextLong());
+      record.addProperty("real", 1.0 + random.nextDouble());
+      record.addProperty("active", random.nextInt(3) == 0);
+      record.addProperty("at", start.plusSeconds(i * 3_601L).toString());
+      record.addProperty("day", start.plusSeconds(i * 86_400L).toString().substring(0, 10));
+      record.addProperty("stamp", start.plusSeconds(i * 61L).toString().substring(0, 19).replace('T', ' '));
+      record.addProperty("year", Integer.toString(1990 + i % 40));
+      record.addProperty("clock", start.plusSeconds(i * 61L).toString().substring(11, 19));
+      final JsonArray tags = new JsonArray();
+      for (int tag = 0; tag < i % 4; tag++) {
+        tags.add("the tag with the international number " + (i + tag) % 200);
+      }
+      record.add("tags", tags);
+      final JsonArray labels = new JsonArray();
+      labels.add("label-" + i % 5);
+      labels.add("label-" + i % 3);
+      record.add("labels", labels);
+      record.addProperty("validFrom", start.plusSeconds(i * 86_400L).toString());
+      record.addProperty("validTo", start.plusSeconds((i + 1 + random.nextInt(400)) * 86_400L).toString());
+      records.add(record);
+    }
+    return records;
+  }
+
+  /** Strings that share most of their words and never repeat as a whole. */
+  private static JsonArray texts(final int count) {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final List<String> words = List.of("international", "characteristics", "representation", "configuration",
+        "transformation", "administrative", "recommendation", "infrastructure");
+    final JsonArray records = new JsonArray(count);
+    for (int i = 0; i < count; i++) {
+      final StringBuilder text = new StringBuilder();
+      for (int word = 0; word < 8; word++) {
+        text.append(words.get(random.nextInt(words.size()))).append(' ');
+      }
+      final JsonObject record = new JsonObject();
+      record.addProperty("text", text.append(i).toString());
+      final JsonArray plain = new JsonArray();
+      plain.add(text.reverse().toString());
+      record.add("reversed", plain);
+      records.add(record);
+    }
+    return records;
+  }
+
+  /** The changes every setting is tried with: update, insert, delete, in revisions of their own. */
+  private static void change(final JsonHistory history, final int records) {
+    history.set(7, "name", "changed").set(records - 1, "id", -1).commit();
+    history.remove(3).commit();
+    history.append(JsonHistory.record("{\"id\":" + records + ",\"name\":\"late\",\"amount\":1.5,\"active\":true}"))
+           .commit();
+  }
+
+  private static CorpusMember versioning(final VersioningType versioning, final int window) {
+    final String name = "json-" + versioning.name().toLowerCase(Locale.ROOT).replace('_', '-') + '-' + window;
+    return json(name, settings -> settings.versioningApproach(versioning).maxNumberOfRevisionsToRestore(window),
+        history -> {
+          history.load(records(500)).commit();
+          for (int i = 0; i < 2 * window + 2; i++) {
+            history.set(i * 7, "name", "changed " + i).set(499 - i, "amount", i * 0.25).commit();
+          }
+          change(history, 500);
+        });
+  }
+
+  private static void defaults(final List<CorpusMember> members) {
+    members.add(new CorpusMember("json-defaults", CorpusProfile.DEFAULT,
+        Set.of(CorpusVariation.SALT, CorpusVariation.CLOCK), member -> {
+          try (JsonHistory history =
+              new JsonHistory(member, ResourceConfiguration.newBuilder(CorpusHistory.RESOURCE)
+                                                           .resourceUuid(CorpusHistory.identity("json-defaults")))) {
+            history.load(records(300)).commit();
+            change(history, 300);
+          }
+        }));
+  }
+
+  // ---------------------------------------------------------------------------------- extremes
+
+  private static void extremes(final List<CorpusMember> members) {
+    members.add(json("json-empty-resource", settings -> settings, history -> {
+      // No revision at all: what a user finds after creating a resource.
+    }));
+    members.add(json("json-empty-array", settings -> settings, history -> {
+      history.load(new JsonArray()).commit();
+    }));
+    members.add(json("json-emptied", settings -> settings, history -> {
+      history.load(records(3)).commit();
+      history.remove(2).remove(1).remove(0).commit();
+    }));
+    members.add(json("json-values", settings -> settings, history -> {
+      history.load(values()).commit();
+      history.set(0, "double", -0.0d)
+             .set(0, "float", 1.5f)
+             .set(0, "integer", Integer.MIN_VALUE)
+             .set(0, "long", Long.MIN_VALUE)
+             .set(0, "bigInteger", BigInteger.TWO.pow(200).negate())
+             .set(0, "bigDecimal", new BigDecimal("-1.000000000000000000000000000000000000000000001"))
+             .commit();
+      history.set(0, "string", "y".repeat(100_000)).commit();
+      history.removeField(0, "string").commit();
+    }));
+    // Without change files: their reader refuses a number of more than 1,024 digits.
+    members.add(json("json-huge-number", settings -> settings.storeDiffs(false), history -> {
+      history.load(records(3)).commit();
+      history.set(1, "id", BigInteger.TWO.pow(150_000)).commit();
+    }));
+    members.add(json("json-overlong-names", settings -> settings, history -> {
+      final JsonArray records = new JsonArray();
+      for (int i = 0; i < 40; i++) {
+        final JsonObject record = new JsonObject();
+        record.addProperty("n".repeat(700) + i, i);
+        record.addProperty("\u00e4\u4e16\ud83d\ude00-" + i, "\u00e4\u4e16\ud83d\ude00");
+        records.add(record);
+      }
+      history.load(records)
+             .index(IndexDefs.createNameIdxDef(0, JSON), IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, JSON))
+             .commit();
+      history.append(JsonHistory.record("{\"" + "n".repeat(5_000) + "\":\"" + "v".repeat(3_000) + "\"}")).commit();
+    }));
+    members.add(json("json-real-numbers", settings -> settings, history -> {
+      final SplittableRandom random = new SplittableRandom(SEED);
+      final JsonArray records = new JsonArray();
+      for (int i = 0; i < 600; i++) {
+        final JsonObject record = new JsonObject();
+        record.addProperty("real", (1.0 + random.nextDouble()) * 1.0e-30);
+        records.add(record);
+      }
+      history.load(records)
+             .index(
+                 IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/real")), List.of(Type.DBL), 0, JSON))
+             .commit();
+      history.set(3, "real", 0.1).commit();
+    }));
+    members.add(json("json-wide-index-keys", settings -> settings, history -> {
+      history.load(wideKeys())
+             .index(IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("/[]/key")), 0, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("/[]/same")), 1, JSON))
+             .commit();
+      for (int i = 0; i < 4; i++) {
+        history.append(wideKeys().get(i)).commit();
+      }
+    }));
+    members.add(json("json-many-revisions", settings -> settings, history -> {
+      history.load(records(20)).commit();
+      for (int i = 0; i < 60; i++) {
+        history.set(i % 20, "id", i).commit();
+      }
+    }));
+    members.add(json("json-reverted", settings -> settings, history -> {
+      history.load(records(50)).commit();
+      history.set(1, "name", "second").commit();
+      history.remove(0).commit();
+      history.revertTo(1);
+      history.set(2, "name", "after the revert").commit();
+    }));
+    members.add(json("json-truncated", settings -> settings, history -> {
+      history.load(records(50)).commit();
+      history.set(1, "name", "second").commit();
+      history.set(1, "name", "third").commit();
+      history.truncateTo(1);
+      history.set(2, "name", "after the truncate").commit();
+    }));
+    members.add(json("json-wide", settings -> settings.storeNodeHistory(false).storeDiffs(false), history -> {
+      // More pages than one inner page lists one by one, and more row groups than one summary covers.
+      final JsonArray records = new JsonArray();
+      final JsonObject record = JsonHistory.record("{\"a\":1,\"b\":\"same\",\"c\":true}");
+      for (int i = 0; i < 264_000; i++) {
+        records.add(record);
+      }
+      history.load(records)
+             .index(IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/b")), List.of(Type.STR), 0, JSON))
+             .commit();
+    }));
+  }
+
+  /** Keys that differ in few characters far apart, and one key most records share. */
+  private static JsonArray wideKeys() {
+    final SplittableRandom random = new SplittableRandom(SEED);
+    final JsonArray records = new JsonArray();
+    for (int i = 0; i < 2_000; i++) {
+      final JsonObject record = new JsonObject();
+      record.addProperty("key", "abc".charAt(random.nextInt(3)) + "k".repeat(60) + "abc".charAt(random.nextInt(3))
+          + "k".repeat(60) + random.nextInt(1_000));
+      record.addProperty("same", "shared");
+      records.add(record);
+    }
+    return records;
+  }
+
+  /** One record with every kind of value and number, and an array with the same outside an object. */
+  private static JsonArray values() {
+    final JsonArray values = new JsonArray();
+    final JsonObject record = new JsonObject();
+    record.addProperty("string", "x".repeat(70_000));
+    record.addProperty("short", "\u0000\u001f\"\\\u00e4\u4e16\ud83d\ude00");
+    record.addProperty("empty", "");
+    record.addProperty("double", 1.0e-300);
+    record.addProperty("float", 0.1f);
+    record.addProperty("integer", Integer.MAX_VALUE);
+    record.addProperty("long", Long.MAX_VALUE);
+    record.addProperty("bigInteger", BigInteger.TWO.pow(200));
+    record.addProperty("bigDecimal", new BigDecimal("1.000000000000000000000000000000000000000000001"));
+    record.addProperty("true", true);
+    record.addProperty("false", false);
+    record.add("null", null);
+    record.add("object", new JsonObject());
+    record.add("array", new JsonArray());
+    values.add(record);
+    final JsonArray plain = new JsonArray();
+    plain.add("text");
+    plain.add("z".repeat(9_000));
+    plain.add(1);
+    plain.add(2.5);
+    plain.add(true);
+    plain.add((String) null);
+    plain.add(new JsonArray());
+    plain.add(new JsonObject());
+    values.add(plain);
+    JsonArray deep = new JsonArray();
+    for (int i = 0; i < 40; i++) {
+      final JsonArray outer = new JsonArray();
+      outer.add(deep);
+      deep = outer;
+    }
+    values.add(deep);
+    return values;
+  }
+
+  // ---------------------------------------------------------------------------------- settings
+
+  private static CorpusMember setting(final String name, final UnaryOperator<ResourceConfiguration.Builder> settings) {
+    return setting(name, Set.of(), settings);
+  }
+
+  private static CorpusMember setting(final String name, final Set<CorpusVariation> variations,
+      final UnaryOperator<ResourceConfiguration.Builder> settings) {
+    return json(name, CorpusProfile.DEFAULT, variations, settings, history -> {
+      history.load(records(300)).commit();
+      change(history, 300);
+    });
+  }
+
+  private static void settings(final List<CorpusMember> members) {
+    members.add(
+        setting("json-counts-without-hashes", settings -> settings.hashType(HashType.NONE).descendantCounts(true)));
+    members.add(
+        setting("json-counts-with-hashes", settings -> settings.hashType(HashType.ROLLING).descendantCounts(true)));
+    members.add(setting("json-without-counts", settings -> settings.hashType(HashType.NONE).descendantCounts(false)));
+    members.add(json("json-dewey-ids", settings -> settings.useDeweyIDs(true).deweyIdSiblingDistance(32), history -> {
+      history.load(records(300)).commit();
+      change(history, 300);
+      final JsonArray large = new JsonArray();
+      large.add("w".repeat(5_000));
+      history.append(large).commit();
+    }));
+    members.add(setting("json-without-extras",
+        settings -> settings.buildPathSummary(false)
+                            .storeChildCount(false)
+                            .storeDiffs(false)
+                            .storeNodeHistory(false)
+                            .verifyChecksumsOnRead(false)
+                            .regionCompressionType(RegionCompressionType.NONE)));
+    members.add(setting("json-with-extras",
+        settings -> settings.buildPathStatistics(true)
+                            .requirePreconditions(true)
+                            .repairBulkInsertHashes(true)
+                            .useTextCompression(true)
+                            .validTimePaths("validFrom", "validTo")));
+    members.add(setting("json-memory-mapped", settings -> settings.storageType(StorageType.MEMORY_MAPPED)));
+    members.add(json("json-fsst", settings -> settings.stringCompressionType(StringCompressionType.FSST), history -> {
+      history.load(texts(300)).commit();
+      history.set(5, "text", "the quick brown fox jumps over another lazy dog and over the text number 5").commit();
+      history.set(6, "text", "short").remove(9).commit();
+    }));
+    members.add(setting("json-lz4", Set.of(CorpusVariation.PLATFORM_COMPRESSOR),
+        settings -> settings.byteHandlerPipeline(new ByteHandlerPipeline(new FFILz4Compressor()))));
+    members.add(setting("json-deflate", Set.of(CorpusVariation.PLATFORM_COMPRESSOR),
+        settings -> settings.byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor()))));
+    members.add(
+        new CorpusMember("json-encrypted", CorpusProfile.DEFAULT, Set.of(CorpusVariation.ENCRYPTION), member -> {
+          final File resource =
+              member.resolve(CorpusHistory.STORE).resolve("resources").resolve(CorpusHistory.RESOURCE).toFile();
+          try (JsonHistory history = new JsonHistory(member,
+              CorpusHistory.settings("json-encrypted")
+                           .byteHandlerPipeline(new ByteHandlerPipeline(new Encryptor(resource.toPath()))))) {
+            history.load(records(300)).commit();
+            change(history, 300);
+          }
+        }));
+  }
+
+  // ----------------------------------------------------------------------------------- indexes
+
+  private static Path<QNm> path(final String path) {
+    return Path.parse(path, PathParser.Type.JSON);
+  }
+
+  private static void editTyped(final JsonHistory history) {
+    history.set(5, "city", "another city").set(6, "count", -5).set(7, "price", 0.5).commit();
+    history.remove(9).commit();
+  }
+
+  private static void changeTyped(final JsonHistory history) {
+    editTyped(history);
+    final JsonArray more = typedRecords(4);
+    more.forEach(history::append);
+    history.commit();
+  }
+
+  private static IndexDef projection(final int number, final ProjectionSortedSpec sorted) {
+    final List<Path<QNm>> fields = new ArrayList<>();
+    for (final String field : List.of("id", "group", "city", "unique", "count", "price", "ratio", "noise", "real",
+        "active", "at", "day", "tags/[]", "validFrom", "validTo", "tenant", "labels/[]")) {
+      fields.add(path("/[]/" + field));
+    }
+    final List<Type> types = List.of(Type.LON, Type.STR, Type.STR, Type.STR, Type.LON, Type.DBL, Type.DBL, Type.LON,
+        Type.DBL, Type.BOOL, Type.DATI, Type.DATE, Type.STR, Type.STR, Type.STR, Type.STR, Type.STR);
+    return sorted == null
+        ? IndexDefs.createProjectionIdxDef(path("/[]"), fields, types, number, JSON)
+        : IndexDefs.createProjectionIdxDef(path("/[]"), fields, types, number, JSON, sorted);
+  }
+
+  private static void indexes(final List<CorpusMember> members) {
+    members.add(json("json-path-and-name-index", settings -> settings, history -> {
+      history.load(typedRecords(300))
+             .index(IndexDefs.createPathIdxDef(Set.of(), 0, JSON),
+                 IndexDefs.createPathIdxDef(Set.of(path("/[]/tags/[]")), 1, JSON), IndexDefs.createNameIdxDef(0, JSON))
+             .commit();
+      changeTyped(history);
+    }));
+    members.add(json("json-value-index", settings -> settings, history -> {
+      history.load(typedRecords(300))
+             .index(IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("/[]/city"), path("/[]/group")), 0, JSON),
+                 IndexDefs.createCASIdxDef(true, Type.STR, Set.of(path("/[]/unique")), 1, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.INR, Set.of(path("/[]/count")), 2, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.DBL, Set.of(path("/[]/price")), 3, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.FLO, Set.of(path("/[]/ratio")), 4, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.DEC, Set.of(path("/[]/price")), 5, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.BOOL, Set.of(path("/[]/active")), 6, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.DATI, Set.of(path("/[]/at")), 7, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.DATE, Set.of(path("/[]/day")), 8, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.TIME, Set.of(path("/[]/clock")), 9, JSON),
+                 IndexDefs.createCASIdxDef(false, Type.GYE, Set.of(path("/[]/year")), 10, JSON))
+             .commit();
+      changeTyped(history);
+    }));
+    members.add(json("json-valid-time-index", settings -> settings.validTimePaths("validFrom", "validTo"), history -> {
+      history.load(typedRecords(300))
+             .index(IndexDefs.createValidTimeIdxDef(Set.of(path("/[]/validFrom"), path("/[]/validTo")), 0, JSON))
+             .commit();
+      changeTyped(history);
+    }));
+    members.add(json("json-projection", settings -> settings, history -> {
+      history.load(typedRecords(1_100)).index(projection(0, null)).commit();
+      changeTyped(history);
+      // Values that do not fit the type of their column, and records out of the order of their keys.
+      history.append(JsonHistory.record("{\"id\":0.5,\"count\":\"many\",\"price\":7,\"at\":\"2020-01-01T00:00:00\"}"))
+             .commit();
+      history.insert(40, JsonHistory.record("{\"id\":2000,\"group\":\"between\"}")).commit();
+    }));
+    members.add(json("json-projection-of-inserts", settings -> settings, history -> {
+      // Nearly every record lies between two others, so that the labels of their order have no pattern.
+      final SplittableRandom random = new SplittableRandom(SEED);
+      history.load(codes(3)).index(codeProjection()).commit();
+      for (int i = 1; i <= 150; i++) {
+        history.insert(random.nextInt(8 + i), codes(i).get(0));
+        if (i % 50 == 0) {
+          history.commit();
+        }
+      }
+    }));
+    members.add(json("json-sorted-projection", settings -> settings, history -> {
+      history.load(typedRecords(300)).index(projection(0, new ProjectionSortedSpec(List.of(15, 4)))).commit();
+      changeTyped(history);
+    }));
+    members.add(json("json-vector-index", CorpusProfile.DEFAULT, Set.of(CorpusVariation.VECTOR_LEVEL),
+        settings -> settings, history -> {
+          history.load(records(20));
+          final JsonVectorIndexImpl vectors = new JsonVectorIndexImpl();
+          final SplittableRandom random = new SplittableRandom(SEED);
+          int number = 0;
+          for (final String distance : List.of("L2", "COSINE", "INNER_PRODUCT")) {
+            final IndexDef definition =
+                IndexDefs.createVectorIdxDef(4, distance, Set.of(path("/[]/vector")), number++, JSON);
+            history.uses("insert-vector");
+            history.uses("delete-vector");
+            vectors.createIndex(history.trx().getStorageEngineWriter(), definition, DatabaseType.JSON);
+            for (int i = 0; i < 40; i++) {
+              vectors.insertVector(history.trx().getStorageEngineWriter(), definition, i,
+                  new float[] {random.nextInt(100), random.nextInt(100), random.nextInt(100), 1 + random.nextInt(100)});
+            }
+            vectors.deleteVector(history.trx().getStorageEngineWriter(), definition, 2L);
+          }
+          history.commit();
+        }));
+    members.add(new CorpusMember("json-temporal-aggregate", CorpusProfile.DEFAULT,
+        Set.of(CorpusVariation.PUBLICATION_IDENTITY), member -> {
+          try (JsonHistory history = new JsonHistory(member,
+              CorpusHistory.settings("json-temporal-aggregate").validTimePaths("validFrom", "validTo"))) {
+            history.load(typedRecords(300)).index(projection(0, null));
+            temporalAggregate(history);
+            history.commit();
+            changeTyped(history);
+          }
+        }));
+  }
+
+  private static void temporalAggregate(final JsonHistory history) {
+    history.uses("declare-aggregate");
+    TemporalAggregateDeclarations.declare(history.session().getWtxIndexController(history.trx().getRevisionNumber()),
+        history.trx(), "/[]", List.of("group"), List.of("sum(count)", "max(count)"));
+  }
+
+  // ---------------------------------------------------------------------------------- profiles
+
+  private static void profiles(final List<CorpusMember> members) {
+    members.add(
+        json("json-stale-projection", CorpusProfile.EXHAUSTED_DICTIONARY, Set.of(), settings -> settings, history -> {
+          history.bulkLoad(outgrownCodes(), codeProjection(), -1).commit();
+        }));
+    members.add(json("json-segment-dictionary", CorpusProfile.CHUNKED, Set.of(),
+        settings -> settings.versioningApproach(VersioningType.FULL).hashType(HashType.NONE).storeNodeHistory(false),
+        history -> {
+          history.bulkLoad(outgrownCodes(), codeProjection(), -1).commit();
+        }));
+    for (final CorpusProfile profile : CorpusProfile.values()) {
+      if (profile == CorpusProfile.DEFAULT || profile == CorpusProfile.EXHAUSTED_DICTIONARY) {
+        continue;
+      }
+      final String name = "json-profile-" + profile.name().toLowerCase(Locale.ROOT).replace('_', '-');
+      if (profile == CorpusProfile.RANKED_DICTIONARY) {
+        members.add(ranked(name));
+        continue;
+      }
+      final Set<CorpusVariation> variations = profile == CorpusProfile.NATIVE_CODEC
+          ? Set.of(CorpusVariation.PLATFORM_COMPRESSOR)
+          : Set.of();
+      members.add(json(name, profile, variations, settings -> settings, history -> {
+        history.load(typedRecords(300)).index(projection(0, null)).commit();
+        if (profile == CorpusProfile.PLAIN_COLUMNS) {
+          // No appended record: a reader with other switches refuses an open row group of this profile. The
+          // inventory lists that combination as open.
+          editTyped(history);
+        } else {
+          changeTyped(history);
+        }
+      }));
+    }
+  }
+
+  /** Sixteen row groups that make a dictionary worthwhile, then more text than its budget admits. */
+  private static JsonArray outgrownCodes() {
+    final JsonArray records = new JsonArray(18_000);
+    for (int i = 0; i < 18_000; i++) {
+      final JsonObject record = new JsonObject();
+      record.addProperty("code", i < 16_500
+          ? "code " + i % 2_000
+          : i + "x".repeat(1_000));
+      records.add(record);
+    }
+    return records;
+  }
+
+  /** The members whose dictionaries only a bulk load or the rank pass writes. */
+  private static CorpusMember ranked(final String name) {
+    return json(name, CorpusProfile.RANKED_DICTIONARY, Set.of(CorpusVariation.CLOCK),
+        settings -> settings.customCommitTimestamps(false), history -> {
+          final JsonArray records = codes(900);
+          // Longer than a block of a dictionary holds.
+          records.get(17).getAsJsonObject().addProperty("code", "z".repeat(70_000));
+          history.load(records).index(codeProjection()).commit();
+          history.maintain(trx -> ProjectionRankPass.run(trx, 0, 0, history.scratch(), 0));
+          history.set(3, "code", "after the pass").commit();
+        });
+  }
+
+  /** Distinct strings in descending order, each on three records in a row. */
+  private static JsonArray codes(final int distinct) {
+    final JsonArray records = new JsonArray(3 * distinct);
+    for (int i = 0; i < 3 * distinct; i++) {
+      final JsonObject record = new JsonObject();
+      record.addProperty("code", String.format(Locale.ROOT, "code-%05d", distinct - i / 3));
+      records.add(record);
+    }
+    return records;
+  }
+
+  private static IndexDef codeProjection() {
+    return IndexDefs.createProjectionIdxDef(path("/[]"), List.of(path("/[]/code")), List.of(Type.STR), 0, JSON);
+  }
+
+  // --------------------------------------------------------------------------------------- XML
+
+  private static final String XML_ROOT = "<corpus xmlns:a=\"urn:sirix:corpus\" version=\"1.0\">";
+
+  private static List<String> xmlRecords(final int count) {
+    final List<String> records = new ArrayList<>(count);
+    for (int i = 0; i < count; i++) {
+      records.add(XmlHistory.record(i, "text " + i));
+    }
+    records.add("<a:other a:key=\"&lt;value&gt;\"><!-- a comment --><?target instruction?>mixed<b/>text</a:other>");
+    return records;
+  }
+
+  private static void changeXml(final XmlHistory history) {
+    history.setText(4, "changed").commit();
+    history.remove(2).commit();
+    history.append(XmlHistory.record(-1, "late")).commit();
+  }
+
+  private static void xml(final List<CorpusMember> members) {
+    for (final VersioningType versioning : VersioningType.values()) {
+      members.add(xml("xml-" + versioning.name().toLowerCase(Locale.ROOT).replace('_', '-'),
+          settings -> settings.versioningApproach(versioning), history -> {
+            history.load(XML_ROOT, xmlRecords(400)).commit();
+            changeXml(history);
+            history.setText(1, "z".repeat(20_000)).commit();
+            changeXml(history);
+          }));
+    }
+    members.add(xml("xml-empty-resource", settings -> settings, history -> {
+    }));
+    members.add(xml("xml-dewey-ids", settings -> settings.useDeweyIDs(true), history -> {
+      history.load(XML_ROOT, xmlRecords(100)).commit();
+      changeXml(history);
+    }));
+    members.add(xml("xml-without-hashes",
+        settings -> settings.hashType(HashType.NONE).descendantCounts(false).useTextCompression(true), history -> {
+          history.load(XML_ROOT, xmlRecords(100)).commit();
+          changeXml(history);
+        }));
+    members.add(xml("xml-indexes", settings -> settings, history -> {
+      history.load(XML_ROOT, xmlRecords(200))
+             .index(IndexDefs.createPathIdxDef(Set.of(), 0, XML), IndexDefs.createNameIdxDef(0, XML),
+                 IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, XML))
+             .commit();
+      changeXml(history);
+    }));
+    members.add(xml("xml-reverted", settings -> settings, history -> {
+      history.load(XML_ROOT, xmlRecords(20)).commit();
+      history.remove(0).commit();
+      history.revertTo(1);
+    }));
+  }
+}

@@ -1,0 +1,716 @@
+package io.sirix.format.corpus;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.PostingDeltas;
+import io.sirix.index.hot.page.HOTIndirectPage;
+import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
+import io.sirix.index.projection.ProjectionIndexMetadata;
+import io.sirix.index.projection.ProjectionKeysSegments;
+import io.sirix.index.projection.RowGroupDescriptor;
+import io.sirix.io.IOStorage;
+import io.sirix.io.Writer;
+import io.sirix.io.bytepipe.ByteHandler;
+import io.sirix.io.bytepipe.ByteHandlerKind;
+import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
+import io.sirix.node.NodeKind;
+import io.sirix.node.Utils;
+import io.sirix.page.ByteRunCodec;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OverflowPage;
+import io.sirix.page.PageKind;
+import io.sirix.page.PageLayout;
+import io.sirix.page.PagePersister;
+import io.sirix.page.PageReference;
+import io.sirix.page.SerializationType;
+import io.sirix.page.SirixLZ77Codec;
+import io.sirix.page.StoreFeatures;
+import io.sirix.page.UberPage;
+import io.sirix.page.ZeroRunByteCodec;
+import io.sirix.page.interfaces.Page;
+import io.sirix.page.pax.DoubleRegion;
+import io.sirix.page.pax.PathNodeKeyRegion;
+import io.sirix.page.pax.StringRegion;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import java.util.stream.Stream;
+
+/**
+ * Lists the stored forms a resource really holds (FMT-406) by walking the frames of its data file.
+ *
+ * <p>
+ * A form is named after the constant that assigns its identifier, for example
+ * {@code RegionTable.KIND_NUMBER}; {@link DeclaredForms} translates the stored identifiers. A
+ * format change that renumbers a form therefore needs no change here. A change of the layout of a
+ * page does, and the walk says so by failing instead of listing less.
+ */
+final class StoredForms {
+
+  /** Bytes a decoder may read behind an encoded body. */
+  private static final int DECODER_SLACK = 64;
+  private static final int MAX_BODY_BYTES = 8 << 20;
+
+  private final DeclaredForms declared;
+  private final ResourceConfiguration configuration;
+  private final PagePersister persister = new PagePersister();
+  private final SortedSet<String> forms = new TreeSet<>();
+  private final List<String> magics;
+  private final ByteBuffer file;
+
+  private StoredForms(final DeclaredForms declared, final ResourceConfiguration configuration, final ByteBuffer file) {
+    this.declared = declared;
+    this.configuration = configuration;
+    this.file = file;
+    magics = declared.names().stream().filter(name -> name.matches(".*[._]MAGIC")).toList();
+  }
+
+  /**
+   * @param declared the identifiers of the running code
+   * @param member the directory of a closed member of the corpus
+   * @return the names of all forms its resources hold and of the operations that wrote them
+   */
+  static SortedSet<String> ofMember(final DeclaredForms declared, final Path member) throws IOException {
+    final SortedSet<String> forms = new TreeSet<>();
+    for (final String operation : Files.readAllLines(member.resolve(CorpusHistory.OPERATIONS))) {
+      forms.add("operation:" + operation);
+    }
+    boolean filled = false;
+    for (final List<String> content : ExpectedContents.read(member.resolve(CorpusHistory.EXPECTED))) {
+      // The first piece is the start of the document, the others are its records.
+      if (content.size() == 1) {
+        forms.add(filled
+            ? "extreme:emptied-document"
+            : "extreme:empty-document");
+      }
+      filled |= content.size() > 1;
+    }
+    try (Stream<Path> resources = Files.list(member.resolve(CorpusHistory.STORE).resolve("resources"))) {
+      for (final Path resource : resources.toList()) {
+        forms.addAll(of(declared, resource));
+      }
+    }
+    return forms;
+  }
+
+  /**
+   * @param declared the identifiers of the running code
+   * @param resource the directory of a closed resource
+   * @return the names of all forms its pages hold, sorted
+   */
+  static SortedSet<String> of(final DeclaredForms declared, final Path resource) throws IOException {
+    final ByteBuffer file = ByteBuffer.wrap(Files.readAllBytes(resource.resolve("data").resolve("sirix.data")))
+                                      .order(ByteOrder.LITTLE_ENDIAN);
+    final StoredForms scan =
+        new StoredForms(Objects.requireNonNull(declared), ResourceConfiguration.deserialize(resource), file);
+    scan.settings(JsonParser.parseString(Files.readString(resource.resolve("ressetting.obj"))).getAsJsonObject());
+    scan.settings();
+    scan.beacon();
+    long offset = IOStorage.DATA_REGION_START;
+    while (offset + Integer.BYTES <= file.capacity()) {
+      final int length = file.getInt((int) offset);
+      if (length == 0) {
+        break; // the preallocated tail
+      }
+      scan.page(scan.image(offset));
+      offset = offset + Integer.BYTES + length + Writer.PAGE_FRAGMENT_BYTE_ALIGN - 1
+          & -(long) Writer.PAGE_FRAGMENT_BYTE_ALIGN;
+    }
+    return scan.forms;
+  }
+
+  /** Every member of the settings file, with its value when that is a boolean. */
+  private void settings(final JsonObject settings) {
+    for (final Map.Entry<String, JsonElement> setting : settings.entrySet()) {
+      final JsonElement value = setting.getValue();
+      add("setting:" + setting.getKey());
+      if (value.isJsonObject()) {
+        settings(value.getAsJsonObject());
+      } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()) {
+        add("setting:" + setting.getKey() + '=' + value);
+      }
+    }
+  }
+
+  /** The forms the settings name. */
+  private void settings() {
+    add("VersioningType." + configuration.versioningType.name());
+    add("restore-window:" + configuration.maxNumberOfRevisionsToRestore);
+    add("versioning:" + configuration.versioningType.name() + '/' + configuration.maxNumberOfRevisionsToRestore);
+    add("descendant-counts:" + configuration.hasDescendantCounts() + '/' + configuration.hashType.name());
+    add("StorageType." + configuration.storageType.name());
+    add("HashType." + configuration.hashType.name());
+    add("HashAlgorithm." + configuration.hashAlgorithm.name());
+    add("RegionCompressionType." + configuration.regionCompressionType.name());
+    add("StringCompressionType." + configuration.stringCompressionType.name());
+    configuration.byteHandlePipeline.getComponents()
+                                    .forEach(handler -> add(
+                                        "ByteHandlerKind." + ByteHandlerKind.getKind(handler.getClass()).name()));
+  }
+
+  /** The uber page of the primary beacon. */
+  private void beacon() throws IOException {
+    final byte[] image = image(IOStorage.PRIMARY_BEACON_OFFSET);
+    add("PageKind." + PageKind.getKind(image[0]).name());
+    final UberPage uberPage = (UberPage) decode(image);
+    final StoreFeatures features = uberPage.getFeatures();
+    // The first revision is the empty one that exists before any commit.
+    if (uberPage.getRevisionCount() == 1) {
+      add("extreme:no-commit");
+    } else if (uberPage.getRevisionCount() > IOStorage.REVISION_RECORD_TAIL_LOG_CAPACITY) {
+      add("extreme:more-revisions-than-the-ring-of-a-beacon");
+    }
+    if (features.incompat() != 0 || features.compat() != 0) {
+      throw new IllegalStateException("No constant names the feature bits of " + features);
+    }
+    if (features.readOnlyCompat() != 0) {
+      add(declared.named("StoreFeatures.", features.readOnlyCompat()));
+    }
+  }
+
+  /** The page image of the frame at {@code offset}: a length and that many stored bytes. */
+  private byte[] image(final long offset) throws IOException {
+    final byte[] frame = new byte[file.getInt((int) offset)];
+    file.get((int) offset + Integer.BYTES, frame);
+    return decompress(frame);
+  }
+
+  private byte[] decompress(final byte[] frame) throws IOException {
+    final ByteHandler handler = configuration.byteHandlePipeline;
+    if (handler.supportsMemorySegments()) {
+      try (ByteHandler.DecompressionResult result = handler.decompressScoped(copyOf(frame))) {
+        return result.segment().toArray(ValueLayout.JAVA_BYTE);
+      }
+    }
+    try (InputStream in = handler.deserialize(new ByteArrayInputStream(frame))) {
+      return in.readAllBytes();
+    }
+  }
+
+  private static MemorySegment copyOf(final byte[] bytes) {
+    final MemorySegment segment = Arena.ofAuto().allocate(Math.max(1, bytes.length), Long.BYTES);
+    MemorySegment.copy(bytes, 0, segment, ValueLayout.JAVA_BYTE, 0L, bytes.length);
+    return segment.asSlice(0, bytes.length);
+  }
+
+  private void page(final byte[] image) throws IOException {
+    final PageKind kind = PageKind.getKind(image[0]);
+    add("PageKind." + kind.name());
+    add("BinaryEncodingVersion.V" + image[1]);
+    if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
+      add("PageExtensions.FLAG_EXTENSION_BLOCK");
+      if (kind == PageKind.REVISIONROOTPAGE) {
+        add(declared.named("PageExtensions.REVISION_ROOT_", image[4]));
+      }
+    }
+    switch (kind) {
+      case KEYVALUELEAFPAGE, OVERFLOWPAGE -> {
+      }
+      default -> {
+        for (final PageReference reference : decode(image).getReferences()) {
+          reference(reference);
+        }
+      }
+    }
+    switch (kind) {
+      case KEYVALUELEAFPAGE -> recordPage(image);
+      case HOT_LEAF_PAGE -> hotLeaf(image);
+      case HOT_INDIRECT_PAGE -> {
+        final HOTIndirectPage page = (HOTIndirectPage) decode(image);
+        add("HOTIndirectPage.NodeType." + page.getNodeType());
+        add("HOTIndirectPage.LayoutType." + page.getLayoutType());
+      }
+      case OVERFLOWPAGE -> {
+        flags("PageKind.FLAG_OVERFLOW_", image[2]);
+        if ((image[2] & declared.value("PageKind.FLAG_OVERFLOW_PAYLOAD_COMPRESSED")) != 0) {
+          add("overflow-codec:" + image[3 + 2 * Integer.BYTES]);
+        }
+        payload(((OverflowPage) decode(image)).getDataBytes());
+      }
+      case INDIRECTPAGE -> add("reference-delegate:" + image[3]);
+      default -> {
+      }
+    }
+  }
+
+  /** How a reference names its target. */
+  private void reference(final PageReference reference) {
+    if (reference == null || reference.getKey() < 0) {
+      return;
+    }
+    add(reference.hasHash()
+        ? "SerializationType.HASH_FORM_XXH3_64"
+        : "SerializationType.HASH_FORM_NONE");
+    add(reference.getPageFragments().isEmpty()
+        ? "reference:whole-page"
+        : "reference:fragments");
+  }
+
+  private Page decode(final byte[] image) throws IOException {
+    return persister.deserializePage(configuration, Bytes.wrapForRead(copyOf(image)), SerializationType.DATA);
+  }
+
+  /** Adds every constant with {@code prefix} whose bits are all set in {@code stored}. */
+  private void flags(final String prefix, final int stored) {
+    for (final String name : declared.names()) {
+      if (name.startsWith(prefix) && (stored & declared.value(name)) == declared.value(name)) {
+        add(name);
+      }
+    }
+  }
+
+  private void chunkCodec(final int codec) {
+    add(codec == declared.value("ChunkedBodyConfig.CODEC_STORED")
+        ? "ChunkedBodyConfig.CODEC_STORED"
+        : "chunk-codec:" + codec);
+  }
+
+  private void add(final String form) {
+    forms.add(form);
+  }
+
+  // ------------------------------------------------------------------------------- record pages
+
+  private void recordPage(final byte[] image) throws IOException {
+    final int envelope = image[2];
+    final boolean chunked = (envelope & declared.value("ChunkedBodyConfig.FLAG_CHUNKED_BODY")) != 0;
+    if (chunked) {
+      add("ChunkedBodyConfig.FLAG_CHUNKED_BODY");
+    }
+    if ((envelope & declared.value("PageKind.1.FLAG_OVERFLOW_SLOT_SIDECAR")) != 0) {
+      add("PageKind.1.FLAG_OVERFLOW_SLOT_SIDECAR");
+    }
+    final MemorySegment segment = copyOf(image);
+    final BytesIn<?> prefix = Bytes.wrapForRead(segment);
+    prefix.readByte();
+    final long[] probe = new long[5];
+    final long regions = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(prefix, probe, null);
+    regionTable(Bytes.wrapForRead(segment.asSlice(regions)));
+
+    final KeyValueLeafPage page = (KeyValueLeafPage) persister.deserializePageLazily(configuration,
+        Bytes.wrapForRead(copyOf(image)), SerializationType.DATA, null);
+    try {
+      add("IndexType." + page.getIndexType().name());
+      for (final int slot : page.populatedSlots()) {
+        final int kind = page.getSlotNodeKindId(slot);
+        // Kind 0 marks a record whose own first byte names its kind.
+        final MemorySegment record = kind == 0
+            ? page.getSlot(slot)
+            : null;
+        add("NodeKind." + NodeKind.getKind(record == null
+            ? (byte) kind
+            : record.get(ValueLayout.JAVA_BYTE, 0)).name());
+      }
+      for (final PageReference overflow : page.getReferencesMap().values()) {
+        final OverflowPage record = (OverflowPage) decode(image(overflow.getKey()));
+        final String kind = NodeKind.getKind(record.getDataBytes()[0]).name();
+        add("NodeKind." + kind);
+        add("outside-its-page:" + kind);
+        reference(overflow);
+      }
+      if (page.getFsstSymbolTableId() != KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID) {
+        add("PageKind.FSST_SYMBOL_TABLE_REFERENCE_MARKER");
+      }
+      if (page.populatedSlotCount() == PageLayout.SLOT_COUNT) {
+        add("extreme:full-record-page");
+      }
+    } finally {
+      page.close();
+    }
+    body(image, chunked);
+  }
+
+  /** The body between the prefix and the region table: codec and structural columns. */
+  private void body(final byte[] image, final boolean chunked) {
+    final BytesIn<?> in = Bytes.wrapForRead(copyOf(image));
+    in.skip(3);
+    if ((image[2] & declared.value("PageExtensions.FLAG_EXTENSION_BLOCK")) != 0) {
+      in.skip(in.readStopBit());
+    }
+    Utils.getVarLong(in);
+    in.readInt();
+    in.readByte();
+    final byte[] header = new byte[PageLayout.DISK_HEADER_BITMAP_SIZE];
+    in.read(header);
+    flags("PageLayout.FLAG_", PageLayout.getFlags(header));
+    final int populated = in.readInt();
+    final int heapBytes = in.readInt();
+    final int templates = in.readByte() & 0xFF;
+    int structural = 0;
+    int extended = 0;
+    if (templates > 0) {
+      add("record-body:templates");
+      structural = in.readByte();
+      flags("PageKind.STRUCT_FLAG_", structural);
+      if ((structural & declared.value("PageKind.STRUCT_FLAG_EXTENDED")) != 0) {
+        extended = in.readByte();
+        flags("PageKind.EXT_FLAG_", extended);
+      }
+    } else {
+      add("record-body:inline");
+    }
+    final int templateBytes = in.readInt();
+    final MemorySegment meta;
+    if (chunked) {
+      Utils.getVarLong(in);
+      in.readInt();
+      final int rawLength = in.readInt();
+      final int encodedLength = in.readInt();
+      final int codec = in.readByte();
+      in.readLong();
+      final int chunks = in.readByte() & 0xFF;
+      chunkCodec(codec);
+      if (chunks > 1) {
+        add("record-body:several-chunks");
+      }
+      for (int chunk = 0; chunk < chunks; chunk++) {
+        in.skip(2L * Short.BYTES + 2L * Integer.BYTES);
+        chunkCodec(in.readByte());
+        in.skip(Long.BYTES);
+      }
+      meta = decodeBody(in, codec, encodedLength).asSlice(0, rawLength);
+    } else {
+      final int length = in.readInt();
+      final int codec = in.readByte();
+      add("body-codec:" + codec);
+      final MemorySegment body = decodeBody(in, codec, length);
+      meta = body.asSlice(0, body.byteSize() - heapBytes);
+    }
+    if (templates > 0) {
+      metadata(meta, structural, extended, populated, templateBytes);
+    }
+  }
+
+  private MemorySegment decodeBody(final BytesIn<?> in, final int codec, final int length) {
+    final byte[] encoded = new byte[length + DECODER_SLACK];
+    for (int i = 0; i < length; i++) {
+      encoded[i] = in.readByte();
+    }
+    final MemorySegment out = Arena.ofAuto().allocate(MAX_BODY_BYTES);
+    if (codec == 1) {
+      final int decoded = new FFILz4Compressor().decompressSegment(copyOf(encoded).asSlice(0, length), out, length);
+      return out.asSlice(0, decoded);
+    }
+    final int decoded = switch (codec) {
+      case 0 -> ZeroRunByteCodec.decode(encoded, 0, length, out, 0L);
+      case 2 -> ByteRunCodec.decode(encoded, 0, length, out, 0L);
+      case 3 -> SirixLZ77Codec.decode(encoded, 0, length, out, 0L);
+      default -> {
+        if (codec != declared.value("ChunkedBodyConfig.CODEC_STORED")) {
+          throw new IllegalStateException("Unknown body codec " + codec);
+        }
+        MemorySegment.copy(encoded, 0, out, ValueLayout.JAVA_BYTE, 0L, length);
+        yield length;
+      }
+    };
+    return out.asSlice(0, decoded);
+  }
+
+  /** The columns the body stages before its records, in the order the decoder reads them. */
+  private void metadata(final MemorySegment meta, final int structural, final int extended, final int populated,
+      final int templateBytes) {
+    long at = (long) PageLayout.COMPACT_DIR_ENTRY_SIZE * populated;
+    at += templateBytes + populated;
+    if ((structural & declared.value("PageKind.STRUCT_FLAG_HASH_ELISION")) != 0) {
+      at += populated + 7 >>> 3;
+    }
+    if ((structural & declared.value("PageKind.STRUCT_FLAG_PARENT_KEY_COLUMN")) != 0) {
+      at = structuralColumn(meta, at);
+    }
+    if ((extended & declared.value("PageKind.EXT_FLAG_RIGHT_SIB_COLUMN")) != 0) {
+      at = structuralColumn(meta, at);
+    }
+    if ((extended & declared.value("PageKind.EXT_FLAG_LEFT_SIB_COLUMN")) != 0) {
+      at = structuralColumn(meta, at);
+    }
+    if ((structural & declared.value("PageKind.STRUCT_FLAG_PATH_NODE_KEY_COLUMN")) != 0) {
+      final int length = bigEndianInt(meta, at);
+      final byte[] column = meta.asSlice(at + Integer.BYTES, length).toArray(ValueLayout.JAVA_BYTE);
+      if (PathNodeKeyRegion.expandedSize(column, length) > 0) {
+        add("PathNodeKeyRegion.COMPACT_MARKER");
+        flags("PathNodeKeyRegion.FLAG_", column[2]);
+      } else {
+        add("path-node-key-column:plain");
+      }
+      at += Integer.BYTES + length;
+    }
+    final boolean derived = (structural & declared.value("PageKind.STRUCT_FLAG_DERIVED_ELISION")) != 0;
+    if (derived && (structural & declared.value("PageKind.STRUCT_FLAG_VALUE_ELISION")) != 0) {
+      flags("ElisionDeriver.VE_FLAG_", meta.get(ValueLayout.JAVA_BYTE, at));
+    }
+  }
+
+  private long structuralColumn(final MemorySegment meta, final long at) {
+    flags("StructuralKeyColumnCodec.FLAG_", meta.get(ValueLayout.JAVA_BYTE, at + Integer.BYTES + Short.BYTES));
+    return at + Integer.BYTES + bigEndianInt(meta, at);
+  }
+
+  private static int bigEndianInt(final MemorySegment segment, final long at) {
+    return segment.get(ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN), at);
+  }
+
+  private void regionTable(final BytesIn<?> in) {
+    final int count = in.readInt();
+    for (int region = 0; region < count; region++) {
+      final byte kind = in.readByte();
+      final byte codec = in.readByte();
+      final int rawLength = in.readInt();
+      final String name = declared.named("RegionTable.KIND_", kind);
+      add(name);
+      add("region-codec:" + codec);
+      final int length = codec == 0
+          ? rawLength
+          : in.readInt();
+      final byte[] encoded = new byte[length + DECODER_SLACK];
+      for (int i = 0; i < length; i++) {
+        encoded[i] = in.readByte();
+      }
+      final MemorySegment payload = Arena.ofAuto().allocate(rawLength + (long) DECODER_SLACK, Long.BYTES);
+      if (codec == 0) {
+        MemorySegment.copy(encoded, 0, payload, ValueLayout.JAVA_BYTE, 0L, length);
+      } else {
+        SirixLZ77Codec.decode(encoded, 0, length, payload, 0L);
+      }
+      if (rawLength > 0) {
+        region(name, payload.asSlice(0, rawLength));
+      }
+    }
+  }
+
+  private void region(final String kind, final MemorySegment payload) {
+    final byte first = payload.get(ValueLayout.JAVA_BYTE, 0);
+    final byte second = payload.byteSize() > 1
+        ? payload.get(ValueLayout.JAVA_BYTE, 1)
+        : 0;
+    switch (kind) {
+      case "RegionTable.KIND_NUMBER" -> {
+        add(declared.named("NumberRegion.ENC_", first));
+        add(declared.named("NumberRegion.TAG_KIND_", second));
+      }
+      case "RegionTable.KIND_STRING" -> {
+        add(declared.named("StringRegion.ENC_", first));
+        add(declared.named("StringRegion.TAG_KIND_", second));
+        if (Objects.requireNonNull(new StringRegion.Header().parseInto(payload)).encodingKind == declared.value(
+            "StringRegion.ENC_DICT_BITPACKED_ZM_ELEMENTS")
+            && first == declared.value("StringRegion.ENC_VARINT_FRAMED")) {
+          add("StringRegion.FLAG_ELEMENTS_STAGED");
+        }
+        stringLanes(payload);
+      }
+      case "RegionTable.KIND_BOOLEAN" -> {
+        add(declared.named("BooleanRegion.ENC_", first));
+        add(declared.named("BooleanRegion.TAG_KIND_", second));
+      }
+      case "RegionTable.KIND_DOUBLE" -> {
+        add(declared.named("DoubleRegion.VERSION_", first));
+        final DoubleRegion.Header header = Objects.requireNonNull(new DoubleRegion.Header().parseInto(payload));
+        for (int tag = 0; tag < header.dictSize; tag++) {
+          add(declared.named("DoubleRegion.ENC_", header.tagEnc[tag]));
+        }
+      }
+      case "RegionTable.KIND_NUMBER_ZONEMAP" -> add(declared.named("NumberZoneMapRegion.VERSION_", first));
+      case "RegionTable.KIND_RECORD_ORDINAL" -> add(declared.named("RecordOrdinalRegion.VERSION_", first));
+      case "RegionTable.KIND_STRING_DICT_SKETCH" -> add(declared.named("StringDictSketch.VERSION", first));
+      default -> {
+      }
+    }
+  }
+
+  /** The lane each path of a string region chose. */
+  private void stringLanes(final MemorySegment payload) {
+    final StringRegion.Header header = Objects.requireNonNull(new StringRegion.Header().parseInto(payload));
+    for (int tag = 0; tag < header.parentDictSize; tag++) {
+      if (header.parentDict[tag] == declared.value("StringRegion.TAG_ORPHAN_ELEMENTS")) {
+        add("StringRegion.TAG_ORPHAN_ELEMENTS");
+      }
+      if (header.tagTemporal[tag]) {
+        add("string-lane:temporal");
+        add(declared.named("TemporalTextCodec.FORM_", header.tagTemporalForm[tag]));
+      } else if (header.tagGlobal[tag]) {
+        add("string-lane:dictionary-of-the-resource");
+      } else if (header.tagPlainLane[tag]) {
+        add("string-lane:plain");
+      } else {
+        add("string-lane:dictionary-of-the-page");
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------------- index pages
+
+  private void hotLeaf(final byte[] image) throws IOException {
+    flags("HOTLeafPage.FLAG_", image[2]);
+    final boolean packed = (image[2] & declared.value("HOTLeafBody.FLAG_BODY_MODE")) != 0;
+    if (packed) {
+      add("HOTLeafBody.FLAG_BODY_MODE");
+      flags("HOTLeafBody.KEY_U8", image[3]);
+      flags("HOTLeafBody.VALUE_U8", image[3]);
+      flags("HOTLeafBody.POSTING_FRAMES", image[3]);
+    } else {
+      add("hot-leaf:plain-body");
+    }
+    final HOTLeafPage leaf = (HOTLeafPage) decode(image);
+    try {
+      final IndexType index = leaf.getIndexType();
+      add("IndexType." + index.name());
+      for (int entry = 0; entry < leaf.getEntryCount(); entry++) {
+        final byte[] value = leaf.getValue(entry);
+        final byte[] key = leaf.getKey(entry);
+        if (index != IndexType.PROJECTION && index != IndexType.CHANGE_LOG && index != IndexType.TEMPORAL_AGGREGATE
+            && PostingDeltas.isDelta(ByteBuffer.wrap(key).getInt(key.length - Integer.BYTES) & 0xFFFFFFFFL)) {
+          add("PostingDeltas.DELTA_FLAG");
+        }
+        if (value == null || value.length == 0) {
+          add("hot-leaf:empty-value");
+          continue;
+        }
+        switch (index) {
+          case CAS -> {
+            // An eight-byte path class precedes the two-byte type of the value.
+            add(declared.named("CASKeySerializer.TYPE_", ByteBuffer.wrap(key).getShort(Long.BYTES)));
+            posting(value);
+          }
+          case NAME -> {
+            // The chunk number follows the name; a name cut at the longest key ends with the marker.
+            if (key[key.length - Integer.BYTES - 1] == (byte) declared.value("NameKeySerializer.TRUNCATION_MARKER")) {
+              add("NameKeySerializer.TRUNCATION_MARKER");
+            }
+            posting(value);
+          }
+          case PATH, VALIDTIME -> posting(value);
+          default -> payload(value);
+        }
+      }
+    } finally {
+      leaf.close();
+    }
+  }
+
+  private void posting(final byte[] value) {
+    add(declared.names().contains("HOTPostingFrame.TAG") && value[0] == declared.value("HOTPostingFrame.TAG")
+        ? "HOTPostingFrame.TAG"
+        : declared.named("NodeReferencesSerializer.", value[0]));
+  }
+
+  /** The self-describing blocks of an index: each begins with a magic number of its own. */
+  private void payload(final byte[] value) {
+    final ByteBuffer little = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN);
+    for (int at = 0; at + Integer.BYTES < value.length && at <= 2 * Long.BYTES + Integer.BYTES; at++) {
+      final int word = little.getInt(at);
+      for (final String magic : magics) {
+        final int wanted = (int) declared.value(magic);
+        if (word == wanted || Integer.reverseBytes(word) == wanted) {
+          add(magic);
+          version(magic, value, at + Integer.BYTES);
+          block(magic, value, at + Integer.BYTES);
+        }
+      }
+    }
+    if (value.length > 5 && little.getInt(
+        value.length - Integer.BYTES) == (int) declared.value("ProjectionIndexRowGroupPage.PRESENCE_TAIL_MAGIC")) {
+      add("ProjectionIndexRowGroupPage.PRESENCE_TAIL_MAGIC");
+    }
+  }
+
+  /** Adds the version constant of a block when the byte or word behind its magic number holds it. */
+  private void version(final String magic, final byte[] value, final int at) {
+    final String type = magic.substring(0, magic.lastIndexOf('.') + 1);
+    final ByteBuffer buffer = ByteBuffer.wrap(value);
+    for (final String name : List.of(magic.replaceFirst("MAGIC$", "VERSION"), type + "VERSION", type + "FORMAT",
+        type + "FORMAT_VERSION", type + "SCHEME", type + "PREFIX_SCHEME")) {
+      if (declared.names().contains(name) && (value[at] == declared.value(name)
+          || at + Integer.BYTES <= value.length && buffer.getInt(at) == declared.value(name))) {
+        add(name);
+      }
+    }
+  }
+
+  /**
+   * What the entry of a column in a descriptor says about its values; one bit has a meaning for each
+   * kind.
+   */
+  private void columnFlags(final String kind, final byte[] descriptor, final int column) {
+    final int entry =
+        RowGroupDescriptor.entryIndexOf(descriptor, ProjectionIndexColumnSegmentCodec.bodyColumnSegmentId(column));
+    if (entry < 0) {
+      return;
+    }
+    final byte flags = RowGroupDescriptor.entryColFlags(descriptor, entry);
+    for (final String flag : List.of("UNREPRESENTABLE", "NON_INTEGRAL", "PURE_DOUBLE_SOURCE", "PURE_UTC_TIMESTAMP")) {
+      final String form = "ProjectionIndexRowGroupPage.COLUMN_FLAG_" + flag;
+      if ((flags & declared.value(form)) != 0
+          && (!flag.startsWith("PURE") || flag.contains("UTC") == kind.endsWith("TIMESTAMP"))) {
+        add(form);
+      }
+    }
+  }
+
+  private void block(final String magic, final byte[] value, final int at) {
+    switch (magic) {
+      case "ProjectionIndexColumnSegmentCodec.SEGMENT_MAGIC" -> {
+        add(declared.named("ProjectionIndexColumnSegmentCodec.SEGMENT_VERSION", value[at]));
+        add(declared.named("ProjectionIndexColumnSegmentCodec.SEG_KIND_", value[at + 1]));
+        if (value[at + 1] == declared.value("ProjectionIndexColumnSegmentCodec.SEG_KIND_DICT")) {
+          add(declared.named("ProjectionIndexColumnSegmentCodec.DICT_MODE_", value[at + 2]));
+        }
+        if (value[at + 1] == declared.value("ProjectionIndexColumnSegmentCodec.SEG_KIND_KEYS")) {
+          final int marker =
+              ProjectionKeysSegments.orderLabelMarker(Arrays.copyOfRange(value, at - Integer.BYTES, value.length));
+          add(marker == 0
+              ? "order-labels:plain"
+              : declared.named("ProjectionIndexRowGroupCodec.ORDER_LABEL_MARKER_", marker));
+        }
+      }
+      case "RowGroupDescriptor.MAGIC" -> {
+        add(declared.named("RowGroupDescriptor.VERSION", value[at]));
+        final int columns = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN).getShort(at + 5);
+        for (int column = 0; column < columns; column++) {
+          final String kind = declared.named("ProjectionIndexRowGroupPage.COLUMN_KIND_", value[at + 23 + column]);
+          add(kind);
+          columnFlags(kind, Arrays.copyOfRange(value, at - Integer.BYTES, value.length), column);
+        }
+      }
+      case "ProjectionIndexMetadata.MAGIC" -> {
+        // The version byte says how the slots are laid out, the next one whether a commit gave the
+        // projection up.
+        add("projection-slot-layout:" + value[at]);
+        if ((value[at + 1] & declared.value("ProjectionIndexMetadata.FLAG_STALE")) != 0) {
+          add("ProjectionIndexMetadata.FLAG_STALE");
+          add("ProjectionIndexMetadata.StaleReason."
+              + ProjectionIndexMetadata.parse(Arrays.copyOfRange(value, at - Integer.BYTES, value.length))
+                                       .staleReason());
+        }
+      }
+      case "ProjectionIndexHOTStorage.BLOB_MAGIC" -> add(value[at + Integer.BYTES] < 0
+          ? "ProjectionIndexHOTStorage.BLOB_INLINE_FLAG"
+          : "projection-blob:referenced");
+      case "ProjectionSortedLeaf.MAGIC" -> {
+        if (value[at] == declared.value("ProjectionSortedDataBlock.SCHEME")) {
+          add("ProjectionSortedDataBlock.SCHEME");
+        }
+      }
+      default -> {
+      }
+    }
+  }
+}
