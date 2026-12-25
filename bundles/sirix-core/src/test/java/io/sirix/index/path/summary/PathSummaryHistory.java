@@ -11,6 +11,7 @@ import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -23,17 +24,23 @@ import io.sirix.index.path.summary.PathSummaryEditScriptPropertyTest.Position;
 import io.sirix.index.path.summary.PathSummaryEditScriptPropertyTest.Records;
 import io.sirix.index.path.summary.PathSummaryEditScriptPropertyTest.Step;
 import io.sirix.node.NodeKind;
+import io.sirix.page.NamePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -51,6 +58,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class PathSummaryHistory {
 
   private static final String RESOURCE = "resource";
+
+  /** Two of the names share a hash code, and two differ in their namespace only. */
+  private static final QNm[] ELEMENT_NAMES =
+      {new QNm("a"), new QNm("b"), new QNm("urn:n0", "n0", "a"), new QNm("Aa"), new QNm("BB")};
+
+  /** Names the steps give records: a dictionary must hold none of them that no record has. */
+  private static final List<String> NAMES_OF_STEPS =
+      List.of("a", "b", "x", "y", "z", "p", "q", "n0", "n1", "n2", "urn:n0", "k0", "k1", "k2", "Aa", "BB");
+
+  private static final List<NodeKind> XML_DICTIONARIES =
+      List.of(NodeKind.ELEMENT, NodeKind.ATTRIBUTE, NodeKind.NAMESPACE, NodeKind.PROCESSING_INSTRUCTION);
+
+  private static final List<NodeKind> JSON_DICTIONARIES = List.of(NodeKind.OBJECT_NAMED_OBJECT);
 
   /**
    * How a history is stored and read.
@@ -251,6 +271,78 @@ final class PathSummaryHistory {
         final PathSummaryReader summary, final Map<String, Integer> expected, final String context) {
       assertEquals(expected, countsOf(summary), context + ": reference counts by path");
       PathSummaryOracle.assertConsistent(trx, summary, true, context);
+      assertNameCounts(trx, context);
+    }
+  }
+
+  /** Each name dictionary counts a name as often as the document's records have it (clause 6). */
+  private static <T extends NodeReadOnlyTrx & NodeCursor> void assertNameCounts(final T trx, final String context) {
+    final Map<NodeKind, Map<String, Integer>> occurrences = new EnumMap<>(NodeKind.class);
+    for (final NodeKind dictionary : trx instanceof XmlNodeReadOnlyTrx
+        ? XML_DICTIONARIES
+        : JSON_DICTIONARIES) {
+      occurrences.put(dictionary, new HashMap<>());
+    }
+    trx.moveToDocumentRoot();
+    countNames(trx, occurrences);
+    trx.moveToDocumentRoot();
+    final StorageEngineReader reader = trx.getStorageEngineReader();
+    final NamePage page = reader.getNamePage(reader.getActualRevisionRootPage());
+    occurrences.forEach((dictionary, names) -> {
+      final Set<String> candidates = new TreeSet<>(names.keySet());
+      candidates.addAll(NAMES_OF_STEPS);
+      for (final String name : candidates) {
+        final int key = page.keyForName(name, dictionary, reader);
+        assertEquals(names.getOrDefault(name, 0), page.getCount(key, dictionary, reader),
+            context + ": occurrences of '" + name + "' in the dictionary of " + dictionary);
+      }
+    });
+  }
+
+  private static <T extends NodeReadOnlyTrx & NodeCursor> void countNames(final T trx,
+      final Map<NodeKind, Map<String, Integer>> occurrences) {
+    final long key = trx.getNodeKey();
+    countNamesOfRecord(trx, occurrences);
+    if (trx.getKind() == NodeKind.ELEMENT && trx instanceof XmlNodeReadOnlyTrx xml) {
+      for (int i = 0, n = xml.getNamespaceCount(); i < n; i++) {
+        assertTrue(xml.moveToNamespace(i));
+        countNamesOfRecord(trx, occurrences);
+        assertTrue(trx.moveTo(key));
+      }
+      for (int i = 0, n = xml.getAttributeCount(); i < n; i++) {
+        assertTrue(xml.moveToAttribute(i));
+        countNamesOfRecord(trx, occurrences);
+        assertTrue(trx.moveTo(key));
+      }
+    }
+    if (trx.moveToFirstChild()) {
+      do {
+        countNames(trx, occurrences);
+      } while (trx.moveToRightSibling());
+      assertTrue(trx.moveTo(key));
+    }
+  }
+
+  private static <T extends NodeReadOnlyTrx & NodeCursor> void countNamesOfRecord(final T trx,
+      final Map<NodeKind, Map<String, Integer>> occurrences) {
+    final NodeKind kind = trx.getKind();
+    if (kind.isFusedAnyNamed()) {
+      occurrences.get(NodeKind.OBJECT_NAMED_OBJECT).merge(trx.getName().getLocalName(), 1, Integer::sum);
+    } else if (trx instanceof XmlNodeReadOnlyTrx xml && occurrences.containsKey(kind)) {
+      final StorageEngineReader reader = trx.getStorageEngineReader();
+      countName(reader, xml.getPrefixKey(), kind, kind, occurrences);
+      countName(reader, xml.getLocalNameKey(), kind, kind, occurrences);
+      countName(reader, xml.getURIKey(), NodeKind.NAMESPACE, kind, occurrences);
+    }
+  }
+
+  /** -1 stands for no name; every other key leads to a name. */
+  private static void countName(final StorageEngineReader reader, final int key, final NodeKind dictionary,
+      final NodeKind recordKind, final Map<NodeKind, Map<String, Integer>> occurrences) {
+    if (key != -1) {
+      final String name = reader.getName(key, dictionary);
+      assertNotNull(name, "the name of a " + recordKind + " at " + key);
+      occurrences.get(dictionary).merge(name, 1, Integer::sum);
     }
   }
 
@@ -347,7 +439,7 @@ final class PathSummaryHistory {
         return update(writer, new Records(writer), step);
       }
       if (step.op() != Op.COPY && step.op() != Op.REPLACE) {
-        return PathSummaryEditScriptPropertyTest.applyXml(writer, step);
+        return PathSummaryEditScriptPropertyTest.applyXml(writer, step, ELEMENT_NAMES);
       }
       try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx(sourceRevision(session, step))) {
         // Texts are left out: next to another text they would merge.

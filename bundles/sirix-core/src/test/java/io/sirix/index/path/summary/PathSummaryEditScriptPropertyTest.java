@@ -76,11 +76,9 @@ class PathSummaryEditScriptPropertyTest {
    */
   private static final String[] MEMBER_NAMES = {"k0", "k1", "k2", "Aa", "BB"};
 
-  /** Element names, with two that share a hash code and two that differ in their namespace only. */
-  private static final QNm[] ELEMENT_NAMES =
-      {new QNm("a"), new QNm("b"), new QNm("urn:n0", "n0", "a"), new QNm("Aa"), new QNm("BB")};
+  private static final QNm[] ELEMENT_NAMES = {new QNm("a"), new QNm("b"), new QNm("c"), new QNm("Aa"), new QNm("BB")};
 
-  private static final QNm[] ATTRIBUTE_NAMES = {new QNm("x"), new QNm("Aa"), new QNm("BB")};
+  private static final QNm[] ATTRIBUTE_NAMES = {new QNm("x"), new QNm("y"), new QNm("z"), new QNm("Aa"), new QNm("BB")};
 
   /** UPDATE, COPY, REPLACE, REVERT and ROLLBACK are for {@link PathSummaryHistory} only. */
   enum Op {
@@ -208,7 +206,7 @@ class PathSummaryEditScriptPropertyTest {
               writer.commit();
               applied = true;
             } else {
-              applied = applyXml(writer, step);
+              applied = applyXml(writer, step, ELEMENT_NAMES);
             }
             Statistics.label("XML steps")
                       .collect(step.op(), applied
@@ -237,12 +235,13 @@ class PathSummaryEditScriptPropertyTest {
     PathSummaryOracle.assertXmlMatchesFresh(database, writer, context);
   }
 
-  static boolean applyXml(final XmlNodeTrx writer, final Step step) {
+  /** @param elementNames the names the step picks an element's name from */
+  static boolean applyXml(final XmlNodeTrx writer, final Step step, final QNm[] elementNames) {
     final Records records = new Records(writer);
     final Position position = Position.values()[step.position() % Position.values().length];
     return switch (step.op()) {
-      case INSERT -> insertXml(writer, records, step, position);
-      case RENAME -> renameXml(writer, records, step);
+      case INSERT -> insertXml(writer, records, step, position, elementNames);
+      case RENAME -> renameXml(writer, records, step, elementNames);
       case MOVE -> moveXml(writer, records, step, position);
       case REMOVE -> {
         // The root element stays: a document without one takes no structural insert.
@@ -263,7 +262,7 @@ class PathSummaryEditScriptPropertyTest {
   }
 
   private static boolean insertXml(final XmlNodeTrx writer, final Records records, final Step step,
-      final Position position) {
+      final Position position, final QNm[] elementNames) {
     final int value = step.value();
     final int kind = value % 6;
     if (kind >= 4) {
@@ -296,7 +295,7 @@ class PathSummaryEditScriptPropertyTest {
     switch (position) {
       case FIRST_CHILD -> {
         switch (kind) {
-          case 0 -> writer.insertElementAsFirstChild(elementName(value));
+          case 0 -> writer.insertElementAsFirstChild(elementNames[value % elementNames.length]);
           case 1 -> writer.insertTextAsFirstChild("t" + value);
           case 2 -> writer.insertCommentAsFirstChild("c" + value);
           default -> writer.insertPIAsFirstChild(piTarget(value), "v" + value);
@@ -304,7 +303,7 @@ class PathSummaryEditScriptPropertyTest {
       }
       case RIGHT_SIBLING -> {
         switch (kind) {
-          case 0 -> writer.insertElementAsRightSibling(elementName(value));
+          case 0 -> writer.insertElementAsRightSibling(elementNames[value % elementNames.length]);
           case 1 -> writer.insertTextAsRightSibling("t" + value);
           case 2 -> writer.insertCommentAsRightSibling("c" + value);
           default -> writer.insertPIAsRightSibling(piTarget(value), "v" + value);
@@ -312,7 +311,7 @@ class PathSummaryEditScriptPropertyTest {
       }
       case LEFT_SIBLING -> {
         switch (kind) {
-          case 0 -> writer.insertElementAsLeftSibling(elementName(value));
+          case 0 -> writer.insertElementAsLeftSibling(elementNames[value % elementNames.length]);
           case 1 -> writer.insertTextAsLeftSibling("t" + value);
           case 2 -> writer.insertCommentAsLeftSibling("c" + value);
           default -> writer.insertPIAsLeftSibling(piTarget(value), "v" + value);
@@ -322,7 +321,8 @@ class PathSummaryEditScriptPropertyTest {
     return true;
   }
 
-  private static boolean renameXml(final XmlNodeTrx writer, final Records records, final Step step) {
+  private static boolean renameXml(final XmlNodeTrx writer, final Records records, final Step step,
+      final QNm[] elementNames) {
     final int target = records.firstFitting(step.target(), index -> switch (records.kind(index)) {
       case ELEMENT, ATTRIBUTE, NAMESPACE, PROCESSING_INSTRUCTION -> true;
       default -> false;
@@ -333,7 +333,7 @@ class PathSummaryEditScriptPropertyTest {
     final long key = records.key(target);
     final int value = step.value();
     final QNm name = switch (records.kind(target)) {
-      case ELEMENT -> elementName(value);
+      case ELEMENT -> elementNames[value % elementNames.length];
       case ATTRIBUTE -> attributeName(value);
       case NAMESPACE -> namespaceName(value);
       default -> new QNm(piTarget(value));
@@ -419,10 +419,6 @@ class PathSummaryEditScriptPropertyTest {
       }
     }
     return false;
-  }
-
-  private static QNm elementName(final int value) {
-    return ELEMENT_NAMES[value % ELEMENT_NAMES.length];
   }
 
   private static QNm attributeName(final int value) {
