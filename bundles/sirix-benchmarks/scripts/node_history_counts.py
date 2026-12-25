@@ -7,6 +7,8 @@
 A count is per operation and the median over the rounds. Its spread is the largest distance between
 two rounds of one arm. A row is marked MORE when the candidate's median is above the baseline's by
 more than either arm's spread, and is a cause to look for, not a verdict: only CONV-302 gives one.
+The mark says how long the JIT compiler worked while an arm was counted, if it did: its instructions
+and page faults are in the counts.
 """
 
 from __future__ import annotations
@@ -91,16 +93,24 @@ def number(value: float) -> str:
     return f"{value:,.1f}" if value >= 100 or value == 0 else f"{value:.3g}"
 
 
+def compiled(directory: Path, operation: str, shape: str) -> int:
+    """The longest JIT compilation, in ms, that any process counted with this operation."""
+    lines = [path.read_text().split() for path in directory.glob(f"{operation}.{shape}.*.txt")]
+    return max(int(field.split("=")[1]) for line in lines for field in line if field.startswith("compiled="))
+
+
 def count_table(directory: Path) -> Iterable[str]:
     yield f"{'operation':<18}{'shape':<14}{'count':<17}{'old':>16}{'new':>16}{'change':>10}{'spread':>9}"
     for (operation, shape), arms in sorted(collect(directory).items()):
+        jit = compiled(directory, operation, shape)
+        mark = f"  MORE ({jit} ms of JIT)" if jit else "  MORE"
         for name in arms[BASELINE][0]:
             old = [counts.get(name, 0.0) for counts in arms[BASELINE]]
             new = [counts.get(name, 0.0) for counts in arms[CANDIDATE]]
             before, after, spread, more = compare(old, new)
             share = f"{100 * spread / before:.1f} %" if before else "-"
             yield (f"{operation:<18}{shape:<14}{name:<17}{number(before):>16}{number(after):>16}"
-                   f"{percent(before, after):>10}{share:>9}{'  MORE' if more else ''}")
+                   f"{percent(before, after):>10}{share:>9}{mark if more else ''}")
 
 
 def scores(results: Sequence[Mapping]) -> dict[str, float]:

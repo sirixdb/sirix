@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.management.CompilationMXBean;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,8 +20,14 @@ import java.nio.file.Path;
 /**
  * Runs one operation of {@link NodeHistoryBenchmark} or {@link NodeHistoryPageBenchmark} a fixed
  * number of times between two marks, so that {@code perf stat --control fifo:...} counts these and
- * neither the JVM's start nor the warm-up. Prints the bytes that all threads allocated and, for a
- * commit, the bytes it wrote to the data file.
+ * neither the JVM's start nor the warm-up. Prints the bytes that all threads allocated, for a commit
+ * the bytes it wrote to the data file, and the milliseconds of JIT compilation that were counted too.
+ *
+ * <p>
+ * The work of the JIT compiler counts like any other. An operation that leaves its store as it was is
+ * therefore warmed up again until a whole warm-up passes without compilation. A commit is not: both
+ * arms must have made the same number of them.
+ * </p>
  *
  * <p>
  * Usage: {@code NodeHistoryCountMain <operation> <shape> <size> <warm-up operations> <operations>
@@ -49,6 +56,11 @@ public final class NodeHistoryCountMain {
     default void close() throws IOException {}
   }
 
+  /** Warm-ups after which the count starts even if the JIT compiler still works. */
+  private static final int MAX_WARMUPS = 20;
+
+  private static final CompilationMXBean COMPILER = ManagementFactory.getCompilationMXBean();
+
   private static volatile long sink;
 
   private NodeHistoryCountMain() {}
@@ -67,16 +79,22 @@ public final class NodeHistoryCountMain {
             : null) {
       final Path grows = operation.grows();
       long result = 0;
-      // The marks are warmed up too: their own work counts.
-      for (int i = 0; i < warmup; i++) {
-        operation.prepare();
-        result += operation.run();
-      }
+      long compiledBefore;
+      int warmups = 0;
+      do {
+        compiledBefore = COMPILER.getTotalCompilationTime();
+        for (int i = 0; i < warmup; i++) {
+          operation.prepare();
+          result += operation.run();
+        }
+        warmups++;
+      } while (grows == null && warmups < MAX_WARMUPS && COMPILER.getTotalCompilationTime() != compiledBefore);
       final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
       final long bytesBefore = grows == null
           ? 0
           : NodeHistoryStores.storedBytes(grows);
       long allocated = 0;
+      compiledBefore = COMPILER.getTotalCompilationTime();
       if (operation.countsAlone()) {
         for (int i = 0; i < operations; i++) {
           operation.prepare();
@@ -95,11 +113,13 @@ public final class NodeHistoryCountMain {
         mark("disable", control, acknowledgement);
         allocated = threads.getTotalThreadAllocatedBytes() - before;
       }
+      final long compiled = COMPILER.getTotalCompilationTime() - compiledBefore;
       sink = result;
       final long grown = grows == null
           ? 0
           : NodeHistoryStores.storedBytes(grows) - bytesBefore;
-      System.out.println("counted operations=" + operations + " allocated=" + allocated + " grown=" + grown);
+      System.out.println("counted operations=" + operations + " allocated=" + allocated + " grown=" + grown
+          + " compiled=" + compiled + " warmups=" + warmups);
     }
   }
 

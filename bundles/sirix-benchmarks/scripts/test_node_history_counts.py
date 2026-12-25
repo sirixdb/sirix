@@ -41,10 +41,11 @@ class CountTableTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
 
-    def process(self, stem, instructions, allocated=0, grown=0, operations=10):
+    def process(self, stem, instructions, allocated=0, grown=0, operations=10, compiled=0):
         (self.directory / f"{stem}.perf").write_text(f"{instructions},,instructions:u,1,100.00,,\n")
         (self.directory / f"{stem}.txt").write_text(
-            f"counted operations={operations} allocated={allocated} grown={grown}\n")
+            f"counted operations={operations} allocated={allocated} grown={grown} "
+            f"compiled={compiled} warmups=1\n")
 
     def rows(self):
         return list(counts.count_table(self.directory))[1:]
@@ -66,6 +67,11 @@ class CountTableTest(unittest.TestCase):
             self.process(f"rangeRead.MIXED.{round_number}.candidate", new - 6)
         marked = {row.split()[0]: row.endswith("MORE") for row in self.rows() if "instructions" in row}
         self.assertEqual({"pointRead": True, "rangeRead": False}, marked)
+
+    def test_the_mark_names_jit_compilation_that_was_counted(self):
+        self.process("countAll.MIXED.1.baseline", 1000, compiled=3)
+        self.process("countAll.MIXED.1.candidate", 2000, compiled=12)
+        self.assertTrue(self.rows()[0].endswith("  MORE (12 ms of JIT)"))
 
     def test_one_arm_alone_is_refused(self):
         self.process("pointRead.MIXED.1.baseline", 10)

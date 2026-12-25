@@ -269,14 +269,15 @@ perf_works() {
   fi
 }
 
-# operation, shapes ("stores" for every shape), warm-up operations, counted operations
+# operation, shapes ("stores" for every shape), warm-up operations, counted operations. Reads and pages
+# repeat their warm-up until the JIT compiler rests.
 count_plan=(
   "pointRead stores 400000 1000000" "pointReadFirst stores 400000 1000000"
   "rangeRead stores 300 600" "rangeReadFirst stores 300 600"
   "countAll stores 8 6" "changeRevisions stores 20000 20000" "allTimes stores 200 200"
   "documentScan stores 8 6"
   "uncachedPointRead stores 400 400" "uncachedCountAll stores 8 6"
-  "commitOne stores 300 400" "commitMany stores 40 40" "bulkLoad stores 4 4"
+  "commitOne stores 300 400" "commitMany stores 100 40" "bulkLoad stores 4 4"
   "encodePage FRAGMENT,RUNS,ALTERNATING,DISTINCT,LONG_LISTS,LONG_DISTINCT 6000 1000"
   "decodePage FRAGMENT,RUNS,ALTERNATING,DISTINCT,LONG_LISTS,LONG_DISTINCT 20000 20000"
 )
