@@ -90,7 +90,7 @@ final class NarrowCodeUnpackTest {
     }
   }
 
-  /** What a native image does with the wider codes; the JVM never gets there by itself. */
+  /** What a native image does; the JVM takes the other loop for the wider codes. */
   @Test
   void codesOfEveryWidthWithALoadEach() {
     final Random random = new Random(56);
@@ -107,7 +107,8 @@ final class NarrowCodeUnpackTest {
           System.arraycopy(codes, 0, framed, 1, count);
           final long[] heap = new long[count + 2];
           Arrays.fill(heap, UNTOUCHED);
-          ProjectionIndexRowGroupCodec.unpackLoaded(src, 5, count, width, base, heap, 1);
+          final int end = ProjectionIndexRowGroupCodec.unpackInto(src, 5, count, width, base, heap, 1, 57);
+          assertEquals(5 + (count * width + 7) / 8, end);
           assertArrayEquals(framed, heap, "width " + width + ", count " + count + ", padding " + padding);
         }
       }

@@ -1654,10 +1654,19 @@ final class ProjectionIndexRowGroupCodec {
    *
    * @throws IndexOutOfBoundsException if the run ends behind {@code src}; nothing is written then
    */
+  static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
+      final long[] out, final int outOff) {
+    return unpackInto(src, pos, count, width, base, out, outOff, NARROWEST_NOT_LOADED);
+  }
+
+  /**
+   * {@link #unpackInto(byte[], int, int, int, long, long[], int)} with a load for each code wider
+   * than {@value #MAX_PAIRED_WIDTH} and narrower than {@code narrowestNotLoaded} bits.
+   */
   // Sonar S3776: the loops belong into one compiled unit of their own.
   @SuppressWarnings("java:S3776")
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
-      final long[] out, final int outOff) {
+      final long[] out, final int outOff, final int narrowestNotLoaded) {
     if (width == 0) {
       Arrays.fill(out, outOff, outOff + count, base);
       return pos;
@@ -1694,7 +1703,7 @@ final class ProjectionIndexRowGroupCodec {
       }
       return end;
     }
-    if (width < NARROWEST_NOT_LOADED) {
+    if (width < narrowestNotLoaded) {
       unpackLoaded(src, pos, count, width, base, out, outOff);
       return end;
     }
