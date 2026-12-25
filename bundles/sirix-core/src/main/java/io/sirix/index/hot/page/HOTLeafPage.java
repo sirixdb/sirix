@@ -1856,7 +1856,10 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
     // Equal through the compared span: a key shorter than the probe is less, otherwise it starts
     // with the probe and counts as a match.
-    return keyLength(index) < prefixLen
+    final boolean shorter = packedBody == null
+        ? keyLength(index) < prefixLen
+        : !packedBody.isKeyTailAtLeast(index, prefixLen - commonPrefixLen);
+    return shorter
         ? -1
         : 0;
   }

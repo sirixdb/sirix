@@ -524,6 +524,11 @@ public final class HOTLeafBody {
         : (int) span(index, leastKey, keyTotal, keyColumn, keyWidth);
   }
 
+  /** Whether the key tail has at least {@code length} bytes; mostly the shortest of the leaf has. */
+  boolean isKeyTailAtLeast(final int index, final int length) {
+    return leastKey >= length || keyTailLength(index) >= length;
+  }
+
   /** Common length of every key tail, or -1. */
   int uniformSuffixLength() {
     return keyWidth == 0
@@ -690,8 +695,11 @@ public final class HOTLeafBody {
     HOTLeafPage.countSuffixProbe();
     final int pos = word << 3;
     final int behind = Math.max(0, pos + Long.BYTES - length) << 3;
-    return Long.compareUnsigned(bitWord(index, word) >>> behind,
-        probeWord(key, keyStart + pos, length - pos) >>> behind);
+    final int from = keyStart + pos;
+    final long probe = from <= key.length - Long.BYTES
+        ? (long) ARRAY_LONG_BE.get(key, from)
+        : probeWord(key, from, length - pos);
+    return Long.compareUnsigned(bitWord(index, word) >>> behind, probe >>> behind);
   }
 
   private int compareRange(final int sourceStart, final byte[] key, final int keyStart, final int length) {
