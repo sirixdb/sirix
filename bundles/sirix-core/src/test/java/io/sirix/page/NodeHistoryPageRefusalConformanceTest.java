@@ -187,6 +187,10 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertSaysOfDamage("a lane has width 32", image -> image.firstWidth = 32);
     assertSaysOfDamage("a lane has width 32", image -> image.deltaWidth = 32);
     assertSaysOfDamage("long lists do not ascend", image -> image.longEnds[1] = 0);
+    // The first long list has 3 bytes, the second 4.
+    assertSaysOfDamage("long list of 4 bytes", image -> image.longBytes[3] = 10);
+    assertSaysOfDamage("a long list has 1018 bytes",
+        image -> image.setLongLists(List.of(NodeHistoryImage.packed(ascending(2, 40)), oversized(1018))));
 
     final Object[] entries = new Object[SLOTS];
     entries[0] = ascending(1, 4);

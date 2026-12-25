@@ -178,6 +178,53 @@ final class NodeHistoryPagePropertyTest {
     }
   }
 
+  /**
+   * The working page grows while the entries move into it, wherever the end of its memory falls in
+   * the image of a list.
+   */
+  @Property(tries = 2)
+  void aWorkingPageGrowsForEntriesThatMove(@ForAll final boolean deweyIds) {
+    final ResourceConfiguration config =
+        ResourceConfiguration.newBuilder("history").saltRecordPages(false).useDeweyIDs(deweyIds).build();
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = 0; slot < SLOTS; slot++) {
+      // About 20 KB in long lists, then 46 KB in lists of ten: together more than 64 KB.
+      final int[] list = new int[slot < 20
+          ? 390
+          : 10];
+      for (int i = 0; i < list.length; i++) {
+        list[i] = slot + (i << 20);
+      }
+      entries[slot] = list;
+    }
+    // The image of a list of ten has 46 bytes: each growth moves the end by two or three of them.
+    for (int length = 300; length < 330; length++) {
+      final int[] list = new int[length];
+      for (int i = 0; i < length; i++) {
+        list[i] = i << 20;
+      }
+      entries[0] = list;
+      final KeyValueLeafPage page =
+          read(config, NodeHistoryImage.of(PAGE_KEY, 12, 0, entries, new TreeMap<>()).bytes());
+      final KeyValueLeafPage working = workingPage(config, PAGE_KEY, 12);
+      try {
+        final long before = working.getSlottedPage().byteSize();
+        working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+        assertTrue(working.getSlottedPage().byteSize() > before, "fixture: the page grows");
+        for (int slot = 0; slot < SLOTS; slot++) {
+          assertArrayEquals((int[]) entries[slot],
+              assertInstanceOf(RevisionReferencesNode.class, config.recordPersister.deserialize(
+                  new MemorySegmentBytesIn(working.getSlot(slot)), PAGE_KEY * SLOTS + slot, null, config))
+                      .getRevisions(),
+              "slot " + slot);
+        }
+      } finally {
+        working.close();
+        page.close();
+      }
+    }
+  }
+
   /** An entry that comes inline replaces the overflow page an older entry of the node had. */
   @Example
   void anEntryThatMovesReplacesAnOverflowPage() {

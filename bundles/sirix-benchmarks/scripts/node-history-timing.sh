@@ -46,7 +46,8 @@
 #                      verdicts, for trying the kit out
 #   JMH_ARGS           extra JMH arguments of the timed processes, such as "-wi 1 -i 1"
 #   COUNT_ROUNDS       processes per arm and operation of `count` (default 3; the median is shown)
-#   COUNT_SCALE        percent of the operations that `count` runs (default 100)
+#   COUNT_SCALE        percent of the operations that `count` runs (default 100); with much less the
+#                      warm-up is too short, and what the first operations allocate shows as a change
 #   COUNT_EVENTS       perf events (default "instructions:u,cycles:u,cache-misses:u")
 #   GRADLE_USER_HOME   default <output>/gradle, which downloads the dependencies again
 #   GRADLE_ARGS        extra arguments of the two builds
@@ -59,7 +60,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,66p' "$0"
+  awk 'NR > 1 { if (!/^#/) exit; print }' "$0"
   exit 2
 }
 fail() {
@@ -120,6 +121,8 @@ heap_mb() {
   esac
 }
 
+heap_megabytes=$(heap_mb)
+
 need() { # <megabytes of disk> <megabytes of memory> <stage>
   local disk memory
   disk=$(($(df -Pk "$out" | awk 'NR == 2 {print $4}') / 1024))
@@ -128,9 +131,25 @@ need() { # <megabytes of disk> <megabytes of memory> <stage>
   ((memory >= $2)) || fail "stage $3 needs $2 MB of memory, $memory MB are available; lower HEAP (now $heap)"
 }
 
-# A store takes about 2 KB per member with the slotted page; two arms, and one copy for commits.
+# A store takes up to 0.6 KB per member; counted as 1 KB, for two arms and one copy for commits.
 store_mb() {
-  echo $((size * 2 * 3 * ${#shapes[@]} / 1024 + 500))
+  echo $((size * 3 * ${#shapes[@]} / 1024 + 500))
+}
+
+# Checked before the first stage, which may take hours, for all that were asked for.
+preflight() {
+  local arm shape disk=0 memory=5000 stores=0
+  for arm in baseline candidate; do
+    is_built "$arm" || disk=$((disk + 3000))
+    for shape in "${shapes[@]}"; do
+      [[ -f $out/stores-$arm/$shape-$size-SLIDING_SNAPSHOT.ready ]] || stores=1
+    done
+  done
+  if [[ ${stages[*]} != build ]]; then
+    ((!stores)) || disk=$((disk + $(store_mb)))
+    ((memory >= $heap_megabytes + 2000)) || memory=$(($heap_megabytes + 2000))
+  fi
+  need "$disk" "$memory" "'${stages[*]}'"
 }
 
 # ----------------------------------------------------------------------------------------- processes
@@ -170,6 +189,10 @@ PY
 
 # -------------------------------------------------------------------------------------------- stages
 
+is_built() { # <arm>
+  [[ -f $out/$1.jar && $(cat "$out/$1.commit" 2> /dev/null) == "$old $new" ]]
+}
+
 has_commits() { # <repository>
   git -C "$1" cat-file -e "$old^{commit}" 2> /dev/null && git -C "$1" cat-file -e "$new^{commit}" 2> /dev/null
 }
@@ -178,9 +201,7 @@ build() {
   local arm commit tree jars
   for arm in baseline candidate; do
     [[ $arm == baseline ]] && commit=$old || commit=$new
-    if [[ -f $out/$arm.jar && $(cat "$out/$arm.commit" 2> /dev/null) == "$old $new" ]]; then
-      continue
-    fi
+    ! is_built "$arm" || continue
     need 6000 5000 build
     tree=$out/src-$arm
     # A clone, not a work tree: a work tree would write into the checkout's own .git directory. The
@@ -221,7 +242,7 @@ stores() {
   for arm in baseline candidate; do
     for shape in "${shapes[@]}"; do
       if [[ ! -f $out/stores-$arm/$shape-$size-SLIDING_SNAPSHOT.ready ]]; then
-        need "$(store_mb)" "$(($(heap_mb) + 2000))" stores
+        need "$(store_mb)" "$(($heap_megabytes + 2000))" stores
       fi
       answers_of "$arm" "$shape"
     done
@@ -276,7 +297,7 @@ count_one() { # <arm> <operation> <shape> <warm-up> <operations> <file without e
 count() {
   perf_works
   answers > /dev/null
-  need "$(store_mb)" "$(($(heap_mb) + 2000))" count
+  need "$(store_mb)" "$(($heap_megabytes + 2000))" count
   local entry operation where warm operations shape round arm list run=$out/count-$size
   mkdir -p "$run"
   for entry in "${count_plan[@]}"; do
@@ -353,7 +374,7 @@ allocation_legs() {
 campaign() { # <warm|cold|commit>
   local name=$1 pair first second load rejected arm position
   answers > /dev/null
-  need "$(store_mb)" "$(($(heap_mb) + 2000))" "$name"
+  need "$(store_mb)" "$(($heap_megabytes + 2000))" "$name"
   begin "$name"
   for ((pair = 1; pair <= ${pairs:-$max_attempts}; pair++)); do
     if ((pair % 2)); then first=baseline second=candidate; else first=candidate second=baseline; fi
@@ -398,6 +419,7 @@ alloc() {
 
 # In braces, so that the shell has read all of it: this file may change while a stage runs for hours.
 {
+  preflight
   for stage in "${stages[@]}"; do
     begun=$SECONDS
     echo "== $stage"

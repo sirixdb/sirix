@@ -218,6 +218,19 @@ because the page is a fraction of its former size in memory:
 | 900 lists per page, 20,000 nodes | 667 KB → 82 KB | 2.30 → 1.89 | 1.34 → 0.00 | 0 → 0 |
 | Own long lists, 2,500 nodes | 107 KB → 44 KB | 1.60 → 0.41 | 0 → 0 | 0 → 0 |
 
+**Whole commits.** Bytes that one commit writes to the data file, over all its pages, in the stores of
+the timing kit with 20,000 members (sliding snapshot):
+
+| Store | One change, main → now | 200 changes, main → now |
+| --- | ---: | ---: |
+| Meter readings | 10,694 → 10,475 | 138,864 → 125,202 |
+| Every second number changed once | 4,202 → 4,231 | 46,107 → 45,547 |
+| About 900 lists per page | 9,363 → 7,038 | 144,402 → 93,864 |
+| Five nodes per page with 40 revisions | 3,450 → 3,237 | 32,358 → 28,522 |
+| Every node its own long list | 10,518 → 8,843 | 31,656 → 26,850 |
+
+The allocation of these commits is the same as main's within 0.1 % or lower.
+
 **Pages compared one by one.** Of the 42,197 history pages of SH1 none is larger than the page that
 main writes for the same nodes in the same revision; the largest share is 0.58. In the meter log it
 is 0.40.
