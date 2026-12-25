@@ -2106,7 +2106,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     try {
       awaitPendingAsyncCommit();
     } catch (final RuntimeException | Error e) {
-      // spec: TXN-705 clause 4 -- a close does not repeat what an earlier operation has reported.
+      // spec: TXN-705 clause 4 -- a close reports an unknown outcome that nobody was told of, a timed
+      // commit's for example, and does not repeat what an earlier operation has reported.
       if (!(outcomeReportedBefore && e instanceof CommitOutcomeUnknownException)) {
         cleanupFailure = e;
       }
@@ -2123,11 +2124,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     if (!abort && modificationCount > 0 && !outcomeUnknown) {
       final SirixUsageException dirty = new SirixUsageException("Must commit/rollback transaction first!");
       ShardedPageCache.rethrowCleanupFailure(ShardedPageCache.retainCleanupFailure(cleanupFailure, dirty));
-    }
-    if (outcomeUnknown && !commitOutcomeUnknownReported) {
-      // spec: TXN-705 clause 4 -- a timed commit failed and nobody was told: complete, then report.
-      commitOutcomeUnknownReported = true;
-      cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, resourceSession.unknownCommitOutcome());
     }
     if (cleanupFailure != null || (abort && modificationCount > 0)) {
       try {
