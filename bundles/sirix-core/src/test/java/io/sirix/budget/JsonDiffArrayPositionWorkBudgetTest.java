@@ -386,8 +386,9 @@ final class JsonDiffArrayPositionWorkBudgetTest {
       final JsonResourceSession countedSession = countingSession(session, moves);
       final WorkCapture.Captured<String> sidecar =
           WorkCapture.of(moves.counters())
-                     .call(() -> new JsonDiffSerializer(database.getName(), countedSession, 3, 3,
-                         diffs).serializeSidecar(hints));
+                     .call(
+                         () -> new JsonDiffSerializer(database.getName(), countedSession, 3, 3, diffs).serializeSidecar(
+                             hints));
 
       final JsonObject document = JsonParser.parseString(sidecar.result()).getAsJsonObject();
       assertEquals(LARGE_ARRAY_LENGTH - 1, document.getAsJsonArray("diffs").size());

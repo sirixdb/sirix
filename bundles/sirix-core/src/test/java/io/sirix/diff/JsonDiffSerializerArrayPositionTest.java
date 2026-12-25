@@ -217,24 +217,28 @@ final class JsonDiffSerializerArrayPositionTest {
       writer.commit();
 
       assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild() && writer.moveToFirstChild());
-      assertTrue(writer.moveToRightSibling() && writer.moveToRightSibling());
+      assertTrue(writer.moveToRightSibling());
+      assertTrue(writer.moveToRightSibling());
       final long betweenTheArrays = writer.getNodeKey();
-      assertTrue(writer.moveToFirstChild() && writer.moveToFirstChild() && writer.moveToRightSibling());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
       final long nestedNumber = writer.getNodeKey();
 
       final List<DiffTuple> diffs = List.of(inserted(nestedNumber));
-      assertEquals("/[2]/items/[1]",
-          pathOf(JsonParser.parseString(
-              new JsonDiffSerializer(database.getName(), session, 1, 1, diffs).serializeSidecar()).getAsJsonObject(),
-              0), "while the resource is whole, the outer element is the third one");
+      assertEquals("/[2]/items/[1]", pathOf(
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 1, 1, diffs).serializeSidecar())
+                    .getAsJsonObject(),
+          0), "while the resource is whole, the outer element is the third one");
 
       writer.getStorageEngineWriter().removeRecord(betweenTheArrays, IndexType.DOCUMENT, -1);
       writer.commit();
       assertFalse(writer.moveTo(betweenTheArrays), "the element between the two arrays is missing");
       assertTrue(writer.moveTo(nestedNumber), "the elements of the inner array stay readable");
 
-      final JsonObject document = JsonParser.parseString(
-          new JsonDiffSerializer(database.getName(), session, 2, 2, diffs).serializeSidecar()).getAsJsonObject();
+      final JsonObject document =
+          JsonParser.parseString(new JsonDiffSerializer(database.getName(), session, 2, 2, diffs).serializeSidecar())
+                    .getAsJsonObject();
       assertEquals("/[]/items/[1]", pathOf(document, 0),
           "the outer position is open; 0 would be the index of the inner array within its own object");
     }

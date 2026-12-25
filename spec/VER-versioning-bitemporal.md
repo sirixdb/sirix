@@ -174,6 +174,8 @@ commit MUST leave the position of an array element open, as `[]`, when the eleme
 be counted. It MUST leave it open in the same way on the level of an ancestor that the revision names
 but does not hold, and on every level above that one. A position MUST NOT be taken from a level other
 than the one it names.
+An element appended to such an array carries the position that the child count of the array gives. That
+count still includes the elements the revision does not hold.
 
 A DIFFERENTIAL record page between full dumps MUST retain the same full base and publish a
 cumulative delta. A sparse edit MUST NOT add a store feature requirement.
@@ -285,8 +287,8 @@ pages that a transaction writes ahead of its commit.
 
 A page reference stores the number of older fragments in one byte, so a page names at most 255 of
 them. A window above 256 MUST store pages as a window of 256 does. It MUST NOT make a commit or a read
-fail, and neither the memory a read needs nor the memory of answering which revisions the window spans
-MUST grow with the value of the window.
+fail, and the memory a read needs MUST NOT grow with the value of the window. The memory needed to list
+the revisions that a window spans MUST be bounded by the number of revisions that exist.
 
 For n = 1 one stored page restores a page. Every changed page MUST then be stored in full and name no
 older fragment, under every versioning type.

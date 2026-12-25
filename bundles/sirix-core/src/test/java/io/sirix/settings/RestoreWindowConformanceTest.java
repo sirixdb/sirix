@@ -640,9 +640,8 @@ final class RestoreWindowConformanceTest {
   }
 
   /**
-   * The revisions a window spans are the revisions that exist. A window of {@code Integer.MAX_VALUE}
-   * spans as many of them as a window of 256 does, so neither the answer nor the memory it takes may
-   * be sized from the window's value.
+   * A window spans at most the revisions that exist. The memory the answer takes follows their
+   * number, not the value of the window.
    */
   @ParameterizedTest(name = "{0}: the revision roots of an unbounded window are the revisions that exist")
   @EnumSource(value = VersioningType.class, names = {"INCREMENTAL", "SLIDING_SNAPSHOT"})

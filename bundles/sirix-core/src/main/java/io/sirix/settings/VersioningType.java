@@ -583,8 +583,8 @@ public enum VersioningType {
 
     @Override
     public int[] getRevisionRoots(final int previousRevision, final int revsToRestore) {
-      // VER-307: a page names at most 255 older fragments, so a window above 256 spans as many
-      // revisions as a window of 256 does. Sizing from the window itself exhausts memory.
+      // VER-307: the window can be far larger than the number of revisions that exist, and a list
+      // sized from it exhausts memory. The limit of a page only bounds the initial size.
       final List<Integer> retVal = new ArrayList<>(maxOlderFragments(revsToRestore) + 1);
       for (int i = previousRevision, until = previousRevision - revsToRestore; i > until && i >= 0; i--) {
         retVal.add(i);
@@ -885,8 +885,8 @@ public enum VersioningType {
 
     @Override
     public int[] getRevisionRoots(final int previousRevision, final int revsToRestore) {
-      // VER-307: a page names at most 255 older fragments, so a window above 256 spans as many
-      // revisions as a window of 256 does. Sizing from the window itself exhausts memory.
+      // VER-307: the window can be far larger than the number of revisions that exist, and a list
+      // sized from it exhausts memory. The limit of a page only bounds the initial size.
       final List<Integer> retVal = new ArrayList<>(maxOlderFragments(revsToRestore) + 1);
       for (int i = previousRevision, until = previousRevision - revsToRestore; i > until && i >= 0; i--) {
         retVal.add(i);
