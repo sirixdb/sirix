@@ -182,6 +182,7 @@ class DamagedExportConformanceTest {
       string without a value         | ,"value":"zwölf"            |
       unknown escape                 | zwölf                       | zw\\xlf
       incomplete escape              | zwölf                       | zw\\u00
+      member without a colon         | "nameKey":97                | "nameKey"97
       half of a surrogate pair       | zwölf                       | zw\\ud800lf
       name without a key             | "name":"a","nameKey":97     | "name":"a"
       name key beyond 32 bits        | "nameKey":97                | "nameKey":9999999999
@@ -348,6 +349,14 @@ class DamagedExportConformanceTest {
     setting.set(resource, setting.get(resource).replace("\"revisions\":3", "\"revisions\":-3"));
     assertEquals("Member \"revisions\" is -3 (line " + (resource + 1) + ", bytes " + offset(resource) + " to "
         + offset(resource + 1) + ", resource " + RESOURCE + ")", message(refuse(sealed(setting))));
+
+    final int bootstrap = line("{\"revision\":0");
+    final List<String> first = new ArrayList<>(lines);
+    first.set(bootstrap, first.get(bootstrap).replace(",\"committed\"", ", \"committed\""));
+    assertEquals(
+        "Expected member \"committed\" at character 14 (line " + (bootstrap + 1) + ", bytes " + offset(bootstrap)
+            + " to " + offset(bootstrap + 1) + ", resource " + RESOURCE + ", revision 0)",
+        message(refuse(sealed(first))));
   }
 
   @Test

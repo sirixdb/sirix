@@ -4752,7 +4752,7 @@ final class JsonNodeTrxImpl extends
         throw new IllegalArgumentException(
             "Revision " + revision.revision() + " is not the next one, which is " + getRevisionNumber());
       }
-      if (getMaxNodeKey() == 0 && revision.maxNodeKey() > 0) {
+      if (getMaxNodeKey() == 0) {
         loadRevision(revision);
         return;
       }

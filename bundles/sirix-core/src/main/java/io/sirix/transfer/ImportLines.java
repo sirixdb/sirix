@@ -456,8 +456,8 @@ final class ImportLines {
 
   /** A refusal of everything behind the last check that matched. */
   ExportRefusedException range(final String reason, final @Nullable Throwable cause) {
-    final long last = Math.max(lineNumber, checkedLine + 1);
-    return new ExportRefusedException(reason + " (lines " + (checkedLine + 1) + " to " + last + ", bytes "
-        + checkedOffset + " to " + Math.max(checkedOffset, nextOffset - 1) + place + ")", checkedLine + 1, last, cause);
+    return new ExportRefusedException(reason + " (lines " + (checkedLine + 1) + " to " + lineNumber + ", bytes "
+        + checkedOffset + " to " + Math.max(checkedOffset, nextOffset - 1) + place + ")", checkedLine + 1, lineNumber,
+        cause);
   }
 }

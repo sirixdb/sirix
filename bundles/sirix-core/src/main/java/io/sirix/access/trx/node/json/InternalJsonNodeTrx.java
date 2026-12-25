@@ -13,9 +13,9 @@ public interface InternalJsonNodeTrx extends InternalNodeTrx<JsonNodeTrx>, JsonN
 
   /**
    * Take over and commit the next revision of a history that comes from outside the store (FMT-603).
-   * The first revision that loads content into the empty document is read once and kept in no
-   * collection; the changes of every other one are held until it is committed. When it fails, this
-   * transaction can hold a part of the revision, and has to be aborted.
+   * A revision that follows an empty document is read once and kept in no collection; the changes of
+   * every other one are held until it is committed. When it fails, this transaction can hold a part
+   * of the revision, and has to be aborted.
    *
    * @param revision the revision, before its first change was read
    * @throws IllegalArgumentException if it is not the revision this transaction commits next

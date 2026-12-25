@@ -50,7 +50,8 @@ final class JsonIdentityReclassifiedValueTest {
         var copy = to.beginResourceSession("resource");
         var writer = original.beginNodeTrx();
         var importer = copy.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":[\"x\",\"y\"]},{\"a\":[],\"b\":[]}]"),
+      writer.insertSubtreeAsFirstChild(
+          JsonShredder.createStringReader("[{\"a\":[\"x\",\"y\",[\"z\"]]},{\"a\":[[]],\"b\":[[]]}]"),
           JsonNodeTrx.Commit.NO);
       original.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(values), writer);
       writer.commit();
@@ -70,6 +71,8 @@ final class JsonIdentityReclassifiedValueTest {
           assertEquals(List.of(4L), found(rtx, "/[]/b/[]", "x"));
           assertEquals(List.of(), found(rtx, "/[]/a/[]", "x"));
           assertEquals(List.of(5L), found(rtx, "/[]/b/[]", "y"));
+          assertEquals(List.of(7L), found(rtx, "/[]/b/[]/[]", "z"));
+          assertEquals(List.of(), found(rtx, "/[]/a/[]/[]", "z"));
         }
       }
     }
