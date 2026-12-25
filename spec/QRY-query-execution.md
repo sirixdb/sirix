@@ -766,7 +766,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-801 | `ImplicitRevisionResolverTest`; REST-403's `QueryRevisionPagingTest` route table, `PinnedJsonCollectionTest` and `PinnedXmlCollectionTest` | partial |
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
-| QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | implemented |
+| QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java
