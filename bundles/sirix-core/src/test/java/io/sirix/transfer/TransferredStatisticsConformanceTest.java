@@ -5,6 +5,7 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.index.path.summary.PathStats;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,6 +20,7 @@ import static io.sirix.transfer.TransferTestSupport.insert;
 import static io.sirix.transfer.TransferTestSupport.load;
 import static io.sirix.transfer.TransferTestSupport.settings;
 import static io.sirix.transfer.TransferTestSupport.write;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -40,7 +42,7 @@ class TransferredStatisticsConformanceTest {
   Path directory;
 
   /** What a query can take from the statistics of a class; an unknown bound is {@code null}. */
-  private record Known(long count, Long sum, Long min, Long max) {
+  private record Known(long count, @Nullable Long sum, @Nullable Long min, @Nullable Long max) {
     static Known of(final long count, final long sum, final long min, final long max) {
       return new Known(count, sum, min, max);
     }
@@ -104,9 +106,9 @@ class TransferredStatisticsConformanceTest {
       writer.setNumberValue(30);
     });
 
-    assertEquals(2, known.get(N).count());
-    assertEquals(23, known.get(N).sum());
-    assertEquals(39, known.get(A).sum());
+    assertEquals(2, requireNonNull(known.get(N)).count());
+    assertEquals(23, requireNonNull(known.get(N)).sum());
+    assertEquals(39, requireNonNull(known.get(A)).sum());
   }
 
   @Test
@@ -116,9 +118,9 @@ class TransferredStatisticsConformanceTest {
       writer.setObjectKeyName("b");
     });
 
-    assertEquals(0, known.get(A).count());
-    assertEquals(3, known.get(B).count());
-    assertEquals(15, known.get(B).sum());
+    assertEquals(0, requireNonNull(known.get(A)).count());
+    assertEquals(3, requireNonNull(known.get(B)).count());
+    assertEquals(15, requireNonNull(known.get(B)).sum());
   }
 
   @Test
@@ -130,9 +132,9 @@ class TransferredStatisticsConformanceTest {
       writer.insertNumberValueAsRightSibling(4);
     });
 
-    assertEquals(0, known.get(A).count());
-    assertEquals(4, known.get(B).count());
-    assertEquals(19, known.get(B).sum());
+    assertEquals(0, requireNonNull(known.get(A)).count());
+    assertEquals(4, requireNonNull(known.get(B)).count());
+    assertEquals(19, requireNonNull(known.get(B)).sum());
   }
 
   @Test
@@ -142,9 +144,9 @@ class TransferredStatisticsConformanceTest {
       writer.moveSubtreeToFirstChild(5);
     });
 
-    assertEquals(1, known.get(A).count());
-    assertEquals(1, known.get(A).sum());
-    assertEquals(2, known.get(B).count());
-    assertEquals(14, known.get(B).sum());
+    assertEquals(1, requireNonNull(known.get(A)).count());
+    assertEquals(1, requireNonNull(known.get(A)).sum());
+    assertEquals(2, requireNonNull(known.get(B)).count());
+    assertEquals(14, requireNonNull(known.get(B)).sum());
   }
 }
