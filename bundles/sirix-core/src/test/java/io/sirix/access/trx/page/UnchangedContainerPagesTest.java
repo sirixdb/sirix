@@ -9,6 +9,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -16,16 +17,17 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.io.IOStorage;
-import io.sirix.io.Reader;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.page.CASPage;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
+import io.sirix.page.PathPage;
 import io.sirix.page.PathSummaryPage;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.service.json.serialize.JsonSerializer;
@@ -41,8 +43,9 @@ import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.ArgumentCaptor;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -64,15 +67,11 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
-import static org.mockito.ArgumentMatchers.same;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.mock;
 
 /**
  * TXN-312: a commit writes no page whose image is byte-identical to the image of the same page in
@@ -348,6 +347,61 @@ final class UnchangedContainerPagesTest {
         "MEMORY_MAPPED in-place truncation fails on Windows (issue 1620); reopen and revert were checked");
   }
 
+  /**
+   * Every kind of container that is copied on first access, opened through the writer and not
+   * changed. The first commit stores the containers this resource never had; from then on a commit
+   * has nothing to store below its revision root.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Timeout(value = 2, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void openingEveryKindOfContainerWithoutAChangeStoresNothing(final VersioningType versioning) throws IOException {
+    final Set<IndexType> containers = EnumSet.of(IndexType.PATH, IndexType.CAS, IndexType.NAME, IndexType.PROJECTION,
+        IndexType.VALIDTIME, IndexType.TEMPORAL_AGGREGATE, IndexType.CHANGE_LOG);
+    final Path databasePath = temporaryDirectory.resolve("database");
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .versioningApproach(versioning)
+                                                   .useDeweyIDs(true)
+                                                   .validTimeConfig(new ValidTimeConfig("/[]/from", "/[]/to"))
+                                                   .byteHandlerPipeline(new ByteHandlerPipeline())
+                                                   .build());
+    }
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath);
+        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
+      wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""
+          [{"name":"a","from":"2024-01-01T00:00:00Z","to":"2025-01-01T00:00:00Z"},
+           {"name":"b","from":"2023-01-01T00:00:00Z","to":"2026-01-01T00:00:00Z"}]"""), JsonNodeTrx.Commit.NO);
+      final var name = new PathParser("/[]/name", PathParser.Type.JSON).parse();
+      final var from = new PathParser("/[]/from", PathParser.Type.JSON).parse();
+      final var to = new PathParser("/[]/to", PathParser.Type.JSON).parse();
+      session.getWtxIndexController(wtx.getRevisionNumber())
+             .createIndexes(Set.of(IndexDefs.createCASIdxDef(false, Type.STR, Set.of(name), 0, IndexDef.DbType.JSON),
+                 IndexDefs.createPathIdxDef(Set.of(name), 0, IndexDef.DbType.JSON),
+                 IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
+                 IndexDefs.createProjectionIdxDef(new PathParser("/[]", PathParser.Type.JSON).parse(), List.of(name),
+                     List.of(Type.STR), 0, IndexDef.DbType.JSON),
+                 IndexDefs.createValidTimeIdxDef(Set.of(from, to), 0, IndexDef.DbType.JSON)), wtx);
+      wtx.commit();
+      for (int commit = 0; commit < 4; commit++) {
+        for (final IndexType container : containers) {
+          wtx.getStorageEngineWriter().prepareSecondaryIndexPage(container);
+        }
+        wtx.commit();
+      }
+    }
+
+    final List<Commit> commits = commitsOf(databasePath);
+    assertEquals(6, commits.size());
+    for (int revision = 3; revision <= 5; revision++) {
+      final Commit commit = commits.get(revision);
+      assertEquals(1, commit.frames.size(), "revision " + revision + " wrote " + commit.describe());
+      assertEquals(PageKind.REVISIONROOTPAGE, commit.frames.getFirst().kind);
+    }
+  }
+
   @Test
   void aContainerNeedsAComparisonOnlyWhenNoPageBelowItIsInTheCommit() {
     final CASPage withoutPages = new CASPage();
@@ -394,62 +448,105 @@ final class UnchangedContainerPagesTest {
 
   @Test
   void aKeptPageIsNamedByTheKeyAndTheChecksumOfItsPredecessor() {
-    final PageReference predecessor = new PageReference().setKey(4096);
-    predecessor.setHash(42L);
-    // A logged reference: no key, and in this case no checksum either.
-    final PageReference logged = new PageReference().setLogKey(3);
-
-    UnchangedContainerPages.referToStoredPage(logged, predecessor);
-
-    assertEquals(4096, logged.getKey());
-    assertTrue(logged.hasHash());
-    assertEquals(42L, logged.getHashAsLong());
-
+    final RevisionRootPage represented = new RevisionRootPage();
+    represented.getPathSummaryPageReference().setKey(4096).setHash(42L);
     // A predecessor without a checksum must not leave another page's checksum behind.
-    final PageReference unverified = new PageReference().setKey(8192);
-    final PageReference stale = new PageReference().setLogKey(4);
-    stale.setHash(7L);
+    represented.getCASPageReference().setKey(8192);
+    final RevisionRootPage next = new RevisionRootPage(represented, 2);
+    final UnchangedContainerPages pages = new UnchangedContainerPages(configuration(), represented, next);
+    final PageReference summary = next.getPathSummaryPageReference();
+    final PageReference cas = next.getCASPageReference();
+    pages.keepStoredImage(summary, new PathSummaryPage());
+    pages.keepStoredPage(cas, new CASPage());
 
-    UnchangedContainerPages.referToStoredPage(stale, unverified);
+    // A logged reference: no key, and in the first case no checksum either.
+    log(summary, 3);
+    log(cas, 4);
+    cas.setHash(7L);
 
-    assertEquals(8192, stale.getKey());
-    assertFalse(stale.hasHash());
+    assertTrue(pages.keepsPredecessor(summary, new PathSummaryPage()));
+    assertEquals(4096, summary.getKey());
+    assertTrue(summary.hasHash());
+    assertEquals(42L, summary.getHashAsLong());
+
+    assertTrue(pages.keepsPredecessor(cas, new CASPage()));
+    assertEquals(8192, cas.getKey());
+    assertFalse(cas.hasHash());
+  }
+
+  /** Whether the stored container was handed over as a page or as its image: the images decide. */
+  @ParameterizedTest(name = "changed in place: {0}")
+  @ValueSource(booleans = {true, false})
+  void theImagesDecide(final boolean changedInPlace) {
+    final RevisionRootPage represented = new RevisionRootPage();
+    represented.getPathSummaryPageReference().setKey(4096);
+    final RevisionRootPage next = new RevisionRootPage(represented, 2);
+    final PageReference reference = next.getPathSummaryPageReference();
+    final UnchangedContainerPages pages = new UnchangedContainerPages(configuration(), represented, next);
+    final PathSummaryPage stored = new PathSummaryPage();
+    stored.getOrCreateReference(0).setKey(512);
+    if (changedInPlace) {
+      pages.keepStoredImage(reference, stored);
+    } else {
+      pages.keepStoredPage(reference, stored);
+    }
+    log(reference, 3);
+
+    // A page below the container has another key: the image differs in content, not in length.
+    final PathSummaryPage changed = changedInPlace
+        ? stored
+        : new PathSummaryPage();
+    changed.getOrCreateReference(0).setKey(1024);
+    assertFalse(pages.keepsPredecessor(reference, changed));
+    // An image of another length, shorter and longer.
+    assertFalse(pages.keepsPredecessor(reference, new PathSummaryPage()));
+    final PathSummaryPage longer = new PathSummaryPage();
+    longer.getOrCreateReference(0).setKey(512);
+    longer.getOrCreateReference(1).setKey(1024);
+    assertFalse(pages.keepsPredecessor(reference, longer));
+    assertEquals(Constants.NULL_ID_LONG, reference.getKey(), "a container that is written gets its key by the write");
+
+    // The scratch is reused: an earlier comparison leaves nothing behind.
+    final PathSummaryPage same = new PathSummaryPage();
+    same.getOrCreateReference(0).setKey(512);
+    assertTrue(pages.keepsPredecessor(reference, same));
+    assertEquals(4096, reference.getKey());
   }
 
   @Test
-  void theComparisonReadsThePredecessorOnceAndDecidesOnTheImages() {
-    final ResourceConfiguration configuration = ResourceConfiguration.newBuilder(RESOURCE).build();
-    final Reader reader = mock(Reader.class);
-    final ArgumentCaptor<PageReference> read = ArgumentCaptor.forClass(PageReference.class);
-    doReturn(new PathSummaryPage()).when(reader).read(read.capture(), same(configuration));
-    final PageReference predecessor = new PageReference().setKey(4096);
-    predecessor.setHash(42L);
-    final UnchangedContainerPages pages = new UnchangedContainerPages();
+  void aContainerWhoseStoredPageIsNotKnownIsWritten() {
+    final RevisionRootPage represented = new RevisionRootPage();
+    represented.getPathSummaryPageReference().setKey(4096);
+    final RevisionRootPage next = new RevisionRootPage(represented, 2);
+    final UnchangedContainerPages pages = new UnchangedContainerPages(configuration(), represented, next);
 
-    assertTrue(pages.hasImageOf(reader, configuration, new PathSummaryPage(), predecessor));
+    // Nobody handed it over.
+    assertFalse(pages.keepsPredecessor(next.getPathSummaryPageReference(), new PathSummaryPage()));
+    // The represented revision stores no path container.
+    final PageReference path = next.getPathPageReference();
+    pages.keepStoredPage(path, new PathPage());
+    assertFalse(pages.keepsPredecessor(path, new PathPage()));
+    // The transaction flushed the container itself: the page under that key is not the predecessor.
+    final PageReference summary = next.getPathSummaryPageReference();
+    summary.setKey(65_536);
+    pages.keepStoredPage(summary, new PathSummaryPage());
+    pages.keepStoredImage(summary, new PathSummaryPage());
+    assertFalse(pages.keepsPredecessor(summary, new PathSummaryPage()));
+    assertEquals(65_536, summary.getKey());
+    // The bootstrap revision is derived from itself.
+    final UnchangedContainerPages bootstrap = new UnchangedContainerPages(configuration(), represented, represented);
+    bootstrap.keepStoredPage(represented.getPathSummaryPageReference(), new PathSummaryPage());
+    assertFalse(bootstrap.keepsPredecessor(represented.getPathSummaryPageReference(), new PathSummaryPage()));
+  }
 
-    assertEquals(1, read.getAllValues().size());
-    final PageReference stored = read.getValue();
-    assertNotSame(predecessor, stored, "the read must not swizzle a page into the committed root");
-    assertEquals(4096, stored.getKey());
-    assertTrue(stored.hasHash());
-    assertEquals(42L, stored.getHashAsLong());
-    assertNull(predecessor.getPage());
+  private static ResourceConfiguration configuration() {
+    return ResourceConfiguration.newBuilder(RESOURCE).build();
+  }
 
-    // A page below the container has another key: the image differs in content, not in length.
-    final PathSummaryPage changed = new PathSummaryPage();
-    changed.getOrCreateReference(0).setKey(8192);
-    final PathSummaryPage storedWithPage = new PathSummaryPage();
-    storedWithPage.getOrCreateReference(0).setKey(4096);
-    doReturn(storedWithPage).when(reader).read(read.capture(), same(configuration));
-    assertFalse(pages.hasImageOf(reader, configuration, changed, predecessor));
-    // An image of another length, in both directions.
-    assertFalse(pages.hasImageOf(reader, configuration, new PathSummaryPage(), predecessor));
-    doReturn(new PathSummaryPage()).when(reader).read(read.capture(), same(configuration));
-    assertFalse(pages.hasImageOf(reader, configuration, changed, predecessor));
-    // The scratch is reused: an earlier comparison leaves nothing behind.
-    assertTrue(pages.hasImageOf(reader, configuration, new PathSummaryPage(), predecessor));
-    assertEquals(5, read.getAllValues().size());
+  /** What the transaction intent log does to the reference of a page it takes. */
+  private static void log(final PageReference reference, final int logKey) {
+    reference.setKey(Constants.NULL_ID_LONG);
+    reference.setLogKey(logKey);
   }
 
   private static void createDatabase(final Path databasePath, final VersioningType versioning,
