@@ -52,8 +52,7 @@ final class XmlValidTimeRecords extends ValidTimeRecords<InternalXmlNodeTrx, Xml
     String to = null;
     if (validFrom.attribute()) {
       // An attribute name occurs once on an element.
-      for (int i = 0, count = wtx.getAttributeCount(); i < count; i++) {
-        wtx.moveToAttribute(i);
+      for (int i = 0; wtx.moveToAttribute(i); i++) {
         if (XmlNames.isNamed(wtx, validFrom)) {
           from = wtx.getValue();
         } else if (XmlNames.isNamed(wtx, validTo)) {

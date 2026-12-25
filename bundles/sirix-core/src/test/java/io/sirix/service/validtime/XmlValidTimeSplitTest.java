@@ -700,7 +700,9 @@ final class XmlValidTimeSplitTest {
           () -> ValidTimeSplit.delete(records.wtx, new long[] {100, 2, 99}, 0, 3, all));
       assertEquals("There is no node with node key 99", refusal.getMessage());
       final ValidTimeSplitPatch forJson = JsonSplitExample.setCity("Munich");
-      assertThrows(IllegalArgumentException.class, () -> ValidTimeSplit.update(records.wtx, keys, 0, 1, all, forJson));
+      assertEquals("The patch was compiled for JSON records, and the records are XML",
+          assertThrows(IllegalArgumentException.class,
+              () -> ValidTimeSplit.update(records.wtx, keys, 0, 1, all, forJson)).getMessage());
       // Nothing of this changed the writer.
       assertEquals(1, delete(records, "Mar", null, 2).getRecords().size());
     }
@@ -711,8 +713,10 @@ final class XmlValidTimeSplitTest {
   void aPatchForXmlDoesNotFitAJsonRecord() {
     try (JsonRecords records =
         new JsonRecords(directory.resolve("json"), "[{\"validFrom\":\"2026-01-01T00:00:00Z\"}]")) {
-      assertThrows(IllegalArgumentException.class, () -> ValidTimeSplit.update(records.wtx, new long[] {2}, 0, 1,
-          ValidTimeRange.unbounded(), setCity("Munich")));
+      final IllegalArgumentException refusal =
+          assertThrows(IllegalArgumentException.class, () -> ValidTimeSplit.update(records.wtx, new long[] {2}, 0, 1,
+              ValidTimeRange.unbounded(), setCity("Munich")));
+      assertEquals("The patch was compiled for XML records, and the records are JSON", refusal.getMessage());
       assertEquals(1,
           ValidTimeSplit.delete(records.wtx, new long[] {2}, 0, 1, ValidTimeRange.unbounded()).getDeleted());
     }

@@ -31,8 +31,7 @@ final class XmlNames {
 
   /** Moves from an element to its attribute of that name, or answers {@code false} and stays. */
   static boolean moveToAttribute(final XmlNodeReadOnlyTrx rtx, final XmlValidTimePath step) {
-    for (int i = 0, count = rtx.getAttributeCount(); i < count; i++) {
-      rtx.moveToAttribute(i);
+    for (int i = 0; rtx.moveToAttribute(i); i++) {
       if (isNamed(rtx, step)) {
         return true;
       }
@@ -77,8 +76,7 @@ final class XmlNames {
     rtx.moveTo(parent);
     do {
       final long element = rtx.getNodeKey();
-      for (int i = 0, count = rtx.getNamespaceCount(); i < count; i++) {
-        rtx.moveToNamespace(i);
+      for (int i = 0; rtx.moveToNamespace(i); i++) {
         final QNm declaration = rtx.getName();
         final String prefix = declaration.getPrefix();
         // The default namespace does not apply to attributes.
