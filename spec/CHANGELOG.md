@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-805](QRY-query-execution.md#qry-805--a-document-a-collection-keeps-is-the-one-its-selection-names-now).
+  An XML collection answers a selection by revision or instant with the document that exists when
+  the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
+  is not answered again, and an instant is resolved for every selection.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
