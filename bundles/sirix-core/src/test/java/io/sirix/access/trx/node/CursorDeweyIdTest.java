@@ -5,6 +5,7 @@ package io.sirix.access.trx.node;
 
 import com.sun.management.ThreadMXBean;
 import io.brackit.query.atomic.QNm;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -18,6 +19,7 @@ import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.index.IndexType;
+import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
@@ -25,8 +27,12 @@ import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import io.sirix.node.json.ObjectNamedStringNode;
+import io.sirix.node.json.StringNode;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Constants;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
@@ -299,6 +305,63 @@ final class CursorDeweyIdTest {
       writer.commit();
       assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
     }
+  }
+
+  /** A commit rewrites the strings it compresses: the record gets shorter and its DeweyID stays. */
+  @Test
+  void aCommitThatCompressesStringsKeepsTheirDeweyIds() {
+    try (final Database<?> database = DeweyIdDocuments.JSON.open(directory.resolve("database"))) {
+      database.createResource(ResourceConfiguration.newBuilder(DeweyIdDocuments.RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .stringCompressionType(StringCompressionType.FSST)
+                                                   .useDeweyIDs(true)
+                                                   .build());
+      try (final ResourceSession<?, ?> session = database.beginResourceSession(DeweyIdDocuments.RESOURCE)) {
+        final int nodes;
+        try (final JsonNodeTrx writer = (JsonNodeTrx) beginWriter(session)) {
+          final StringBuilder document = new StringBuilder("[0");
+          for (int i = 0; i < MANY_GROUPS; i++) {
+            document.append(",\"the first of many similar strings, number ")
+                    .append(i)
+                    .append("\",{\"member\":\"the member of many similar objects, number ")
+                    .append(i)
+                    .append("\"}");
+          }
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()),
+              JsonNodeTrx.Commit.NO);
+          nodes = assertEveryCursorPositionHasItsStoredDeweyId(writer);
+          writer.commit();
+          assertEquals(EnumSet.of(NodeKind.STRING_VALUE, NodeKind.OBJECT_NAMED_STRING), compressedKinds(writer),
+              "the commit must compress strings of both kinds");
+          assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+          // From here on the pages have a symbol table when an edit reaches them.
+          for (final NodeKind kind : List.of(NodeKind.STRING_VALUE, NodeKind.OBJECT_NAMED_STRING)) {
+            moveToLast(writer, kind);
+            writer.setStringValue("the changed one of many similar strings");
+            assertCursorHasItsStoredDeweyId(writer);
+            writer.commit();
+            assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(writer));
+          }
+        }
+        for (int revision = 1; revision <= session.getMostRecentRevisionNumber(); revision++) {
+          try (final NodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+            assertEquals(nodes, assertEveryCursorPositionHasItsStoredDeweyId(reader), "revision " + revision);
+          }
+        }
+      }
+    }
+  }
+
+  private static Set<NodeKind> compressedKinds(final NodeReadOnlyTrx transaction) {
+    final Set<NodeKind> kinds = EnumSet.noneOf(NodeKind.class);
+    for (long key = 1; key <= transaction.getMaxNodeKey(); key++) {
+      final DataRecord stored = transaction.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+      if (stored instanceof StringNode string && string.isCompressed()
+          || stored instanceof ObjectNamedStringNode member && member.isCompressed()) {
+        kinds.add((NodeKind) stored.getKind());
+      }
+    }
+    return kinds;
   }
 
   /** A node taken right after an edit is not the object the next edit of its kind works on. */

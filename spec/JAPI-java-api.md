@@ -280,7 +280,7 @@ This requirement covers read and write transactions of XML and JSON resources.
    stayed on (JAPI-105). In a write transaction it MUST be the current one after every edit,
    including an edit that rewrites or relocates the record of that node, one that assigns it a new
    DeweyID, one that moves its subtree, a move after a commit of the same transaction included, and
-   a commit. After a rollback the cursor MUST be on the node it was on if the revision the
+   a commit, also one that compresses the strings it writes. After a rollback the cursor MUST be on the node it was on if the revision the
    transaction continues from has a node with that key, and on the document node otherwise.
 2. A node taken from the cursor (`getNode()`, and `getNameNode()` and `getValueNode()` of XML) MUST
    stay as it was at that moment: its node key, kind, DeweyID, links, name key and value. That holds
