@@ -10,10 +10,6 @@ import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
-import io.brackit.query.jdm.type.AnyItemType;
-import io.brackit.query.jdm.type.AtomicType;
-import io.brackit.query.jdm.type.Cardinality;
-import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.query.MutationAuthorization;
@@ -52,23 +48,12 @@ public final class SplitValidTimePortion extends AbstractFunction {
 
   public static final QNm DELETE = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "delete-valid-time-portion");
 
-  private static final SequenceType RECORDS = new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrMany);
-  private static final SequenceType BOUND = new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne);
-  private static final SequenceType MAPPING = new SequenceType(AnyItemType.ANY, Cardinality.One);
-
   private final boolean update;
 
-  private SplitValidTimePortion(final QNm name, final boolean update, final Signature signature) {
+  /** @param name {@link #UPDATE}, whose last parameter is the patch, or {@link #DELETE} */
+  public SplitValidTimePortion(final QNm name, final Signature signature) {
     super(name, signature, true);
-    this.update = update;
-  }
-
-  public static SplitValidTimePortion update() {
-    return new SplitValidTimePortion(UPDATE, true, new Signature(MAPPING, RECORDS, BOUND, BOUND, RECORDS));
-  }
-
-  public static SplitValidTimePortion delete() {
-    return new SplitValidTimePortion(DELETE, false, new Signature(MAPPING, RECORDS, BOUND, BOUND));
+    update = name.equals(UPDATE);
   }
 
   @Override

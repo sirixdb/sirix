@@ -11,10 +11,14 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixPreconditionFailedException;
+import io.sirix.query.MutationAuthorizer;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
+import io.sirix.query.compiler.optimizer.stats.Histogram;
+import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
@@ -28,12 +32,15 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -145,6 +152,7 @@ final class ValidTimeSplitFunctionsTest {
       "declare function local:f() { SPLIT }; let $m := local:f() return 7",
       "declare function local:f() { SPLIT }; let $m := (local:f(), 7) return ($m, $m)",
       "declare function local:f() { SPLIT }; declare function local:g() { (local:f(), 7) }; let $m := (local:g(), 7) return 7",
+      "declare function local:g() { (local:f(), 7) }; declare function local:f() { SPLIT }; let $m := (local:g(), 7) return 7",
       "declare function local:f() { for $i in (1) return SPLIT }; let $m := local:f() return ($m, $m)",
       "declare function local:g($a) { ($a, $a) }; local:g((for $i in (1) return SPLIT))",
       "declare function local:g($a) { 7 }; local:g((for $i in (1) return SPLIT))"})
@@ -152,6 +160,23 @@ final class ValidTimeSplitFunctionsTest {
   void aCallRunsExactlyOnce(final String query) {
     run(query.replace("SPLIT", SPLIT));
     assertStored(2, R1_IN_THREE + "," + R2 + "," + R3);
+  }
+
+  @Test
+  @Verifies("VTP-601")
+  void anExpressionWithoutASplitIsStillEvaluatedOnlyIfItIsUsed() {
+    final String fails = "declare function local:fails() { 1 idiv 0 }; ";
+    final String unused = "let $unused := (for $i in (1) return local:fails()) ";
+    assertEquals("7", run(fails + unused + "return 7"));
+    assertEquals("7", run(fails + unused + "let $m := " + SPLIT + " return 7"));
+  }
+
+  @Test
+  @Verifies("VTP-601")
+  void aQueryWithoutASplitMayStillUpdate() {
+    run("declare function local:city() { 'Bonn' }; "
+        + "replace json value of jn:doc('crm','customers')[2].city with local:city()");
+    assertStored(2, R1 + "," + R2 + "," + R3.replace("Berlin", "Bonn"));
   }
 
   /** The block-parallel chain compiles a FLWOR in another way. */
@@ -217,9 +242,23 @@ final class ValidTimeSplitFunctionsTest {
   @Test
   @Verifies("VTP-601")
   void aSecondSplitIsRefusedAfterOneThatAffectedNothing() {
-    assertRefused("VTP0008",
+    final QueryException refusal = assertRefused("VTP0008",
         "(jn:delete-valid-time-portion((for $c in jn:doc('crm','customers')[] where $c.id eq 'r3' return $c),'Jan','Mar'),"
             + SPLIT + ")");
+    assertTrue(refusal.getMessage().contains("affected no record of revision 1"), refusal.getMessage());
+  }
+
+  @Test
+  @Verifies("VTP-601")
+  void aSecondSplitIsRefusedWhileTheFirstOneWaitsForItsCommit() {
+    final QueryException refusal = assertThrows(QueryException.class,
+        () -> evaluate(context(CommitStrategy.EXPLICIT), "(" + SPLIT + "," + SPLIT + ")"));
+    assertEquals(code("VTP0008"), refusal.getCode());
+    assertTrue(refusal.getMessage().contains("waiting for its commit as revision 2"), refusal.getMessage());
+    final JsonNodeTrx writer = session("customers").getNodeTrx().orElseThrow();
+    writer.rollback();
+    writer.close();
+    assertStored(1, R1 + "," + R2 + "," + R3);
   }
 
   @Test
@@ -259,6 +298,54 @@ final class ValidTimeSplitFunctionsTest {
         "let $doc := jn:doc('crm','customers') let $m := " + SPLIT + " return sdb:commit($doc)");
     assertStored(2, R1_IN_THREE + "," + R2 + "," + R3);
     session("customers").getNodeTrx().ifPresent(JsonNodeTrx::close);
+  }
+
+  /**
+   * The store owns the writer of an explicit split, as it owns that of every other explicit update.
+   */
+  @Test
+  @Verifies("VTP-601")
+  void closingTheStoreCommitsAnExplicitSplit() {
+    evaluate(context(CommitStrategy.EXPLICIT), SPLIT);
+    chain.close();
+    store.close();
+    store = BasicJsonDBStore.newBuilder().location(directory).build();
+    chain = SirixCompileChain.createWithJsonStore(store);
+    assertStored(2, R1_IN_THREE + "," + R2 + "," + R3);
+  }
+
+  /** The planner must not estimate with the values of the revision before. */
+  @Test
+  @Verifies("VTP-601")
+  void aSplitInvalidatesTheStatisticsOfItsResource() {
+    final StatisticsCatalog catalog = StatisticsCatalog.getInstance();
+    final Histogram histogram = new Histogram.Builder(4).addValue(1).build();
+    catalog.put("crm", "customers", "city", histogram);
+    catalog.put("crm", "other", "city", histogram);
+    try {
+      run(SPLIT);
+      assertNull(catalog.get("crm", "customers", "city"));
+      assertSame(histogram, catalog.get("crm", "other", "city"));
+    } finally {
+      catalog.invalidateDatabase("crm");
+    }
+  }
+
+  @Test
+  @Verifies("VTP-601")
+  void aSplitNeedsThePermissionToWriteAndLeavesNoTraceWithoutIt() {
+    final JsonDBStore readOnly = (JsonDBStore) Proxy.newProxyInstance(getClass().getClassLoader(),
+        new Class<?>[] {JsonDBStore.class, MutationAuthorizer.class}, (ignored, method, arguments) -> {
+          if (method.getDeclaringClass() == MutationAuthorizer.class) {
+            throw new IllegalStateException(method.getName() + " " + arguments[0] + " " + arguments[1]);
+          }
+          return method.invoke(store, arguments);
+        });
+    final RuntimeException refusal =
+        assertThrows(RuntimeException.class, () -> evaluate(SirixQueryContext.createWithJsonStore(readOnly), SPLIT));
+    assertEquals("authorizeWrite crm customers", refusal.getMessage());
+    assertNoWriter();
+    assertStored(1, R1 + "," + R2 + "," + R3);
   }
 
   @Test

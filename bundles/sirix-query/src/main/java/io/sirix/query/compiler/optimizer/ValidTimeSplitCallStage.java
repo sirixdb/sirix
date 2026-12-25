@@ -4,7 +4,6 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.XQ;
 import io.brackit.query.compiler.optimizer.Stage;
-import io.brackit.query.function.UDF;
 import io.brackit.query.jdm.Function;
 import io.brackit.query.module.StaticContext;
 import io.sirix.query.ValidTimeSplitRunner;
@@ -31,29 +30,14 @@ public final class ValidTimeSplitCallStage implements Stage {
 
   @Override
   public AST rewrite(final StaticContext context, final AST ast) {
-    if (mayContainSplit(context, ast)) {
-      final AST module = module(ast);
+    final AST module = module(ast);
+    // Most queries end here. A function that splits contains such a call itself or calls one that does.
+    if (containsSplit(module, Set.of())) {
       final Set<QNm> splitting = splittingFunctions(module);
-      if (containsSplit(module, splitting)) {
-        refuseMixture(context, module, splitting);
-        mark(ast, splitting);
-      }
+      refuseMixture(context, module, splitting);
+      mark(ast, splitting);
     }
     return ast;
-  }
-
-  /** Most queries have neither a split nor a function of their own, and end here. */
-  private static boolean mayContainSplit(final StaticContext context, final AST node) {
-    if (node.getType() == XQ.FunctionCall && (isSplit(node)
-        || context.getFunctions().resolve((QNm) node.getValue(), node.getChildCount()) instanceof UDF)) {
-      return true;
-    }
-    for (int index = 0; index < node.getChildCount(); index++) {
-      if (mayContainSplit(context, node.getChild(index))) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private static AST module(final AST ast) {
@@ -67,23 +51,24 @@ public final class ValidTimeSplitCallStage implements Stage {
   /** The declared functions that split, also through another one. */
   private static Set<QNm> splittingFunctions(final AST module) {
     final Set<QNm> splitting = new HashSet<>();
-    boolean more = true;
-    while (more) {
-      more = addSplittingFunctions(module, splitting);
-    }
+    int before;
+    do {
+      before = splitting.size();
+      addSplittingFunctions(module, splitting);
+    } while (splitting.size() > before);
     return splitting;
   }
 
-  private static boolean addSplittingFunctions(final AST node, final Set<QNm> splitting) {
+  private static void addSplittingFunctions(final AST node, final Set<QNm> splitting) {
     if (node.getType() == XQ.FunctionDecl) {
-      final QNm name = declaredName(node);
-      return !splitting.contains(name) && containsSplit(node, splitting) && splitting.add(name);
+      if (containsSplit(node, splitting)) {
+        splitting.add(declaredName(node));
+      }
+      return;
     }
-    boolean added = false;
     for (int index = 0; index < node.getChildCount(); index++) {
-      added |= addSplittingFunctions(node.getChild(index), splitting);
+      addSplittingFunctions(node.getChild(index), splitting);
     }
-    return added;
   }
 
   /** The name follows the annotations. */
