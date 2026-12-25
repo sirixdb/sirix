@@ -6,7 +6,7 @@ ext {
 
 implLibraries = [
         jacksonCore                 : 'com.fasterxml.jackson.core:jackson-core:2.22.0',
-        jline                       : 'org.jline:jline:4.1.3',
+        jline                       : 'org.jline:jline:4.2.0',
         slf4jApi                    : 'org.slf4j:slf4j-api:2.0.18',
         // libsirix only (NATIVE-502): an embedded library carries no logging backend.
         slf4jNop                    : 'org.slf4j:slf4j-nop:2.0.18',

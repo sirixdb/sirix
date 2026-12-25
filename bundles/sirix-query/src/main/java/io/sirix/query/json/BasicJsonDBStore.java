@@ -584,7 +584,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         addDatabase(collection, database);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw new DocumentException(e.getCause());
+        throw new DocumentException(e, "%s", e.getMessage());
       }
     }
     return null;

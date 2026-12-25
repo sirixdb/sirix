@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-806](QRY-query-execution.md#qry-806--the-release-of-a-failed-query-waits-a-bounded-time) and
+  amend [QRY-802](QRY-query-execution.md#qry-802--a-failed-query-releases-the-read-transactions-it-opened): the release of a failed query, and a look-ahead axis that
+  closes before it, wait for the query's running reads no longer than a bound, two seconds in
+  `sirix-shell`. A read that outlasts it is named, keeps every transaction of the query open, and the
+  last one to end closes them. A shell that ends while one still runs does not close its stores.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

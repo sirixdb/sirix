@@ -6,8 +6,9 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance. Every
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
-QRY-802, which is `partial` since the failed-query release, and QRY-803 and QRY-804, which are
-`partial` since the reader-ownership fix.
+QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804, which are
+`partial` since the reader-ownership fix, and QRY-806, which is `partial` since that release is
+bounded.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
@@ -46,8 +47,8 @@ engine side of the REST snapshot (REST-403), and what the diff functions promise
 `xn:diff` and the session both diff functions borrow (QRY-901, QRY-902).
 
 Last, it covers what a failed query releases in a session that outlives it, and what survives the
-failure for the next query (QRY-802), and who owns every reader a query opens: `jn:diff`
-(QRY-803) and the general rule behind it (QRY-804).
+failure for the next query (QRY-802), how long that release may wait (QRY-806), and who owns every
+reader a query opens: `jn:diff` (QRY-803) and the general rule behind it (QRY-804).
 
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
 giving it a membership column (a separate specification, decision D3), group-by, order-by, string or numeric literals
@@ -656,8 +657,9 @@ next query:
 - a transaction MUST NOT be closed while such a task may still use it: the release waits for the
   query's running tasks. The producers of a concurrent axis are not such tasks: the failing
   pipeline closes its iterators, which ends them, before the release begins. A task that has not
-  started when the release begins MUST NOT open a transaction. The wait is bounded by the revision
-  reads already in flight; it MUST NOT wait for work the query has not started;
+  started when the release begins MUST NOT open a transaction. The release MUST NOT wait for work
+  the query has not started, and it waits for the revision reads already in flight no longer than
+  QRY-806 allows; what a read that outlasts the wait keeps open is closed when it ends;
 - a failure to close one transaction MUST NOT keep another open, and MUST NOT replace the query's
   failure as the one reported: it is suppressed on it.
 
@@ -736,6 +738,45 @@ fails, or returns only what it read - a configuration, record keys, a count, ato
 - A reader that another thread holds, an earlier document and the session MUST stay usable across
   every call, whether it succeeds, refuses or fails.
 - Releasing MUST NOT open another reader or read another page.
+
+### QRY-806 — The release of a failed query waits a bounded time
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `release` and `carry` of [ReadTransactionScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ReadTransactionScope.java); `executeInteractively` and `run` of [Main.java](../bundles/sirix-query/src/main/java/io/sirix/query/Main.java); `submitNext` and `close` of [RevisionPrefetcher.java](../bundles/sirix-core/src/main/java/io/sirix/axis/temporal/RevisionPrefetcher.java)
+- **Verified by:** [StalledTaskReleaseTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StalledTaskReleaseTest.java); [ReadTransactionScopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ReadTransactionScopeTest.java); [ReadTransactionScopePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ReadTransactionScopePropertyTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Issue 1636 ([write-up](../docs/postmortems/2026-12-25-shell-release-waits-forever.md)). Partial until the tests have passed in a default CI lane. Two waits are not covered: `sdb:item-history` whose one read fails waits for its other reads before it reports the failure, without a limit; and a query that waits for the result of a stalled read has not failed.
+
+A *task* is a read the query started on another thread (QRY-802). It *stalls* when it does not end,
+for example because the storage under it does not answer.
+
+A failure boundary MUST give its query a bound, and `sirix-shell` gives two seconds. Nothing that
+waits for the query's tasks may wait longer than the bound: neither the release nor a look-ahead axis
+that the failing pipeline closes before it. Once one wait has reached the bound, no other wait for
+this query's tasks may follow until they have ended, so that several stalled reads do not add up.
+Tasks that end within the bound leave QRY-802 as it is. When a task still runs after the wait:
+
+- the release MUST return and name every task that still runs, and no other: what it reads, the
+  revision and the resource. The shell MUST print these names on standard error after the report of
+  the failure, one line for each task, and then show its prompt;
+- the release MUST NOT close any transaction of the failed query yet, whoever opened it, because a
+  task can read through any of them. A look-ahead axis that is closed gives up only the readers of its
+  own reads that have ended, which no task uses;
+- when the last of these tasks ends, every transaction of the query that is still open MUST be
+  closed, also one that a task opened after the bound expired. Nobody has to ask for it. A failure to
+  close one is suppressed on the failure of the query and does not keep another one open;
+- an interrupt of the waiting thread MUST NOT shorten the wait, and MUST be handed back to it.
+
+A later query MUST NOT wait for a task of an earlier one, and the release of a later failed query
+MUST NOT close, name or wait for what belongs to an earlier one.
+
+At its end the shell waits for tasks that still run once more, whichever of its queries began them, for
+the same bound in all. If one still runs then, it names it and MUST end the process with a failure
+status and without closing the stores, since closing them closes the reader under the task. This loses no commit: a commit is durable when it is acknowledged
+(TXN-302). A transaction that was never committed ends with the process.
+
+The bound MUST cost nothing on the paths of a query that runs in no scope, and in a scope no page
+read, no reader and no allocation for each task beyond the one object that carries it.
 
 ## Requirements — diff functions
 
@@ -838,6 +879,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
 | QRY-803 | `DiffReaderReleaseTest` | partial |
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
+| QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 

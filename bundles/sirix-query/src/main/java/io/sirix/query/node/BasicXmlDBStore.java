@@ -371,7 +371,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
         collections.put(database, collection);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw new DocumentException(e.getCause());
+        throw new DocumentException(e, "%s", e.getMessage());
       }
     }
     return null;

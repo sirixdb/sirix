@@ -473,7 +473,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.ShellCommandLineTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -785,7 +785,7 @@ tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.ShellCommandLineTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"
@@ -1106,10 +1106,15 @@ tests = ["io.sirix.node.ValueDictionaryHeaderLayoutTest"]
 class = "io.sirix.page.pax.NumberRegion"
 tests = ["io.sirix.format.SingleFormConformanceTest"]
 
-# QRY-802: what a failed shell query releases, and what survives it for the next one.
+# QRY-802 and QRY-806: what a failed shell query releases, what survives it for the next one, and what a
+# read that does not end keeps.
 [[association]]
 class = "io.sirix.query.Main"
-tests = ["io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StalledTaskReleaseTest", "io.sirix.query.ShellCommandLineTest"]
+
+[[association]]
+class = "io.sirix.access.ReadTransactionScope"
+tests = ["io.sirix.access.trx.node.ReadTransactionReleaseFailureTest"]
 
 [[association]]
 class = "io.sirix.axis.temporal.RevisionPrefetcher"

@@ -11,6 +11,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.sirix.query.FailedLookupCleanup;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.access.ReadTransactionScope;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -125,13 +126,14 @@ public final class ItemHistory extends AbstractFunction {
 
       // Open transactions and resolve nodes in parallel using virtual threads
       final Item[] results = new Item[revisions.length];
+      final ResourceConfiguration configuration = resourceSession.getResourceConfig();
       final Queue<NodeReadOnlyTrx> opened = new ConcurrentLinkedQueue<>();
       try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
         final List<Future<?>> futures = new ArrayList<>(revisions.length);
         for (int i = 0; i < revisions.length; i++) {
           final int idx = i;
           final int revision = revisions[i];
-          futures.add(executor.submit(ReadTransactionScope.carry(() -> {
+          futures.add(executor.submit(ReadTransactionScope.carry("history read", revision, configuration, () -> {
             final NodeReadOnlyTrx rtxInRevision = resourceSession.beginNodeReadOnlyTrx(revision);
             opened.add(rtxInRevision);
             if (rtxInRevision.moveTo(nodeKey)) {
