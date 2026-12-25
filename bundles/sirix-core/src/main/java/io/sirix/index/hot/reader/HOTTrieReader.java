@@ -636,9 +636,62 @@ public final class HOTTrieReader implements AutoCloseable {
     // multi-entry leaf can hold keys on both sides of the bit at which searchKey differs from the
     // routed leaf, so a sibling whose first key lies on the far side of that bit can still hold
     // the bound.
-    return belowLeaf
-        ? boundBelowRoutedLeaf(searchKey, searchKeyLen, isLowerBound)
-        : boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound);
+    if (belowLeaf) {
+      return boundBelowRoutedLeaf(searchKey, searchKeyLen, isLowerBound);
+    }
+    // One more read of the same leaf, for the read-ahead decision only (§4.4.2): a step out of a
+    // subtree searchKey belongs to continues a walk and hints, one out of a subtree it was merely
+    // routed into re-positions and does not. A torn read here could only misdirect advice, but it
+    // is validated like every other leaf read so a torn byte cannot surface as corruption.
+    final boolean routedSubtreeOwnsSearchKey;
+    try {
+      routedSubtreeOwnsSearchKey =
+          routedSubtreeOwns(candidateLeaf, searchKey, searchKeyLen, traversalPath().nodes[pathDepth - 1]);
+    } catch (RuntimeException e) {
+      if (validateCurrentLeaf()) {
+        throw e;
+      }
+      return LowerBoundResult.RETRY;
+    }
+    if (!validateCurrentLeaf()) {
+      return LowerBoundResult.RETRY;
+    }
+    return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, routedSubtreeOwnsSearchKey);
+  }
+
+  /**
+   * Whether the subtree under {@code parent} owns {@code searchKey}, which sorts above every entry of
+   * the routed leaf {@code parent} holds.
+   *
+   * <p>
+   * It owns it when {@code searchKey} leaves that leaf's minimum at a bit {@code parent} itself
+   * decides or at a less significant one — PEXT routed it here on those bits — and also when
+   * {@code searchKey} is that minimum followed only by zero bytes, which has no differing bit at all
+   * and routes exactly as the minimum does. It does not own it when the first differing bit is more
+   * significant than every bit {@code parent} reads: then only the ancestors' bits agreed, and
+   * {@code searchKey}'s place was never inside this subtree.
+   * </p>
+   *
+   * <p>
+   * Advisory only. The bound is selected by key order in every case (§4.3.1); this decides solely
+   * whether the step past a spent subtree schedules the cursor's sibling read-ahead window (§4.4.2),
+   * as the pre-§4.3.1 trie did.
+   * </p>
+   */
+  private static boolean routedSubtreeOwns(final HOTLeafPage leaf, final byte[] searchKey, final int searchKeyLen,
+      final HOTIndirectPage parent) {
+    final int firstKeyLen = leaf.getKeyLength(0);
+    if (leaf.compareKeyWithBound(0, searchKey, Math.min(firstKeyLen, searchKeyLen)) == 0) {
+      // searchKey starts with the minimum; scan the rest of its valid bytes for a set bit.
+      int tail = firstKeyLen;
+      while (tail < searchKeyLen && searchKey[tail] == 0) {
+        tail++;
+      }
+      if (tail == searchKeyLen) {
+        return true;
+      }
+    }
+    return leaf.msdbWith(0, searchKey, searchKeyLen) >= parent.getMostSignificantBitIndex();
   }
 
   /**
@@ -682,10 +735,16 @@ public final class HOTTrieReader implements AutoCloseable {
    * Every key of the subtree at the top of the path stack sorts below {@code searchKey}. Take the
    * next subtree in key order: when it starts above {@code searchKey} its first entry is the bound;
    * otherwise the bound is in, or right after, the last sibling that starts at or below it.
+   *
+   * @param hintSpentSubtreeSuccessor whether leaving an exhausted subtree here continues a walk
+   *        {@code searchKey} was already inside, so the step hints the sibling window after the leaf
+   *        it lands on, as a scan's own advance does (§4.4.2). False for a step out of a subtree this
+   *        seek only probed, and for one out of a subtree it was merely routed into.
    */
   private LowerBoundResult boundAfterPathPosition(final byte[] searchKey, final int searchKeyLen,
-      final boolean isLowerBound) {
+      final boolean isLowerBound, final boolean hintSpentSubtreeSuccessor) {
     final TraversalPath path = traversalPath();
+    final int entryDepth = pathDepth;
     while (pathDepth > 0) {
       final int depth = pathDepth - 1;
       final HOTIndirectPage node = path.nodes[depth];
@@ -701,6 +760,12 @@ public final class HOTTrieReader implements AutoCloseable {
           throw structuralCorruption("lower-bound child " + next + " has no reference");
         }
         path.childIndices[depth] = next;
+        if (hintSpentSubtreeSuccessor && pathDepth < entryDepth) {
+          // Climbing out of the exhausted subtree searchKey belonged to and taking the next child
+          // is the step a cursor takes, so it carries the cursor's window: the siblings after the
+          // one this descends into, exactly as advanceToNextLeaf hints them.
+          prefetchSiblingWindow(node, next + 1, lastChild + 1, depth);
+        }
         return new LowerBoundResult(descendToLeftmostLeaf(nextRef), 0);
       }
       final int floor = lastChildStartingAtOrBelow(node, next, lastChild, searchKey, searchKeyLen);
@@ -759,9 +824,10 @@ public final class HOTTrieReader implements AutoCloseable {
           return firstEntryOfNextLeaf(false);
         }
         // searchKey sorts above the whole subtree this descent started in, and that subtree is the
-        // last child of its node: continue to the right of it by key order.
+        // last child of its node: continue to the right of it by key order. This seek probed that
+        // subtree rather than walking through it, so the continuation hints nothing either.
         pathDepth = entryDepth;
-        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound);
+        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, false);
       }
       if (!(page instanceof HOTIndirectPage node)) {
         throw structuralCorruption("lower-bound floor child resolves to " + (page == null

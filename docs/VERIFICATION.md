@@ -859,9 +859,9 @@ The normal core task also runs the allocation suites selected by
 [`dictionaryReadViewAllocationTest`](../bundles/sirix-core/build.gradle) in a separate JVM so
 inline Mockito mocks in other suites cannot affect their allocation measurements. Run that fork
 alone with `./gradlew :sirix-core:dictionaryReadViewAllocationTest`. It carries the bounded
-allocation budgets: the dictionary read view, HOT sibling reads, the name-index recheck and the page
-envelope, with blocking compilation (`-Xbatch`) so warmup completes before their bounds are measured
-on slower ARM runners.
+allocation budgets: the dictionary read view, HOT sibling reads, the HOT bound seek, the name-index
+recheck and the page envelope, with blocking compilation (`-Xbatch`) so warmup completes before
+their bounds are measured on slower ARM runners.
 
 The exact-zero allocation budgets of [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)
 run in two further forks, both also started by the normal core task:

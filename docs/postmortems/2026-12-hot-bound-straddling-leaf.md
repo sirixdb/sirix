@@ -50,7 +50,13 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
    a successor whose minimum exceeds the probe.
 3. Above a leaf, every key through that leaf is too small. Pop exhausted ancestors. If the
    next child starts above the probe, its first entry wins. Otherwise find the last sibling
-   whose minimum is at most the probe. No right sibling anywhere means exhaustion.
+   whose minimum is at most the probe. No right sibling anywhere means exhaustion. A step
+   that popped an ancestor keeps the cursor's sibling read-ahead window when the probe
+   belonged to the popped subtree, which it does when it leaves the routed leaf's minimum
+   at a bit that subtree's root decides or at a less significant one, or extends that
+   minimum with zero bytes only. When only the ancestors' routing bits placed it there,
+   the seek re-positions and hints nothing. The window is advice; the answer is the same
+   either way (specification §4.4.2).
 4. In either direction, all children before the selected child end strictly below its
    minimum. All later ones start above the probe. Repeat that selection within an inner
    child, even a singleton. Search the final leaf, including its exact-match case. Past
@@ -118,9 +124,19 @@ and after reopen in reverse revision order, including splits and deletes.
 seek at the cost of the one it replaced: no advisory batch at all. Routing the step out of a
 spent preceding subtree through the range cursor's `advanceToNextLeaf` instead handed the
 backend one batch per seek, because that step hints a sibling window the seek never reads.
-The same test holds the other side of the contract: the first advance a scan really takes from
-that position still hands over one batch, and it names the siblings past the leaf that step
-delivers.
+The same test holds the other three sides of the contract: the first advance a scan really
+takes from that position still hands over one batch, and it names the siblings past the leaf
+that step delivers; and on a hand-built trie whose last two children are durable and
+unresident, a probe that belongs to the spent subtree it was routed into still hands over that
+subtree's successor window, while one the root's bits alone sent there hands over nothing — the
+hints the pre-repair trie scheduled, restored where it scheduled them.
+
+`./gradlew :sirix-core:dictionaryReadViewAllocationTest --tests '*HOTBoundSeekAllocationBudgetTest'`
+bounds the same step in bytes: 24 per call for a gap probe, equal to a bound the routed leaf
+decides alone. A batch counter cannot see an object allocated with no hint at all, so the two run
+as a pair. It measures in that clean fork because an inline Mockito mock of `PageReference` in a
+sibling suite adds two lookup keys per `getPage` in the shared core JVM — 96 bytes on the gap arm
+and 48 on the control — while both read 24 in a JVM without one.
 
 [Lesson](../LESSONS.md) · [lesson fragment](../lessons.d/hot-bound-straddling-leaf.md).
 Derive shortcuts from validated writer invariants. Test missing keys against sorted order

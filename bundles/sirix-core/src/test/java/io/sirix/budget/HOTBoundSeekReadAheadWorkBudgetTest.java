@@ -8,7 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
@@ -18,11 +22,14 @@ import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexType;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
+import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.io.StorageType;
 import io.sirix.page.PageReference;
+import io.sirix.page.interfaces.Page;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -77,9 +84,16 @@ import org.junit.jupiter.api.parallel.Isolated;
  * the step itself delivers (hinting the page being read now instead of the ones after it is work
  * spent on nothing).
  * </p>
+ *
+ * <p>
+ * The other side of the same contract — the window a seek must still schedule, because it really
+ * walks on — is pinned on hand-built tries by
+ * {@link #aStepOutOfASpentSubtreeHintsOnlyWhereTheProbeBelonged()} and, at the bit where the rule
+ * turns over, by {@link #aProbeDifferingAtItsNodesOwnBitBelongsToThatSubtree()}.
+ * </p>
  */
 @Isolated
-@DisplayName("A HOT bound seek over the preceding subtree schedules no sibling read-ahead window")
+@DisplayName("A HOT bound seek schedules the cursor's sibling window only where it walks on")
 final class HOTBoundSeekReadAheadWorkBudgetTest {
 
   private static final HexFormat HEX = HexFormat.of();
@@ -165,6 +179,183 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
     final byte[] bound = boundKey(trie.lowerBound(root, search));
     assertArrayEquals(reference.ceiling(search), bound, probe + ": lowerBound must answer the reference's ceiling");
     assertArrayEquals(routed.getKey(0), bound, probe + ": the bound must be the routed leaf's first entry");
+  }
+
+  /**
+   * The step a seek keeps, and the one it does not: a probe that belongs to the subtree it was routed
+   * into and finds it spent walks on into the next subtree and carries the cursor's window; a probe
+   * that only shares the ancestors' routing bits with that subtree re-positions and carries none
+   * (specification §4.4.2).
+   *
+   * <p>
+   * Hand-built so that every page is named: a root over the two most significant bits with the
+   * children {@code [inner, 44, 80, c0]}, where {@code inner} splits {@code {00, 08}} on bit 4. The
+   * last two children are durable and unresident, and {@code 44} is durable too with its minimum
+   * already memoized, so the window the step hands over is exactly the siblings <i>past</i> the child
+   * it descends into and never the page that step itself delivers. All four probes are absent, sort
+   * above every entry of the leaf they route to, and are answered by an independent {@link TreeSet}
+   * of the five stored keys.
+   * </p>
+   *
+   * <ul>
+   * <li>{@code 09} leaves {@code 08} at bit 7 and {@code 0800} is {@code 08} followed by a zero byte,
+   * so both lie inside the span the inner node discriminates: the walk out of that spent node
+   * continues into {@code 44} and hints {@code 80} and {@code c0}.</li>
+   * <li>{@code 38} leaves {@code 08} at bit 2, more significant than every bit that node reads — the
+   * root's bits alone sent it there, so its seek re-positions and hints nothing.</li>
+   * <li>{@code 50} belongs to the subtree it was routed into as well, but that subtree is the single
+   * leaf {@code 44} and the root still has children after it: nothing is climbed out of, so this seek
+   * re-positions too.</li>
+   * </ul>
+   */
+  @Test
+  @DisplayName("only a step out of the spent subtree a probe belongs to carries the cursor's window")
+  void aStepOutOfASpentSubtreeHintsOnlyWhereTheProbeBelonged() {
+    final List<HOTLeafPage> pages = new ArrayList<>();
+    try {
+      final HOTLeafPage routed = leaf(pages, 2L, 0x08);
+      final PageReference fortyFour = new PageReference().setKey(0x44L);
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final HOTIndirectPage rootPage = HOTIndirectPage.createSpanNode(6L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+          new PageReference[] {ref(HOTIndirectPage.createBiNode(5L, 1, 4, ref(leaf(pages, 1L, 0x00)), ref(routed), 1)),
+              fortyFour, eighty, cee},
+          2);
+      // A warm reader that has resolved this minimum before, while the page itself is not resident.
+      rootPage.cacheChildFirstKey(1, new byte[] {0x44});
+      final PageReference root = ref(rootPage);
+      final TreeSet<byte[]> reference = new TreeSet<>(Arrays::compareUnsigned);
+      for (final int stored : new int[] {0x00, 0x08, 0x44, 0x80, 0xC0}) {
+        reference.add(new byte[] {(byte) stored});
+      }
+
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      final HOTLeafPage successor = leaf(pages, 3L, 0x44);
+      when(storage.loadHOTPage(fortyFour)).thenReturn(successor);
+      when(storage.loadHOTPage(eighty)).thenReturn(leaf(pages, 7L, 0x80));
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(pages, 8L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+
+      try (HOTTrieReader trie = new HOTTrieReader(hints)) {
+        final List<Long> pastTheSuccessor = List.of(eighty.getKey(), cee.getKey());
+        assertBoundAndWindow(trie, root, hints, reference, routed, "09", pastTheSuccessor);
+        assertBoundAndWindow(trie, root, hints, reference, routed, "0800", pastTheSuccessor);
+        assertBoundAndWindow(trie, root, hints, reference, routed, "38", List.of());
+        assertNull(eighty.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+        assertNull(cee.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+        // Nothing was climbed out of here, so there is no walk to continue and no window to hand over.
+        assertBoundAndWindow(trie, root, hints, reference, successor, "50", List.of());
+      }
+    } finally {
+      close(pages);
+    }
+  }
+
+  /**
+   * The boundary of the same rule: a probe that leaves the routed leaf's minimum at the very bit its
+   * node discriminates on belongs to that node's subtree, because that node is where its place is
+   * decided.
+   *
+   * <p>
+   * The shape is the one §4.3.2 names: a child whose routing column does not constrain the probe's
+   * value at that bit, so the probe reaches a leaf whose minimum reads the other value there. Here
+   * the inner node splits on bit 4 and its right child holds {@code 10}, which has a zero at that
+   * bit; {@code 18} is routed to it and leaves {@code 10} at bit 4 exactly. The fixture needs only
+   * ascending, disjoint child minima, which is all the bound contract (LB7) rests on.
+   * </p>
+   */
+  @Test
+  @DisplayName("a probe leaving the minimum at its node's own discriminative bit belongs to it")
+  void aProbeDifferingAtItsNodesOwnBitBelongsToThatSubtree() {
+    final List<HOTLeafPage> pages = new ArrayList<>();
+    try {
+      final HOTLeafPage routed = leaf(pages, 2L, 0x10);
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final PageReference root = ref(HOTIndirectPage.createSpanNode(6L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+          new PageReference[] {ref(HOTIndirectPage.createBiNode(5L, 1, 4, ref(leaf(pages, 1L, 0x00)), ref(routed), 1)),
+              ref(leaf(pages, 3L, 0x44)), eighty, cee},
+          2));
+      final TreeSet<byte[]> reference = new TreeSet<>(Arrays::compareUnsigned);
+      for (final int stored : new int[] {0x00, 0x10, 0x44, 0x80, 0xC0}) {
+        reference.add(new byte[] {(byte) stored});
+      }
+
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      when(storage.loadHOTPage(eighty)).thenReturn(leaf(pages, 7L, 0x80));
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(pages, 8L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+
+      try (HOTTrieReader trie = new HOTTrieReader(hints)) {
+        assertBoundAndWindow(trie, root, hints, reference, routed, "18", List.of(eighty.getKey(), cee.getKey()));
+      }
+    } finally {
+      close(pages);
+    }
+  }
+
+  /**
+   * Both bounds of one probe on a hand-built trie: the answer an independent {@link TreeSet} gives,
+   * and the advisory window the seek hands the backend on its way there. The probe's geometry is
+   * asserted first, so a fixture that stops reaching the case cannot pass silently.
+   */
+  private static void assertBoundAndWindow(final HOTTrieReader trie, final PageReference root,
+      final HintRecordingReader hints, final TreeSet<byte[]> reference, final HOTLeafPage routed, final String probe,
+      final List<Long> window) {
+    final byte[] search = HEX.parseHex(probe);
+    assertSame(routed, trie.navigateToLeaf(root, search), probe + ": the probe must route to the leaf of the case");
+    assertEquals(-(routed.getEntryCount() + 1), routed.findEntry(search),
+        probe + ": the probe must be absent and sort above every entry of that leaf");
+    for (final boolean lower : new boolean[] {true, false}) {
+      final String arm = probe + (lower
+          ? " lower"
+          : " upper");
+      hints.reset();
+      assertArrayEquals(lower
+          ? reference.ceiling(search)
+          : reference.higher(search),
+          boundKey(lower
+              ? trie.lowerBound(root, search)
+              : trie.upperBound(root, search)),
+          arm + ": the bound must be what the reference answers");
+      assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
+          arm + ": a seek that walks out of the spent subtree the probe belongs to hands the backend the siblings "
+              + "past the child it steps into, and nothing else; any other seek hands over nothing");
+      assertEquals(window.isEmpty()
+          ? 0
+          : 1, hints.batches(), arm + ": that window is one batch, or there is none");
+    }
+  }
+
+  /** A single-entry leaf of a hand-built trie. */
+  private static HOTLeafPage leaf(final List<HOTLeafPage> pages, final long pageKey, final int oneByteKey) {
+    final HOTLeafPage leaf = new HOTLeafPage(pageKey, 1, IndexType.CAS);
+    pages.add(leaf);
+    assertTrue(leaf.put(new byte[] {(byte) oneByteKey}, new byte[] {0x11}), "fixture key must fit its leaf");
+    return leaf;
+  }
+
+  private static void close(final List<HOTLeafPage> pages) {
+    for (final HOTLeafPage page : pages) {
+      if (!page.isClosed()) {
+        page.close();
+      }
+    }
+  }
+
+  private static PageReference ref(final Page page) {
+    final PageReference reference = new PageReference();
+    reference.setPage(page);
+    return reference;
+  }
+
+  /** The single-mask extraction mask of a node whose discriminative bits lie in key byte 0. */
+  private static long bitMask(final int... absoluteBits) {
+    long mask = 0L;
+    for (final int bit : absoluteBits) {
+      mask |= 1L << (63 - bit);
+    }
+    return mask;
   }
 
   /**
