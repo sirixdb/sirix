@@ -42,10 +42,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install JDK
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        uses: ./.github/actions/setup-jdk
         with:
-          # Not temurin like the other workflows: its AArch64 download answers HTTP 403.
-          distribution: 'zulu'
           java-version: '25'
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
