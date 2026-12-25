@@ -207,16 +207,14 @@ final class NodeHistoryFrame {
     int revision = firstRevision(frame, shape, code - 1);
     int to = at + REVISIONS_IMAGE_HEADER;
     target.set(LE.INT, to, revision);
-    if (count > 1) {
-      final int deltaWidth = (int) (shape >>> DELTA_WIDTH_SHIFT) & 0x1F;
-      final long deltaMask = (1L << deltaWidth) - 1;
-      final int deltasAt = frame.get(LE.INT, DELTAS_AT);
-      final int end = (int) (range >>> Integer.SIZE);
-      for (int delta = (int) range; delta < end; delta++) {
-        revision += (int) BitUnpackSimd.decodeOneLoad(frame, deltasAt, deltaWidth, deltaMask, delta) + 1;
-        to += Integer.BYTES;
-        target.set(LE.INT, to, revision);
-      }
+    final int deltaWidth = (int) (shape >>> DELTA_WIDTH_SHIFT) & 0x1F;
+    final long deltaMask = (1L << deltaWidth) - 1;
+    final int deltasAt = frame.get(LE.INT, DELTAS_AT);
+    final int end = (int) (range >>> Integer.SIZE);
+    for (int delta = (int) range; delta < end; delta++) {
+      revision += (int) BitUnpackSimd.decodeOneLoad(frame, deltasAt, deltaWidth, deltaMask, delta) + 1;
+      to += Integer.BYTES;
+      target.set(LE.INT, to, revision);
     }
     return length;
   }
