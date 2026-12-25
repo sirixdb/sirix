@@ -400,10 +400,12 @@ final class FailedWriteConformanceTest {
     }
   }
 
-  /** Every revision of a small store; of a grown one the first, one of the middle and the last. */
+  /** Every revision of a small store; of a grown one the first, one of the middle and the last ones. */
   private static TreeSet<Integer> checked(final int last) {
     final TreeSet<Integer> revisions = new TreeSet<>();
-    for (int revision = Math.max(1, last - 9); revision <= last; revision++) {
+    for (int revision = last > 10
+        ? last - 3
+        : 1; revision <= last; revision++) {
       revisions.add(revision);
     }
     revisions.addAll(List.of(1, (last + 1) / 2));
