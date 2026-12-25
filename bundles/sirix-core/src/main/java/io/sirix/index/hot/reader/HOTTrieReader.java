@@ -103,9 +103,10 @@ public final class HOTTrieReader implements AutoCloseable {
   private static final int NO_DIFFERING_BIT = Integer.MAX_VALUE;
 
   /**
-   * The read-ahead answer for a continuation out of a subtree the seek only probed: that step
-   * re-positions rather than walking on, so it schedules no sibling window (§4.4.2). Below every real
-   * bit index, so no level it leaves qualifies.
+   * The read-ahead answer of a walk that has no bit at which the search key leaves a routed leaf's
+   * minimum, because the key sorts below that leaf rather than above it: a step out of a subtree such
+   * a walk only checked re-positions rather than walking on, so it schedules no sibling window
+   * (§4.4.2). Below every real bit index, so no level it leaves qualifies.
    */
   private static final int NO_READ_AHEAD = Integer.MIN_VALUE;
 
@@ -733,7 +734,7 @@ public final class HOTTrieReader implements AutoCloseable {
       // The child after the floor child starts above searchKey: it was probed, or it is the routed one.
       path.childIndices[depth] = floor;
       pathDepth = depth + 1;
-      return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, true);
+      return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, true, NO_READ_AHEAD);
     }
     // Every subtree on the path starts above searchKey: the bound is the first stored key.
     final PageReference first = path.nodes[0].getChildReference(0);
@@ -752,7 +753,8 @@ public final class HOTTrieReader implements AutoCloseable {
    *
    * @param differingBit the bit at which {@code searchKey} leaves the routed leaf's minimum
    *        ({@link #firstDifferingBit}), {@link #NO_DIFFERING_BIT} when there is none, or
-   *        {@link #NO_READ_AHEAD} for a continuation out of a subtree this seek only probed. It
+   *        {@link #NO_READ_AHEAD} for a walk that never left a leaf's minimum behind. One seek is one
+   *        walk and keeps one value, including where the ascent resumes after a spent subtree. It
    *        decides, and decides only, whether taking the next subtree carries the cursor's sibling
    *        window (§4.4.2); the bound itself is by key order in every case.
    */
@@ -790,7 +792,7 @@ public final class HOTTrieReader implements AutoCloseable {
       }
       final int floor = lastChildStartingAtOrBelow(node, next, lastChild, searchKey, searchKeyLen);
       path.childIndices[depth] = floor;
-      return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, floor < lastChild);
+      return boundInFloorSubtree(searchKey, searchKeyLen, isLowerBound, floor < lastChild, differingBit);
     }
     return LowerBoundResult.EXHAUSTED;
   }
@@ -802,9 +804,13 @@ public final class HOTTrieReader implements AutoCloseable {
    *
    * @param successorStartsAbove whether the leaf that follows this subtree in key order is known to
    *        start above {@code searchKey}
+   * @param differingBit the walk's read-ahead answer, carried unchanged for the ascent this descent
+   *        may resume — see {@link #boundAfterPathPosition}. Read only there: with a known successor,
+   *        and so always on the below-leaf walk that passes {@link #NO_READ_AHEAD}, this descent ends
+   *        without resuming an ascent. The descent itself never hints.
    */
   private LowerBoundResult boundInFloorSubtree(final byte[] searchKey, final int searchKeyLen,
-      final boolean isLowerBound, boolean successorStartsAbove) {
+      final boolean isLowerBound, boolean successorStartsAbove, final int differingBit) {
     final TraversalPath path = traversalPath();
     final int entryDepth = pathDepth;
     PageReference ref = path.nodes[pathDepth - 1].getChildReference(path.childIndices[pathDepth - 1]);
@@ -844,10 +850,11 @@ public final class HOTTrieReader implements AutoCloseable {
           return firstEntryOfNextLeaf(false);
         }
         // searchKey sorts above the whole subtree this descent started in, and that subtree is the
-        // last child of its node: continue to the right of it by key order. This seek probed that
-        // subtree rather than walking through it, so the continuation hints nothing either.
+        // last child of its node: continue to the right of it by key order. That is the same walk
+        // resumed one level up, not a new one, so it carries the bit it started with: the level it
+        // resumes at is spent too, and discriminates no less significantly than anything below it.
         pathDepth = entryDepth;
-        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, NO_READ_AHEAD);
+        return boundAfterPathPosition(searchKey, searchKeyLen, isLowerBound, differingBit);
       }
       if (!(page instanceof HOTIndirectPage node)) {
         throw structuralCorruption("lower-bound floor child resolves to " + (page == null

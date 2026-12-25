@@ -65,9 +65,13 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
    positions, so it schedules no sibling read-ahead: a seek that merely passes a spent
    subtree would otherwise hint a window the cursor hints anyway on the first advance it
    really takes (`HOTBoundSeekReadAheadWorkBudgetTest`, specification §4.4.2). Otherwise
-   the descent followed only last children. Resume step 3 above the exhausted subtree.
-   Each such resumption discards a level of the original path. Replacing the child index
-   and pushing the new descent leaves the stack at the answer for subsequent advances.
+   the descent followed only last children. Resume step 3 above the exhausted subtree,
+   with the same differing bit the walk started with: that is one walk continued, not a
+   new seek, and the level it resumes at is spent too and discriminates no less
+   significantly than anything the descent passed through, so a level that qualified below
+   it qualifies there. Each such resumption discards a level of the original path.
+   Replacing the child index and pushing the new descent leaves the stack at the answer for
+   subsequent advances.
 5. The comparison uses the logical length, including zero, proper prefixes and extensions
    by zero bytes. For an inclusive start use lower bound, for an exclusive start use upper
    bound. The first excluded position is upper bound for a closed end and lower bound for
@@ -130,14 +134,17 @@ takes from that position still hands over one batch, and it names the siblings p
 that step delivers; and on hand-built tries whose last two children are durable and
 unresident, every seek that continues the walk its probe was already on still hands over that
 walk's window, while every seek that re-positions hands over nothing — the hints the pre-repair
-trie scheduled, restored where it scheduled them. Two of those cases were missing after the
-first attempt at this restoration, and were reproduced against main before being fixed: a probe
-equal to the routed minimum under zero padding, which the pre-repair trie hinted for even in a
-flat trie where nothing is popped, and a probe whose first differing bit falls between two
-popped levels, where the deeper level does not decide its place but the one above it does. Both
-are pinned with each bound and with the probe's logical length read both inside and across a
-stale serialization tail; the step the window named is then taken, and hands over no second
-batch, because the per-level watermark the seek set survives it.
+trie scheduled, restored where it scheduled them. Three of those cases were missing after the
+first attempts at this restoration, and each was reproduced against main before being fixed: a
+probe equal to the routed minimum under zero padding, which the pre-repair trie hinted for even in
+a flat trie where nothing is popped; a probe whose first differing bit falls between two popped
+levels, where the deeper level does not decide its place but the one above it does; and the same
+probe shifted one child to the left, so that its ascent first descends into the spent sibling leaf
+beside the routed one and resumes above it. The third was lost because the resumption dropped the
+walk's differing bit and answered as a bare re-position, which it is not. Each is pinned with both
+bounds and with the probe's logical length read inside and across a stale serialization tail; the
+step the window named is then taken, and hands over no second batch, because the per-level
+watermark the seek set survives it.
 
 `./gradlew :sirix-core:dictionaryReadViewAllocationTest --tests '*HOTBoundSeekAllocationBudgetTest'`
 bounds the same step in bytes: 24 per call for a gap probe, equal to a bound the same routed leaf

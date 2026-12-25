@@ -1149,7 +1149,7 @@ order. The bit walk of the paper's `lower_bound` assumes single-entry leaves and
 | 2c | otherwise `S` sorts below every entry of the routed leaf (`insertionPoint == 0`) or above every entry (`insertionPoint == entryCount`). A root leaf answers (leaf, 0) or exhaustion. Below a root node the leaf alone decides neither end |
 | 3 below (`boundBelowRoutedLeaf`) | from the routed leaf's level upwards: find the last child left of the path's child whose first key is `≤ S` (probe the left neighbour, then child 0, then binary search). None in a node: go up one level. None at the root: the bound is the first stored key. Found: phase 4 on that child, whose successor starts above `S` |
 | 3 above (`boundAfterPathPosition`) | the subtree at the top of the path lies below `S`. No right sibling: pop the level. Right neighbour starts above `S`: its first entry is the bound, and the step hints the cursor's sibling window when `S` has no bit differing from the routed leaf's minimum, or when some popped level's most significant discriminative bit index is at most that differing bit's (§4.4.2; advisory only). Otherwise phase 4 on the last right sibling whose first key is `≤ S` (binary search) |
-| 4 (`boundInFloorSubtree`) | descend along the last child whose first key is `≤ S` (probe the last child, else binary search), pushing the path. In the leaf: exact hit as in phase 2; insertion point inside → (leaf, insertionPoint); `S` above the leaf → the first entry of the next leaf when a later subtree is known to start above `S`, else phase 3 above from the subtree the descent started in |
+| 4 (`boundInFloorSubtree`) | descend along the last child whose first key is `≤ S` (probe the last child, else binary search), pushing the path. In the leaf: exact hit as in phase 2; insertion point inside → (leaf, insertionPoint); `S` above the leaf → the first entry of the next leaf when a later subtree is known to start above `S`, else phase 3 above from the subtree the descent started in, carrying that walk's differing bit unchanged so the resumed ascent hints as an unbroken one would (§4.4.2; advisory only). The descent never hints |
 
 **Why an end position needs the walk.** PEXT routing reads only the discriminative bits of the nodes
 on the path (§2.6), so an absent key is routed by bits that need not decide its position. Take
@@ -1236,9 +1236,10 @@ leaf plus the popped levels.
 - **Point descents do not hint** on the advisory route: "a point descent has no evidence that the sibling
   is needed next" (`hot/reader/HOTTrieReader.java#navigateToLeafUnchecked`).
 - **A bound seek's step out of a checked subtree does not hint** either, for the same reason: when
-  §4.3.1's end-position walk finds every key of the subtree it descended into below `searchKey`, it
-  steps to the first entry after that subtree with the window suppressed
-  (`hot/reader/HOTTrieReader.java#firstEntryOfNextLeaf`, `#advanceToNextLeaf(boolean)`). The seek
+  §4.3.1's end-position walk finds every key of the subtree it descended into below `searchKey`, and
+  a later subtree on the path is known to start above `searchKey`, it steps to that first entry with
+  the window suppressed (`hot/reader/HOTTrieReader.java#firstEntryOfNextLeaf`,
+  `#advanceToNextLeaf(boolean)`). The seek
   returns there; a cursor that walks on hints its window from the first advance it really takes, as
   it did before the §4.3.1 repair. Bounded by `HOTBoundSeekReadAheadWorkBudgetTest`, which counts the
   advisory batches the reader hands the backend: none per warm seek, against one with the window
@@ -1263,14 +1264,29 @@ leaf plus the popped levels.
     qualifying popped level is enough; the node whose next child is taken is not popped and is not
     consulted (`hot/reader/HOTTrieReader.java#firstDifferingBit`, `#boundAfterPathPosition`).
 
+  **One seek is one walk and keeps one differing bit.** When the walk's next subtree in key order
+  starts at or below `searchKey` it descends into it (phase 4); if every key of that subtree sorts
+  below `searchKey` as well, and that subtree is the last child of its node, the walk resumes the
+  ascent from the level it left, with the same differing bit it started with. The resumed ascent
+  decides by the two cases above exactly as an unbroken one would — the level it resumes at is spent
+  too, and discriminates no less significantly than anything it descended through, so a level that
+  qualified below it qualifies there. The descent itself hints nothing, and nothing about it is
+  re-derived: a walk that crosses a spent sibling subtree on its way to the successor hands over the
+  same window as one that reaches the successor directly
+  (`hot/reader/HOTTrieReader.java#boundInFloorSubtree`).
+
   Advisory only: these bits never select a position. The bound is by key order in every case
   (§4.3.1), including the below-leaf walk, the upper bound's step past an exact match, the leftmost
-  descent and every scan step, none of which this rule changes. Bounded by
+  descent and every scan step, none of which this rule changes. A below-leaf walk has no such bit at
+  all — its key sorts below its routed leaf rather than above it — and its phase 4 always has a
+  known successor, so it never reaches a resumed ascent and never hints. Bounded by
   `HOTBoundSeekReadAheadWorkBudgetTest`'s hand-built tries, whose last two children are durable and
   unresident: a flat root over the two most significant bits (the zero-padded probe, with and
   without a stale serialization tail past its logical length, against a probe that differs inside
   the minimum's own length), and a three-level right spine whose first differing bit falls between
-  the two exhausted levels it climbs out of, so only the upper one qualifies.
+  the two exhausted levels it climbs out of, so only the upper one qualifies — probed both where the
+  ascent runs straight up and where it first steps through the spent sibling leaf beside the routed
+  one.
 - `prefetchLeafPaths(root, keys, keyLen, count)` (`hot/reader/HOTTrieReader.java#prefetchLeafPaths`): for `count ≥ 2` keys on an advisory
   backend, descend all keys level-synchronously; at each level hint all not-yet-resident children of
   the whole frontier in batches of 128, then load them and route each key one level down. Loads use

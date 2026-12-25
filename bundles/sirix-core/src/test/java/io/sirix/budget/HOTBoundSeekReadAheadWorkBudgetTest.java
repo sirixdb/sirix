@@ -91,7 +91,9 @@ import org.junit.jupiter.api.parallel.Isolated;
  * {@link #aStepOutOfASpentSubtreeHintsOnlyWhereTheProbeBelonged()}, at the bit where the rule turns
  * over by {@link #aProbeDifferingAtItsNodesOwnBitBelongsToThatSubtree()}, with no level popped at
  * all by {@link #aZeroPaddedProbeHintsWithNoAscentAtAll()}, and over two popped levels of which
- * only the upper one qualifies by {@link #anExhaustedLevelAboveTheDifferingBitCarriesTheWindow()}.
+ * only the upper one qualifies by {@link #anExhaustedLevelAboveTheDifferingBitCarriesTheWindow()},
+ * and across a sibling subtree the same walk steps through and finds spent by
+ * {@link #anAscentResumedAboveASpentSubtreeCarriesTheWindow()}.
  * </p>
  */
 @Isolated
@@ -395,6 +397,58 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
       assertNull(eighty.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
       assertNull(cee.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
       assertNoSecondBatchOnTheStepTheWindowNames(hints, root, new byte[] {0x38}, 1, successor, firstHinted,
+          pastTheSuccessor);
+    } finally {
+      close(pages);
+    }
+  }
+
+  /**
+   * The same rule across a subtree the walk steps through and finds spent: one seek is one walk and
+   * keeps one differing bit, so the ascent it resumes above that subtree hands over the window the
+   * ascent it started would have (specification §4.4.2).
+   *
+   * <p>
+   * The spine of {@link #anExhaustedLevelAboveTheDifferingBitCarriesTheWindow()}, reached one child
+   * earlier: {@code 30} is routed to {@code 20}, the bit-4 node's first child, and differs from it at
+   * bit 3 — the same bit {@code 38} differs from {@code 28} at. Its ascent therefore first takes that
+   * node's last child {@code 28}, whose minimum is still below the probe, descends into it, finds
+   * every key of it below {@code 30} and only then continues up from the same level. That detour is
+   * forced: {@code 28} is itself {@code ≤ 30}, so no ascent by key order may pass it unexamined, and
+   * the answer {@code 44} is what proves the walk came back out of it — a walk that stopped inside
+   * would answer {@code 28}. The bit-2 level qualifies the probe exactly as it does for {@code 38},
+   * so the step onto {@code 44} carries the same window; the descent through {@code 28} hints nothing
+   * of its own, and the root is still never popped. The pre-§4.3.1 reader hinted here.
+   * </p>
+   */
+  @Test
+  @DisplayName("an ascent resumed above a subtree it found spent carries the same window")
+  void anAscentResumedAboveASpentSubtreeCarriesTheWindow() {
+    final List<HOTLeafPage> pages = new ArrayList<>();
+    try {
+      final HOTLeafPage routed = leaf(pages, 1L, 0x20);
+      final HOTLeafPage crossed = leaf(pages, 2L, 0x28);
+      final HOTLeafPage successor = leaf(pages, 3L, 0x44);
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final HOTIndirectPage onBitFour = HOTIndirectPage.createBiNode(4L, 1, 4, ref(routed), ref(crossed), 1);
+      final HOTIndirectPage onBitTwo =
+          HOTIndirectPage.createBiNode(5L, 1, 2, ref(leaf(pages, 9L, 0x00)), ref(onBitFour), 2);
+      final PageReference root = ref(HOTIndirectPage.createSpanNode(6L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+          new PageReference[] {ref(onBitTwo), ref(successor), eighty, cee}, 3));
+      final TreeSet<byte[]> reference = storedKeys(0x00, 0x20, 0x28, 0x44, 0x80, 0xC0);
+
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      final HOTLeafPage firstHinted = leaf(pages, 7L, 0x80);
+      when(storage.loadHOTPage(eighty)).thenReturn(firstHinted);
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(pages, 8L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+      final List<Long> pastTheSuccessor = List.of(eighty.getKey(), cee.getKey());
+
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x30}, 1, pastTheSuccessor);
+      assertNull(eighty.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+      assertNull(cee.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+      assertNoSecondBatchOnTheStepTheWindowNames(hints, root, new byte[] {0x30}, 1, successor, firstHinted,
           pastTheSuccessor);
     } finally {
       close(pages);
