@@ -54,16 +54,9 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     }
 
     suspend fun get(
-        databaseName: String, ctx: RoutingContext, resource: String?, query: String?,
+        databaseName: String, ctx: RoutingContext, resource: String, query: String?,
         vertxContext: Context, user: User, jsonBody: JsonObject?
     ) {
-        val revision: String? = ctx.queryParam("revision").getOrNull(0)
-        val revisionTimestamp: String? = ctx.queryParam("revision-timestamp").getOrNull(0)
-        val startRevision: String? = ctx.queryParam("start-revision").getOrNull(0)
-        val endRevision: String? = ctx.queryParam("end-revision").getOrNull(0)
-        val startRevisionTimestamp: String? = ctx.queryParam("start-revision-timestamp").getOrNull(0)
-        val endRevisionTimestamp: String? = ctx.queryParam("end-revision-timestamp").getOrNull(0)
-
         // REST-203: parse before any I/O. A malformed nodeId is a 400; it must never be read as
         // "absent" (toLongOrNull) and answered with the whole resource.
         val nodeId: Long? = ctx.queryParam("nodeId").getOrNull(0)?.let { requireLongParam("nodeId", it) }
@@ -81,29 +74,24 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
-        val database = openDatabase(databasePath)
+        val database = openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }
 
         database.use {
             snapshot?.requireRecordedResourcesExist(database)
-            val manager = database.beginResourceSession(resource)
+            val manager = database.beginSessionOrNotFound(resource)
 
             manager.use {
                 body = if (!query.isNullOrEmpty()) {
                     // The outer database scope owns this collection's database; xquery closes its stores.
                     val dbCollection = getDBCollection(databaseName, database)
-                    val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)
+                    val revisionNumber = Revisions.ofQueryContext(ctx, manager)
                     xquery(
                         manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody,
-                        snapshot, contextRevisionImplicit = revision == null && revisionTimestamp == null
+                        snapshot,
+                        contextRevisionImplicit = isContextRevisionImplicit(ctx)
                     )
                 } else {
-                    val revisions: IntArray =
-                        Revisions.getRevisionsToSerialize(
-                            startRevision, endRevision, startRevisionTimestamp,
-                            endRevisionTimestamp, manager, revision, revisionTimestamp
-                        )
-
-                    serializeResource(manager, revisions, nodeId, ctx, vertxContext)
+                    serializeResource(manager, Revisions.toSerialize(ctx, manager), nodeId, ctx, vertxContext)
                 }
             }
         }
@@ -188,14 +176,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             val commitMessage = routingContext.queryParam("commitMessage").getOrElse(0) {
                 jsonBody?.getString("commitMessage")
             }
-            val commitTimestampAsString = routingContext.queryParam("commitTimestamp").getOrElse(0) {
-                jsonBody?.getString("commitTimestamp")
-            }
-            val commitTimestamp = if (commitTimestampAsString == null) {
-                null
-            } else {
-                Revisions.parseRevisionTimestamp(commitTimestampAsString).toInstant()
-            }
+            val commitTimestamp = queryCommitTimestamp(routingContext, jsonBody)
             val queryCtx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(
                 xmlDBStore,
                 jsonDBStore,
@@ -264,14 +245,6 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
     private fun <V> evaluating(policy: QueryWritePolicy, snapshot: QuerySnapshot?, evaluate: () -> V): V =
         ResourceAccessScope.where(policy).call<V, RuntimeException> { openingPinned(snapshot, evaluate) }
 
-    fun snapshotOf(routingContext: RoutingContext, jsonBody: JsonObject?): QuerySnapshot? {
-        val startResultSeqIndex = resultWindowBound("startResultSeqIndex", routingContext, jsonBody)
-        requireResultWindowPair(startResultSeqIndex, resultWindowBound("endResultSeqIndex", routingContext, jsonBody))
-        val token = QuerySnapshot.tokenOf(routingContext, jsonBody)
-        requireSnapshotResultWindow(startResultSeqIndex, token)
-        return QuerySnapshot.fromRequest(token, startResultSeqIndex != null)
-    }
-
     /**
      * Runs [open], which opens revisions a snapshot may pin: the context item and every document a
      * selection reads. Under a snapshot a revision that retention pruned answers 410 (REST-403);
@@ -279,16 +252,6 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
      */
     private fun <V> openingPinned(snapshot: QuerySnapshot?, open: () -> V): V =
         if (snapshot == null) open() else QuerySnapshot.openPinned(open)
-
-    /**
-     * The one reader of a result-window bound: the query string first, then the JSON body, as
-     * `query` and `commitMessage` are read. A value that is not a decimal 64-bit integer answers
-     * 400 naming the parameter (REST-203), before the query is evaluated.
-     */
-    private fun resultWindowBound(name: String, routingContext: RoutingContext, jsonBody: JsonObject?): Long? {
-        routingContext.queryParam(name).getOrNull(0)?.let { return requireLongParam(name, it) }
-        return jsonBody?.getValue(name)?.let { requireLongField(name, it) }
-    }
 
     private fun bindQueryContext(
         rtx: R, nodeId: Long?, manager: T, dbCollection: W,
@@ -327,18 +290,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         }, false).coAwait()!!
     }
 
-    /**
-     * REST-203: the serializers fall back to the document root for a start key they cannot move to,
-     * so a missing node must be rejected up front, in every selected revision, before a single byte
-     * or ETag is produced.
-     */
-    private fun requireNodeInEveryRevision(manager: T, revisions: IntArray, nodeId: Long) {
-        for (revision in revisions) {
-            manager.beginNodeReadOnlyTrx(revision).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
-        }
-    }
-
-    abstract suspend fun openDatabase(dbFile: Path): Database<T>
+    abstract fun openDatabase(dbFile: Path): Database<T>
 
     protected abstract suspend fun getDBCollection(databaseName: String?, database: Database<T>): W
 

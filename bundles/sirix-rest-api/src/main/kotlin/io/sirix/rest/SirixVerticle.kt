@@ -42,13 +42,12 @@ import io.sirix.rest.crud.DiffHandler
 import io.sirix.rest.crud.GetHandler
 import io.sirix.rest.crud.HistoryHandler
 import io.sirix.rest.crud.PathSummaryHandler
+import io.sirix.rest.crud.HeadHandler
 import io.sirix.rest.crud.requireNoPreconditionHeader
 import io.sirix.rest.crud.json.JsonCreate
 import org.slf4j.LoggerFactory
-import io.sirix.rest.crud.json.JsonHead
 import io.sirix.rest.crud.json.JsonUpdate
 import io.sirix.rest.crud.xml.XmlCreate
-import io.sirix.rest.crud.xml.XmlHead
 import io.sirix.rest.crud.xml.XmlUpdate
 import java.nio.file.Files
 import java.nio.file.Path
@@ -481,18 +480,12 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // "/:database/:resource"
-        head("/:database/:resource").produces("application/xml").coroutineHandler {
+        // No `produces`: the format follows Accept and the stored type, as for GET (REST-203).
+        head("/:database/:resource").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            XmlHead(location).handle(it)
-        }
-
-        head("/:database/:resource").produces("application/json").coroutineHandler {
-            Auth(keycloak, authz, AuthRole.VIEW).handle(it)
-            it.next()
-        }.coroutineHandler {
-            JsonHead(location).handle(it)
+            HeadHandler(location).handle(it)
         }
 
         post("/:database/:resource")

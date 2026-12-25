@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import io.sirix.access.Databases
 import io.sirix.rest.SirixVerticle
 import io.vertx.core.buffer.Buffer
+import io.vertx.core.http.HttpMethod
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
@@ -103,8 +104,28 @@ class GetHandlerFormatTest {
         val settings = DescendantCountRestSupport.database(directory, "xml-db").resolve("dbsetting.obj")
         Files.writeString(settings, "{")
         val expected = assertThrows(RuntimeException::class.java) { Databases.getDatabaseType(settings.parent) }
-        val failure = loggedFailure { assertEquals(500, client.read(port, "/xml-db/res", "*/*").statusCode()) }
-        assertEquals(expected.javaClass.name, failure.className)
+        for (method in listOf(HttpMethod.GET, HttpMethod.HEAD)) {
+            val failure = loggedFailure {
+                val response = client.request(method, port, "localhost", "/xml-db/res").putHeader("Accept", "*/*").send().coAwait()
+                assertEquals(500, response.statusCode(), "$method")
+            }
+            assertEquals(expected.javaClass.name, failure.className, "$method")
+        }
+    }
+
+    @Test
+    @DisplayName("A database name that is not allowed is refused before anything is read under it")
+    fun anInvalidDatabaseNameIsRefusedBeforeTheFormatLookup() = withResources { client, port ->
+        // Reading the type of these would fail with a 500.
+        for ((name, encoded) in listOf("a..b" to "a..b", "a\\b" to "a%5Cb")) {
+            val invalid = DescendantCountRestSupport.database(directory, "xml-db").resolveSibling(name)
+            DescendantCountRestSupport.database(directory, "xml-db").toFile().copyRecursively(invalid.toFile())
+            Files.writeString(invalid.resolve("dbsetting.obj"), "{")
+            for (method in listOf(HttpMethod.GET, HttpMethod.HEAD)) {
+                val response = client.request(method, port, "localhost", "/$encoded/res").putHeader("Accept", "*/*").send().coAwait()
+                assertEquals(400, response.statusCode(), "$method $name")
+            }
+        }
     }
 
     /** The one throwable the failure handler logs while [request] runs. */

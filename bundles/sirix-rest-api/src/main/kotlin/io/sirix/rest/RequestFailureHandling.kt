@@ -2,6 +2,7 @@ package io.sirix.rest
 
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
@@ -109,6 +110,8 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         // IllegalArgumentException — a client error. Only the message branch below
         // existed, so these still surfaced with a 500 status.
         failure is IllegalArgumentException -> HttpResponseStatus.BAD_REQUEST.code()
+        // The revision exists and its content is gone for good, whichever read selected it.
+        failure is SirixRevisionPrunedException -> HttpResponseStatus.GONE.code()
         statusCode > 0 -> statusCode
         else -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
     }

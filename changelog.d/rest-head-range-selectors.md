@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **HEAD answers for the revision the same GET serves.** `HEAD /{database}/{resource}` ignored `start-revision`/`end-revision` and `start-revision-timestamp`/`end-revision-timestamp` and returned the `ETag` of the most recent revision. It now selects as GET does: the token of the one revision selected, no `ETag` for a range of several revisions or with a `query` (which HEAD does not evaluate), and 400 for a selection GET refuses. The schema declares these parameters on HEAD. A timestamp that cannot be parsed, in a revision selector or in `commitTimestamp`, answers 400 instead of 500 ([REST-203](spec/REST-api.md#rest-203--serialization-revision-selection), [REST-205](spec/REST-api.md#rest-205--conditional-write-token-output), [#1659](https://github.com/sirixdb/sirix/issues/1659)).

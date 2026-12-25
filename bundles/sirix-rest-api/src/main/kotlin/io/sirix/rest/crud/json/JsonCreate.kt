@@ -28,7 +28,7 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedDescendantCou
 import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
-import io.sirix.rest.crud.Revisions
+import io.sirix.rest.crud.requestedCommitTimestamp
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
@@ -217,12 +217,7 @@ class JsonCreate(
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
         // Validated by handle before anything was touched (REST-221).
         val nameIndexFields = requestedNameIndexFields(ctx)
-        val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-        val commitTimestamp = if (commitTimestampAsString == null) {
-            null
-        } else {
-            Revisions.parseRevisionTimestamp(commitTimestampAsString).toInstant()
-        }
+        val commitTimestamp = requestedCommitTimestamp(ctx)
         
         // Auto-commit every N nodes to keep memory bounded during large imports
         // Default: ~4.5M nodes - same as JsonShredderTest for Chicago dataset

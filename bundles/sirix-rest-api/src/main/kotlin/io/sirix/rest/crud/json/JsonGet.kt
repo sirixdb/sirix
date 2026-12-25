@@ -196,21 +196,13 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         nodeId: Long?,
         ctx: RoutingContext
     ): Buffer {
-        rejectRetiredPaginationParameter(ctx)
-        val nextTopLevelNodes = ctx.queryParam("nextTopLevelNodes").getOrNull(0)?.toInt()
-        val startNodeKey = ctx.queryParam(START_NODE_KEY_PARAM).getOrNull(0)?.toLong()
-
-        if (nodeId != null && startNodeKey != null) {
-            requireCursorInSubtree(manager, revisions, nodeId, startNodeKey)
-        }
-
-        val numberOfNodes = ctx.queryParam("numberOfNodes").getOrNull(0)?.toLong()
-        val maxChildren = ctx.queryParam("maxChildren").getOrNull(0)?.toLong()
+        val shape = JsonReadShape.of(ctx)
+        shape.requireCursorInSubtree(manager, revisions, nodeId)
 
         val withMetaData: String? = ctx.queryParam("withMetaData").getOrNull(0)
-        val maxLevel: String? = ctx.queryParam("maxLevel").getOrNull(0)
         val prettyPrint: String? = ctx.queryParam("prettyPrint").getOrNull(0)
 
+        val nextTopLevelNodes = shape.nextTopLevelNodes
         if (nextTopLevelNodes == null) {
             // Byte pipeline: the serializer emits UTF-8 straight into the stream (escape-free
             // string values bulk-copy from storage), so the body never round-trips through a
@@ -243,15 +235,15 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     }
                 }
 
-                maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
+                shape.maxLevel?.let { serializerBuilder.maxLevel(it) }
 
-                maxChildren?.let { serializerBuilder.maxChildren(it) }
+                shape.maxChildren?.let { serializerBuilder.maxChildren(it) }
 
                 if (prettyPrint != null) {
                     serializerBuilder.prettyPrint()
                 }
 
-                numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
+                shape.numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
 
                 val serializer = serializerBuilder.build()
 
@@ -269,7 +261,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
             nodeId?.let { serializerBuilder.rootNodeKey(it) }
 
-            startNodeKey?.let { serializerBuilder.startNodeKey(it) }
+            shape.startNodeKey?.let { serializerBuilder.startNodeKey(it) }
 
             withMetaData?.let {
                 when (it) {
@@ -279,15 +271,15 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                 }
             }
 
-            maxLevel?.let { serializerBuilder.maxLevel(it.toLong()) }
+            shape.maxLevel?.let { serializerBuilder.maxLevel(it) }
 
-            maxChildren?.let { serializerBuilder.maxChildren(it) }
+            shape.maxChildren?.let { serializerBuilder.maxChildren(it) }
 
             if (prettyPrint != null) {
                 serializerBuilder.prettyPrint()
             }
 
-            numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
+            shape.numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
 
             val serializer = serializerBuilder.build()
 
@@ -295,20 +287,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         }
     }
 
-    private fun requireCursorInSubtree(
-        manager: JsonResourceSession, revisions: IntArray, nodeId: Long, startNodeKey: Long
-    ) {
-        for (revision in revisions) {
-            manager.beginNodeReadOnlyTrx(revision).use { rtx ->
-                require(rtx.moveTo(startNodeKey)) { "startNodeKey must exist inside the nodeId subtree" }
-                while (rtx.nodeKey != nodeId && rtx.moveToParent()) {
-                }
-                require(rtx.nodeKey == nodeId) { "startNodeKey must exist inside the nodeId subtree" }
-            }
-        }
-    }
-
-    override suspend fun openDatabase(dbFile: Path): Database<JsonResourceSession> {
+    override fun openDatabase(dbFile: Path): Database<JsonResourceSession> {
         return Databases.openJsonDatabase(dbFile)
     }
 

@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **An XML insert through REST records the commit message and timestamp.** `POST /{database}/{resource}` with `insert=asFirstChild`, `asLeftSibling` or `asRightSibling` on an XML resource ignored `commitMessage` and `commitTimestamp`; it now records both, as `replace` and every JSON mode do, still in one revision ([REST-223](spec/REST-api.md#rest-223--commit-metadata-of-an-update)). On an update of either format a `commitTimestamp` that is in the future, or sent to a resource not configured for custom commit timestamps, answers 400 instead of 500; an XML insert that ignored such a value before is now refused. An XML insert addressed to an attribute or a namespace answers 400 instead of 200 with no change. `create xml` of the command line stores its data and the commit message in one revision instead of two.

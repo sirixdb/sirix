@@ -3,6 +3,7 @@ package io.sirix.cli.commands
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.HashType
+import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.FileInputStream
 import java.nio.file.Paths
@@ -31,9 +32,11 @@ class XmlCreate(
         manager.use {
             val wtx = manager.beginNodeTrx()
             wtx.use {
-                wtx.insertSubtreeAsFirstChild(eventStream())
+                wtx.insertSubtreeAsFirstChild(eventStream(), XmlNodeTrx.Commit.No)
                 if (dataOptions.commitMessage.isNotEmpty()) {
                     wtx.commit(dataOptions.commitMessage)
+                } else {
+                    wtx.commit()
                 }
             }
         }

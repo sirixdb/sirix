@@ -141,6 +141,17 @@
   deregisters, so shutdown cannot commit an aborted transaction. A closed participant is no
   callback refusal on either exit; on commit it is reported where its pre-commit head is read.
 
+- Add [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an update publishes one revision that
+  records `commitMessage` and `commitTimestamp` in every insertion mode of both formats, and refuses
+  with 400 a timestamp it cannot record and an XML target that is an attribute or a namespace node.
+  `PUT` and an updating query refuse such a timestamp before they create or change anything.
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection) and
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output): HEAD selects revisions exactly as the
+  matching GET does, including the range selectors, and carries no `ETag` where that GET carries none.
+  A revision outside the history, a descending range and a timestamp that cannot be parsed are a 400 on both.
+  HEAD also answers that GET's status and `Content-Type`: format, 404, 410, body and window parameters.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a read of a revision retention
+  pruned is a 410 with or without a `snapshot`.
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.

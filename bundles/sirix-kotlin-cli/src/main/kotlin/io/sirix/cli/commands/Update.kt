@@ -4,6 +4,7 @@ import com.google.gson.stream.JsonToken
 import io.sirix.access.DatabaseType
 import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
+import io.sirix.api.NodeCursor
 import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.service.xml.shredder.XmlShredder
 
@@ -40,7 +41,7 @@ class Update(
                 val wtx = manager.beginNodeTrx()
                 val (maxNodeKey, hash) = wtx.use {
                     if (nodeId != null) {
-                        wtx.moveTo(nodeId)
+                        requireNode(wtx, nodeId)
                     }
 
                     if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
@@ -99,28 +100,35 @@ class Update(
 
             manager.use {
                 val wtx = manager.beginNodeTrx()
-                val (maxNodeKey, hash) = wtx.use {
+                val (maxNodeKey, hash, resultKey) = wtx.use {
                     if (nodeId != null) {
-                        wtx.moveTo(nodeId)
+                        requireNode(wtx, nodeId)
                     }
 
                     if (wtx.isDocumentRoot && wtx.hasFirstChild())
                         wtx.moveToFirstChild()
 
+                    // The subtree inserts skip such a target, which would publish a revision without a change.
+                    require(!wtx.isAttribute && !wtx.isNamespace) {
+                        "Node $nodeId is an attribute or a namespace: nothing can be inserted at it or replace it."
+                    }
+
                     val xmlReader = XmlShredder.createStringReader(updateStr)
 
-                    if (insertMode != null)
-                        XmlInsertionMode.getInsertionModeByName(insertMode).insert(wtx, xmlReader)
-                    else
-                        wtx.replaceNode(xmlReader)
+                    // Without a mode the addressed node is replaced, as in the REST update.
+                    val mode = insertMode?.let { XmlInsertionMode.getInsertionModeByName(it) } ?: XmlInsertionMode.REPLACE
+                    val insertedKey = wtx.maxNodeKey + 1
+                    mode.insert(wtx, xmlReader)
+                    wtx.commit()
 
-                    if (nodeId != null)
-                        wtx.moveTo(nodeId)
+                    // A replaced node is gone; the result is then the element inserted in its place.
+                    val resultKey = if (nodeId == null || wtx.moveTo(nodeId)) nodeId else insertedKey
+                    if (resultKey != null) wtx.moveTo(resultKey)
 
                     if (wtx.isDocumentRoot && wtx.hasFirstChild())
                         wtx.moveToFirstChild()
 
-                    Pair(wtx.maxNodeKey, wtx.hash)
+                    Triple(wtx.maxNodeKey, wtx.hash, resultKey)
                 }
 
                 if (maxNodeKey > 5000) {
@@ -130,9 +138,14 @@ class Update(
                         return hash.toString()
                     }
                 } else {
-                    return SerializerAdapter(manager, null).prettyPrint(true).startNodeKey(nodeId).serialize()
+                    return SerializerAdapter(manager, null).prettyPrint(true).startNodeKey(resultKey).serialize()
                 }
             }
         }
+    }
+
+    /** A key that names no node must not redirect the update to the node the cursor happens to be on. */
+    private fun requireNode(cursor: NodeCursor, nodeId: Long) {
+        require(cursor.moveTo(nodeId)) { "Node with ID $nodeId not found." }
     }
 }
