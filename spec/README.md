@@ -16,7 +16,7 @@ or frozen release artifact is claimed by this documentation change.
 | [JAPI](JAPI-java-api.md) / [manifest](JAPI-stable-api-manifest.md) | Java ownership/errors/hooks/identity and explicit compatibility inventory | P0 draft; three-tier boundary decided |
 | [REST](REST-api.md) | OpenAPI baseline, revisions, preconditions, authorization, errors; the diff-annotated resource read: change entries, aggregated tree, counts and sizes, budget and scope, change sources, work budgets, concurrency; revision-pinned query result paging: result window, snapshot token, pinned revisions; typed path summaries: selection, segments, refusals, read work | P0 draft |
 | [MEM](MEM-memory-pool.md) | one evictable memory pool: frames return budget across size classes, one cache frame budget with proportional eviction, compact-image pool reservation | P0 draft (decisions of 2026-11-26 folded in); steps 1, 2 and 3 implemented (`partial`) |
-| [QRY](QRY-query-execution.md) | column-served predicated count/sum with nested array membership: claimed shapes, interpreter equality, scope and seam proofs, threads, revisions, work/allocation budgets; readers of stored descendant counts; one resolver for every revision a query does not name; what a failed query releases in a session that outlives it | P0 draft (maintainer decisions of 2026-11-28 folded in) |
+| [QRY](QRY-query-execution.md) | column-served predicated count/sum with nested array membership: claimed shapes, interpreter equality, scope and seam proofs, threads, revisions, work/allocation budgets; readers of stored descendant counts; one resolver for every revision a query does not name; what a failed query releases in a session that outlives it; the update script of `xn:diff` and the session a diff borrows | P0 draft (maintainer decisions of 2026-11-28 folded in) |
 | [NATIVE](NATIVE-embedded-c-api.md) | JVM-free C/C++/Rust/Python embedding, stable ABI 1, JSON/XML parity; the Linux x64 build artifact (NATIVE-502 to NATIVE-507); no build-host path in a shipped native executable | Design adopted for 1.0; build artifact implemented as an ABI 0 preview and NATIVE-508 implemented for `sirix-cli` (`partial`); runtime implementation pending |
 
 Requirement IDs are stable and never reused. Every numbered requirement has a test
@@ -41,4 +41,4 @@ JSON replacement JAPI-301–302, exact XML copies JAPI-303, derived backup TXN-6
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
 JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,
 the diff-annotated read REST-301–311, and revision-pinned query result paging REST-401–404 with
-QRY-801.
+QRY-801, and the diff functions QRY-901/902.

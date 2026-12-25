@@ -22,6 +22,7 @@ include(':sirix-mcp')
 include(':sirix-native')
 // CI-only PIT plugins for the PR mutation lane (CONV-205); never published.
 include(':sirix-pit-changed-lines')
+// Spell each project directory out literally, never compute it: the CONV-205 lane reads this text.
 project(':sirix-core').projectDir = file('bundles/sirix-core')
 project(':sirix-query').projectDir = file('bundles/sirix-query')
 project(':sirix-rest-api').projectDir = file('bundles/sirix-rest-api')
