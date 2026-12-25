@@ -121,6 +121,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   /** Default page size for off-heap allocation (64KB). */
   public static final int DEFAULT_SIZE = 64 * 1024;
 
+  /** The longest value that fits a page of its own, beside the two length fields of its entry. */
+  public static final int MAX_STORABLE_VALUE_LENGTH = DEFAULT_SIZE - 2 * Short.BYTES;
+
   /**
    * Page-envelope flag bit: this leaf serializes a trailing overflow-page-reference section (the side
    * map of {@link OverflowPage} references keyed by {@link #overflowPageRefKey(long, int)} — a
@@ -3245,7 +3248,7 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     }
 
     // Get old entry info (suffix-based: [u16 suffixLen][suffix][u16 valueLen][value])
-    int offset = slotOffsets[index];
+    final int offset = slotOffsets[index];
     final int suffixLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, offset));
     final int valueOffset = offset + 2 + suffixLen;
     final int oldValueLen = Short.toUnsignedInt(SegmentAccess.getShortLE(slotMemory, valueOffset));
@@ -3262,12 +3265,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     ensureMutableSlotMemory();
     final int newEntrySize = 2 + suffixLen + 2 + newValue.length;
     if (usedSlotMemorySize + newEntrySize > slotMemory.byteSize()) {
-      compact();
-      if (usedSlotMemorySize + newEntrySize > slotMemory.byteSize()) {
-        return false;
-      }
-      // compact() relocates entries — re-read the current offset
-      offset = slotOffsets[index];
+      // The old value goes with the repack: the two need not fit the page together.
+      return compactAndReplaceValueRange(index, newValue, 0, newValue.length);
     }
 
     // Copy suffix and new value to end of used space

@@ -1207,7 +1207,26 @@ public abstract class AbstractHOTIndexWriter<K> {
       // The slot of the leaf now holds a new page, which has no older fragments.
       result.touchedRef().setPageFragments(List.of());
     }
+    refreshHeightsAboveTouched(route, depth, result.touchedRef());
     return result;
+  }
+
+  /**
+   * Carry a taller replacement up the route (FMT-306). A leaf half which does not fit one page is a
+   * subtree of its own; the node it is folded into then grows by a level, which the nodes above have
+   * to record. In every other case the first comparison ends the walk.
+   */
+  private void refreshHeightsAboveTouched(final LeafNavigationResult route, final int depth,
+      final PageReference touchedRef) {
+    int touchedDepth = depth;
+    while (touchedRef != (touchedDepth == route.pathDepth
+        ? route.leafRef
+        : route.pathRefs[touchedDepth])) {
+      touchedDepth--;
+    }
+    refreshOuterHeight(route, touchedDepth, touchedRef, touchedDepth == route.pathDepth
+        ? 0
+        : route.pathNodes[touchedDepth].getHeight());
   }
 
   /**
@@ -3218,13 +3237,11 @@ public abstract class AbstractHOTIndexWriter<K> {
   private void refreshOuterHeight(final LeafNavigationResult outer, final int outerDepth,
       final PageReference replacement, final int originalHeight) {
     try {
-      final Page page = resolveHOTPageForTraversal(replacement);
-      if (page == null) {
-        throw new IllegalStateException("Unresolved published HOT replacement");
-      }
-      int newChildHeight = page instanceof HOTIndirectPage indirect
-          ? indirect.getHeight()
-          : 0;
+      // A reference which has just been re-pointed can still have the log key of the page before.
+      final Page swizzled = replacement.getPage();
+      int newChildHeight = HOTIncrementalInsert.heightOf(swizzled != null
+          ? swizzled
+          : resolveHOTPageForTraversal(replacement));
       int oldChildHeight = originalHeight;
       for (int depth = outerDepth - 1; depth >= 0 && newChildHeight != oldChildHeight; depth--) {
         final HOTIndirectPage ancestor = outer.pathNodes()[depth];
@@ -5093,8 +5110,9 @@ public abstract class AbstractHOTIndexWriter<K> {
     // construction failure must restore the original leaf before it can escape or fall back.
     final HOTIndirectPage newN;
     try {
-      newN = HOTIncrementalInsert.addChildAtCombination(parentN, comboPartial, biNode.right(), parentN.getHeight(),
-          storageEngineWriter.getRevisionNumber(), indexType, pageKeyAllocator);
+      newN = HOTIncrementalInsert.addChildAtCombination(parentN, comboPartial, biNode.right(),
+          Math.max(parentN.getHeight(), biNode.height()), storageEngineWriter.getRevisionNumber(), indexType,
+          pageKeyAllocator);
     } catch (final RuntimeException | Error constructionFailure) {
       try {
         parentN.setChildReference(slotOfL, originalLeafRef);
@@ -5122,6 +5140,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       published = true;
       lastDispatchHandler = "h:merge-integrate";
       registerFreshSubtree(replacementRef);
+      refreshOuterHeight(navResult, pathDepth - 1, replacementRef, parentN.getHeight());
       retireReplacedLeaf(originalLeafRef, replacementRef, TransactionIntentLog.RELEASE_SITE_LEAF_SPLIT);
       OFF_PATH_OVERFLOW_OK.incrementAndGet();
       return OffPathOverflow.HANDLED;
@@ -5379,7 +5398,9 @@ public abstract class AbstractHOTIndexWriter<K> {
   private byte[] splitLeafAndDischargeOverflow(final LeafNavigationResult navResult, final HOTLeafPage leaf,
       final byte[] keyBuf, final int keyLen, final byte[] valueBuf, final int valueLen,
       final byte @Nullable [] projectionValue) {
-    if (!leaf.canSplit()) {
+    // The union with K splits as soon as it has two keys; each half then has a page of its own to fill.
+    if (valueLen > HOTLeafPage.MAX_STORABLE_VALUE_LENGTH
+        || !leaf.canSplit() && (leaf.getEntryCount() == 0 || leaf.findEntry(keyBuf, keyLen) >= 0)) {
       throw new SirixIOException(
           "HOT leaf page cannot store the entry and cannot split — a " + "single value exceeds page capacity. index="
               + indexType + ", entries=" + leaf.getEntryCount() + ", remaining=" + leaf.getRemainingSpace());
@@ -5409,9 +5430,10 @@ public abstract class AbstractHOTIndexWriter<K> {
           beforeIntegrateTestHook.run();
         }
       }
-      if (outcome != OffPathOverflow.FRONTIER && integrateWouldFoldIntoParent(navResult, biNode)
-          && !canIntegrateBiNodeCleanly(navResult.pathNodes(), navResult.pathChildIndices(), navResult.pathDepth(),
-              biNode.discriminativeBitIndex())) {
+      if (outcome != OffPathOverflow.FRONTIER
+          && (!leafSplitKeepsTrieCondition(navResult, biNode.discriminativeBitIndex(), biNode.height())
+              || integrateWouldFoldIntoParent(navResult, biNode) && !canIntegrateBiNodeCleanly(navResult.pathNodes(),
+                  navResult.pathChildIndices(), navResult.pathDepth(), biNode.discriminativeBitIndex()))) {
         // The cascade would refuse a fold — at L's parent, where the off-path handler declined its
         // placement and integrate would reach the same fold, or above it — or split a full level
         // into a half no guard can decide. Nothing is allocated yet, so route the whole overflow
@@ -5450,6 +5472,38 @@ public abstract class AbstractHOTIndexWriter<K> {
       final HOTIncrementalInsert.BiNode biNode) {
     final int pathDepth = navResult.pathDepth();
     return pathDepth > 0 && navResult.pathNodes()[pathDepth - 1].getHeight() <= biNode.height();
+  }
+
+  /**
+   * Whether the split of the route's leaf at {@code beta} can go where
+   * {@link HOTIncrementalInsert#integrate} puts it without breaking the trie condition (I11).
+   *
+   * <p>
+   * With one key per leaf the split bit is always less significant than the parent's MSB, which is
+   * what the published algorithm asserts. A leaf page can hold keys on both sides of a more
+   * significant bit, where its parent has a zero column or none.
+   * </p>
+   */
+  private static boolean leafSplitKeepsTrieCondition(final LeafNavigationResult route, final int beta,
+      final int biNodeHeight) {
+    final int depth = route.pathDepth();
+    if (depth == 0) {
+      return true;
+    }
+    final HOTIndirectPage parent = route.pathNodes()[depth - 1];
+    final int parentMsb = parent.getMostSignificantBitIndex();
+    if (parentMsb < beta) {
+      return true;
+    }
+    if (parent.getHeight() > biNodeHeight) {
+      return false; // the halves would get a node of their own below the parent
+    }
+    if (parentMsb == beta) {
+      return true; // folded at a bit the parent has: its MSB stays
+    }
+    // Folded, the bit becomes the parent's MSB. A full parent splits at its MSB, below this bit.
+    return parent.getNumChildren() < HOTIndirectPage.MAX_NODE_ENTRIES
+        && (depth == 1 || route.pathNodes()[depth - 2].getMostSignificantBitIndex() < beta);
   }
 
   /**
@@ -6924,8 +6978,8 @@ public abstract class AbstractHOTIndexWriter<K> {
       return false; // K sorts outside a boundary the leaf's slot would move: complete frontier
     }
     final int unionMsdb = HOTBulkBuilder.msdb(unionMin, unionMax);
-    if (!canIntegrateBiNodeCleanly(navResult.pathNodes(), navResult.pathChildIndices(), navResult.pathDepth(),
-        unionMsdb)) {
+    if (!leafSplitKeepsTrieCondition(navResult, unionMsdb, 1) || !canIntegrateBiNodeCleanly(navResult.pathNodes(),
+        navResult.pathChildIndices(), navResult.pathDepth(), unionMsdb)) {
       return false;
     }
     // The split builds two new leaves and only reads this one, so a stored leaf never enters the log.

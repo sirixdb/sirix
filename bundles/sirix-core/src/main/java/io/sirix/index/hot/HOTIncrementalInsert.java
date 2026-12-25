@@ -1235,7 +1235,31 @@ public final class HOTIncrementalInsert {
         partials[target++] = sourcePartials[source];
       }
     }
+    dropCutAwayBranches(partials);
     return compressHalf(children, partials, discriminativeBits(node), revision, indexType, pageKeyAllocator);
+  }
+
+  /**
+   * Clear the one-bits which the children of a suffix slice have from BiNodes the cut took apart: the
+   * zero-side of such a BiNode lies in front of the slice, so the slice no longer branches there.
+   *
+   * <p>
+   * The first child sits on the one-side of exactly the BiNodes whose zero-side is gone. Another
+   * child shares those above the bit at which the two part, and only those; the bits below it are its
+   * own path and stay. The first partial becomes zero (I4) and the order of the partials and the
+   * route of every key of the slice are as before, because all keys below a cleared bit carry it.
+   * </p>
+   */
+  private static void dropCutAwayBranches(final int[] partials) {
+    final int first = partials[0];
+    if (first == 0) {
+      return; // a prefix of the node cuts no zero-side away
+    }
+    partials[0] = 0;
+    for (int i = 1; i < partials.length; i++) {
+      final int parting = Integer.highestOneBit(partials[i] ^ first);
+      partials[i] &= ~(first & -(parting << 1));
+    }
   }
 
   /**
@@ -2703,7 +2727,7 @@ public final class HOTIncrementalInsert {
    * that contract fail-closed.
    * </p>
    */
-  private static int heightOf(final @Nullable Page page) {
+  static int heightOf(final @Nullable Page page) {
     if (page == null) {
       throw new IllegalStateException("HOT structural height requires a resolved child page");
     }
