@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
+  stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

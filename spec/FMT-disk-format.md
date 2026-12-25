@@ -1690,6 +1690,40 @@ field, encoded as above, exactly when `descendantCounts` is true, and none when 
 `hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
 exists for images written under the earlier rule, which tied the field to `hashKind`.
 
+### FMT-503 — The entry of a removed name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`
+- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** The entry is kept only while something stands behind it. To keep the entry of every removed name would let a dictionary grow with the names it once had.
+
+A name dictionary gives each name a key. The key of a name is its Java string hash when that key is
+free, otherwise the first free key behind it, or the key that the name already has on the way there.
+Behind 2^31 − 1 and behind −2 comes 0; −1 means "no name" and is never a key. Every record that
+carries the name stores its key, so a key never moves.
+
+A name-count record with the count 0 belongs to a *kept* entry: no record of the revision
+carries the name, but the key is taken. When the last occurrence of a name is removed:
+
+1. its entry MUST be kept, with the count 0, while the next key has an entry, because a name behind it
+   may have been placed there by a walk over this key;
+2. otherwise its two records MUST be removed, and so MUST the kept entries directly in front of it, one
+   after the other.
+
+A kept entry MUST NOT be given to another name. The next occurrence of its own name counts it up from
+0 again. A name therefore has at most one key in a revision and keeps it for as long as a record
+carries it, and a reader finds it by the walk alone. A dictionary whose names are all in use has no
+kept entry.
+
+**Acceptance criteria.** Compare random insertions and removals of names whose hashes are equal or
+neighbours, also around 2^31 − 1, −2, −1 and 0, with a plain map: one key for each name in use, exact
+counts, no key with two names, and a kept entry only in front of another entry; load the dictionary
+again on the way. In a store with "Aa" and "BB", which have the same hash, remove every "Aa", insert
+"BB" again, and require one key for "BB" in each revision, with and without a new process between them.
+
 ## Wire tables (FMT-102, FMT-104, FMT-106, FMT-209)
 
 | Superblock offset | Width | Meaning |
@@ -1789,3 +1823,4 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-407 | See [FMT-407 evidence and remaining gaps](#fmt-407--answers-of-the-frozen-corpus). | partial |
 | FMT-408 | See [FMT-408 evidence and remaining gaps](#fmt-408--the-freeze-and-the-frozen-files). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
+| FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
