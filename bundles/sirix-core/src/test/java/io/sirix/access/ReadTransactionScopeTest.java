@@ -1,5 +1,9 @@
 package io.sirix.access;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.sirix.JsonTestHelper;
 import io.sirix.JsonTestHelper.PATHS;
 import io.sirix.api.Database;
@@ -20,6 +24,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -371,15 +376,26 @@ final class ReadTransactionScopeTest {
           }
           return method.invoke(session, arguments);
         });
-    // The axis itself would wait for 30 seconds.
-    assertTimeoutPreemptively(Duration.ofSeconds(20), () -> scope.run(() -> {
-      final JsonNodeReadOnlyTrx start = session.beginNodeReadOnlyTrx();
-      final var axis = new PrefetchedAllTimeAxis<>(stalling, start);
-      assertNotNull(axis.next());
-      await(stalled);
-      axis.close();
-      assertEquals(0, scope.remainingWaitNanos());
-    }));
+    final ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    final Logger logger = (Logger) LoggerFactory.getLogger("io.sirix.axis.temporal.RevisionPrefetcher");
+    logger.addAppender(log);
+    try {
+      // The axis itself would wait for 30 seconds.
+      assertTimeoutPreemptively(Duration.ofSeconds(20), () -> scope.run(() -> {
+        final JsonNodeReadOnlyTrx start = session.beginNodeReadOnlyTrx();
+        final var axis = new PrefetchedAllTimeAxis<>(stalling, start);
+        assertNotNull(axis.next());
+        await(stalled);
+        axis.close();
+        assertEquals(0, scope.remainingWaitNanos());
+      }));
+    } finally {
+      logger.detachAppender(log);
+    }
+    assertEquals(1, log.list.size());
+    assertEquals(Level.WARN, log.list.getFirst().getLevel());
+    assertTrue(log.list.getFirst().getFormattedMessage().contains("within 20ms"), log.list.toString());
     assertEquals(List.of("look-ahead read of revision 2 of resource '" + JsonTestHelper.RESOURCE + "'"),
         scope.release(failure));
     proceed.countDown();

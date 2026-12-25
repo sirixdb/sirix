@@ -761,7 +761,7 @@ Tasks that end within the bound leave QRY-802 as it is. When a task still runs a
   the failure, one line for each task, and then show its prompt;
 - the release MUST NOT close any transaction of the failed query yet, whoever opened it, because a
   task can read through any of them. A look-ahead axis that is closed gives up only the readers of its
-  own reads that have ended, which no task uses;
+  own reads that have ended, which no task uses, and logs a warning with the time it waited;
 - when the last of these tasks ends, every transaction of the query that is still open MUST be
   closed, also one that a task opened after the bound expired. Nobody has to ask for it. A failure to
   close one is suppressed on the failure of the query and does not keep another one open;
@@ -770,10 +770,11 @@ Tasks that end within the bound leave QRY-802 as it is. When a task still runs a
 A later query MUST NOT wait for a task of an earlier one, and the release of a later failed query
 MUST NOT close, name or wait for what belongs to an earlier one.
 
-At its end the shell waits for tasks that still run once more, whichever of its queries began them, for
-the same bound in all. If one still runs then, it names it and MUST end the process with a failure
-status and without closing the stores, since closing them closes the reader under the task. This loses no commit: a commit is durable when it is acknowledged
-(TXN-302). A transaction that was never committed ends with the process.
+At its end the shell waits for tasks that still run once more, whichever of its queries began them,
+for the same bound in all. If one still runs then, it names it and MUST end the process with a
+failure status and without closing the stores, since closing them closes the reader under the task.
+This loses no commit: a commit is durable when it is acknowledged (TXN-302). A transaction that was
+never committed ends with the process.
 
 The bound MUST cost nothing on the paths of a query that runs in no scope, and in a scope no page
 read, no reader and no allocation for each task beyond the one object that carries it.
