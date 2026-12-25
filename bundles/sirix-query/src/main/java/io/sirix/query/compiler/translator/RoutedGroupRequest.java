@@ -13,6 +13,7 @@ import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex;
 import io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex.RoutedKeys;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.query.scan.MaskedColumns;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import io.sirix.query.scan.SirixExecutorProvider;
@@ -47,18 +48,39 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
   record RoutedRows(long[] keys, int revision) {
   }
 
-  record ResolvedSource(@Nullable Item document, TemporalAggregateRoute.@Nullable Point point) {
+  /**
+   * What a routed source opened for one evaluation. The answer is computed from record keys and holds
+   * no node, so the document is not handed out: close this once those keys are read (QRY-804).
+   */
+  record ResolvedSource(@Nullable Item document,
+      TemporalAggregateRoute.@Nullable Point point) implements AutoCloseable {
+    @Override
+    public void close() {
+      SirixValidTimeScanExpr.releaseDocument(document);
+    }
   }
 
   static ResolvedSource resolveSource(final QueryContext ctx, final Tuple tuple,
       final SirixGroupAggregateExpr.RoutedSource routed) {
     if (routed.indexed() instanceof SirixValidTimeScanExpr scan) {
       final Item document = scan.document(ctx, tuple);
-      return new ResolvedSource(document, scan.aggregatePoint(ctx, tuple, document));
+      boolean resolved = false;
+      try {
+        final ResolvedSource source = new ResolvedSource(document, scan.aggregatePoint(ctx, tuple, document));
+        resolved = true;
+        return source;
+      } finally {
+        if (!resolved) {
+          SirixValidTimeScanExpr.releaseDocument(document);
+        }
+      }
     }
-    return new ResolvedSource(null, routed.indexed() == null
+    final TemporalAggregateRoute.Point point = routed.indexed() == null
         ? TemporalAggregateRoute.point(ctx, tuple, routed)
-        : null);
+        : null;
+    return new ResolvedSource(point == null
+        ? null
+        : point.document(), point);
   }
 
   /**
@@ -80,10 +102,10 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
       final SirixGroupAggregateExpr.RoutedSource routed) throws QueryException {
     if (routed.indexed() != null) {
       final RoutedKeys rows = routed.indexed() instanceof SirixValidTimeScanExpr scan
-          ? scan.routedKeys(ctx, tuple, scan.document(ctx, tuple))
+          ? scan.routedKeys(ctx, tuple)
           : routed.indexed() instanceof SirixValidTimeRangeExpr range
               ? range.routedKeys(ctx, tuple)
-              : ValidTimeIntervalIndex.routedKeys(routed.indexed().evaluate(ctx, tuple));
+              : ValidTimeIntervalIndex.takeRoutedKeys(routed.indexed().evaluate(ctx, tuple));
       return rows == null
           ? null
           : new RoutedRows(rows.keys(), rows.revision());
@@ -106,10 +128,15 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
       final JsonDBItem document = collection.getDocument(routed.resource(), txInstant);
       if (document == null || document.getResourceSession().getResourceConfig().getValidTimeConfig() == null) {
         diag("no document or no valid-time configuration");
+        SirixValidTimeScanExpr.releaseDocument(document);
         return null;
       }
-      return new RoutedRows(ValidTimeIntervalIndex.keys(document, validInstant, true),
-          document.getTrx().getRevisionNumber());
+      try {
+        return new RoutedRows(ValidTimeIntervalIndex.keys(document, validInstant, true),
+            document.getTrx().getRevisionNumber());
+      } finally {
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+      }
     } catch (final RuntimeException notServable) {
       diag("row resolution failed: " + notServable);
       return null;
@@ -177,13 +204,15 @@ record RoutedGroupRequest(String[] sourcePath, @Nullable PredicateNode predicate
   SirixVectorizedExecutor.@Nullable ServedGroups serve(final SirixExecutorProvider executorProvider,
       final QueryContext ctx, final Tuple tuple, final SirixGroupAggregateExpr.RoutedSource routed)
       throws QueryException {
-    final ResolvedSource source = resolveSource(ctx, tuple, routed);
-    final SirixVectorizedExecutor.ServedGroups aggregate =
-        TemporalAggregateRoute.serve(ctx, tuple, source.point(), this);
-    if (aggregate != null) {
-      return aggregate;
+    final RoutedRows rows;
+    try (ResolvedSource source = resolveSource(ctx, tuple, routed)) {
+      final SirixVectorizedExecutor.ServedGroups aggregate =
+          TemporalAggregateRoute.serve(ctx, tuple, source.point(), this);
+      if (aggregate != null) {
+        return aggregate;
+      }
+      rows = resolve(ctx, tuple, routed, source);
     }
-    final RoutedRows rows = resolve(ctx, tuple, routed, source);
     if (rows == null) {
       return null;
     }
