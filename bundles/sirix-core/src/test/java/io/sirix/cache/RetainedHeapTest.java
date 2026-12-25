@@ -52,6 +52,23 @@ final class RetainedHeapTest {
   @Verifies("MEM-303")
   void theChargeCoversAnIndirectPageAtEveryFillAndWindow(@ForAll @IntRange(min = 0, max = 1024) final int children,
       @ForAll @IntRange(min = 0, max = 31) final int fragments) {
+    assertIndirectPageCovered(children, fragments);
+  }
+
+  /**
+   * The same at both ends of every layout an indirect page has: up to 4 references, a bitmap, full.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 3, 8, 32})
+  @Verifies("MEM-303")
+  void theChargeCoversEveryLayoutOfAnIndirectPage(final int window) {
+    for (final int children : new int[] {0, 1, 4, 5, 64, 512, Constants.INP_REFERENCE_COUNT - 2,
+        Constants.INP_REFERENCE_COUNT - 1, Constants.INP_REFERENCE_COUNT}) {
+      assertIndirectPageCovered(children, window - 1);
+    }
+  }
+
+  private static void assertIndirectPageCovered(final int children, final int fragments) {
     final IndirectPage page = ParentPages.indirectPage(children, fragments);
     for (int i = 0; i < children; i++) {
       page.referenceAt(i); // builds what the page computes on its first read
