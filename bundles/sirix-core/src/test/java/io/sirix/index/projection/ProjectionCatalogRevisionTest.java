@@ -51,6 +51,7 @@ final class ProjectionCatalogRevisionTest {
   /** Revision 1 holds two records and no projection. */
   @BeforeEach
   void open() {
+    ProjectionIndexCatalog.clearCache();
     final Path file = directory.resolve("database");
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(file)));
     database = Databases.openJsonDatabase(file);
@@ -113,6 +114,19 @@ final class ProjectionCatalogRevisionTest {
     assertEquals(1, summaries[0], "the descendant root is resolved with the path summary");
     assertTrue(hasProjections(counted, 2));
     assertEquals(1, summaries[0]);
+  }
+
+  @Test
+  void aTruncationReleasesTheProjectionsItsResourceHadDecoded() {
+    commitProjection();
+    assertNotNull(ProjectionIndexCatalog.load(session, 2, DEFINITION));
+    assertEquals(1, ProjectionIndexCatalog.dataCacheSize());
+
+    try (JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.truncateTo(1);
+    }
+
+    assertEquals(0, ProjectionIndexCatalog.dataCacheSize());
   }
 
   private void commitProjection() {
