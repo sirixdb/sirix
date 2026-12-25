@@ -1,0 +1,74 @@
+# The forms of the HOT index's partial-key kernels against the plain loop (CONV-310), on hosted
+# machines with 128-bit vectors (AArch64) and with 256-bit or wider ones (x86-64).
+#
+# Started by hand only. A hosted machine is shared and noisy: the summary gives each form as a ratio
+# to the scalar form of the same round of the same job, for three rounds, and the bytes a call
+# allocates. It gives no time, and ratios of different jobs do not compare.
+name: HOT kernel benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      includes:
+        description: Regular expression of the benchmark methods to run.
+        required: true
+        default: HotPartialKeyKernelBenchmark
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  kernels:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: AArch64 Linux, id: aarch64-linux, runner: ubuntu-24.04-arm, jvm: '' }
+          - { name: AArch64 macOS, id: aarch64-macos, runner: macos-latest, jvm: '' }
+          - { name: x86-64 Linux, id: x86-64-linux, runner: ubuntu-latest, jvm: '' }
+          - { name: x86-64 Linux with 128-bit vectors, id: x86-64-linux-128, runner: ubuntu-latest, jvm: '-XX:MaxVectorSize=16' }
+    env:
+      INCLUDES: ${{ inputs.includes || 'HotPartialKeyKernelBenchmark' }}
+      KERNEL_JVM_ARGS: ${{ matrix.jvm }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history so Spotless can resolve the origin/main ratchet ref.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install JDK
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          # Not temurin like the other workflows: its AArch64 download answers HTTP 403.
+          distribution: 'zulu'
+          java-version: '25'
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      - name: Build the benchmarks
+        run: ./gradlew :sirix-benchmarks:jmhJar
+      - name: Run three rounds
+        run: |
+          for round in 1 2 3; do
+            java --enable-preview --add-modules jdk.incubator.vector -jar bundles/sirix-benchmarks/build/libs/*-jmh.jar \
+              "$INCLUDES" -prof gc -rf json -rff "round-$round.json" -v SILENT \
+              ${KERNEL_JVM_ARGS:+-jvmArgsAppend "$KERNEL_JVM_ARGS"}
+          done
+      - name: Report the ratios to the scalar form
+        run: |
+          {
+            echo "### ${{ matrix.name }}"
+            (lscpu 2> /dev/null || sysctl -n machdep.cpu.brand_string) | grep -m1 -iE 'model name|apple' || uname -m
+            python3 bundles/sirix-benchmarks/scalar_ratios.py round-*.json
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the rounds
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hot-kernels-${{ matrix.id }}
+          path: round-*.json
+          if-no-files-found: error
+          retention-days: 14
