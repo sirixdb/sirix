@@ -18,7 +18,8 @@ import static java.util.Objects.requireNonNull;
  * revert's target and the revert and the revert itself. This class walks the reverts at or before
  * the pin, newest first. For each revert {@code L} it keeps the stored entries after {@code L},
  * decides from the entry just before the revert whether {@code L} changed the node, and continues
- * with the history of revision {@code L - 1}, which the same step completes in turn.
+ * with the history of revision {@code L - 1}, which the same step completes in turn. It ends at the
+ * revision that created the node, which is the first entry stored: older reverts cost nothing.
  *
  * <p>
  * It exists only for a pin whose revision root carries a last-revert revision; {@link #of} returns
@@ -103,6 +104,13 @@ public final class RevertLineage implements AutoCloseable {
         descending.add(entries[index--]);
       }
       final boolean writtenLater = entries != null && index < entries.length - 1;
+      if (entries != null && entries[0] >= revert) {
+        // The first entry created the node (VER-104), here or later: no older revision held it.
+        if (index >= 0 && (writtenLater || exists(reader, nodeKey))) {
+          descending.add(revert);
+        }
+        break;
+      }
       // The write the revert republished, or its own; 0 when the node has none at the revert.
       final int republished = index >= 0
           ? entries[index]

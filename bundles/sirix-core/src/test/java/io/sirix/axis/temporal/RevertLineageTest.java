@@ -26,8 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * VER-207: how many storage readers a history read holds. Revision 1 holds a member, every even
- * revision up to 20 writes it and every odd one from 3 to 21 reverts to revision 1.
+ * VER-207: how many storage readers a history read holds and opens. Revision 1 holds a member,
+ * every even revision up to 20 writes it and every odd one from 3 to 21 reverts to revision 1.
  */
 @Verifies("VER-207")
 final class RevertLineageTest {
@@ -68,6 +68,68 @@ final class RevertLineageTest {
         }
       }
     }
+  }
+
+  /**
+   * The first stored entry is the revision that created the node (VER-104), so no revert before it
+   * can have changed the node: the read opens no revision from before the creation.
+   */
+  @Test
+  void aReadOpensNoRevisionFromBeforeTheNodeWasCreated() {
+    final Path path = directory.resolve("created-later");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+      try (final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        write(session);
+        final long before;
+        final long within;
+        final long removed;
+        final long never;
+        final long after;
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          before = insert(writer, "before");
+          writer.commit(); // 22
+          writer.revertTo(1);
+          within = insert(writer, "within");
+          removed = insert(writer, "removed");
+          never = insert(writer, "never");
+          assertTrue(writer.moveTo(never));
+          writer.remove();
+          writer.commit(); // 23, a revert that takes "before" away
+          assertTrue(writer.moveTo(removed));
+          writer.remove();
+          after = insert(writer, "after");
+          writer.commit(); // 24
+          assertTrue(writer.moveTo(after));
+          writer.setStringValue("changed");
+          writer.commit(); // 25
+        }
+        assertHistory(session, after, 0, 24, 25);
+        assertHistory(session, within, 0, 23);
+        assertHistory(session, removed, 0, 23, 24);
+        assertHistory(session, never, 0);
+        assertHistory(session, before, 1, 22, 23);
+      }
+    }
+  }
+
+  private static long insert(final JsonNodeTrx writer, final String name) {
+    assertTrue(writer.moveTo(1));
+    writer.insertObjectRecordAsLastChild(name, new StringValue("new"));
+    return writer.getNodeKey();
+  }
+
+  /** The history of a node, none for no revision, and the readers the read opens. */
+  private static void assertHistory(final JsonResourceSession session, final long node, final int readers,
+      final int... revisions) {
+    final int[] opened = new int[1];
+    try (final StorageEngineReader pin = session.beginStorageEngineReader()) {
+      assertArrayEquals(revisions.length == 0
+          ? null
+          : revisions, RecordRevisionsLookup.revisionsFor(observed(pin, session, opened, new int[1]), node));
+    }
+    assertEquals(readers, opened[0], "readers opened for node " + node);
   }
 
   private static void write(final JsonResourceSession session) {

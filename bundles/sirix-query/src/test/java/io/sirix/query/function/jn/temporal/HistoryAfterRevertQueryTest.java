@@ -8,22 +8,31 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.io.IOStorage;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.spec.Verifies;
+import io.sirix.utils.CommitTimestamps;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -143,6 +152,40 @@ final class HistoryAfterRevertQueryTest {
     assertEquals("5", query("sdb:revision(jn:last-existing(" + item(A, 2) + "))"));
   }
 
+  /**
+   * The newest revision holds the node, so {@code jn:last-existing} needs no history: a revision
+   * before a revert that retention has pruned, which the history does need, does not matter.
+   */
+  @Test
+  void lastExistingOfANodeInTheNewestRevisionReadsNoHistory(@TempDir final Path directory) throws IOException {
+    final Path path = directory.resolve(DB);
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final Path revisions;
+    final long timestampMicros;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      write(database, RES, true);
+      try (final JsonResourceSession session = database.beginResourceSession(RES);
+          final JsonNodeReadOnlyTrx second = session.beginNodeReadOnlyTrx(2)) {
+        revisions = session.getResourceConfig().getResource().resolve("data").resolve(IOStorage.REVISIONS_FILENAME);
+        timestampMicros = CommitTimestamps.toEpochMicros(second.getRevisionTimestamp());
+      }
+    }
+    final ByteBuffer pruned = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE);
+    try (final FileChannel channel = FileChannel.open(revisions, StandardOpenOption.WRITE)) {
+      IOStorage.writePrunedRevisionRecord(pruned, timestampMicros);
+      channel.write(pruned.flip(), IOStorage.revisionsFileOffset(2));
+    }
+    Databases.clearGlobalCaches();
+    try (final BasicJsonDBStore prunedStore = BasicJsonDBStore.newBuilder().location(directory).build();
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(prunedStore);
+        final SirixCompileChain compiler = SirixCompileChain.createWithJsonStore(prunedStore)) {
+      assertEquals("5", query(compiler, context, "sdb:revision(jn:last-existing(" + item(A, 1) + "))"));
+      assertThrows(SirixRevisionPrunedException.class,
+          () -> query(compiler, context, "count(sdb:item-history(" + item(A, 1) + "))"),
+          "fixture: the history needs the pruned revision");
+    }
+  }
+
   @Test
   void theTemporalFunctionsFollowANodeAcrossTheGap() {
     assertEquals("1 3", revisionsOf("jn:all-times(" + item(Z, 1) + ")"));
@@ -201,6 +244,10 @@ final class HistoryAfterRevertQueryTest {
   }
 
   private String query(final String query) {
+    return query(chain, ctx, query);
+  }
+
+  private static String query(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
     final var buf = IOUtils.createBuffer();
     try (final var serializer = new StringSerializer(buf)) {
       serializer.serialize(new Query(chain, query).execute(ctx));
