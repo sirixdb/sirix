@@ -159,6 +159,11 @@ The instructions were counted by stepping through the compiled code of one threa
 They vary between runs with the decisions of the compiler, so a range is given where runs differed.
 Bytes, chunks and heads come from the `count` stage of the kit, over the same content in both forms.
 
+That stage counts 29 operations. More than 2 % above main are the read calls of two of the 22 cold
+reads, the bytes of one, and the stored bytes of one of the seven writes. Allocation is lower in 23
+operations and within 2 % in 6. No read looks at more chunks or heads. All four entries are in the
+table.
+
 | Operation | Main | Now | How often |
 |---|---:|---:|---|
 | Decode a head of 1 part, instructions | 400 to 435 | 535 to 550 | each group read, each changed group |
@@ -172,7 +177,7 @@ Bytes, chunks and heads come from the `count` stage of the kit, over the same co
 | Write a group key of two integers | 85 to 90 | 260 to 300 | each group read by key, each changed group |
 | Write a part key | 35 | 105 to 135 | each chunk read or written |
 | List 20 heads with 169 parts, without reading a part | 96,000 to 98,000 | 84,000 to 117,000 | grouped reads |
-| Cold point read of SH1, sums, read calls | 8.7 | 11.0 | first read after the page cache is lost |
+| Cold point read of SH1, sums, read calls | 8.7 to 9.3 | 11.0 | first read after the page cache is lost |
 | Cold point read of SH1, extrema, read calls | 23.3 | 24.1 | the same |
 | Cold grouped read of the time-of-day store, bytes read | 13,864,287 | 14,837,718 | the same |
 | Publication of one changed record, 1,500 rows, bytes stored | 13,050 | 22,212 | 40 commits; see [below](#commits-of-one-record) |
