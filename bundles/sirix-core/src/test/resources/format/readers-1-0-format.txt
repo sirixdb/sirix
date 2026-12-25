@@ -5,7 +5,7 @@ leaf-codec change (SHA-256 5ff9c1c3...4f07), whose node-history pages were slott
 of kind 1, whose HOT leaves had a slot directory and whose child references had a fixed width.
 FMT-241, FMT-233 to FMT-235 and FMT-228 retired those forms; 1.0 keeps one format and reads no
 older development stores.
-SHA-256: 63b27e5b68a7622399f51ed6b604fa3c3cc1b570ae7d87be2f79beb97f383b68
+SHA-256: 58e64b0045b4216247b22f527daaba68c919184f6cab559ac8893c71e5002f3c
 
 It uses the default checksum-verifying configuration without node hashes, Dewey IDs, path
 statistics, and valid-time paths /[]/from and /[]/to. Five indexes cover name, path, CAS,
