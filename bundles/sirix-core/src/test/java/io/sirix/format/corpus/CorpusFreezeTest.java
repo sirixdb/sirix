@@ -29,7 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Freeze of the corpus")
 final class CorpusFreezeTest {
 
-  /** Members with a path in the settings that a reader follows, with a hidden second resource, and of XML. */
+  /**
+   * Members with a path in the settings that a reader follows, with a hidden second resource, and of
+   * XML.
+   */
   private static final Set<String> SMALL =
       Set.of("json-empty-array", "json-encrypted", "json-temporal-aggregate", "xml-reverted");
 
@@ -63,8 +66,7 @@ final class CorpusFreezeTest {
     CorpusFreeze.freeze(release, inventoryWithoutOpenRows(), small(), CorpusFreeze.MAX_BYTES);
 
     assertEquals(List.of("SHA256SUMS", "json-empty-array.zip", "json-encrypted.zip", "json-temporal-aggregate.zip",
-        "xml-reverted.zip"),
-        CorpusFiles.files(release));
+        "xml-reverted.zip"), CorpusFiles.files(release));
     final Map<String, String> sums = CorpusFiles.sums(release);
     assertEquals(4, sums.size());
     assertEquals(sums, CorpusFiles.actualSums(release));
@@ -105,9 +107,10 @@ final class CorpusFreezeTest {
              .stream()
              .filter(line -> !line.contains("| open: ") && !line.startsWith("| `extreme:empty-document`"))
              .toList());
-    final IllegalStateException refused =
-        assertThrows(IllegalStateException.class, () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory,
-            small().stream().filter(member -> member.name().equals("json-empty-array")).toList(), CorpusFreeze.MAX_BYTES));
+    final IllegalStateException refused = assertThrows(IllegalStateException.class,
+        () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory,
+            small().stream().filter(member -> member.name().equals("json-empty-array")).toList(),
+            CorpusFreeze.MAX_BYTES));
     assertTrue(refused.getMessage().contains("json-empty-array holds extreme:empty-document"), refused::getMessage);
     assertNothingWritten();
   }
@@ -116,8 +119,8 @@ final class CorpusFreezeTest {
   void archivesThatAreTooLargeStopTheFreeze() throws IOException {
     assertEquals(8 * 1024 * 1024, CorpusFreeze.MAX_BYTES);
     final CorpusInventory inventory = inventoryWithoutOpenRows();
-    final IllegalStateException refused = assertThrows(IllegalStateException.class,
-        () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory,
+    final IllegalStateException refused =
+        assertThrows(IllegalStateException.class, () -> CorpusFreeze.freeze(temporary.resolve("1.0"), inventory,
             small().stream().filter(member -> member.name().equals("json-empty-array")).toList(), 1_000));
     assertTrue(refused.getMessage().contains("more than 1000"), refused::getMessage);
     assertNothingWritten();

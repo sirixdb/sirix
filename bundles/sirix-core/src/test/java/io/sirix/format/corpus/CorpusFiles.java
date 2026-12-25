@@ -134,7 +134,10 @@ final class CorpusFiles {
 
   // ------------------------------------------------------------------------------------ archive
 
-  /** Packs a member with its empty directories, which a resource needs; the same files give the same archive. */
+  /**
+   * Packs a member with its empty directories, which a resource needs; the same files give the same
+   * archive.
+   */
   static void pack(final Path directory, final Path archive) throws IOException {
     try (OutputStream file = Files.newOutputStream(archive); ZipOutputStream out = new ZipOutputStream(file)) {
       out.setLevel(9);
@@ -216,7 +219,9 @@ final class CorpusFiles {
     }
   }
 
-  /** The directories below a directory as sorted paths with slashes, each behind the one it lies in. */
+  /**
+   * The directories below a directory as sorted paths with slashes, each behind the one it lies in.
+   */
   private static List<String> directories(final Path directory) throws IOException {
     try (Stream<Path> files = Files.walk(directory)) {
       return files.filter(file -> !file.equals(directory) && Files.isDirectory(file))

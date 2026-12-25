@@ -138,7 +138,8 @@ final class CorpusFreeze {
       throw new IllegalStateException("The inventory does not fit the code:\n" + String.join("\n", problems));
     }
     final Path release = releases.resolve(arguments[0]);
-    freeze(release, inventory, CorpusMembers.all().stream().filter(member -> !frozen.contains(member.name())).toList(), MAX_BYTES);
+    freeze(release, inventory, CorpusMembers.all().stream().filter(member -> !frozen.contains(member.name())).toList(),
+        MAX_BYTES);
     System.out.println("Frozen: " + release);
     // Cleaner threads of the engine would keep the process alive.
     System.exit(0);

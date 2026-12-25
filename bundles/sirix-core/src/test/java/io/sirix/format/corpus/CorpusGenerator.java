@@ -64,7 +64,8 @@ final class CorpusGenerator {
     final List<String> command = new ArrayList<>();
     command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
     command.addAll(List.of("-Xmx1g", "--enable-preview", "--enable-native-access=ALL-UNNAMED", "--add-modules",
-        "jdk.incubator.vector", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Dsirix.allocator.maxSize=256M"));
+        "jdk.incubator.vector", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+        "-Dsirix.allocator.maxSize=256M"));
     command.addAll(profile.jvmArguments());
     command.addAll(List.of("-cp", System.getProperty("java.class.path"), CorpusGenerator.class.getName(),
         directory.toAbsolutePath().toString()));
@@ -79,7 +80,7 @@ final class CorpusGenerator {
       }
       if (!finished || process.exitValue() != 0) {
         throw new IllegalStateException("The writer of profile " + profile + " failed:\n"
-            // A process writes in the encoding of its platform; an unknown byte must not hide the reason.
+        // A process writes in the encoding of its platform; an unknown byte must not hide the reason.
             + new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
       }
     } finally {
@@ -93,7 +94,8 @@ final class CorpusGenerator {
    * @param arguments the output directory and the names of the members to write
    */
   public static void main(final String[] arguments) throws Exception {
-    // Without aliases: the engine makes a key only for an encryption handler that names the resolved path.
+    // Without aliases: the engine makes a key only for an encryption handler that names the resolved
+    // path.
     final Path directory = Path.of(arguments[0]).toRealPath();
     final List<String> names = List.of(arguments).subList(1, arguments.length);
     for (final CorpusMember member : CorpusMembers.all()) {
