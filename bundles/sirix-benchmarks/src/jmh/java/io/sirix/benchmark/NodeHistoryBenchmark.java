@@ -62,7 +62,7 @@ public class NodeHistoryBenchmark {
   @State(Scope.Benchmark)
   public static class Store {
 
-    @Param({"READINGS", "ALTERNATING", "MIXED", "COUNTERS", "HISTORIES", "SHARED"})
+    @Param({"READINGS", "ALTERNATING", "MIXED", "COUNTERS", "HISTORIES", "SHARED", "BURSTS"})
     public String shape;
 
     /** Members of the array. */

@@ -22,6 +22,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Random;
 import java.util.function.LongPredicate;
@@ -158,6 +159,37 @@ final class NodeHistoryStores {
       @Override
       long numberKey(final long first, final int size, final long index) {
         return first + Math.floorMod(index * SPREAD, size / GROUP) * (long) GROUP;
+      }
+    },
+
+    /**
+     * Every number changes in bursts of its own: again 1 to 3 commits after a change or, after one in
+     * nine, up to 90. After 1,000 commits it has some 140 revisions. The wide gaps are stored apart
+     * from the narrow ones, and putting them back is what a read of a list spends most on.
+     */
+    BURSTS {
+      @Override
+      int members(final int size) {
+        return Math.max(size / 32, 2_048);
+      }
+
+      @Override
+      void change(final JsonNodeTrx wtx, final long first, final int size, final Random random) {
+        final int[] next = new int[size];
+        Arrays.setAll(next, member -> random.nextInt(90));
+        for (int commit = 0; commit < 1_000; commit++) {
+          final int now = commit;
+          update(wtx, first, size, key -> {
+            final int member = (int) (key - first);
+            if (next[member] != now) {
+              return false;
+            }
+            next[member] += 1 + random.nextInt(random.nextInt(9) == 0
+                ? 90
+                : 3);
+            return true;
+          }, random);
+        }
       }
     };
 

@@ -30,9 +30,10 @@
 # `count`, `warm` and `commit` matter most: the page is smaller and is not expanded on a read, so a
 # cold read has the least to lose. Watch ALTERNATING and MIXED, the shapes with the most runs and
 # lists per page, HISTORIES, in which every node has a long list of its own, SHARED, whose long lists
-# have only their ends in common, which main compresses and the candidate does not, and commitOne,
-# which reads, unpacks and writes one page of the index. documentScan reads no node history. It is the
-# control: a difference there comes from the machine or the build.
+# have only their ends in common, which main compresses and the candidate does not, BURSTS, whose lists
+# are the slowest to decode, and commitOne, which reads, unpacks and writes one page of the index.
+# documentScan reads no node history. It is the control: a difference there comes from the machine or
+# the build.
 #
 # This is a measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet
 # machine. A pair whose machine was busy before either of its processes is recorded as rejected and
@@ -41,7 +42,7 @@
 #
 # Environment:
 #   SIZE               members of each store's array (default 300000)
-#   SHAPES             default "READINGS ALTERNATING MIXED COUNTERS HISTORIES SHARED"
+#   SHAPES             default "READINGS ALTERNATING MIXED COUNTERS HISTORIES SHARED BURSTS"
 #   HEAP               heap of every measured process (default 4g)
 #   CPUS               a CPU list for `taskset`, such as the performance cores 0-11 (default: all)
 #   MAX_BUSY_PERCENT   default 5           MAX_ATTEMPTS  default 40 pairs per campaign
@@ -58,8 +59,12 @@
 #   SIRIX_BENCH_LEDGER default <output>/ledger.jsonl; name the shared ledger for a run that counts as
 #                      evidence. RUNNER is passed to the ledger as `--runner`
 #
-# How long a stage took on 4 shared cores with 16 GB, SIZE=@SIZE@ and PAIRS=1 (not a measurement):
-#   @TIMES@
+# How long a stage took on 4 shared cores with 16 GB, SIZE=20000, HEAP=2g, PAIRS=1, COUNT_ROUNDS=1 and
+# COUNT_SCALE=10, with the first six stores (not a measurement; BURSTS adds about a sixth):
+#   build 157 s   stores 247 s   answers 1 s   count 2153 s   warm 1981 s   cold 60 s   commit 351 s
+#   alloc 35 s
+# That container has no hardware counters: `count` ran there with COUNT_EVENTS=task-clock:u,page-faults:u,
+# so the first run with the default events is the one on the measuring machine.
 set -euo pipefail
 
 usage() {
@@ -89,7 +94,7 @@ for stage in "${stages[@]}"; do
 done
 
 size=${SIZE:-300000}
-read -r -a shapes <<< "${SHAPES:-READINGS ALTERNATING MIXED COUNTERS HISTORIES SHARED}"
+read -r -a shapes <<< "${SHAPES:-READINGS ALTERNATING MIXED COUNTERS HISTORIES SHARED BURSTS}"
 shape_list=$(IFS=,; echo "${shapes[*]}")
 heap=${HEAP:-4g}
 max_busy=${MAX_BUSY_PERCENT:-5}
