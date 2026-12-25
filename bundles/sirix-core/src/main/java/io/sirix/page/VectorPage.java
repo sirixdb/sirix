@@ -92,6 +92,27 @@ public final class VectorPage extends AbstractForwardingPage implements IndexRoo
     this.currentMaxLevelsOfIndirectPages = currentMaxLevelsOfIndirectPages;
   }
 
+  /**
+   * Copy constructor for the page a commit changes, so that readers of the former revision keep
+   * theirs. A page has one of two forms: {@link #createVectorIndexTree} adds no index beyond the
+   * capacity of a {@link BitmapReferencesPage}.
+   *
+   * @param other the page to copy
+   */
+  public VectorPage(final VectorPage other) {
+    final Page otherDelegate = other.delegate;
+    if (otherDelegate instanceof ReferencesPage4 ref) {
+      this.delegate = new ReferencesPage4(ref);
+    } else if (otherDelegate instanceof BitmapReferencesPage bitmap) {
+      this.delegate = new BitmapReferencesPage(otherDelegate, bitmap.getBitmap());
+    } else {
+      throw new IllegalStateException(
+          "Unknown VectorPage delegate type, cannot clone: " + otherDelegate.getClass().getName());
+    }
+    this.maxNodeKeys = new Int2LongOpenHashMap(other.maxNodeKeys);
+    this.currentMaxLevelsOfIndirectPages = new Int2IntOpenHashMap(other.currentMaxLevelsOfIndirectPages);
+  }
+
   @Override
   public boolean setOrCreateReference(final int offset, final PageReference pageReference) {
     delegate = PageUtils.setReference(delegate, offset, pageReference);

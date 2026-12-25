@@ -134,23 +134,17 @@ public final class PageBackedVectorStore implements VectorStore {
     final RevisionRootPage revisionRootPage = storageEngineWriter.getActualRevisionRootPage();
     final PageReference vectorPageRef = revisionRootPage.getVectorPageReference();
 
-    // Get the VectorPage: if never written to disk, it may still be set on the reference
-    // from RevisionRootPage's constructor. If it's been committed and reloaded,
-    // load it from the storage engine. If neither, create a fresh VectorPage.
-    VectorPage vectorPage;
-    if (vectorPageRef.getPage() != null) {
-      vectorPage = (VectorPage) vectorPageRef.getPage();
-    } else if (vectorPageRef.getKey() != Constants.NULL_ID_LONG || vectorPageRef.getLogKey() != Constants.NULL_ID_INT) {
-      // Page has been written to disk or is in TIL — load it.
+    final VectorPage vectorPage;
+    if (vectorPageRef.getKey() != Constants.NULL_ID_LONG || vectorPageRef.getLogKey() != Constants.NULL_ID_INT) {
+      // Committed, or already in the log: the writer hands out the copy that this commit writes.
       vectorPage = storageEngineWriter.getVectorPage(revisionRootPage);
     } else {
-      // Page has never been written — create fresh.
-      vectorPage = new VectorPage();
-      vectorPageRef.setPage(vectorPage);
+      // Never written. RevisionRootPage may have set an empty page on the reference.
+      vectorPage = vectorPageRef.getPage() instanceof VectorPage unwritten
+          ? unwritten
+          : new VectorPage();
+      storageEngineWriter.appendLogRecord(vectorPageRef, PageContainer.getInstance(vectorPage, vectorPage));
     }
-
-    // Add the VectorPage to the TIL so it gets committed.
-    storageEngineWriter.appendLogRecord(vectorPageRef, PageContainer.getInstance(vectorPage, vectorPage));
 
     // Create the index tree (document root at key 0).
     vectorPage.createVectorIndexTree(databaseType, storageEngineWriter, indexNumber, storageEngineWriter.getLog());
