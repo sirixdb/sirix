@@ -1255,10 +1255,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  /** The resource's settings, or {@code null} if the session does not give them, as a closed one. */
+  /**
+   * The settings that identify the session's resource, or {@code null} if the session does not give
+   * them, as a closed one, or they name no directory.
+   */
   private static @Nullable ResourceConfiguration configurationOf(final JsonResourceSession session) {
     try {
-      return session.getResourceConfig();
+      final ResourceConfiguration configuration = session.getResourceConfig();
+      return configuration == null || configuration.getResource() == null
+          ? null
+          : configuration;
     } catch (final RuntimeException e) {
       return null;
     }
