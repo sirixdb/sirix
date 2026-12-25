@@ -204,7 +204,7 @@ final class ShellOutputTest {
       final String source = "xn:diff('shop','resource1',1,2)";
       final String nl = System.lineSeparator();
       final String patch = "let $doc := xn:doc('shop','resource1', 1)" + nl + "return (" + nl
-          + "  replace value of node sdb:select-item($doc, " + textKey + ") with \"C:\\\"," + nl
+          + "  replace value of node sdb:select-item($doc, " + textKey + ") with 'C:\\'," + nl
           + "  delete nodes sdb:select-item($doc, " + deletedKey + ")" + nl + ")" + nl;
       for (final ShellPalette palette : ShellPalette.values()) {
         final StringWriter out = new StringWriter();
@@ -222,7 +222,7 @@ final class ShellOutputTest {
         assertTrue(out.toString().contains(palette.red() + "delete" + palette.reset()), out.toString());
         if (palette.enabled()) {
           final var styled = AttributedString.fromAnsi(out.toString());
-          final int value = styled.toString().indexOf("\"C:\\\"");
+          final int value = styled.toString().indexOf("'C:\\'");
           for (int i = value; i < value + 5; i++)
             assertEquals(AttributedString.fromAnsi(palette.green() + "X").styleAt(0), styled.styleAt(i));
         }

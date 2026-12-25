@@ -519,7 +519,7 @@ and [cache budgets](#4-cache-budgets) when sizing a production deployment.
 | Slow LZ77 decompression | confirm `libsirix_lz77.so` extracted (look for `SirixLZ77NativeDecoder loaded` at INFO). |
 | `No read-write transaction available` (5s timeout) | another writer is open on this resource session — close it first (§ 10.1). |
 | Process-level slowdown after writer churn | check whether a writer was orphaned without `close()`; the deprecated `finalize`-based detector was replaced by Cleaner — leak warnings now appear at WARN with `NodeStorageEngineWriter FINALIZED WITHOUT CLOSE`. |
-| Concurrent reader-open contention | Sirix 1.0.0-alpha5 onwards drops `synchronized` on `beginNodeReadOnlyTrx`; if you see throughput plateau, profile with `jfr`. |
+| Concurrent reader-open contention | `beginNodeReadOnlyTrx` builds its reader outside any lock but takes the session monitor to register it, so it queues behind `beginNodeTrx` and `close()` on the same session ([Inv 4c](formal-verification.md#4-abstractresourcesessionbeginnodereadonlytrx--registration-under-the-session-monitor)); if you see throughput plateau, profile with `jfr`. |
 
 ---
 

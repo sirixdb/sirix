@@ -74,8 +74,11 @@ for `insert` and `append`, orange for `replace` and `rename`, and red for `delet
 replacement followed by `jn:diff` through the terminal output entry point.
 XML operation words receive these colours only at the start of a patch operation: the
 beginning of output or after an opening parenthesis, comma or semicolon outside strings,
-markup and value constructors. Attribute names (including qualified and hyphenated names),
-paths and other operand words remain uncoloured. JSON operation colours apply to keys only.
+markup and value constructors. Bare attribute names (hyphenated ones included), paths and
+other operand words remain uncoloured. A name the patch carries inside a string takes the
+string colour instead: an `xn:diff` script declares no prefix, so a name in a namespace
+arrives as `attribute { QName("uri", "p:local") }` (QRY-901) and both literals are green.
+JSON operation colours apply to keys only.
 XML patch numbers are coloured at item boundaries, including revision/node-key arguments;
 digits and hyphens inside names remain uncoloured.
 Whitespace, split writes and flushes preserve operation positions; finish resets them.
