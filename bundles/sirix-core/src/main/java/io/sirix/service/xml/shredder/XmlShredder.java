@@ -118,6 +118,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
      */
     private ShredderCommit commit = ShredderCommit.NOCOMMIT;
 
+    /** The node the caller removes after the import. */
+    private long replacedNodeKey = RootElementRule.NO_REPLACED_NODE;
+
     /**
      * Constructor.
      *
@@ -164,6 +167,19 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     }
 
     /**
+     * State that the import takes the place of a node which the caller removes afterwards. If that node
+     * is the root element, the imported element may become the new one; without this the import is
+     * refused, because the document has a root element while it runs.
+     *
+     * @param nodeKey the key of the node the caller removes after the import
+     * @return this builder instance
+     */
+    public Builder replacing(final long nodeKey) {
+      replacedNodeKey = nodeKey;
+      return this;
+    }
+
+    /**
      * Build an instance.
      *
      * @return {@link XmlShredder} instance
@@ -179,7 +195,7 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    * @param builder builder reference
    */
   private XmlShredder(final Builder builder) {
-    super(builder.wtx, builder.insert);
+    super(builder.wtx, builder.insert, builder.replacedNodeKey);
     wtx = builder.wtx;
     reader = builder.reader;
     insert = builder.insert;
@@ -197,7 +213,15 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    try {
+      insertNewContent();
+    } catch (final RuntimeException | Error failure) {
+      // A part of the content must never be committed (JAPI-304).
+      if (hasInserted()) {
+        wtx.markRollbackOnly(failure);
+      }
+      throw failure;
+    }
     commit.commit(wtx);
     return revision;
   }

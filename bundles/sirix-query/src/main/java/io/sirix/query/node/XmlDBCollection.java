@@ -43,22 +43,26 @@ public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporal
   int getID();
 
   /**
-   * Add a resource to the collection from a subtree parser.
+   * Add a resource to the collection from a subtree parser. Under the name of an existing resource,
+   * the document is inserted into that resource. A failed call commits nothing.
    *
    * @param resourceName the resource name
    * @param parser the subtree parser
    * @return the stored document node
+   * @throws IllegalStateException if the resource exists and has a root element (JAPI-304)
    */
   XmlDBNode add(String resourceName, NodeSubtreeParser parser);
 
   /**
-   * Add a resource to the collection from a subtree parser with a custom commit.
+   * Add a resource to the collection from a subtree parser with a custom commit. Under the name of an
+   * existing resource, the document is inserted into that resource. A failed call commits nothing.
    *
    * @param resourceName the resource name
    * @param parser the subtree parser
    * @param commitMessage the commit message
    * @param commitTimestamp the commit timestamp
    * @return the stored document node
+   * @throws IllegalStateException if the resource exists and has a root element (JAPI-304)
    */
   XmlDBNode add(String resourceName, NodeSubtreeParser parser, String commitMessage, Instant commitTimestamp);
 
@@ -95,6 +99,8 @@ public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporal
   /**
    * Store {@code parser}'s document as the new resource {@code resourceName}, created under the
    * settings {@code options} chooses and committed with its commit metadata.
+   *
+   * @throws IllegalStateException if the resource exists and has a root element (JAPI-304)
    */
   void importResource(String resourceName, NodeSubtreeParser parser, XmlStoreOptions options);
 

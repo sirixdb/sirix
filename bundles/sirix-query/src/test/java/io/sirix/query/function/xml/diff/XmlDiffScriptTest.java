@@ -16,11 +16,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -126,6 +132,121 @@ final class XmlDiffScriptTest {
     assertScript(document, edit, operation);
   }
 
+  /**
+   * The root element gives way to another one. It is replaced and never inserted beside the old one,
+   * whatever happens to the nodes around it at the same time.
+   */
+  @Test
+  void aNewRootElementReplacesTheOldOneWhateverChangesBesideIt() {
+    final Consumer<XmlNodeTrx> newRoot = at(1, writer -> writer.replaceNode(XmlShredder.createStringReader("<s/>")));
+    assertScript("before", "<r><a/></r>", writer -> {
+      at(1, w -> w.insertCommentAsLeftSibling("c")).accept(writer);
+      newRoot.accept(writer);
+    }, "insert nodes <!--c--> as first into sdb:select-item($doc, 0)",
+        "replace node sdb:select-item($doc, 1) with <s/>");
+    assertScript("behind", "<r><a/></r>", writer -> {
+      at(1, w -> w.insertCommentAsRightSibling("c")).accept(writer);
+      newRoot.accept(writer);
+    }, "insert nodes <!--c--> after sdb:select-item($doc, 1)", "replace node sdb:select-item($doc, 1) with <s/>");
+  }
+
+  /**
+   * The nodes that stay on their side of the root element have no operation of their own, whatever
+   * happens to the nodes next to them.
+   */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(delimiter = '|',
+      value = {"replace|", "insert before|insert nodes <!--n--> before sdb:select-item($doc, 2)",
+          "insert behind|insert nodes <!--n--> before sdb:select-item($doc, 5)",
+          "update before|replace value of node sdb:select-item($doc, 1) with \"n\"",
+          "update behind|replace value of node sdb:select-item($doc, 5) with \"n\"",
+          "delete before|delete nodes sdb:select-item($doc, 1)", "delete behind|delete nodes sdb:select-item($doc, 5)"})
+  void theNodesThatStayBesideAReplacedRootElementAreNotWritten(final String edit, final String operation) {
+    // The nodes in document order: 1 and 2 before the root element 3, 5 and 4 behind it.
+    final XmlResourceSession session = replay.create(RESOURCE, "<!--a--><?p x?><r/>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      at(3, w -> w.insertPIAsRightSibling("q", "y")).accept(writer);
+      at(3, w -> w.insertCommentAsRightSibling("b")).accept(writer);
+      writer.commit();
+      at(3, w -> w.replaceNode(XmlShredder.createStringReader("<s/>"))).accept(writer);
+      switch (edit) {
+        case "insert before" -> at(1, w -> w.insertCommentAsRightSibling("n")).accept(writer);
+        case "insert behind" -> at(5, w -> w.insertCommentAsLeftSibling("n")).accept(writer);
+        case "update before" -> at(1, w -> w.setValue("n")).accept(writer);
+        case "update behind" -> at(5, w -> w.setValue("n")).accept(writer);
+        case "delete before" -> at(1, XmlNodeTrx::remove).accept(writer);
+        case "delete behind" -> at(5, XmlNodeTrx::remove).accept(writer);
+        default -> {
+          // The root element is the only difference.
+        }
+      }
+      writer.commit();
+    }
+
+    final String script = replay.diff(RESOURCE, 2, 3);
+
+    final List<String> operations = script.lines().filter(line -> line.startsWith("  ")).map(String::strip).toList();
+    final Set<String> expected = new HashSet<>(Set.of("replace node sdb:select-item($doc, 3) with <s/>"));
+    if (operation != null) {
+      expected.add(operation);
+    }
+    assertEquals(expected, operations.stream().map(line -> line.replaceAll(",$", "")).collect(Collectors.toSet()));
+    assertEquals(expected.size(), operations.size(), script);
+    final int result = replay.run(RESOURCE, script);
+    assertEquals(XmlDiffReplay.nodes(session, 3), XmlDiffReplay.nodes(session, result), script);
+  }
+
+  /**
+   * A document without a root element has none to replace: it is deleted, and inserted on the way
+   * back.
+   */
+  @Test
+  void aRootElementOnlyOneRevisionHasIsDeletedOrInserted() {
+    final XmlResourceSession session = replay.create(RESOURCE, "<!--a--><r/>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      at(2, XmlNodeTrx::remove).accept(writer);
+      writer.commit();
+    }
+    final Map<String, int[]> scripts = Map.of("  delete nodes sdb:select-item($doc, 2)", new int[] {1, 2},
+        "  insert nodes <r/> after sdb:select-item($doc, 1)", new int[] {2, 1});
+    scripts.forEach((operation, revisions) -> {
+      final String script = replay.diff(RESOURCE, revisions[0], revisions[1]);
+      assertEquals(List.of(operation), script.lines().filter(line -> line.startsWith("  ")).toList());
+      final int result = replay.run(RESOURCE, script);
+      assertEquals(XmlDiffReplay.nodes(session, revisions[1]), XmlDiffReplay.nodes(session, result), script);
+    });
+  }
+
+  /** A comment that is before the old root element and behind the new one changes its place. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aNodeThatChangesTheSideOfTheRootElementIsWrittenAnew(final boolean sameRoot) {
+    final XmlResourceSession session = replay.create(RESOURCE, "<r><a/></r>");
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveTo(1);
+      final long moved = writer.insertCommentAsLeftSibling("moved").getNodeKey();
+      writer.insertCommentAsLeftSibling("stays");
+      writer.commit();
+      if (sameRoot) {
+        writer.moveTo(1);
+        writer.moveSubtreeToRightSibling(moved);
+        writer.moveTo(1);
+        writer.setName(new QNm("s"));
+      } else {
+        writer.moveTo(1);
+        writer.remove();
+        writer.moveTo(moved);
+        writer.insertSubtreeAsLeftSibling(XmlShredder.createStringReader("<s/>"), XmlNodeTrx.Commit.No);
+      }
+      writer.commit();
+    }
+    for (final int[] direction : new int[][] {{2, 3}, {3, 2}}) {
+      final String script = replay.diff(RESOURCE, direction[0], direction[1]);
+      final int result = replay.run(RESOURCE, script);
+      assertEquals(XmlDiffReplay.nodes(session, direction[1]), XmlDiffReplay.nodes(session, result), script);
+    }
+  }
+
   @Test
   void anInsertionBeforeAReplacedNodeIsPlacedByTheNodeThatIsReplaced() {
     // b=3 gives way to z, which c=4 follows as before, and x comes in front of z.
@@ -136,6 +257,20 @@ final class XmlDiffScriptTest {
       writer.insertElementAsRightSibling(new QNm("z"));
       writer.insertElementAsLeftSibling(new QNm("x"));
     }, "insert nodes <x/> before sdb:select-item($doc, 3)", "replace node sdb:select-item($doc, 3) with <z/>");
+  }
+
+  /**
+   * A node whose right neighbour moved to another parent has no counterpart there: a replacement
+   * keeps the parent, so the new node is inserted and the old one deleted.
+   */
+  @Test
+  void aNodeInFrontOfAMovedNeighbourIsNotReplacedAcrossParents() {
+    assertScript("<r><a/><b/><c/></r>", writer -> {
+      at(2, w -> w.moveSubtreeToFirstChild(4)).accept(writer);
+      at(4, w -> w.insertElementAsLeftSibling(new QNm("x"))).accept(writer);
+      at(3, XmlNodeTrx::remove).accept(writer);
+    }, "insert nodes (<x/>, <c/>) as first into sdb:select-item($doc, 2)", "delete nodes sdb:select-item($doc, 3)",
+        "delete nodes sdb:select-item($doc, 4)");
   }
 
   @Test

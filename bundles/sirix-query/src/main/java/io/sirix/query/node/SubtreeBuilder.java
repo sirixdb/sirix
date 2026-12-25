@@ -10,6 +10,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.AbstractShredder;
+import io.sirix.service.xml.shredder.RootElementRule;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -58,7 +59,17 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
    */
   public SubtreeBuilder(final XmlDBCollection collection, final XmlNodeTrx wtx, final InsertPosition insertPos,
       final List<NodeSubtreeListener<? super AbstractTemporalNode<XmlDBNode>>> listeners) {
-    super(wtx, insertPos);
+    this(collection, wtx, insertPos, listeners, RootElementRule.NO_REPLACED_NODE);
+  }
+
+  /**
+   * Constructor for a tree that takes the place of a node the caller removes afterwards.
+   *
+   * @param replacedNodeKey the key of that node, or {@link RootElementRule#NO_REPLACED_NODE}
+   */
+  SubtreeBuilder(final XmlDBCollection collection, final XmlNodeTrx wtx, final InsertPosition insertPos,
+      final List<NodeSubtreeListener<? super AbstractTemporalNode<XmlDBNode>>> listeners, final long replacedNodeKey) {
+    super(wtx, insertPos, replacedNodeKey);
     this.collection = requireNonNull(collection);
     subtreeProcessor = new SubtreeProcessor<>(requireNonNull(listeners));
     this.wtx = requireNonNull(wtx);
@@ -74,6 +85,14 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
    */
   public long getStartNodeKey() {
     return startNodeKey;
+  }
+
+  /** Keeps the key of the first node the content brings, whatever its kind is. */
+  private void recordStartNode() {
+    if (first && hasInserted()) {
+      first = false;
+      startNodeKey = wtx.getNodeKey();
+    }
   }
 
   @Override
@@ -155,10 +174,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void comment(final Atomic content) throws DocumentException {
     try {
       processComment(content.asStr().stringValue());
-      if (first) {
-        first = false;
-        startNodeKey = wtx.getNodeKey();
-      }
+      recordStartNode();
       subtreeProcessor.notifyComment(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause());
@@ -169,6 +185,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void processingInstruction(final QNm target, final Atomic content) throws DocumentException {
     try {
       processPI(content.asStr().stringValue(), target.getLocalName());
+      recordStartNode();
       subtreeProcessor.notifyProcessingInstruction(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause());
@@ -183,10 +200,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       while (!namespaces.isEmpty()) {
         wtx.insertNamespace(namespaces.pop()).moveToParent();
       }
-      if (first) {
-        first = false;
-        startNodeKey = wtx.getNodeKey();
-      }
+      recordStartNode();
       final XmlDBNode node = new XmlDBNode(wtx, collection);
       parents.push(node);
       subtreeProcessor.notifyStartElement(node);
@@ -206,6 +220,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void text(final Atomic content) throws DocumentException {
     try {
       processText(content.stringValue());
+      recordStartNode();
       subtreeProcessor.notifyText(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause());

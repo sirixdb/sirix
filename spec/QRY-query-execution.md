@@ -742,10 +742,10 @@ fails, or returns only what it read - a configuration, record keys, a count, ato
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java)
-- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java)
+- **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java); [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java):`compareMovement`
+- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlMovedNeighbourDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlMovedNeighbourDiffTest.java); [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java); [XmlTopLevelNodeDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlTopLevelNodeDiffTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Partial, because two cases lie in how an update is applied, not in the script. A root element that is replaced while a comment or processing instruction stands beside it at the top level cannot be replaced: the engine refuses an element beside a top-level node (#1652). An empty comment inside an inserted element is dropped (#1686).
+- **Gap/note:** Partial, because one case lies in how an update is applied, not in the script: an empty comment inside an inserted element is dropped (#1686).
 
 `xn:diff($db, $resource, $rev1, $rev2)` MUST answer an XQuery update script that names the document
 of `$rev1`. Run on the unchanged resource, the script MUST produce a revision whose document equals
@@ -762,12 +762,23 @@ nodes that stay. From the definition above it follows that:
 
 - every node an operation addresses MUST exist in `$rev1`. An insertion MUST be placed by a sibling
   that stays or is replaced, or by the parent, and never by a node that `$rev1` does not hold;
+- a node MUST be replaced only by a node under the same parent. One that stands under another parent
+  is inserted there, and the old one is deleted, also when both have the same right neighbour because
+  that one moved;
 - inserted siblings that stand next to each other MUST keep their order;
 - an attribute MUST be addressed by the node that holds its name in `$rev1`, because insertions are
   applied before renames and deletions. An attribute removed and set again is a new value;
 - an element whose own namespace declarations changed MUST be replaced as a whole, since the XQuery
   Update Facility has no expression that changes them, and no other operation may address a node
   inside it;
+- when the root element of `$rev2` is another node than that of `$rev1`, or stands on the other side
+  of a comment or processing instruction beside it, the script MUST replace the root element. It MUST
+  NOT insert the new one and delete the old one, because insertions are applied first and a document
+  has at most one root element
+  ([JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element)). The
+  neighbours keep their places around it; one that changed the side is deleted and inserted again;
+- the nodes beside the root element MUST be compared like any other nodes, also when the first
+  top-level node did not change;
 - names in a namespace MUST carry their URI, because the script declares no prefix;
 - values and names MUST be written so that the query parser reads back exactly the same characters,
   including quotes, backslashes, ampersands, braces, carriage returns and other line ends, characters
