@@ -937,13 +937,20 @@ public enum VersioningType {
   private static boolean referenceShadowedByNewerInlineSlot(final KeyValueLeafPage target, final long[] filledBitmap,
       final long recordKey) {
     final int offset = StorageEngineReader.recordPageOffset(recordKey);
-    final MemorySegment slottedPage = target.getSlottedPage();
-    if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0
-        || slottedPage != null && !PageLayout.isSlotPopulated(slottedPage, offset)) {
+    if ((filledBitmap[offset >>> 6] & (1L << (offset & 63))) == 0) {
       return false;
     }
+    final MemorySegment slottedPage = slottedPageHolding(target, offset);
     return slottedPage != null && PageLayout.getRecordOnlyLength(slottedPage, offset) > 0
         && !target.isFusedOverflowDescriptor(offset);
+  }
+
+  /** The slotted page of {@code target}, or {@code null} if that slot of it is empty. */
+  private static @Nullable MemorySegment slottedPageHolding(final KeyValueLeafPage target, final int offset) {
+    final MemorySegment slottedPage = target.getSlottedPage();
+    return slottedPage != null && PageLayout.isSlotPopulated(slottedPage, offset)
+        ? slottedPage
+        : null;
   }
 
   public static VersioningType fromString(String versioningType) {
