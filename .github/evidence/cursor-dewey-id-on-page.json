@@ -4,17 +4,17 @@
     {
       "id": "fail-before-sirix-core-test-io.sirix.access.trx.node.cursordeweyidtest",
       "kind": "fail-before",
-      "commit": "e5b6e3f65dbf3856aaf8a8b92f2f9b952532bed3",
-      "base": "e3fb06d68130d270a4a722275cb49561e5244060",
+      "commit": "37c0eaed01ef881bbb12144b4ffd9dfea9d65e88",
+      "base": "1ca9f88794f98dd322c19311744560a34ecdb275",
       "task": ":sirix-core:test",
       "filter": "io.sirix.access.trx.node.CursorDeweyIdTest",
       "verdict": "proven",
       "head_exit": 0,
       "base_exit": 1,
-      "head_tests": 36,
+      "head_tests": 38,
       "head_failed": 0,
       "head_skipped": 0,
-      "base_tests": 36,
+      "base_tests": 38,
       "base_failed": 2
     }
   ]
