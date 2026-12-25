@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathsummarynamereusetest",
+      "kind": "fail-before",
+      "commit": "1691eef0fe57b9ceefcf3dea72cb71a79e20adae",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.index.path.summary.PathSummaryNameReuseTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 7,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 7,
+      "base_failed": 7
+    },
+    {
+      "id": "fail-before-sirix-core-test-io.sirix.index.path.summary.pathsummaryhistorypropertytest",
+      "kind": "fail-before",
+      "commit": "1691eef0fe57b9ceefcf3dea72cb71a79e20adae",
+      "base": "0f01d501ef29249915fb90a3c9609c55093b2c76",
+      "task": ":sirix-core:test",
+      "filter": "io.sirix.index.path.summary.PathSummaryHistoryPropertyTest",
+      "verdict": "proven",
+      "head_exit": 0,
+      "base_exit": 1,
+      "head_tests": 4,
+      "head_failed": 0,
+      "head_skipped": 0,
+      "base_tests": 4,
+      "base_failed": 4
+    }
+  ]
+}
