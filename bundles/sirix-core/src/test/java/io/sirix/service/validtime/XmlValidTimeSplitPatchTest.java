@@ -239,7 +239,7 @@ final class XmlValidTimeSplitPatchTest {
           """)
   void aMalformedPatchIsRefused(final String patch, final String message) {
     final ValidTimeSplitException refusal = refusal(VTP0006, () -> ValidTimeSplitPatch.forXml(json(patch)));
-    assertTrue(refusal.getMessage().startsWith("VTP0006: " + message), refusal.getMessage());
+    assertTrue(String.valueOf(refusal.getMessage()).startsWith("VTP0006: " + message), refusal.getMessage());
   }
 
   @ParameterizedTest
@@ -274,17 +274,20 @@ final class XmlValidTimeSplitPatchTest {
   @ParameterizedTest
   @ValueSource(strings = {"@a/b", "a/@b/c", "@a/@b", "@Q{u/v}a/b"})
   void anAttributeCanOnlyBeTheLastStep(final String path) {
-    assertTrue(refusal(VTP0006, () -> ValidTimeSplitPatch.forXml(
-        "[{\"op\":\"remove\",\"path\":\"" + path + "\"}]")).getMessage()
-                                                           .endsWith("has a path that goes on after an attribute"));
+    assertTrue(String.valueOf(refusal(VTP0006,
+        () -> ValidTimeSplitPatch.forXml("[{\"op\":\"remove\",\"path\":\"" + path + "\"}]")).getMessage())
+                     .endsWith("has a path that goes on after an attribute"));
   }
 
   @ParameterizedTest
   @ValueSource(
       strings = {"@xmlns", "a/@xmlns", "@Q{http://www.w3.org/2000/xmlns/}t", "Q{http://www.w3.org/2000/xmlns/}t"})
   void aNamespaceDeclarationIsNoAttribute(final String path) {
-    assertTrue(refusal(VTP0006, () -> ValidTimeSplitPatch.forXml("[{\"op\":\"add\",\"path\":\"" + path
-        + "\",\"value\":\"urn:x\"}]")).getMessage().endsWith("has a path that names a namespace declaration"));
+    assertTrue(String
+                     .valueOf(refusal(VTP0006,
+                         () -> ValidTimeSplitPatch.forXml(
+                             "[{\"op\":\"add\",\"path\":\"" + path + "\",\"value\":\"urn:x\"}]")).getMessage())
+                     .endsWith("has a path that names a namespace declaration"));
   }
 
   /** Only as an attribute is the name special. */
@@ -294,6 +297,7 @@ final class XmlValidTimeSplitPatchTest {
   }
 
   @Test
+  @SuppressWarnings("NullAway") // null on purpose
   void aMissingPatchIsAnArgumentError() {
     assertThrows(NullPointerException.class, () -> ValidTimeSplitPatch.forXml(null));
   }
@@ -303,7 +307,8 @@ final class XmlValidTimeSplitPatchTest {
     try (XmlRecords records = new XmlRecords(directory.resolve("database"), "<r><c a='1'/></r>")) {
       final ValidTimeSplitPatch patch =
           ValidTimeSplitPatch.forXml(json("[{'op':'replace','path':'@a','value':'2'},{'op':'remove','path':'b'}]"));
-      assertTrue(refusal(VTP0007, () -> patch.applyTo(records.wtx, 2)).getMessage().contains("operation 2 "));
+      assertTrue(
+          String.valueOf(refusal(VTP0007, () -> patch.applyTo(records.wtx, 2)).getMessage()).contains("operation 2 "));
       assertEquals("<c a='2'/>", StoredXml.read(records.wtx, 2));
     }
   }

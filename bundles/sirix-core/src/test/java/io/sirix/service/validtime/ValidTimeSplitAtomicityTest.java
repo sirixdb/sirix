@@ -148,7 +148,8 @@ final class ValidTimeSplitAtomicityTest {
   }
 
   private static void assertRollbackOnly(final JsonNodeTrx wtx) {
-    assertTrue(assertThrows(SirixUsageException.class, wtx::commit).getMessage().contains("rollback-only"));
+    assertTrue(
+        String.valueOf(assertThrows(SirixUsageException.class, wtx::commit).getMessage()).contains("rollback-only"));
     assertThrows(SirixUsageException.class, () -> wtx.commit("a message"));
     wtx.moveTo(1);
     assertThrows(SirixUsageException.class, wtx::insertObjectAsFirstChild);
@@ -169,10 +170,10 @@ final class ValidTimeSplitAtomicityTest {
         final ValidTimeSplitException refusal = assertThrows(ValidTimeSplitException.class,
             () -> ValidTimeSplit.update(records.wtx, KEYS, 0, 3, portion("Mar", "Jun"), each));
         assertEquals(ValidTimeSplitError.VTP0007, refusal.getCode());
-        assertTrue(refusal.getMessage()
-                          .contains("node key " + (each == patch
-                              ? 2
-                              : 7)));
+        assertTrue(String.valueOf(refusal.getMessage())
+                         .contains("node key " + (each == patch
+                             ? 2
+                             : 7)));
         assertRollbackOnly(records.wtx);
         records.wtx.rollback();
         assertNothingHappened(records);

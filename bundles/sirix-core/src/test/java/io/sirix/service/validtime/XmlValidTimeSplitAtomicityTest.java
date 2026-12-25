@@ -117,7 +117,8 @@ final class XmlValidTimeSplitAtomicityTest {
   }
 
   private static void assertRollbackOnly(final XmlNodeTrx wtx, final long[] keys) {
-    assertTrue(assertThrows(SirixUsageException.class, wtx::commit).getMessage().contains("rollback-only"));
+    assertTrue(
+        String.valueOf(assertThrows(SirixUsageException.class, wtx::commit).getMessage()).contains("rollback-only"));
     assertThrows(SirixUsageException.class, () -> wtx.commit("a message"));
     wtx.moveTo(1);
     assertThrows(SirixUsageException.class, () -> wtx.insertElementAsFirstChild(new QNm("x")));
@@ -184,7 +185,7 @@ final class XmlValidTimeSplitAtomicityTest {
       final ValidTimeSplitException refusal = assertThrows(ValidTimeSplitException.class,
           () -> ValidTimeSplit.update(records.wtx, keys, 0, 3, portion("Mar", "Jun"), patch));
       assertEquals(ValidTimeSplitError.VTP0007, refusal.getCode());
-      assertTrue(refusal.getMessage().contains("node key 7"), refusal.getMessage());
+      assertTrue(String.valueOf(refusal.getMessage()).contains("node key 7"), refusal.getMessage());
       assertRollbackOnly(records.wtx, keys);
       records.wtx.rollback();
       assertNothingHappened(records, document);
