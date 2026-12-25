@@ -159,7 +159,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   /**
    * Whether this writer has told its caller that the commit outcome is unknown. A close that follows
-   * such a report does not repeat it. {@code spec: TXN-705} clause 4
+   * such a report does not repeat it; a close without one completes and then reports.
+   * {@code spec: TXN-705} clause 4
    */
   private volatile boolean commitOutcomeUnknownReported;
 
@@ -340,15 +341,34 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     if (!afterCommitDelay.isZero()) {
       commitScheduler.scheduleWithFixedDelay(() -> {
         try {
-          runLocked(() -> {
-            if (!isClosed() && rollbackOnlyCause == null) {
-              commit("autoCommit", null);
-            }
-          });
+          runLocked(this::commitForTimer);
         } catch (final RetirementInProgressException refused) {
           LOGGER.debug("Timed commit deferred while database notifications retire");
         }
       }, afterCommitDelay.toMillis(), afterCommitDelay.toMillis(), TimeUnit.MILLISECONDS);
+    }
+  }
+
+  /**
+   * One tick of the timed auto-commit. The scheduler ends the schedule when a tick fails, and nobody
+   * sees the exception. The failure is therefore logged, and an unknown outcome stays untold: the
+   * next operation of the owner, or its close, reports it. {@code spec: TXN-705} clause 4
+   */
+  // An Error leaves the outcome as unreported as an exception does; it is rethrown.
+  @SuppressWarnings("java:S1181")
+  private void commitForTimer() {
+    if (isClosed() || rollbackOnlyCause != null) {
+      return;
+    }
+    final boolean reported = commitOutcomeUnknownReported;
+    try {
+      commit("autoCommit", null);
+    } catch (final RetirementInProgressException refused) {
+      throw refused;
+    } catch (final RuntimeException | Error failure) {
+      commitOutcomeUnknownReported = reported;
+      LOGGER.error("A timed commit failed; this transaction makes no further timed commit", failure);
+      throw failure;
     }
   }
 
@@ -947,9 +967,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
             hardenAndPublish(committingWriter, pendingUberPage, publishUpdateDiffs, committingHooks);
           } catch (final Throwable failure) {
             asyncCommitFailure = failure;
-            state = State.COMMITTED;
-            // spec: TXN-705 -- fence the writer at once: a mutation may come before any wait.
+            // spec: TXN-705 -- fence the writer at once: a mutation may come before any wait. The reason
+            // goes first, so that a mutation which sees the state also sees what to report.
             terminalIfCommitOutcomeUnknown();
+            state = State.COMMITTED;
           } finally {
             asyncCommitPermit.release();
           }
@@ -1990,10 +2011,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
   }
 
+  // An Error of a commit tells the caller as much as an exception does; it is rethrown.
+  @SuppressWarnings("java:S1181")
   private void runCommit(final Runnable work) {
     executionLock.lock();
     try {
       work.run();
+    } catch (final RuntimeException | Error failure) {
+      if (resourceSession.isCommitOutcomeUnknown()) {
+        // spec: TXN-705 clause 4 -- the caller learns the outcome now, so a close does not repeat it.
+        commitOutcomeUnknownReported = true;
+      }
+      throw failure;
     } finally {
       executionLock.unlock();
     }
@@ -2089,6 +2118,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     if (!abort && modificationCount > 0 && !outcomeUnknown) {
       final SirixUsageException dirty = new SirixUsageException("Must commit/rollback transaction first!");
       ShardedPageCache.rethrowCleanupFailure(ShardedPageCache.retainCleanupFailure(cleanupFailure, dirty));
+    }
+    if (outcomeUnknown && !commitOutcomeUnknownReported) {
+      // spec: TXN-705 clause 4 -- a timed commit failed and nobody was told: complete, then report.
+      commitOutcomeUnknownReported = true;
+      cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, resourceSession.unknownCommitOutcome());
     }
     if (cleanupFailure != null || (abort && modificationCount > 0)) {
       try {

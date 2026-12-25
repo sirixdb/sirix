@@ -8,7 +8,10 @@
   fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
   further force until the open database closes, what close does, how a reopen ends the fence, the
   resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
-  query store report. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
+  query store report. The first recovery after a reopen writes both beacons of the accepted frontier
+  again, so that the resolved outcome survives a power failure; a timed commit is reported by the next
+  operation or the close; and an operation refused because of another transaction's commit is told
+  apart from that commit. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
   moves from designed to partial; a failure inside hardening leaves
   [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure).
   [JAPI-106](JAPI-java-api.md#japi-106--errors-preserve-outcome-distinctions) gains the three

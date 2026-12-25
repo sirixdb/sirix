@@ -12,6 +12,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedByInterruptException;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -21,6 +23,7 @@ import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -130,7 +133,8 @@ final class DurabilityFenceTest {
 
     // An unknown outcome reported afterwards for another reason does not replace the first failure.
     final IllegalStateException later = new IllegalStateException("later");
-    final CommitOutcomeUnknownException unknown = fence.commitOutcomeUnknown(3, 1_700_000_000_000_000L, later);
+    final CommitOutcomeUnknownException unknown =
+        fence.commitOutcomeUnknown("shop", "orders", 3, 1_700_000_000_000_000L, later);
     assertSame(fatal, fence.failedBarrier());
     assertSame(later, unknown.getCause());
     assertSame(fatal, assertThrows(BarrierRefusedException.class, () -> guarded.force(true)).getCause());
@@ -143,15 +147,15 @@ final class DurabilityFenceTest {
     final DurabilityFence fence = DurabilityFence.of(resource);
     final FileChannel guarded = fence.guard(channel, false);
     assertFalse(fence.isFenced());
-    assertNull(fence.unknownOutcome());
+    assertNull(fence.unknownOutcome(true));
     assertFalse(fence.isUnknown(0));
 
     final IllegalStateException cause = new IllegalStateException("hardening failed without a failed barrier");
     final Instant timestamp = Instant.parse("2026-12-24T08:00:00.123456Z");
     final long micros = timestamp.getEpochSecond() * 1_000_000L + timestamp.getNano() / 1_000L;
-    final CommitOutcomeUnknownException first = fence.commitOutcomeUnknown(4, micros, cause);
+    final CommitOutcomeUnknownException first = fence.commitOutcomeUnknown("shop", "orders", 4, micros, cause);
     final CommitOutcomeUnknownException second =
-        fence.commitOutcomeUnknown(5, micros + 1L, new IllegalStateException("later"));
+        fence.commitOutcomeUnknown("shop", "orders", 5, micros + 1L, new IllegalStateException("later"));
 
     assertEquals(4, first.getRevision());
     assertEquals(timestamp, first.getCommitTimestamp());
@@ -159,10 +163,16 @@ final class DurabilityFenceTest {
     assertEquals(4, second.getRevision(), "the first unknown outcome is the one reported");
     assertEquals(timestamp, second.getCommitTimestamp());
     assertSame(cause, second.getCause());
-    final CommitOutcomeUnknownException report = fence.unknownOutcome();
+    final CommitOutcomeUnknownException report = fence.unknownOutcome(true);
     assertNotSame(first, report, "each refusal is its own exception");
     assertEquals(4, report.getRevision());
     assertSame(cause, report.getCause());
+    assertEquals("shop", report.getDatabaseName());
+    assertEquals("orders", report.getResourceName());
+    assertTrue(report.isRefusal());
+    assertFalse(fence.unknownOutcome(false).isRefusal());
+    assertFalse(first.isRefusal(), "the failed commit itself is no refusal");
+    assertFalse(second.isRefusal());
     assertTrue(fence.isFenced());
     assertFalse(fence.isUnknown(3), "a revision below the candidate was published before the failure");
     assertTrue(fence.isUnknown(4));
@@ -183,7 +193,7 @@ final class DurabilityFenceTest {
     doThrow(new IOException("EIO")).when(channel).force(true);
     assertSame(DurabilityFence.of(resource), DurabilityFence.of(resource.resolve("..").resolve("data")));
     assertThrows(IOException.class, () -> DurabilityFence.of(resource).guard(channel, false).force(true));
-    DurabilityFence.of(resource).commitOutcomeUnknown(1, 0L, new IOException("EIO"));
+    DurabilityFence.of(resource).commitOutcomeUnknown("shop", "orders", 1, 0L, new IOException("EIO"));
 
     DurabilityFence.of(neighbour).guard(neighbourChannel, false).force(true);
     verify(neighbourChannel, times(1)).force(true);
@@ -238,5 +248,87 @@ final class DurabilityFenceTest {
     guarded.close();
     assertFalse(guarded.isOpen());
     assertFalse(channel.isOpen(), "closing the guard closes the channel it wraps");
+  }
+
+  /**
+   * Clause 1: a barrier on a channel that is already closed is never issued, so nothing failed and
+   * the next channel of the resource works. An interrupt closes the channel inside a read or a write.
+   */
+  @Test
+  void aClosedChannelIsNoFailedBarrier() throws IOException {
+    final Path resource = directory.resolve("resource");
+    final DurabilityFence fence = DurabilityFence.of(resource);
+    for (final boolean writeThrough : new boolean[] {false, true}) {
+      final Path file = Files.createFile(directory.resolve("file-" + writeThrough));
+      final FileChannel interrupted = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+      final FileChannel guarded = fence.guard(interrupted, writeThrough);
+      Thread.currentThread().interrupt();
+      try {
+        assertThrows(ClosedByInterruptException.class, () -> guarded.read(ByteBuffer.allocate(8), 0L));
+      } finally {
+        assertTrue(Thread.interrupted());
+      }
+
+      assertFalse(guarded.isOpen(), "a guard is open as long as its channel is");
+      assertThrows(ClosedChannelException.class, () -> guarded.force(false));
+      assertThrows(ClosedChannelException.class, () -> guarded.write(ByteBuffer.allocate(8), 0L));
+      assertNull(fence.failedBarrier(), "no barrier was issued");
+    }
+
+    // The channel died before anybody touched the guard: the barrier itself finds out.
+    final FileChannel dead = FileChannel.open(directory.resolve("file-true"), StandardOpenOption.WRITE);
+    final FileChannel guardedDead = fence.guard(dead, true);
+    dead.close();
+    assertThrows(ClosedChannelException.class, () -> guardedDead.force(false));
+    assertFalse(guardedDead.isOpen());
+    assertNull(fence.failedBarrier());
+
+    final FileChannel next = mock(FileChannel.class);
+    fence.guard(next, false).force(true);
+    verify(next, times(1)).force(true);
+  }
+
+  /** An interrupt during a buffered write closes the guard; it fails no barrier. */
+  @Test
+  void anInterruptedBufferedWriteClosesTheGuard() throws IOException {
+    final DurabilityFence fence = DurabilityFence.of(directory.resolve("resource"));
+    final Path file = Files.createFile(directory.resolve("file"));
+    final FileChannel guarded = fence.guard(FileChannel.open(file, StandardOpenOption.WRITE), false);
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(ClosedByInterruptException.class, () -> guarded.write(ByteBuffer.allocate(8), 0L));
+    } finally {
+      assertTrue(Thread.interrupted());
+    }
+    assertFalse(guarded.isOpen());
+    assertNull(fence.failedBarrier());
+  }
+
+  /**
+   * An interrupt while the force runs leaves open whether it was carried out: that barrier failed.
+   */
+  @Test
+  void anInterruptDuringABarrierIsAFailedBarrier() throws IOException {
+    final Path file = Files.createFile(directory.resolve("file"));
+    final Path[] resources = {directory.resolve("forced"), directory.resolve("written")};
+    for (int index = 0; index < resources.length; index++) {
+      final boolean force = index == 0;
+      final DurabilityFence fence = DurabilityFence.of(resources[index]);
+      final FileChannel guarded = fence.guard(FileChannel.open(file, StandardOpenOption.WRITE), true);
+      Thread.currentThread().interrupt();
+      try {
+        assertThrows(ClosedByInterruptException.class, () -> {
+          if (force) {
+            guarded.force(true);
+          } else {
+            guarded.write(ByteBuffer.allocate(8), 0L);
+          }
+        });
+      } finally {
+        assertTrue(Thread.interrupted());
+      }
+      assertFalse(guarded.isOpen());
+      assertInstanceOf(ClosedByInterruptException.class, fence.failedBarrier());
+    }
   }
 }

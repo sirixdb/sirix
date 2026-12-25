@@ -220,6 +220,11 @@ public final class FaultInjectingWriter implements Writer {
     return this;
   }
 
+  @Override
+  public void rewriteBeacons(final int revision) {
+    delegate.rewriteBeacons(revision);
+  }
+
   /**
    * Forwarded, not defaulted. {@link Writer#supportsTruncateTo()} defaults to {@code true}, so a
    * decorator that stays silent CLAIMS a capability on behalf of a delegate that may not have it —

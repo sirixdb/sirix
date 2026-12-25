@@ -27,41 +27,68 @@ import static java.util.Objects.requireNonNull;
  * first cause, until the open database is closed. The failed force is never issued again.
  *
  * <p>
+ * {@link #isRefusal()} tells whose commit it is. It is {@code false} for the transaction whose own
+ * commit is in doubt. It is {@code true} for an operation that was refused because of another
+ * transaction's commit: that operation wrote nothing and can be repeated after the reopen.
+ *
+ * <p>
  * Do not retry the commit. Close the database, open it again and ask
  * {@code ResourceSession.resolveCommitOutcome(getRevision(), getCommitTimestamp())} which outcome
- * occurred. {@code spec: TXN-705}
+ * occurred. {@link #getDatabaseName()} and {@link #getResourceName()} name the resource to ask.
+ * {@code spec: TXN-705}
  */
 public final class CommitOutcomeUnknownException extends SirixRuntimeException {
 
   @Serial
   private static final long serialVersionUID = 1L;
 
+  private final String databaseName;
+
+  private final String resourceName;
+
   private final int revision;
 
   private final Instant commitTimestamp;
 
+  private final boolean refusal;
+
   /**
-   * Creates the report of a commit whose durability is unknown.
+   * Creates the exception for a commit whose durability is unknown.
    *
+   * @param databaseName the name of the database that holds the resource
+   * @param resourceName the name of the resource the commit wrote to
    * @param revision the candidate revision whose outcome is unknown; not negative
    * @param commitTimestamp the commit timestamp of the candidate revision
+   * @param refusal whether the operation that throws this was refused because of another
+   *        transaction's commit; see {@link #isRefusal()}
    * @param cause the first failure that made the outcome unknown
    * @throws IllegalArgumentException if {@code revision} is negative
-   * @throws NullPointerException if {@code commitTimestamp} or {@code cause} is {@code null}
+   * @throws NullPointerException if any other argument is {@code null}
    */
-  public CommitOutcomeUnknownException(final int revision, final Instant commitTimestamp, final Throwable cause) {
-    super(message(revision, requireNonNull(commitTimestamp, "commitTimestamp")), requireNonNull(cause, "cause"));
+  public CommitOutcomeUnknownException(final String databaseName, final String resourceName, final int revision,
+      final Instant commitTimestamp, final boolean refusal, final Throwable cause) {
+    super(message(requireNonNull(databaseName, "databaseName"), requireNonNull(resourceName, "resourceName"), revision,
+        requireNonNull(commitTimestamp, "commitTimestamp"), refusal), requireNonNull(cause, "cause"));
+    this.databaseName = databaseName;
+    this.resourceName = resourceName;
     this.revision = revision;
     this.commitTimestamp = commitTimestamp;
+    this.refusal = refusal;
   }
 
-  private static String message(final int revision, final Instant commitTimestamp) {
+  private static String message(final String databaseName, final String resourceName, final int revision,
+      final Instant commitTimestamp, final boolean refusal) {
     if (revision < 0) {
       throw new IllegalArgumentException("revision must not be negative: " + revision);
     }
-    return "The outcome of the commit of revision " + revision + " (commit timestamp " + commitTimestamp
-        + ") is unknown: its durability could not be determined. Do not retry the commit; close the database, "
-        + "reopen it and resolve the outcome with ResourceSession.resolveCommitOutcome.";
+    final String candidate = "the commit of revision " + revision + " (commit timestamp " + commitTimestamp
+        + ") of resource '" + resourceName + "' in database '" + databaseName + "'";
+    return refusal
+        ? "The operation was refused and wrote nothing: the outcome of " + candidate + ", which another "
+            + "transaction made, is unknown. Repeat the operation after the database has been closed and reopened."
+        : "The outcome of " + candidate + " is unknown: its durability could not be determined. Do not retry the "
+            + "commit; close the database, reopen it and resolve the outcome with "
+            + "ResourceSession.resolveCommitOutcome.";
   }
 
   /**
@@ -82,6 +109,39 @@ public final class CommitOutcomeUnknownException extends SirixRuntimeException {
       }
     }
     return null;
+  }
+
+  /**
+   * Whether the operation that threw this exception was refused because of another transaction's
+   * commit. Such an operation wrote nothing, and {@link #getRevision()} names a commit that is not
+   * its own: it may be repeated once the database has been closed and reopened. When this answers
+   * {@code false}, the commit is the caller's own, and whether it happened has to be resolved before
+   * anything is repeated.
+   *
+   * @return {@code true} for a refused operation, {@code false} for the transaction whose commit has
+   *         the unknown outcome
+   */
+  public boolean isRefusal() {
+    return refusal;
+  }
+
+  /**
+   * The name of the database that holds the resource.
+   *
+   * @return the database name
+   */
+  public String getDatabaseName() {
+    return databaseName;
+  }
+
+  /**
+   * The name of the resource whose commit has the unknown outcome. A caller that writes to several
+   * resources needs it to know which one to resolve.
+   *
+   * @return the resource name
+   */
+  public String getResourceName() {
+    return resourceName;
   }
 
   /**

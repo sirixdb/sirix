@@ -91,7 +91,8 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   CommitOutcomeUnknownException commitOutcomeUnknown(int revision, long commitTimestampMicros, Throwable cause);
 
   /**
-   * The report of the unknown commit outcome that fences this resource. {@code spec: TXN-705}
+   * The report of the unknown commit outcome that fences this resource, for the transaction whose
+   * commit it is. A writer admission is refused with another exception. {@code spec: TXN-705}
    *
    * @return a new exception naming the fenced candidate, or {@code null} if the resource is not
    *         fenced

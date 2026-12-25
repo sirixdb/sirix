@@ -71,6 +71,7 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * {@link ResourceSession#resolveCommitOutcome} with the revision and commit timestamp the exception
    * carries. With an asynchronous auto-commit the exception is thrown by the first operation that
    * waits for the failed commit, which can be a later mutation, {@code commit()} or {@code close()}.
+   * After a timed auto-commit it is thrown by the next operation; a {@code close()} completes first.
    * {@code spec: TXN-705}</li>
    * </ul>
    *

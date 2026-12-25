@@ -46,6 +46,23 @@
   resource is refused with the same report until the open database closes.
   `ResourceSession.resolveCommitOutcome` tells the outcome after the reopen. The callers report
   the unknown outcome and neither retry nor clean up destructively.
+- Second pass over the fix, before it was merged. `UnknownCommitOutcomeRecoveryTest` adds a model of
+  the page cache that a power failure empties, and found what the first tests could not see:
+  1. After the reopen the candidate revision was served from the operating system's cache and
+     reported as `COMMITTED`, and a later power failure removed it, although the next commit had built
+     on it. The first recovery now writes and forces both beacons of the accepted frontier again.
+  2. A truncation whose barrier failed left no recovery marker, so nothing did that for it.
+  3. The failure of a timed commit reached no caller, and close discarded the work silently.
+  4. An interrupt closed the writer's channel; the closed channel stayed in the pool, and the refused
+     force of a closed channel fenced a resource that had lost nothing.
+  5. The commit timestamp of the unknown revision selected that unpublished revision for reads.
+  6. A pipelined writer was marked as committed before it was marked as terminal, which left a moment
+     in which a mutation could start (found by reading; no test reproduces the moment).
+  7. A caller whose write was refused could not tell that from its own commit being in doubt, and the
+     exception did not name the resource.
+  8. While another request kept the database open, REST and MCP histories did not list the revision
+     and did not say that its outcome was open.
+  The guard also hid the file descriptor from the writer's read-ahead advice.
 - Siblings with the same cause, fixed here: the force at writer close; the force a pooled
   successor inherited; the force at pool shutdown; the rollback after a failed commit, which
   truncated and forced; the retry of `commit()` on the restored writer; the pipelined commit's

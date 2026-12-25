@@ -154,7 +154,10 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    *
    * <p>
    * This is a read. It does not write, force or repair anything, and it compares the timestamp in the
-   * microsecond precision in which commit timestamps are stored.
+   * microsecond precision in which commit timestamps are stored. An answer read from the operating
+   * system's cache can therefore still be lost when the power fails. The first writer admitted after
+   * the reopen writes and forces the accepted revision again; when something outside the database
+   * depends on the answer, open and close a write transaction first and then ask.
    *
    * @param revision the candidate revision, from {@link CommitOutcomeUnknownException#getRevision()}
    * @param commitTimestamp its commit timestamp, from

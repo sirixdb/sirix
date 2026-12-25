@@ -500,6 +500,11 @@ public final class FileChannelStorage implements IOStorage {
       final FileChannel beaconDurableChannel;
       synchronized (writerChannelLock) {
         cancelWriterLingerClose();
+        if (borrowingWriters == 0 && isWriterPoolBroken()) {
+          // spec: TXN-705 clause 1 -- the interrupt of an earlier writer closed a channel. That was a known
+          // failure of that writer: the next one gets channels of its own instead of the dead one.
+          closeSharedWriterChannels();
+        }
         if (sharedWriterDataChannel == null) {
           // The profile flags decide the revisions channel's open mode, so a pool opened under one
           // profile must never be handed to a writer running the other. They are derived from
@@ -601,6 +606,15 @@ public final class FileChannelStorage implements IOStorage {
         closeSharedWriterChannels();
       }
     }
+  }
+
+  /**
+   * Whether a pooled writer channel was closed under its writer. Call under
+   * {@link #writerChannelLock}.
+   */
+  private boolean isWriterPoolBroken() {
+    return sharedWriterDataChannel != null && !(sharedWriterDataChannel.isOpen()
+        && sharedWriterRevisionsChannel.isOpen() && sharedWriterBeaconChannel.isOpen());
   }
 
   /** Drop any pending writer linger close. Must be called under {@link #writerChannelLock}. */

@@ -581,6 +581,35 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   @Override
+  public void rewriteBeacons(final int revision) {
+    try {
+      final int primaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.PRIMARY_BEACON_OFFSET);
+      final int secondaryRevision = reader.beaconRevisionOrMinusOne(IOStorage.SECONDARY_BEACON_OFFSET);
+      if (primaryRevision != revision || secondaryRevision != revision) {
+        throw new SirixIOException("rewriteBeacons(" + revision + "): the beacons name the revisions " + primaryRevision
+            + " and " + secondaryRevision);
+      }
+      try (ScratchLease lease = ScratchLease.of(IOStorage.BEACON_SLOT_BYTES, ScratchUse.WRITE_IO)) {
+        // A borrowed buffer is larger than the slot: the limit, not the capacity, bounds the copy.
+        final ByteBuffer slot = lease.buffer().limit(IOStorage.BEACON_SLOT_BYTES);
+        readFully(dataFileChannel, slot, IOStorage.PRIMARY_BEACON_OFFSET);
+        slot.flip();
+        // The secondary first, and durable before the primary is touched: at every instant one slot on the
+        // device is whole, whichever revision it names.
+        unforcedDataWrites = true;
+        writeFully(dataFileChannel, slot, IOStorage.SECONDARY_BEACON_OFFSET);
+        forceDataFile(false);
+        slot.rewind();
+        unforcedDataWrites = true;
+        writeFully(dataFileChannel, slot, IOStorage.PRIMARY_BEACON_OFFSET);
+        forceDataFile(false);
+      }
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
+  }
+
+  @Override
   public FileChannelWriter write(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final Page page, final BytesOut<?> bufferedBytes) {
     try {

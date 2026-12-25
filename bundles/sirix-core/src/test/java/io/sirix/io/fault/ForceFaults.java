@@ -12,13 +12,18 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
 
@@ -40,6 +45,11 @@ import static java.util.Objects.requireNonNull;
  * dirty pages it could not write. Every barrier issued after the failure on a file of the same
  * resource is counted, and still performed, so a test sees a second force on a file whose first
  * force failed.
+ *
+ * <p>
+ * Bytes that a failed barrier left readable are clean in the page cache and perhaps not on the
+ * device: no later force writes them, unless the page is written again first. {@link #powerLoss()}
+ * takes back exactly those pages, so a test can ask what a caller was told about them.
  */
 public final class ForceFaults implements StorageChannels.Decorator, AutoCloseable {
 
@@ -75,12 +85,23 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
   }
 
-  private record Undo(long position, byte[] previous, long previousSize) {
+  private static final int PAGE_BYTES = 4096;
+
+  private record Undo(long position, byte[] previous, long previousSize, int length) {
   }
 
   private final Path root;
 
   private final Map<Path, Deque<Undo>> unforced = new HashMap<>();
+
+  /**
+   * What the device holds of each page that a failed barrier left clean in the page cache, by file
+   * and page number.
+   */
+  private final Map<Path, Map<Long, byte[]>> onDevice = new HashMap<>();
+
+  /** The pages of {@link #onDevice} written again since, which the next successful barrier covers. */
+  private final Map<Path, Set<Long>> writtenAgain = new HashMap<>();
 
   private final List<String> trace = new ArrayList<>();
 
@@ -270,6 +291,8 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
     if (loss == Loss.LOST) {
       takeBackUnforcedWrites(file, delegate);
+    } else {
+      rememberWhatTheDeviceHolds(file, delegate);
     }
     throw new InjectedBarrierFailure("injected failure of durability barrier " + barriers + " (" + description + ")");
   }
@@ -303,6 +326,87 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
     }
   }
 
+  /**
+   * Power is lost and comes back: every page a failed barrier left readable, and that no later
+   * barrier covered after it was written again, holds what the device holds. Call it with the
+   * database closed.
+   *
+   * @return the number of pages that changed
+   * @throws IOException if a file cannot be written
+   */
+  public synchronized int powerLoss() throws IOException {
+    int changed = 0;
+    for (final Map.Entry<Path, Map<Long, byte[]>> entry : onDevice.entrySet()) {
+      if (!Files.exists(entry.getKey())) {
+        continue;
+      }
+      try (final FileChannel channel =
+          FileChannel.open(entry.getKey(), StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+        final long size = channel.size();
+        for (final Map.Entry<Long, byte[]> page : entry.getValue().entrySet()) {
+          final long position = page.getKey() * PAGE_BYTES;
+          // A page that a truncation removed stays removed.
+          final int length = (int) Math.max(0L, Math.min(PAGE_BYTES, size - position));
+          final byte[] held = Arrays.copyOf(page.getValue(), length);
+          if (!Arrays.equals(held, readBytes(channel, position, length))) {
+            writeBytes(channel, position, held);
+            changed++;
+          }
+        }
+      }
+    }
+    onDevice.clear();
+    writtenAgain.clear();
+    return changed;
+  }
+
+  /** The pages of the unforced writes, with those writes undone; the readable bytes stay. */
+  private void rememberWhatTheDeviceHolds(final Path file, final FileChannel delegate) throws IOException {
+    final Deque<Undo> undoLog = unforced.remove(file);
+    if (undoLog == null) {
+      return;
+    }
+    final Map<Long, byte[]> pages = new HashMap<>();
+    while (!undoLog.isEmpty()) {
+      final Undo undo = undoLog.pop();
+      for (int index = 0; index < undo.length(); index++) {
+        final long position = undo.position() + index;
+        final long page = position / PAGE_BYTES;
+        byte[] held = pages.get(page);
+        if (held == null) {
+          held = Arrays.copyOf(readBytes(delegate, page * PAGE_BYTES, PAGE_BYTES), PAGE_BYTES);
+          pages.put(page, held);
+        }
+        held[(int) (position % PAGE_BYTES)] = index < undo.previous().length
+            ? undo.previous()[index]
+            : 0;
+      }
+    }
+    onDevice.computeIfAbsent(file, key -> new HashMap<>()).putAll(pages);
+  }
+
+  private static byte[] readBytes(final FileChannel channel, final long position, final int length) throws IOException {
+    final ByteBuffer buffer = ByteBuffer.allocate(length);
+    long readPosition = position;
+    while (buffer.hasRemaining()) {
+      final int read = channel.read(buffer, readPosition);
+      if (read < 0) {
+        break;
+      }
+      readPosition += read;
+    }
+    return buffer.array();
+  }
+
+  private static void writeBytes(final FileChannel channel, final long position, final byte[] bytes)
+      throws IOException {
+    final ByteBuffer buffer = ByteBuffer.wrap(bytes);
+    long writePosition = position;
+    while (buffer.hasRemaining()) {
+      writePosition += channel.write(buffer, writePosition);
+    }
+  }
+
   private synchronized void rememberBeforeWrite(final Path file, final FileChannel delegate, final long position,
       final int length) throws IOException {
     final long size = delegate.size();
@@ -317,11 +421,37 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
       }
       readPosition += read;
     }
-    unforced.computeIfAbsent(file, key -> new ArrayDeque<>()).push(new Undo(position, previous, size));
+    writeAgain(file, position, length);
+    unforced.computeIfAbsent(file, key -> new ArrayDeque<>()).push(new Undo(position, previous, size, length));
+  }
+
+  private synchronized void writeAgain(final Path file, final long position, final int length) {
+    final Map<Long, byte[]> pages = onDevice.get(file);
+    if (pages != null) {
+      for (long page = position / PAGE_BYTES; page <= (position + length - 1) / PAGE_BYTES; page++) {
+        if (pages.containsKey(page)) {
+          writtenAgain.computeIfAbsent(file, key -> new HashSet<>()).add(page);
+        }
+      }
+    }
   }
 
   private synchronized void forced(final Path file) {
     unforced.remove(file);
+    final Set<Long> covered = writtenAgain.remove(file);
+    if (covered != null) {
+      onDevice.get(file).keySet().removeAll(covered);
+    }
+  }
+
+  /** A write-through write is a barrier of its own bytes and of no others. */
+  private synchronized void writeThroughDone(final Path file, final long position, final int length) {
+    final Map<Long, byte[]> pages = onDevice.get(file);
+    if (pages != null && length > 0) {
+      for (long page = position / PAGE_BYTES; page <= (position + length - 1) / PAGE_BYTES; page++) {
+        pages.remove(page);
+      }
+    }
   }
 
   private synchronized void modified() {
@@ -365,11 +495,19 @@ public final class ForceFaults implements StorageChannels.Decorator, AutoCloseab
           barrier(file, "write-through", delegate);
         } catch (final InjectedBarrierFailure failure) {
           if (loss == Loss.KEPT) {
-            delegate.write(src.duplicate(), position);
+            // The write-through channel of the beacons cannot be read.
+            try (final FileChannel readable = FileChannel.open(file, StandardOpenOption.READ)) {
+              rememberBeforeWrite(file, readable, position, src.remaining());
+              delegate.write(src.duplicate(), position);
+              rememberWhatTheDeviceHolds(file, readable);
+            }
           }
           throw failure;
         }
-        return delegate.write(src, position);
+        writeAgain(file, position, src.remaining());
+        final int written = delegate.write(src, position);
+        writeThroughDone(file, position, written);
+        return written;
       }
       bufferedWrite(file);
       rememberBeforeWrite(file, delegate, position, src.remaining());

@@ -498,15 +498,23 @@ point is known to be crossed, the revision may or may not be on the device. The 
 This is not a failed commit:
 
 - Do not retry it. The transaction and every other writer of the resource refuse to write, commit
-  and roll back with the same report, and the failed force is never issued again, because a force
-  that succeeds after one that failed proves nothing. Reads of published revisions keep working,
-  and other resources are unaffected.
+  and roll back with an exception that names the same commit, and the failed force is never issued
+  again, because a force that succeeds after one that failed proves nothing. Reads of published
+  revisions keep working, and other resources are unaffected.
+- `isRefusal()` tells the two cases apart. It is `false` for the transaction whose commit is in
+  doubt. It is `true` for a writer that was refused because of that commit: it wrote nothing and can be
+  repeated after the reopen. `getDatabaseName()` and `getResourceName()` say which resource it is.
+- A timed auto-commit has no caller. Its failure is logged as an error, and the next operation of the
+  transaction reports it; if that is the close, the close completes and then throws.
 - Close the transaction, the session and the database. The close succeeds, forces nothing and keeps
   the `log/.commit` marker.
 - Open the database again and call `ResourceSession.resolveCommitOutcome(revision, commitTimestamp)`
   with the two values of the exception. It answers `COMMITTED` or `NOT_COMMITTED`, which is what a
   reader of the reopened resource sees. Ask before writing again: the next commit after one that
   was not committed reuses the revision number.
+- `COMMITTED` read from the operating system's cache could still be lost if the power fails. The first
+  writer that is admitted after the reopen writes the revision's root again and forces it. If something
+  outside the database depends on the answer, open and close a write transaction first, then ask.
 
 ```java
 try {
@@ -515,6 +523,7 @@ try {
   database.close(); // closes the session and the transaction; nothing is forced
   try (var reopened = Databases.openJsonDatabase(path);
       var session = reopened.beginResourceSession(resource)) {
+    session.beginNodeTrx().close(); // recovers: the answer below survives a power failure
     if (session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp())
         == CommitOutcome.NOT_COMMITTED) {
       // apply the changes again
@@ -524,11 +533,18 @@ try {
 ```
 
 Behind a layer that wraps failures, `CommitOutcomeUnknownException.findIn(failure)` finds the
-report. The REST API answers 500 with `commitOutcome: "unknown"`, `revision` and `commitTimestamp`;
-an MCP tool returns the code `commit_outcome_unknown` with `revision` and `timestamp`; the command
-line ends with exit status 3. Each of them opens the database per request, so the history of the
-resource then shows whether the revision exists with that timestamp. A request that created the
-resource it failed to commit to removes it and reports an ordinary failure: nothing of it exists.
+exception. The REST API answers 500 with `commitOutcome`, `database`, `resource`, `revision` and
+`commitTimestamp`; an MCP tool returns the code `commit_outcome_unknown` or `commit_outcome_refused`
+with the same values; the command line ends with exit status 3. Each of them opens the database per
+request, so the history of the resource then shows whether the revision exists with that timestamp.
+
+The outcome is resolved when the last user of the open database is gone. A server whose requests on
+that database always overlap never reaches that point: the resource stays readable, refuses every
+write, and its history carries `commitOutcome: "unknown"`. Stop the requests to that database for a
+moment, or restart the server.
+
+A request that created the resource it failed to commit to removes it and reports an ordinary
+failure: nothing of it exists.
 
 The answer after a reopen comes from the files as the operating system returns them. If the
 device itself lost data that an earlier, successful force had acknowledged, no answer of the engine

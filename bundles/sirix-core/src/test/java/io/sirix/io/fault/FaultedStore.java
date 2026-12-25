@@ -55,6 +55,17 @@ public final class FaultedStore {
    * @param storageType the storage backend
    */
   public static void create(final Path database, final Flavor flavor, final StorageType storageType) {
+    create(database, flavor, ResourceConfiguration.newBuilder(RESOURCE).storageType(storageType));
+  }
+
+  /**
+   * The same with a resource configured by the caller.
+   *
+   * @param database the database directory to create
+   * @param flavor the document model
+   * @param resource the configuration of a resource named {@link #RESOURCE}
+   */
+  public static void create(final Path database, final Flavor flavor, final ResourceConfiguration.Builder resource) {
     final DatabaseConfiguration configuration = new DatabaseConfiguration(database);
     if (flavor == Flavor.JSON) {
       Databases.createJsonDatabase(configuration);
@@ -62,7 +73,7 @@ public final class FaultedStore {
       Databases.createXmlDatabase(configuration);
     }
     try (final Database<? extends ResourceSession<?, ?>> db = open(database, flavor)) {
-      db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(storageType).build());
+      db.createResource(resource.build());
       try (final ResourceSession<?, ?> session = db.beginResourceSession(RESOURCE);
           final NodeTrx wtx = session.beginNodeTrx()) {
         if (wtx instanceof final JsonNodeTrx json) {

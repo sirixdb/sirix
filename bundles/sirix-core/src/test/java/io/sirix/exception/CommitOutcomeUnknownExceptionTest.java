@@ -28,14 +28,22 @@ final class CommitOutcomeUnknownExceptionTest {
 
   private static final Instant TIMESTAMP = Instant.parse("2026-03-04T05:06:07.000008Z");
 
+  private static CommitOutcomeUnknownException report(final int revision, final Instant timestamp,
+      final Throwable failure) {
+    return new CommitOutcomeUnknownException("shop", "orders", revision, timestamp, false, failure);
+  }
+
   @Test
-  void itCarriesTheRevisionTheTimestampAndTheFirstFailure() {
+  void itCarriesTheResourceTheRevisionTheTimestampAndTheFirstFailure() {
     final IOException firstFailure = new IOException("fsync failed");
 
-    final CommitOutcomeUnknownException report = new CommitOutcomeUnknownException(7, TIMESTAMP, firstFailure);
+    final CommitOutcomeUnknownException report = report(7, TIMESTAMP, firstFailure);
 
+    assertEquals("shop", report.getDatabaseName());
+    assertEquals("orders", report.getResourceName());
     assertEquals(7, report.getRevision());
     assertEquals(TIMESTAMP, report.getCommitTimestamp());
+    assertFalse(report.isRefusal());
     assertSame(firstFailure, report.getCause());
   }
 
@@ -48,9 +56,10 @@ final class CommitOutcomeUnknownExceptionTest {
 
   @Test
   void itsMessageNamesTheCommitAndSaysNotToRetry() {
-    final String message =
-        new CommitOutcomeUnknownException(7, TIMESTAMP, new IOException("fsync failed")).getMessage();
+    final String message = report(7, TIMESTAMP, new IOException("fsync failed")).getMessage();
 
+    assertTrue(message.contains("'orders'"), message);
+    assertTrue(message.contains("'shop'"), message);
     assertTrue(message.contains("revision 7"), message);
     assertTrue(message.contains(TIMESTAMP.toString()), message);
     assertTrue(message.contains("unknown"), message);
@@ -58,24 +67,45 @@ final class CommitOutcomeUnknownExceptionTest {
     assertTrue(message.contains("resolveCommitOutcome"), message);
   }
 
+  /** A refused operation is told that it wrote nothing, and that the revision is not its own. */
+  @Test
+  void aRefusalSaysThatNothingWasWrittenAndWhoseCommitItIs() {
+    final CommitOutcomeUnknownException refusal =
+        new CommitOutcomeUnknownException("shop", "orders", 7, TIMESTAMP, true, new IOException("fsync failed"));
+
+    assertTrue(refusal.isRefusal());
+    assertEquals(7, refusal.getRevision());
+    final String message = refusal.getMessage();
+    assertTrue(message.contains("refused and wrote nothing"), message);
+    assertTrue(message.contains("another transaction"), message);
+    assertTrue(message.contains("'orders'"), message);
+    assertTrue(message.contains("'shop'"), message);
+    assertTrue(message.contains("revision 7"), message);
+    assertTrue(message.contains(TIMESTAMP.toString()), message);
+    assertFalse(message.contains("Do not retry"), message);
+  }
+
   @Test
   void theFirstRevisionOfAResourceCanBeTheCandidate() {
-    assertEquals(0, new CommitOutcomeUnknownException(0, TIMESTAMP, new IOException("fsync failed")).getRevision());
+    assertEquals(0, report(0, TIMESTAMP, new IOException("fsync failed")).getRevision());
   }
 
   @Test
   void itRefusesACandidateThatCannotExist() {
     final IOException failure = new IOException("fsync failed");
 
-    assertThrows(IllegalArgumentException.class, () -> new CommitOutcomeUnknownException(-1, TIMESTAMP, failure));
-    assertThrows(NullPointerException.class, () -> new CommitOutcomeUnknownException(1, null, failure));
-    assertThrows(NullPointerException.class, () -> new CommitOutcomeUnknownException(1, TIMESTAMP, null));
+    assertThrows(IllegalArgumentException.class, () -> report(-1, TIMESTAMP, failure));
+    assertThrows(NullPointerException.class, () -> report(1, null, failure));
+    assertThrows(NullPointerException.class, () -> report(1, TIMESTAMP, null));
+    assertThrows(NullPointerException.class,
+        () -> new CommitOutcomeUnknownException(null, "orders", 1, TIMESTAMP, false, failure));
+    assertThrows(NullPointerException.class,
+        () -> new CommitOutcomeUnknownException("shop", null, 1, TIMESTAMP, false, failure));
   }
 
   @Test
   void itIsFoundUnderTheWrappersOfOtherLayers() {
-    final CommitOutcomeUnknownException report =
-        new CommitOutcomeUnknownException(7, TIMESTAMP, new IOException("fsync failed"));
+    final CommitOutcomeUnknownException report = report(7, TIMESTAMP, new IOException("fsync failed"));
 
     assertSame(report, CommitOutcomeUnknownException.findIn(report));
     assertSame(report, CommitOutcomeUnknownException.findIn(new IllegalStateException(report)));
@@ -85,9 +115,8 @@ final class CommitOutcomeUnknownExceptionTest {
 
   @Test
   void theOutermostReportIsTheOneFound() {
-    final CommitOutcomeUnknownException first =
-        new CommitOutcomeUnknownException(7, TIMESTAMP, new IOException("fsync failed"));
-    final CommitOutcomeUnknownException later = new CommitOutcomeUnknownException(9, TIMESTAMP, first);
+    final CommitOutcomeUnknownException first = report(7, TIMESTAMP, new IOException("fsync failed"));
+    final CommitOutcomeUnknownException later = report(9, TIMESTAMP, first);
 
     assertSame(later, CommitOutcomeUnknownException.findIn(new IllegalStateException(later)));
   }

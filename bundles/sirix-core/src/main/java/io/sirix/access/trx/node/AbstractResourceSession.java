@@ -1087,7 +1087,12 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final DurabilityFence fence = durabilityFence();
     return fence == null
         ? null
-        : fence.commitOutcomeUnknown(revision, commitTimestampMicros, cause);
+        : fence.commitOutcomeUnknown(databaseName(), resourceConfig.getName(), revision, commitTimestampMicros, cause);
+  }
+
+  private String databaseName() {
+    // <database>/resources/<resource>: the database is named by its directory.
+    return resourceConfig.resourcePath.getParent().getParent().getFileName().toString();
   }
 
   @Override
@@ -1095,7 +1100,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final DurabilityFence fence = durabilityFence();
     return fence == null
         ? null
-        : fence.unknownOutcome();
+        : fence.unknownOutcome(false);
   }
 
   @Override
@@ -1112,7 +1117,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   /** Refuses a writer while an unknown commit outcome fences the resource. spec: TXN-705 clause 3 */
   private void requireKnownCommitOutcome() {
-    final CommitOutcomeUnknownException unknown = unknownCommitOutcome();
+    final DurabilityFence fence = durabilityFence();
+    // The writer asks for admission, so the commit in doubt is not its own.
+    final CommitOutcomeUnknownException unknown = fence == null
+        ? null
+        : fence.unknownOutcome(true);
     if (unknown != null) {
       throw unknown;
     }
@@ -1128,6 +1137,12 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     RECOVERY_REQUIRED.put(marker, recoveryIdentity);
     try {
       Files.createFile(marker);
+      final DurabilityFence fence = durabilityFence();
+      if (fence != null) {
+        // spec: TXN-705 clause 5 -- a commit creates the marker when it begins and removes it when it has
+        // succeeded, so no commit was in flight: the frontier's beacons are on the device already.
+        fence.settleFrontier();
+      }
     } catch (final FileAlreadyExistsException existing) {
       if (!Files.isRegularFile(marker)) {
         throw new SirixIOException("Recovery marker is not a regular file: " + marker, existing);
@@ -1161,6 +1176,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       stage = "truncation";
       notifyRecoveryTestHook(stage);
       writer.truncateTo(revision);
+      stage = "beacon rewrite";
+      notifyRecoveryTestHook(stage);
+      settleFrontier(writer, revision);
       stage = "index catalogue invalidation";
       notifyRecoveryTestHook(stage);
       invalidateIndexCataloguesAfter(revision);
@@ -1173,6 +1191,19 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return durable;
     } catch (final RuntimeException | Error failure) {
       throw new SirixIOException("Recovery of " + marker + " failed during " + stage, failure);
+    }
+  }
+
+  /**
+   * Makes the frontier that recovery accepted durable, once per open database instance: what a reader
+   * sees from now on, and what {@link #resolveCommitOutcome} answers, survives a power failure.
+   * {@code spec: TXN-705} clause 5
+   */
+  private void settleFrontier(final Writer writer, final int revision) {
+    final DurabilityFence fence = requireNonNull(durabilityFence(), "a persistent resource has a fence");
+    if (!fence.isFrontierSettled()) {
+      writer.rewriteBeacons(revision);
+      fence.settleFrontier();
     }
   }
 
@@ -2417,8 +2448,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     int revision = binarySearch(timestamp);
 
     if (revision >= 0) {
-      // Exact match found
-      return revision;
+      // Exact match found. The index learns a revision when its record is written, before the commit is
+      // published, and a candidate with an unknown outcome never is (spec: TXN-705 clause 3).
+      return Math.min(revision, mostRecentRevision);
     }
 
     // revision < 0 means not found, convert to insertion point

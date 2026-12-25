@@ -6832,6 +6832,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
+  // The marker must be left after an Error too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
   private StorageEngineWriter truncateStorageTo(final int revision) {
     // FMT-218: REST diff admission and final result validation/publication take this same lock.
     // Computation runs outside it; final validation discards results from an ended incarnation.
@@ -6840,6 +6842,18 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     commitLock.lock();
     try {
       return truncateStorageToUnderCommitLock(revision);
+    } catch (final RuntimeException | Error failure) {
+      if (storageEngineReader.resourceSession.durabilityBarrierFailed()) {
+        // spec: TXN-705 clause 1 -- the beacons may name the target only in the operating system's cache.
+        // The marker makes the first writer after the reopen settle which history it is; without it, that
+        // writer would overwrite pages the device's older beacon still refers to.
+        try {
+          storageEngineReader.resourceSession.requireCommitRecovery();
+        } catch (final RuntimeException | Error markerFailure) {
+          retainFirstFailure(failure, markerFailure);
+        }
+      }
+      throw failure;
     } finally {
       commitLock.unlock();
     }

@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.Serial;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
@@ -60,12 +61,16 @@ public final class DurabilityFence {
   private static final ConcurrentHashMap<Path, DurabilityFence> REGISTRY = new ConcurrentHashMap<>();
 
   /** The commit whose outcome is unknown; immutable so one read gives a consistent view. */
-  private record UnknownOutcome(int revision, long commitTimestampMicros, Throwable cause) {
+  private record UnknownOutcome(String databaseName, String resourceName, int revision, long commitTimestampMicros,
+      Throwable cause) {
   }
 
   private final AtomicReference<@Nullable Throwable> failedBarrier = new AtomicReference<>();
 
   private final AtomicReference<@Nullable UnknownOutcome> unknownOutcome = new AtomicReference<>();
+
+  /** See {@link #isFrontierSettled()}. */
+  private volatile boolean frontierSettled;
 
   private DurabilityFence() {}
 
@@ -76,7 +81,11 @@ public final class DurabilityFence {
    * @return the fence shared by every user of that resource in this process
    */
   public static DurabilityFence of(final Path storageDirectory) {
-    return REGISTRY.computeIfAbsent(key(storageDirectory), path -> new DurabilityFence());
+    // The callers on the commit path pass the normalized key: found at once, nothing is allocated.
+    final DurabilityFence known = REGISTRY.get(requireNonNull(storageDirectory, "storageDirectory"));
+    return known != null
+        ? known
+        : REGISTRY.computeIfAbsent(key(storageDirectory), path -> new DurabilityFence());
   }
 
   /**
@@ -129,6 +138,41 @@ public final class DurabilityFence {
   }
 
   /**
+   * The channel behind a guard, for a caller that needs the operating system's descriptor to give
+   * read-ahead advice. Advice changes no byte and is no durability barrier, so it needs no fence;
+   * nothing else may be done with the returned channel.
+   *
+   * @param channel a channel a storage reads through
+   * @return the channel {@code channel} guards, or {@code channel} itself if it is no guard
+   */
+  public static FileChannel readAdviceTarget(final FileChannel channel) {
+    return channel instanceof final GuardedChannel guard
+        ? guard.channel
+        : channel;
+  }
+
+  /**
+   * Whether both beacons of the committed frontier are known to be on the device. Recovery asks this:
+   * a frontier it takes over from an earlier instance may be readable only from the operating
+   * system's cache. {@code spec: TXN-705} clause 5
+   *
+   * @return {@code true} once {@link #settleFrontier()} was called in this open database instance
+   */
+  public boolean isFrontierSettled() {
+    return frontierSettled;
+  }
+
+  /**
+   * Records that the committed frontier needs no second write in this open database instance:
+   * recovery has written its beacons again, or there was no recovery marker when this instance needed
+   * one, so no commit was interrupted before it. It stays true: a later commit of this instance
+   * either succeeds or fences the resource.
+   */
+  public void settleFrontier() {
+    frontierSettled = true;
+  }
+
+  /**
    * Refuses a durability barrier once one has failed.
    *
    * @throws BarrierRefusedException if a barrier of this resource failed before, with that failure as
@@ -145,35 +189,39 @@ public final class DurabilityFence {
    * Latches the commit whose outcome is unknown and returns its report. The first latch wins: a later
    * failure on the fenced resource is reported as the first one.
    *
+   * @param databaseName the name of the database that holds the resource
+   * @param resourceName the name of the resource
    * @param revision the candidate revision
    * @param commitTimestampMicros its commit timestamp in epoch microseconds
    * @param cause the failure that made the outcome unknown
    * @return the report of the latched unknown outcome
    */
-  public synchronized CommitOutcomeUnknownException commitOutcomeUnknown(final int revision,
-      final long commitTimestampMicros, final Throwable cause) {
+  public synchronized CommitOutcomeUnknownException commitOutcomeUnknown(final String databaseName,
+      final String resourceName, final int revision, final long commitTimestampMicros, final Throwable cause) {
     requireNonNull(cause, "cause");
     UnknownOutcome latched = unknownOutcome.get();
     if (latched == null) {
-      latched = new UnknownOutcome(revision, commitTimestampMicros, cause);
+      latched = new UnknownOutcome(databaseName, resourceName, revision, commitTimestampMicros, cause);
       unknownOutcome.set(latched);
       // Whatever failed in hardening, the files are as uncertain as after a failed force.
       failedBarrier.compareAndSet(null, cause);
     }
-    return report(latched);
+    return exception(latched, false);
   }
 
   /**
-   * The report of the unknown outcome that fences this resource, as a new exception so that its stack
-   * trace is the refused operation's.
+   * The exception for the unknown outcome that fences this resource, a new one each time so that its
+   * stack trace is the calling operation's.
    *
-   * @return the report, or {@code null} if the resource is not fenced
+   * @param refusal whether it refuses an operation of a transaction other than the one whose commit
+   *        has the unknown outcome
+   * @return the exception, or {@code null} if the resource is not fenced
    */
-  public @Nullable CommitOutcomeUnknownException unknownOutcome() {
+  public @Nullable CommitOutcomeUnknownException unknownOutcome(final boolean refusal) {
     final UnknownOutcome latched = unknownOutcome.get();
     return latched == null
         ? null
-        : report(latched);
+        : exception(latched, refusal);
   }
 
   /**
@@ -196,12 +244,17 @@ public final class DurabilityFence {
     return latched != null && revision >= latched.revision();
   }
 
-  private static CommitOutcomeUnknownException report(final UnknownOutcome latched) {
-    return new CommitOutcomeUnknownException(latched.revision(),
-        CommitTimestamps.toInstant(latched.commitTimestampMicros()), latched.cause());
+  private static CommitOutcomeUnknownException exception(final UnknownOutcome latched, final boolean refusal) {
+    return new CommitOutcomeUnknownException(latched.databaseName(), latched.resourceName(), latched.revision(),
+        CommitTimestamps.toInstant(latched.commitTimestampMicros()), refusal, latched.cause());
   }
 
-  /** A writer channel whose durability barriers pass the fence of its resource. */
+  /**
+   * A writer channel whose durability barriers pass the fence of its resource. It is open exactly as
+   * long as the channel it guards: an interrupt closes that one from inside an operation, and the
+   * guard then closes itself, so that a pool sees the dead channel and a barrier on it is not taken
+   * for a failed one.
+   */
   private static final class GuardedChannel extends FileChannel {
 
     private final DurabilityFence fence;
@@ -224,8 +277,31 @@ public final class DurabilityFence {
       try {
         channel.force(metaData);
       } catch (final IOException | RuntimeException | Error failure) {
-        fence.barrierFailed(failure);
+        barrierNotCompleted(failure);
         throw failure;
+      }
+    }
+
+    /**
+     * A channel that was closed before the barrier refuses it with a plain
+     * {@link ClosedChannelException}: nothing was issued, so nothing failed. A close or an interrupt
+     * while the barrier runs throws one of its subclasses, and whether the barrier was carried out is
+     * open.
+     */
+    private void barrierNotCompleted(final Throwable failure) {
+      if (failure.getClass() != ClosedChannelException.class) {
+        fence.barrierFailed(failure);
+      }
+      closeWithChannel(failure);
+    }
+
+    private void closeWithChannel(final Throwable failure) {
+      if (failure instanceof ClosedChannelException) {
+        try {
+          close();
+        } catch (final IOException closeFailure) {
+          failure.addSuppressed(closeFailure);
+        }
       }
     }
 
@@ -234,20 +310,30 @@ public final class DurabilityFence {
     @SuppressWarnings("java:S1181")
     public int write(final ByteBuffer src, final long position) throws IOException {
       if (!writeThrough) {
-        return channel.write(src, position);
+        try {
+          return channel.write(src, position);
+        } catch (final ClosedChannelException closed) {
+          closeWithChannel(closed);
+          throw closed;
+        }
       }
       fence.requireIntact();
       try {
         return channel.write(src, position);
       } catch (final IOException | RuntimeException | Error failure) {
-        fence.barrierFailed(failure);
+        barrierNotCompleted(failure);
         throw failure;
       }
     }
 
     @Override
     public int read(final ByteBuffer dst, final long position) throws IOException {
-      return channel.read(dst, position);
+      try {
+        return channel.read(dst, position);
+      } catch (final ClosedChannelException closed) {
+        closeWithChannel(closed);
+        throw closed;
+      }
     }
 
     @Override
