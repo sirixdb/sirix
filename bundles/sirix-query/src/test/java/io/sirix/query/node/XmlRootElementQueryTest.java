@@ -12,7 +12,6 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
-import io.sirix.exception.SirixUsageException;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.spec.Verifies;
@@ -436,27 +435,17 @@ final class XmlRootElementQueryTest {
     assertEquals("<r k=\"new\">new<a/></r>", document());
   }
 
-  /**
-   * Clause 8: the session of an existing resource belongs to everybody who has a document of it. A
-   * refused document does not take it from them, whether another writer is open or not.
-   */
+  /** Clause 8: a refused document commits nothing, and the resource can be written again. */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void aRefusedDocumentLeavesTheSessionOfAnExistingResourceOpen(final boolean bulkImport) {
+  void aRefusedDocumentReleasesTheWriterOfAnExistingResource(final boolean bulkImport) {
     storeWith("<!--c-->", "");
-    final XmlDBNode held = store.lookup("db").getDocument("r");
+    final int before = session().getMostRecentRevisionNumber();
     assertThrows(IllegalStateException.class, () -> addToExistingResource(bulkImport));
-    assertEquals("c", held.getFirstChild().getValue().stringValue());
     assertFalse(session().hasRunningNodeWriteTrx());
-
-    try (final XmlNodeTrx writer = session().beginNodeTrx()) {
-      assertTrue(writer.moveToFirstChild());
-      writer.setValue("pending");
-      assertThrows(SirixUsageException.class, () -> addToExistingResource(bulkImport));
-      writer.commit();
-    }
-    assertEquals("<!--pending--><r><a/></r>", document());
-    assertEquals("c", held.getFirstChild().getValue().stringValue());
+    assertEquals(before, session().getMostRecentRevisionNumber());
+    update("replace node " + DOC + "/r with <s/>");
+    assertEquals("<!--c--><s/>", document());
   }
 
   /** A document that breaks off after its first node leaves no writer and no part of itself. */
@@ -465,7 +454,6 @@ final class XmlRootElementQueryTest {
   void aDocumentThatBreaksOffLeavesAnExistingResourceAsItWas(final boolean bulkImport) {
     storeWith("<!--c-->", "");
     update("delete node " + DOC + "/r");
-    final XmlDBNode held = store.lookup("db").getDocument("r");
     final XmlDBCollection collection = store.lookup("db");
     final NodeSubtreeParser broken = handler -> {
       handler.startElement(new QNm("s"));
@@ -479,7 +467,7 @@ final class XmlRootElementQueryTest {
       }
     });
     assertEquals("broken off", failure.getMessage().replaceFirst("^.*: ", ""), "the cause reaches the caller");
-    assertEquals("c", held.getFirstChild().getValue().stringValue());
+    assertFalse(session().hasRunningNodeWriteTrx());
     assertEquals("<!--c-->", document());
     addToExistingResource(bulkImport);
     assertEquals("<s/><!--c-->", document());

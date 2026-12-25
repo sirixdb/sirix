@@ -16,6 +16,7 @@ import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
 import io.sirix.node.NodeKind;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -236,6 +237,7 @@ final class SubtreeImportPositionCountTest {
       "COUNTS_ROLLING,RIGHT_SIBLING,<!--lead-->", "COUNTS_ROLLING,LEFT_SIBLING,<!--lead-->",
       "COUNTS_ROLLING,RIGHT_SIBLING,<?lead x?>", "COUNTS_ROLLING,LEFT_SIBLING,<?lead x?>"})
   @DisplayName("TXN-901: an XML import asked for a sibling position places and counts every record beside its anchor")
+  @Verifies("JAPI-304")
   void aSiblingImportWithALeadingRecordIsCounted(final CountModel.Settings settings, final Position position,
       final String lead) throws Exception {
     final CountModel model = CountModel.XML;

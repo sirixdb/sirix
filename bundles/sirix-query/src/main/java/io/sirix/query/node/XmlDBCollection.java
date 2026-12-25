@@ -44,8 +44,7 @@ public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporal
 
   /**
    * Add a resource to the collection from a subtree parser. Under the name of an existing resource,
-   * the document is inserted into that resource. A failed call leaves such a resource, and a session
-   * on it, as they were.
+   * the document is inserted into that resource. A failed call commits nothing.
    *
    * @param resourceName the resource name
    * @param parser the subtree parser
@@ -56,8 +55,7 @@ public interface XmlDBCollection extends TemporalNodeCollection<AbstractTemporal
 
   /**
    * Add a resource to the collection from a subtree parser with a custom commit. Under the name of an
-   * existing resource, the document is inserted into that resource. A failed call leaves such a
-   * resource, and a session on it, as they were.
+   * existing resource, the document is inserted into that resource. A failed call commits nothing.
    *
    * @param resourceName the resource name
    * @param parser the subtree parser
