@@ -61,6 +61,10 @@ final class ProjectionIntegerForms {
     final long[] slotCells = new long[SLOTS];
     /** Position in {@link #entries} plus one; zero marks a free slot. */
     final short[] slotEntries = new short[SLOTS];
+    /** For each row the position in {@link #entries} its cell had when it was met. */
+    final byte[] rowEntries = new byte[ProjectionIndexRowGroupPage.MAX_ROWS];
+    /** For each of those positions the one in the sorted dictionary. */
+    final short[] codes = new short[MAX_ENTRIES];
   }
 
   private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
@@ -83,26 +87,31 @@ final class ProjectionIntegerForms {
     }
     final int plainWidth = ProjectionIndexRowGroupCodec.rangeWidth(min, max);
     if (rowCount < MIN_ROWS || plainWidth == 0 || plainWidth == Long.SIZE) {
-      ProjectionIndexRowGroupCodec.encodeForBitPacked(out, values, rowCount);
+      ProjectionIndexRowGroupCodec.encodeForBitPacked(out, values, rowCount, min, plainWidth);
       return;
     }
     final int segmentHead = out.size() + HEAD_BYTES;
     final int mostBytes = 9 * (segmentHead + runBytes(rowCount, plainWidth)) / 10;
 
-    final long divisor = commonDivisor(values, rowCount, min);
-    final int divisorWidth = ProjectionIndexRowGroupCodec.widthOf((max - min) / divisor);
-    final int divisorBytes = divisor > 1 && divisorWidth <= ProjectionIndexRowGroupCodec.MAX_PAIRED_WIDTH
-        ? segmentHead + DIVISOR_BYTES + runBytes(rowCount, divisorWidth)
-        : Integer.MAX_VALUE;
+    final int widestCode = Math.min(ProjectionIndexRowGroupCodec.MAX_PAIRED_WIDTH,
+        8 * (mostBytes - segmentHead - DIVISOR_BYTES) / rowCount);
+    final long divisor = widestCode > 0
+        ? commonDivisor(values, rowCount, min, (max - min >>> widestCode) + 1)
+        : 0;
+    final int divisorWidth = divisor == 0
+        ? 0
+        : ProjectionIndexRowGroupCodec.widthOf((max - min) / divisor);
 
     final Scratch scratch = SCRATCH.get();
-    final int entries = collectEntries(scratch, values, rowCount, segmentHead, Math.min(mostBytes, divisorBytes - 1));
+    final int entries = collectEntries(scratch, values, rowCount, mostEntries(rowCount, segmentHead, divisor == 0
+        ? mostBytes
+        : segmentHead + DIVISOR_BYTES + runBytes(rowCount, divisorWidth) - 1));
     if (entries > 0) {
-      writeDictionary(out, scratch, values, rowCount, entries);
-    } else if (divisorBytes <= mostBytes) {
+      writeDictionary(out, scratch, rowCount, entries);
+    } else if (divisor != 0) {
       writeDivisor(out, values, rowCount, min, divisor, divisorWidth);
     } else {
-      ProjectionIndexRowGroupCodec.encodeForBitPacked(out, values, rowCount);
+      ProjectionIndexRowGroupCodec.encodeForBitPacked(out, values, rowCount, min, plainWidth);
     }
   }
 
@@ -110,43 +119,97 @@ final class ProjectionIntegerForms {
     return (rowCount * width + 7) >>> 3;
   }
 
-  /** Greatest common divisor of the distances to {@code min}, which are below 2^56 and not all 0. */
-  private static long commonDivisor(final long[] values, final int rowCount, final long min) {
+  /**
+   * Greatest common divisor of the distances to {@code min}, which are below 2^56 and not all 0, or 0
+   * as soon as it is below {@code least}. Whether the divisor so far divides a distance is seen by a
+   * multiplication, see {@link #inverseOf}: exactly the multiples of a divisor stay small.
+   */
+  private static long commonDivisor(final long[] values, final int rowCount, final long min, final long least) {
     long divisor = 0;
-    for (int i = 0; i < rowCount && divisor != 1; i++) {
-      long rest = values[i] - min;
-      while (rest != 0) {
-        final long next = divisor % rest;
-        divisor = rest;
-        rest = next;
+    // Until there is a divisor only the distance 0 passes the test.
+    long inverse = 1;
+    int twos = 0;
+    long largestQuotient = 0;
+    for (int i = 0; i < rowCount; i++) {
+      final long distance = values[i] - min;
+      if (Long.compareUnsigned(Long.rotateRight(distance * inverse, twos), largestQuotient) <= 0) {
+        continue;
       }
+      divisor = greatestCommonDivisor(divisor, distance);
+      if (divisor < least) {
+        return 0;
+      }
+      twos = Long.numberOfTrailingZeros(divisor);
+      inverse = inverseOf(divisor >>> twos);
+      largestQuotient = Long.divideUnsigned(-1L, divisor);
+    }
+    return divisor;
+  }
+
+  private static long greatestCommonDivisor(final long first, final long second) {
+    long divisor = first;
+    long rest = second;
+    while (rest != 0) {
+      final long next = divisor % rest;
+      divisor = rest;
+      rest = next;
     }
     return divisor;
   }
 
   /**
-   * Collect the distinct cells in {@code scratch}, in the order they are met.
+   * The number that {@code odd} times is 1 modulo 2^64. A multiple of {@code odd} times this number
+   * is the quotient, which saves the division. Each step doubles the correct bits, of which an odd
+   * number itself has three.
+   */
+  private static long inverseOf(final long odd) {
+    long inverse = odd;
+    for (int bits = 3; bits < Long.SIZE; bits *= 2) {
+      inverse *= 2 - odd * inverse;
+    }
+    return inverse;
+  }
+
+  /** How many entries a dictionary can have in a segment of {@code mostBytes}, 0 to 256. */
+  private static int mostEntries(final int rowCount, final int segmentHead, final int mostBytes) {
+    int most = 0;
+    for (int width = 1; width <= ProjectionIndexRowGroupCodec.MAX_GROUPED_WIDTH; width++) {
+      final int room = mostBytes - segmentHead - 1 - runBytes(rowCount, width);
+      if (room < 0) {
+        break;
+      }
+      most = Math.max(most, Math.min(1 << width, room / Long.BYTES + 1));
+    }
+    return Math.min(most, rowCount / ROWS_PER_ENTRY);
+  }
+
+  /**
+   * Collect the distinct cells in {@code scratch}, in the order they are met, and for each row which
+   * of them it holds.
    *
-   * @return how many there are, or 0 as soon as they are too many or the segment would grow beyond
-   *         {@code mostBytes}
+   * @return how many there are, or 0 as soon as they are more than {@code mostEntries}
    */
   private static int collectEntries(final Scratch scratch, final long[] values, final int rowCount,
-      final int segmentHead, final int mostBytes) {
+      final int mostEntries) {
+    if (mostEntries < 2) {
+      return 0;
+    }
     Arrays.fill(scratch.slotEntries, (short) 0);
-    final int mostEntries = Math.min(MAX_ENTRIES, rowCount / ROWS_PER_ENTRY);
     int entries = 0;
     for (int i = 0; i < rowCount; i++) {
       final long cell = values[i];
       final int slot = slotOf(scratch, cell);
-      if (scratch.slotEntries[slot] == 0) {
-        if (entries == mostEntries || segmentHead + 1 + entries * Long.BYTES
-            + runBytes(rowCount, ProjectionIndexRowGroupCodec.widthOf(entries)) > mostBytes) {
+      int entry = scratch.slotEntries[slot];
+      if (entry == 0) {
+        if (entries == mostEntries) {
           return 0;
         }
         scratch.slotCells[slot] = cell;
         scratch.entries[entries++] = cell;
-        scratch.slotEntries[slot] = (short) entries;
+        entry = entries;
+        scratch.slotEntries[slot] = (short) entry;
       }
+      scratch.rowEntries[i] = (byte) (entry - 1);
     }
     return entries;
   }
@@ -164,22 +227,22 @@ final class ProjectionIntegerForms {
     return slot;
   }
 
-  private static void writeDictionary(final ByteArrayOutputStream out, final Scratch scratch, final long[] values,
-      final int rowCount, final int entries) {
+  private static void writeDictionary(final ByteArrayOutputStream out, final Scratch scratch, final int rowCount,
+      final int entries) {
     Arrays.sort(scratch.entries, 0, entries);
     ProjectionIndexRowGroupCodec.putLongLE(out, scratch.entries[0]);
     out.write(SELECTOR_DICTIONARY);
     out.write(entries - 1);
     for (int entry = 0; entry < entries; entry++) {
-      scratch.slotEntries[slotOf(scratch, scratch.entries[entry])] = (short) (entry + 1);
+      scratch.codes[scratch.slotEntries[slotOf(scratch, scratch.entries[entry])] - 1] = (short) entry;
       if (entry > 0) {
         ProjectionIndexRowGroupCodec.putLongLE(out, scratch.entries[entry]);
       }
     }
-    final int width = ProjectionIndexRowGroupCodec.widthOf(entries - 1L);
+    final int width = codeWidth(entries);
     final BitWriter codes = new BitWriter(out);
     for (int i = 0; i < rowCount; i++) {
-      codes.write(scratch.slotEntries[slotOf(scratch, values[i])] - 1L, width);
+      codes.write(scratch.codes[scratch.rowEntries[i] & 0xFF], width);
     }
     codes.flush();
   }
@@ -190,9 +253,11 @@ final class ProjectionIntegerForms {
     out.write(SELECTOR_DIVISOR);
     ProjectionIndexRowGroupCodec.putLongLE(out, divisor);
     out.write(width);
+    final int twos = Long.numberOfTrailingZeros(divisor);
+    final long inverse = inverseOf(divisor >>> twos);
     final BitWriter codes = new BitWriter(out);
     for (int i = 0; i < rowCount; i++) {
-      codes.write((values[i] - base) / divisor, width);
+      codes.write((values[i] - base >>> twos) * inverse, width);
     }
     codes.flush();
   }

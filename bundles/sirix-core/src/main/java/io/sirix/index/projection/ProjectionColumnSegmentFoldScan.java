@@ -73,7 +73,32 @@ public final class ProjectionColumnSegmentFoldScan {
     final long[][] stack = new long[PredicateTree.MAX_LEAVES][BLOCK_WORDS];
     /** Entries of the dictionary the aggregate column's current row group is coded in. */
     final long[] table = new long[ProjectionIntegerForms.MAX_ENTRIES];
+    final Stream aggregate = new Stream();
+    /** One for each predicate; grows with the widest filter this thread has run. */
+    Stream[] predicates = {};
+
+    /**
+     * The states of {@code n} predicate columns, used again by the next scan of this thread. They keep
+     * the last segment they were opened on.
+     */
+    Stream[] predicateStreams(final int n) {
+      if (n == 0) {
+        return NO_STREAMS;
+      }
+      if (predicates.length < n) {
+        final int before = predicates.length;
+        predicates = Arrays.copyOf(predicates, n);
+        for (int i = before; i < n; i++) {
+          predicates[i] = new Stream();
+        }
+      }
+      return predicates;
+    }
   }
+
+  private static final Stream[] NO_STREAMS = {};
+  private static final byte[][][] NO_BYTES = {};
+  private static final boolean[] NO_KINDS = {};
 
   private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
@@ -122,32 +147,34 @@ public final class ProjectionColumnSegmentFoldScan {
         pos += ((rowCount + 63) >>> 6) << 3;
       }
       if (numericKind) {
-        this.base = ProjectionIndexRowGroupCodec.getLongLE(segment, pos);
         this.selector = segment[pos + 8] & 0xFF;
-        openLane(pos + ProjectionIntegerForms.HEAD_BYTES, rowCount);
+        this.width = selector;
+        this.valuesBase = pos + ProjectionIntegerForms.HEAD_BYTES;
+        this.foldable = selector <= 56 || selector == 64 || ProjectionIntegerForms.isForm(selector);
       } else {
         this.boolBase = pos;
       }
     }
 
-    private void openLane(final int at, final int rowCount) {
-      switch (selector) {
-        case ProjectionIntegerForms.SELECTOR_DIVISOR -> {
-          this.divisor = ProjectionIntegerForms.readDivisor(seg, at);
-          this.width = ProjectionIntegerForms.requireDivisorForm(seg, at, rowCount, divisor);
-          this.valuesBase = at + ProjectionIntegerForms.DIVISOR_BYTES;
-        }
-        case ProjectionIntegerForms.SELECTOR_DICTIONARY -> {
-          this.entries = ProjectionIntegerForms.requireDictionaryForm(seg, at, rowCount);
-          this.width = ProjectionIntegerForms.codeWidth(entries);
-          this.dictionaryBase = at;
-          this.valuesBase = ProjectionIntegerForms.codesOf(at, entries);
-        }
-        default -> {
-          this.width = selector;
-          this.valuesBase = at;
-          this.foldable = width <= 56 || width == 64;
-        }
+    /**
+     * Read the base of the lane, and what a new form has between its head and its codes. Not part of
+     * {@link #open}, because a row group that is pruned by its bounds needs none of it.
+     */
+    void openLane(final int rowCount) {
+      final int at = valuesBase;
+      this.base = ProjectionIndexRowGroupCodec.getLongLE(seg, at - ProjectionIntegerForms.HEAD_BYTES);
+      if (!ProjectionIntegerForms.isForm(selector)) {
+        return;
+      }
+      if (selector == ProjectionIntegerForms.SELECTOR_DIVISOR) {
+        this.divisor = ProjectionIntegerForms.readDivisor(seg, at);
+        this.width = ProjectionIntegerForms.requireDivisorForm(seg, at, rowCount, divisor);
+        this.valuesBase = at + ProjectionIntegerForms.DIVISOR_BYTES;
+      } else {
+        this.entries = ProjectionIntegerForms.requireDictionaryForm(seg, at, rowCount);
+        this.width = ProjectionIntegerForms.codeWidth(entries);
+        this.dictionaryBase = at;
+        this.valuesBase = ProjectionIntegerForms.codesOf(at, entries);
       }
     }
 
@@ -155,7 +182,8 @@ public final class ProjectionColumnSegmentFoldScan {
      * Take the literals of {@code p} for this row group, as the codes that {@link #unpackCodes}
      * delivers are compared with them. A plain lane delivers its cells, so there they stay as they are.
      */
-    void aim(final ColumnPredicate p) {
+    void aim(final ColumnPredicate p, final int rowCount) {
+      openLane(rowCount);
       if (!ProjectionIntegerForms.isForm(selector)) {
         this.lit = p.longLit;
         this.high = p.highLit;
@@ -204,6 +232,9 @@ public final class ProjectionColumnSegmentFoldScan {
      * @param table where the entries of a dictionary may be put
      */
     long sumBlock(final int valueStart, final int count, final long[] table) {
+      if (width == 0) {
+        return base * count;
+      }
       final int byteOff = blockBase(valueStart);
       if (selector == ProjectionIntegerForms.SELECTOR_DICTIONARY) {
         ProjectionIntegerForms.loadTable(seg, dictionaryBase, entries, base, table);
@@ -239,11 +270,9 @@ public final class ProjectionColumnSegmentFoldScan {
      */
     void unpackCodes(final int valueStart, final int count, final long[] out) {
       final int byteOff = blockBase(valueStart);
-      if (ProjectionIntegerForms.isForm(selector)) {
-        ProjectionIndexRowGroupCodec.unpackScaledInto(seg, byteOff, count, width, 0L, 1L, out, 0);
-      } else {
-        ProjectionIndexRowGroupCodec.unpackInto(seg, byteOff, count, width, base, out, 0);
-      }
+      ProjectionIndexRowGroupCodec.unpackInto(seg, byteOff, count, width, ProjectionIntegerForms.isForm(selector)
+          ? 0L
+          : base, out, 0);
     }
 
     private int blockBase(final int valueStart) {
@@ -288,7 +317,7 @@ public final class ProjectionColumnSegmentFoldScan {
         && !ProjectionIndexRowGroupPage.isTemporalKind(store.columnKind(aggColOrNegative))) {
       return false;
     }
-    final Stream probe = new Stream();
+    final Stream probe = SCRATCH.get().aggregate;
     for (int i = 0; i <= predicates.length; i++) {
       final int col = i < predicates.length
           ? predicates[i].column
@@ -328,8 +357,8 @@ public final class ProjectionColumnSegmentFoldScan {
       final int fromRowGroup, final int toRowGroup, final ColumnSegmentFetcher fetcher) {
     final byte[][][] predBytes = resolvePredicateBytes(store, predicates, fetcher);
     final boolean[] predNumeric = predicateNumeric(store, predicates);
-    final Stream[] streams = newStreams(predicates.length);
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(predicates.length);
     long total = 0;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
@@ -431,9 +460,9 @@ public final class ProjectionColumnSegmentFoldScan {
     if ((aggMask & AGG_SUM) != 0) {
       requireSumFitsLong(store, numericColumn, aggBytes, fromRowGroup, toRowGroup, acc);
     }
-    final Stream[] streams = newStreams(predicates.length);
-    final Stream aggStream = new Stream();
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(predicates.length);
+    final Stream aggStream = s.aggregate;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
       if (rowCount <= 0 || !openRowGroup(streams, predBytes, predNumeric, predicates, leaf, rowCount)) {
@@ -535,6 +564,7 @@ public final class ProjectionColumnSegmentFoldScan {
       throw new IllegalStateException(
           "Aggregate column " + numericColumn + " has no integer lane — kernel dispatched without eligibility check");
     }
+    aggStream.openLane(rowCount);
   }
 
   /**
@@ -844,9 +874,9 @@ public final class ProjectionColumnSegmentFoldScan {
     final ColumnPredicate[] leaves = tree.leaves;
     final byte[][][] leafBytes = resolvePredicateBytes(store, leaves, fetcher);
     final boolean[] leafNumeric = predicateNumeric(store, leaves);
-    final Stream[] streams = newStreams(leaves.length);
-    final boolean[] leafLive = new boolean[leaves.length];
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(leaves.length);
+    final boolean[] leafLive = new boolean[leaves.length];
     long total = 0;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
@@ -910,10 +940,10 @@ public final class ProjectionColumnSegmentFoldScan {
     if ((aggMask & AGG_SUM) != 0) {
       requireSumFitsLong(store, numericColumn, aggBytes, fromRowGroup, toRowGroup, acc);
     }
-    final Stream[] streams = newStreams(leaves.length);
-    final boolean[] leafLive = new boolean[leaves.length];
-    final Stream aggStream = new Stream();
     final Scratch s = SCRATCH.get();
+    final Stream[] streams = s.predicateStreams(leaves.length);
+    final boolean[] leafLive = new boolean[leaves.length];
+    final Stream aggStream = s.aggregate;
     for (int leaf = fromRowGroup; leaf < toRowGroup; leaf++) {
       final int rowCount = store.rowCount(leaf);
       if (rowCount <= 0 || !openTreeRowGroup(streams, leafLive, leafBytes, leafNumeric, leaves, tree, leaf, rowCount)) {
@@ -942,7 +972,7 @@ public final class ProjectionColumnSegmentFoldScan {
   private static boolean openTreeRowGroup(final Stream[] streams, final boolean[] leafLive, final byte[][][] leafBytes,
       final boolean[] leafNumeric, final ColumnPredicate[] leaves, final PredicateTree tree, final int leaf,
       final int rowCount) {
-    for (int i = 0; i < streams.length; i++) {
+    for (int i = 0; i < leaves.length; i++) {
       final Stream st = streams[i];
       st.open(leafBytes[i][leaf], rowCount, leafNumeric[i]);
       boolean live = st.presenceMode != 1;
@@ -955,7 +985,7 @@ public final class ProjectionColumnSegmentFoldScan {
           live = false;
         }
         if (live) {
-          st.aim(leaves[i]);
+          st.aim(leaves[i], rowCount);
         }
       }
       leafLive[i] = live;
@@ -1043,18 +1073,13 @@ public final class ProjectionColumnSegmentFoldScan {
 
   // ==================== shared evaluation ====================
 
-  private static Stream[] newStreams(final int n) {
-    final Stream[] streams = new Stream[n];
-    for (int i = 0; i < n; i++) {
-      streams[i] = new Stream();
-    }
-    return streams;
-  }
-
   private static byte[][][] resolvePredicateBytes(final ProjectionColumnStore store, final ColumnPredicate[] predicates,
       final ColumnSegmentFetcher fetcher) {
     if (predicates == null) {
       throw new IllegalArgumentException("predicates must not be null");
+    }
+    if (predicates.length == 0) {
+      return NO_BYTES;
     }
     final byte[][][] bytes = new byte[predicates.length][][];
     for (int i = 0; i < predicates.length; i++) {
@@ -1080,6 +1105,9 @@ public final class ProjectionColumnSegmentFoldScan {
    * the literal was resolved to an id before the predicate was built.
    */
   private static boolean[] predicateNumeric(final ProjectionColumnStore store, final ColumnPredicate[] predicates) {
+    if (predicates.length == 0) {
+      return NO_KINDS;
+    }
     final boolean[] numeric = new boolean[predicates.length];
     for (int i = 0; i < predicates.length; i++) {
       numeric[i] = ProjectionIndexRowGroupPage.isLongLaneKind(store.columnKind(predicates[i].column));
@@ -1094,7 +1122,7 @@ public final class ProjectionColumnSegmentFoldScan {
    */
   private static boolean openRowGroup(final Stream[] streams, final byte[][][] predBytes, final boolean[] predNumeric,
       final ColumnPredicate[] predicates, final int leaf, final int rowCount) {
-    for (int i = 0; i < streams.length; i++) {
+    for (int i = 0; i < predicates.length; i++) {
       final Stream st = streams[i];
       st.open(predBytes[i][leaf], rowCount, predNumeric[i]);
       if (predNumeric[i]) {
@@ -1111,7 +1139,7 @@ public final class ProjectionColumnSegmentFoldScan {
         return false;
       }
       if (predNumeric[i]) {
-        st.aim(predicates[i]);
+        st.aim(predicates[i], rowCount);
       }
     }
     return true;
@@ -1124,7 +1152,7 @@ public final class ProjectionColumnSegmentFoldScan {
   private static boolean evaluateBlock(final Stream[] streams, final ColumnPredicate[] predicates,
       final boolean[] predNumeric, final Scratch s, final int blockStart, final int rows, final int words,
       final int wordBase, final int presWords, final int rowCount) {
-    for (int i = 0; i < streams.length; i++) {
+    for (int i = 0; i < predicates.length; i++) {
       final Stream st = streams[i];
       if (predNumeric[i]) {
         st.unpackCodes(blockStart, rows, s.vals);

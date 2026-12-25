@@ -7,6 +7,7 @@ import io.sirix.node.SegmentAccess;
 
 import io.sirix.index.projection.ProjectionColumnStore.PackedDictionaryIds;
 import io.sirix.index.projection.ProjectionColumnStore.VerifiedBodyColumn;
+import io.sirix.index.projection.ProjectionIndexRowGroupCodec.SegmentOutput;
 import io.sirix.utils.FSSTCompressor;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.openhft.hashing.LongHashFunction;
@@ -334,7 +335,7 @@ public final class ProjectionIndexColumnSegmentCodec {
      * the next reset, so neither later segment writes nor later row-group encodes can mutate an
      * {@link EncodedRowGroup} that has already escaped this workspace.
      */
-    private final ByteArrayOutputStream segmentOutput = new ByteArrayOutputStream(256);
+    private final SegmentOutput segmentOutput = new SegmentOutput(256);
     private FSSTCompressor.Workspace fsstWorkspace;
 
     void claim() {

@@ -6,7 +6,9 @@ package io.sirix.index.projection;
 import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.index.projection.IntegerLaneModel.Column;
+import io.sirix.index.projection.IntegerLaneModel.Store;
 import io.sirix.index.projection.ProjectionIndexRowGroupCodec.Cursor;
+import io.sirix.index.projection.ProjectionIndexScan.ColumnPredicate;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,11 +16,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Decoding a row group's integer lane into a slab allocates nothing, whatever its form (CONV-306).
+ * Decoding a row group's integer lane into a slab, and folding a whole column from its segments,
+ * allocate nothing, whatever the form (CONV-306).
  */
 @Isolated
 @Verifies("FMT-240")
@@ -35,7 +40,7 @@ final class ProjectionIntegerFormsAllocationTest {
       this.selector = selector;
     }
 
-    byte[] lane() {
+    Column column() {
       final long[] values = new long[ROWS];
       for (int row = 0; row < ROWS; row++) {
         values[row] = switch (this) {
@@ -44,14 +49,14 @@ final class ProjectionIntegerFormsAllocationTest {
           case DICTIONARY -> 1L << row % 50;
         };
       }
-      return Column.of(values).lane();
+      return Column.of(values);
     }
   }
 
   @ParameterizedTest
   @EnumSource(Form.class)
   void decodingALaneAllocatesNothing(final Form form) throws Exception {
-    final byte[] lane = form.lane();
+    final byte[] lane = form.column().lane();
     assertEquals(form.selector, lane[8]);
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment slab = arena.allocate(8L * ROWS, 64);
@@ -71,5 +76,31 @@ final class ProjectionIntegerFormsAllocationTest {
             return read;
           });
     }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Form.class)
+  void foldingAColumnAllocatesNothing(final Form form) throws Exception {
+    final Column column = form.column();
+    assertEquals(form.selector, column.lane()[8]);
+    final Store store = Store.of(List.of(column.encoded(), column.encoded()));
+    final ColumnPredicate[] none = {};
+    final long[] fold = new long[4];
+    ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "folding a " + form + " column", 500, 3,
+        (operations, plantedObjects) -> {
+          long read = 0;
+          for (int i = 0; i < operations; i++) {
+            Arrays.fill(fold, 0);
+            ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), none, 0, fold, store.fetcher(),
+                ProjectionColumnSegmentFoldScan.AGG_COUNT | ProjectionColumnSegmentFoldScan.AGG_SUM);
+            read += fold[0] == 2 * ROWS
+                ? 1
+                : 0;
+            if (i < plantedObjects) {
+              ZeroAllocationBudget.plant();
+            }
+          }
+          return read;
+        });
   }
 }

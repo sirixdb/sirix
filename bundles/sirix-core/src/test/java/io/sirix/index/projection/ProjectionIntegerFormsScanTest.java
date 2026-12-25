@@ -21,6 +21,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -102,6 +103,32 @@ final class ProjectionIntegerFormsScanTest {
     final Store store = Store.of(groups.stream().map(Column::encoded).toList());
     assertScan(store, groups, new ColumnPredicate[0]);
     assertScan(store, groups, new ColumnPredicate[] {ColumnPredicate.numeric(0, Op.GT, 1_001)});
+  }
+
+  /**
+   * A row group whose bounds exclude the predicate is skipped by its bounds alone: whatever stands
+   * behind the selector is neither read nor checked. The same damage is refused as soon as a row
+   * group is read.
+   */
+  @ParameterizedTest
+  @EnumSource(value = Lane.class, mode = EnumSource.Mode.EXCLUDE, names = "PLAIN")
+  void aPrunedRowGroupIsNotReadBehindItsSelector(final Lane lane) {
+    final Column column = lane.column(false);
+    final Store store = Store.of(List.of(column.encoded()));
+    final byte[] segment = store.columns().columnBytes(0, store.fetcher())[0];
+    Arrays.fill(segment, column.laneOffset() + 9, segment.length, (byte) 0);
+    final ColumnPredicate[] beyond = {ColumnPredicate.numeric(0, Op.GT, Long.MAX_VALUE - 1)};
+    final ColumnPredicate[] within = {ColumnPredicate.numeric(0, Op.GE, column.values()[0])};
+    assertTrue(ProjectionColumnSegmentFoldScan.eligible(store.columns(), beyond, 0, store.fetcher()));
+    assertEquals(0, ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), beyond, store.fetcher()));
+    final long[] nothing = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
+    ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), beyond, 0, nothing, store.fetcher());
+    assertArrayEquals(new long[] {0, 0, Long.MAX_VALUE, Long.MIN_VALUE}, nothing);
+    assertThrows(IllegalStateException.class,
+        () -> ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), within, store.fetcher()));
+    assertThrows(IllegalStateException.class,
+        () -> ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), new ColumnPredicate[0], 0,
+            nothing, store.fetcher()));
   }
 
   /** What each bound promises: comparing codes with it is comparing cells with the literal. */

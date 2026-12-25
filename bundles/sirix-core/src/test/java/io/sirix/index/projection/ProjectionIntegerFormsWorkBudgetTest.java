@@ -123,10 +123,26 @@ final class ProjectionIntegerFormsWorkBudgetTest {
       return out.toByteArray();
     });
     assertArrayEquals(IntegerLaneModel.dictionary(values), written.result());
-    // Once to collect the entries, once per entry for its position, once to write the code.
-    final long searches = 2L * ROWS + cells.entries;
+    // Once per cell, and once per entry for its position in the sorted dictionary.
+    final long searches = ROWS + cells.entries;
     written.work()
            .assertBetween(EngineWorkCounters.PROJECTION_DICTIONARY_SLOTS, searches, 2 * searches,
                "a search that passes more entries the more there are");
+  }
+
+  /** One distinct cell more than a dictionary may have ends the search, not the last cell. */
+  @Test
+  void aWriterStopsAtTheFirstEntryTooMany() throws Exception {
+    final long[] values = new long[ROWS];
+    Arrays.setAll(values, row -> 1_700_000_000_000L + 37_000L * row + row % 7);
+    final Captured<byte[]> written = WorkCapture.of(EngineWorkCounters.PROJECTION_DICTIONARY_SLOTS).call(() -> {
+      final ByteArrayOutputStream out = new ByteArrayOutputStream();
+      ProjectionIntegerForms.encode(out, values, ROWS);
+      return out.toByteArray();
+    });
+    assertArrayEquals(IntegerLaneModel.plain(values), written.result());
+    written.work()
+           .assertBetween(EngineWorkCounters.PROJECTION_DICTIONARY_SLOTS, 0, 2 * 257,
+               "a search for entries that goes on after the dictionary is full");
   }
 }
