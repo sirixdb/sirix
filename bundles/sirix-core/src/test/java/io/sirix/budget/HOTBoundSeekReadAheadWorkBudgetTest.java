@@ -88,8 +88,10 @@ import org.junit.jupiter.api.parallel.Isolated;
  * <p>
  * The other side of the same contract — the window a seek must still schedule, because it really
  * walks on — is pinned on hand-built tries by
- * {@link #aStepOutOfASpentSubtreeHintsOnlyWhereTheProbeBelonged()} and, at the bit where the rule
- * turns over, by {@link #aProbeDifferingAtItsNodesOwnBitBelongsToThatSubtree()}.
+ * {@link #aStepOutOfASpentSubtreeHintsOnlyWhereTheProbeBelonged()}, at the bit where the rule turns
+ * over by {@link #aProbeDifferingAtItsNodesOwnBitBelongsToThatSubtree()}, with no level popped at
+ * all by {@link #aZeroPaddedProbeHintsWithNoAscentAtAll()}, and over two popped levels of which
+ * only the upper one qualifies by {@link #anExhaustedLevelAboveTheDifferingBitCarriesTheWindow()}.
  * </p>
  */
 @Isolated
@@ -292,6 +294,179 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
     } finally {
       close(pages);
     }
+  }
+
+  /**
+   * A probe equal to the routed leaf's minimum under zero padding belongs to that subtree with no
+   * differing bit at all, so the step to its successor carries the cursor's window even when no level
+   * is popped on the way (specification §4.4.2).
+   *
+   * <p>
+   * The flat shape the rule turns on: a root over the two most significant bits directly above the
+   * leaves {@code [00, 44, 80, c0]}, where the last two are durable and unresident and {@code 44} is
+   * resident, so the window a step hands over is exactly the siblings <i>past</i> the leaf it
+   * delivers. {@code 0000} is {@code 00} followed by one zero byte; the trie's phase 3 takes the
+   * root's next child without ever leaving the root, which is the step the pre-§4.3.1 reader took
+   * through {@code firstEntryOfNextLeaf}, window and all.
+   * </p>
+   *
+   * <p>
+   * Two probes separate the logical length from the buffer behind it: {@code 00 00 42} read as two
+   * bytes is that same zero padding and hints, while the same buffer read as three bytes differs from
+   * the minimum at bit 17 and hints nothing, because no level is popped to qualify that bit.
+   * {@code 01} differs inside the minimum's own length, at bit 7, and hints nothing for the same
+   * reason — a differing bit alone is never enough without a level that was climbed out of.
+   * </p>
+   */
+  @Test
+  @DisplayName("a probe equal to the minimum under zero padding carries the window with no ascent at all")
+  void aZeroPaddedProbeHintsWithNoAscentAtAll() {
+    final List<HOTLeafPage> pages = new ArrayList<>();
+    try {
+      final HOTLeafPage routed = leaf(pages, 1L, 0x00);
+      final HOTLeafPage successor = leaf(pages, 3L, 0x44);
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final PageReference root = ref(HOTIndirectPage.createSpanNode(6L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+          new PageReference[] {ref(routed), ref(successor), eighty, cee}, 1));
+      final TreeSet<byte[]> reference = storedKeys(0x00, 0x44, 0x80, 0xC0);
+
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      final HOTLeafPage firstHinted = leaf(pages, 7L, 0x80);
+      when(storage.loadHOTPage(eighty)).thenReturn(firstHinted);
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(pages, 8L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+      final List<Long> pastTheSuccessor = List.of(eighty.getKey(), cee.getKey());
+
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x00, 0x00}, 2, pastTheSuccessor);
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x00, 0x00, 0x42}, 2, pastTheSuccessor);
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x00, 0x00, 0x42}, 3, List.of());
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x01}, 1, List.of());
+      assertNull(eighty.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+      assertNull(cee.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+      assertNoSecondBatchOnTheStepTheWindowNames(hints, root, new byte[] {0x00, 0x00}, 2, successor, firstHinted,
+          pastTheSuccessor);
+    } finally {
+      close(pages);
+    }
+  }
+
+  /**
+   * A probe whose first differing bit falls between the levels it climbs out of still belongs to the
+   * upper one, so that step carries the cursor's window: <i>any</i> exhausted level discriminating at
+   * or above that bit decides the probe's place inside it (specification §4.4.2).
+   *
+   * <p>
+   * A three-level right spine: the root over the two most significant bits holds
+   * {@code [bit-2 node, 44, 80, c0]}, the bit-2 node holds {@code [00, bit-4 node]} and the bit-4
+   * node holds {@code [20, 28]}; the last two children of the root are durable and unresident,
+   * {@code 44} is resident. {@code 38} is routed to {@code 28} and differs from it at bit 3 — less
+   * significant than the bit-2 node's bit, more significant than the bit-4 node's. Both of those
+   * levels are exhausted and popped; the deeper one alone would not qualify, the second one does, and
+   * the pre-§4.3.1 reader hinted here. The root, whose next child the seek takes, is never popped and
+   * never consulted.
+   * </p>
+   */
+  @Test
+  @DisplayName("any exhausted level discriminating at or above the differing bit carries the window")
+  void anExhaustedLevelAboveTheDifferingBitCarriesTheWindow() {
+    final List<HOTLeafPage> pages = new ArrayList<>();
+    try {
+      final HOTLeafPage routed = leaf(pages, 2L, 0x28);
+      final HOTLeafPage successor = leaf(pages, 3L, 0x44);
+      final PageReference eighty = new PageReference().setKey(0x80L);
+      final PageReference cee = new PageReference().setKey(0xC0L);
+      final HOTIndirectPage onBitFour =
+          HOTIndirectPage.createBiNode(4L, 1, 4, ref(leaf(pages, 1L, 0x20)), ref(routed), 1);
+      final HOTIndirectPage onBitTwo =
+          HOTIndirectPage.createBiNode(5L, 1, 2, ref(leaf(pages, 9L, 0x00)), ref(onBitFour), 2);
+      final PageReference root = ref(HOTIndirectPage.createSpanNode(6L, 1, 0, bitMask(0, 1), new int[] {0, 1, 2, 3},
+          new PageReference[] {ref(onBitTwo), ref(successor), eighty, cee}, 3));
+      final TreeSet<byte[]> reference = storedKeys(0x00, 0x20, 0x28, 0x44, 0x80, 0xC0);
+
+      final StorageEngineReader storage = mock(StorageEngineReader.class);
+      final HOTLeafPage firstHinted = leaf(pages, 7L, 0x80);
+      when(storage.loadHOTPage(eighty)).thenReturn(firstHinted);
+      when(storage.loadHOTPage(cee)).thenReturn(leaf(pages, 8L, 0xC0));
+      final HintRecordingReader hints = new HintRecordingReader(storage);
+      final List<Long> pastTheSuccessor = List.of(eighty.getKey(), cee.getKey());
+
+      assertFreshSeekWindow(hints, root, reference, routed, new byte[] {0x38}, 1, pastTheSuccessor);
+      assertNull(eighty.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+      assertNull(cee.getPage(), "a hinted sibling stays unread: the window is advice, not a load");
+      assertNoSecondBatchOnTheStepTheWindowNames(hints, root, new byte[] {0x38}, 1, successor, firstHinted,
+          pastTheSuccessor);
+    } finally {
+      close(pages);
+    }
+  }
+
+  /**
+   * Both bounds of one logical probe, each on a reader that has never walked this trie: the answer an
+   * independent {@link TreeSet} gives, and the advisory window the seek hands the backend on its way
+   * there. The probe's geometry is asserted first, so a fixture that stops reaching the case cannot
+   * pass silently. Bytes of {@code search} past {@code searchKeyLen} are a stale serialization tail:
+   * the logical key is what routes, answers and decides the hint.
+   */
+  private static void assertFreshSeekWindow(final HintRecordingReader hints, final PageReference root,
+      final TreeSet<byte[]> reference, final HOTLeafPage routed, final byte[] search, final int searchKeyLen,
+      final List<Long> window) {
+    final byte[] logical = Arrays.copyOf(search, searchKeyLen);
+    final String probe = HEX.formatHex(logical);
+    for (final boolean lower : new boolean[] {true, false}) {
+      final String arm = probe + (lower
+          ? " lower"
+          : " upper");
+      try (HOTTrieReader trie = new HOTTrieReader(hints)) {
+        assertSame(routed, trie.navigateToLeaf(root, logical), arm + ": the probe must route to the leaf of the case");
+        assertEquals(-(routed.getEntryCount() + 1), routed.findEntry(search, searchKeyLen),
+            arm + ": the probe must be absent and sort above every entry of that leaf");
+        hints.reset();
+        assertArrayEquals(lower
+            ? reference.ceiling(logical)
+            : reference.higher(logical),
+            boundKey(lower
+                ? trie.lowerBound(root, search, searchKeyLen)
+                : trie.upperBound(root, search, searchKeyLen)),
+            arm + ": the bound must be what the reference answers");
+        assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
+            arm + ": a seek that continues the walk the probe was already on hands the backend the siblings past the "
+                + "child it steps into, and nothing else; any other seek hands over nothing");
+        assertEquals(window.isEmpty()
+            ? 0
+            : 1, hints.batches(), arm + ": that window is one batch, or there is none");
+      }
+    }
+  }
+
+  /**
+   * The window a hinting seek hands over is the one the walk it continues would have scheduled: the
+   * first advance from the seek's own answer delivers the first sibling that window named and adds no
+   * second batch, because the per-level watermark the seek set survives the step.
+   */
+  private static void assertNoSecondBatchOnTheStepTheWindowNames(final HintRecordingReader hints,
+      final PageReference root, final byte[] search, final int searchKeyLen, final HOTLeafPage answer,
+      final HOTLeafPage stepped, final List<Long> window) {
+    try (HOTTrieReader trie = new HOTTrieReader(hints)) {
+      hints.reset();
+      assertSame(answer, trie.lowerBound(root, search, searchKeyLen).leaf,
+          "the seek must answer the first entry of the child it steps into");
+      assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
+          "the seek must hand over the siblings past that child");
+      assertSame(stepped, trie.advanceToNextLeaf(), "the first advance must deliver the first sibling it named");
+      assertEquals(1, hints.batches(), "the step the window already named must not hand over a second batch");
+      assertEquals(window, hints.hinted().stream().map(PageReference::getKey).toList(),
+          "and no sibling may be hinted twice: the watermark the seek set survives the step it positioned for");
+    }
+  }
+
+  /** The stored key set a hand-built trie holds, as the independent oracle for every bound. */
+  private static TreeSet<byte[]> storedKeys(final int... oneByteKeys) {
+    final TreeSet<byte[]> reference = new TreeSet<>(Arrays::compareUnsigned);
+    for (final int stored : oneByteKeys) {
+      reference.add(new byte[] {(byte) stored});
+    }
+    return reference;
   }
 
   /**

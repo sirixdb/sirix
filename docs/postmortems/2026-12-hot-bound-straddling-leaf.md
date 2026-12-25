@@ -50,13 +50,14 @@ Every subtree is a contiguous run in the global unsigned lexicographic order.
    a successor whose minimum exceeds the probe.
 3. Above a leaf, every key through that leaf is too small. Pop exhausted ancestors. If the
    next child starts above the probe, its first entry wins. Otherwise find the last sibling
-   whose minimum is at most the probe. No right sibling anywhere means exhaustion. A step
-   that popped an ancestor keeps the cursor's sibling read-ahead window when the probe
-   belonged to the popped subtree, which it does when it leaves the routed leaf's minimum
-   at a bit that subtree's root decides or at a less significant one, or extends that
-   minimum with zero bytes only. When only the ancestors' routing bits placed it there,
-   the seek re-positions and hints nothing. The window is advice; the answer is the same
-   either way (specification §4.4.2).
+   whose minimum is at most the probe. No right sibling anywhere means exhaustion. The step
+   to that next child keeps the cursor's sibling read-ahead window when the probe was
+   already walking there: when it extends the routed leaf's minimum with zero bytes only,
+   which has no differing bit and needs no ancestor to have been popped at all, or when some
+   popped ancestor's most significant discriminative bit index is at most the index of the
+   bit at which the probe leaves that minimum. When
+   only the ancestors' routing bits placed it there, the seek re-positions and hints
+   nothing. The window is advice; the answer is the same either way (specification §4.4.2).
 4. In either direction, all children before the selected child end strictly below its
    minimum. All later ones start above the probe. Repeat that selection within an inner
    child, even a singleton. Search the final leaf, including its exact-match case. Past
@@ -124,19 +125,39 @@ and after reopen in reverse revision order, including splits and deletes.
 seek at the cost of the one it replaced: no advisory batch at all. Routing the step out of a
 spent preceding subtree through the range cursor's `advanceToNextLeaf` instead handed the
 backend one batch per seek, because that step hints a sibling window the seek never reads.
-The same test holds the other three sides of the contract: the first advance a scan really
+The same test holds the other sides of the contract: the first advance a scan really
 takes from that position still hands over one batch, and it names the siblings past the leaf
-that step delivers; and on a hand-built trie whose last two children are durable and
-unresident, a probe that belongs to the spent subtree it was routed into still hands over that
-subtree's successor window, while one the root's bits alone sent there hands over nothing — the
-hints the pre-repair trie scheduled, restored where it scheduled them.
+that step delivers; and on hand-built tries whose last two children are durable and
+unresident, every seek that continues the walk its probe was already on still hands over that
+walk's window, while every seek that re-positions hands over nothing — the hints the pre-repair
+trie scheduled, restored where it scheduled them. Two of those cases were missing after the
+first attempt at this restoration, and were reproduced against main before being fixed: a probe
+equal to the routed minimum under zero padding, which the pre-repair trie hinted for even in a
+flat trie where nothing is popped, and a probe whose first differing bit falls between two
+popped levels, where the deeper level does not decide its place but the one above it does. Both
+are pinned with each bound and with the probe's logical length read both inside and across a
+stale serialization tail; the step the window named is then taken, and hands over no second
+batch, because the per-level watermark the seek set survives it.
 
 `./gradlew :sirix-core:dictionaryReadViewAllocationTest --tests '*HOTBoundSeekAllocationBudgetTest'`
-bounds the same step in bytes: 24 per call for a gap probe, equal to a bound the routed leaf
+bounds the same step in bytes: 24 per call for a gap probe, equal to a bound the same routed leaf
 decides alone. A batch counter cannot see an object allocated with no hint at all, so the two run
 as a pair. It measures in that clean fork because an inline Mockito mock of `PageReference` in a
 sibling suite adds two lookup keys per `getPage` in the shared core JVM — 96 bytes on the gap arm
 and 48 on the control — while both read 24 in a JVM without one.
+
+Its control must reach the gap probe's **own** leaf, and a cross-route control cost a round of
+macOS failures. `SparsePartialKeys.searchBytes`, reached from `HOTIndirectPage.findChildIndex`
+while routing, allocates its software 256-bit vector state once per visited node wherever C2
+cannot scalar-replace it — 304 bytes, reproduced on Linux under
+`-Xbatch -XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler -XX:MaxVectorSize=16`, which
+forces that fallback everywhere. The earlier control routed over one such node and `5500` over
+two, so the two arms read 328 and 632 bytes per call and the equality failed on the runners whose
+JVM kept the vector state, while passing on every machine whose escape analysis removed it. The
+probes are now paired inside one leaf — `6800` with `6932`, `5500` with `5503`, each absent with a
+strictly interior insertion point and the routed leaf asserted identical by reference — and the
+equality is exact at both vector widths: 24/24 on the ordinary fork JVM, 328/328 and 632/632
+narrow, against 464/328 on the reader that scheduled the window (6fe423cd).
 
 [Lesson](../LESSONS.md) · [lesson fragment](../lessons.d/hot-bound-straddling-leaf.md).
 Derive shortcuts from validated writer invariants. Test missing keys against sorted order
