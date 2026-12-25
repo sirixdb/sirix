@@ -54,6 +54,124 @@ FMT-234 per slot.
 Value form 2 stays set aside and refused. If the change log keeps its columns inside its slot values,
 the form is not needed and can be struck before the freeze.
 
+## What costs more than on main
+
+A smaller leaf is no reason for a slower read or commit. This section lists every operation that does
+more work than on main `e3fb06d6`, as far as counting shows it. Nothing here is a time: the counts
+come from a virtual machine without processor counters (instructions and simulated caches of
+callgrind, the JIT compiler's own threads left out, allocated bytes of the calling thread). The paired
+timing is prepared in [hot-leaf-timing.sh](../bundles/sirix-benchmarks/scripts/hot-leaf-timing.sh),
+which also repeats these counts with the counters of a real processor.
+
+### Whole operations
+
+The order log with 100,000 records, main → branch per call. Both arms ran the same benchmark code. In
+the first revision the leaves are read as they are stored. Those of the last one are merged from
+fragments when they are loaded, and are ordinary slots in both arms.
+
+| Read | Instructions, first revision | Instructions, last revision |
+|---|---:|---:|
+| **Point read of a text** | **25,117 → 26,254 (+4.5 %)** | 25,723 → 26,106 (+1.5 %) |
+| Point read of a number | 22,801 → 22,809 (0.0 %) | 22,922 → 23,101 (+0.8 %) |
+| Point read of an absent number | 22,531 → 22,479 (−0.2 %) | 21,616 → 21,667 (+0.2 %) |
+| Range of 1,000 records | 3.610 → 3.546 million (−1.8 %) | 3.586 → 3.655 million (+1.9 %) |
+| Range over valid times | 74.07 → 49.64 million (−33 %) | 74.06 → 51.72 million (−30 %) |
+| Scan of a value index | 277.5 → 265.4 million (−4.4 %) | 298.4 → 259.8 million (−13 %) |
+| Path index, name index | 62.2 → 60.0 million each (−3.5 %) | 69.9 → 69.9 million each (0.0 %) |
+| Aggregate over a projection | 14.79 → 14.78 million (−0.1 %) | 16.22 → 16.16 million (−0.4 %) |
+| Range sum over a projection | 2.027 → 2.030 million (+0.1 %) | 2.035 → 2.037 million (+0.1 %) |
+
+No read misses the last-level cache more often than on main by more than 1 %, and the allocated bytes
+differ by less than 1 %. No page is read that main does not read (FMT-236).
+
+| Write | Instructions | Misses, first level | Misses, last level | Allocated bytes |
+|---|---:|---:|---:|---:|
+| Commit of 1 record | 34.66 → 35.09 million (+1.3 %) | 360,113 → 375,070 (+4.2 %) | 75,934 → 74,438 | 3.91 → 3.84 million |
+| Commit of 200 records | 851.2 → 865.0 million (+1.6 %) | 4.58 → 4.66 million (+1.9 %) | 675,272 → 662,423 | 78.6 → 76.2 million |
+| Bulk load of 20,000 records | 47.71 → 44.39 billion (−7.0 %) | not counted | not counted | not counted |
+
+A commit writes the same leaves as on main. Point reads are medians of five processes, the others one
+process each. The JIT compiler translates a point read in one of two ways, a tenth apart, in both arms:
+it sometimes drops a path string that is built for the query's filter. That is not index code, and the
+median leaves it out. Scans, valid times, projections, path and name index, the commit of 200 records
+and the load were counted before the last change, which made the comparison of a key with a prefix
+cheaper. A paired timing resolves about 4 %, so the text lookup is the one read that it
+may show.
+
+### Single operations on one leaf
+
+Instructions per call, main → branch, for the twelve kinds of leaves in
+[HotLeafWork](../bundles/sirix-benchmarks/src/jmh/java/io/sirix/benchmark/HotLeafWork.java). "Usual"
+is a value index of numbers, "worst" the kind with the largest factor.
+
+| Operation | Usual | Worst | Why it costs more | How often it happens |
+|---|---:|---|---|---|
+| Find a key | 880 → 922 | texts of 40 random bytes: 935 → 2,098 | codes are shifted out of columns, and a long key has several | once per leaf of a point read, twice per range |
+| Find an absent key | 816 → 864 | texts of 1 to 48 bytes: 807 → 1,688 | these leaves hold suffix bytes: each step reads the place of a key from a packed column | as above |
+| Load a leaf and read one key | 6,569 → 5,172 | random texts: 6,548 → 8,222 | a header for each word of the keys, and the dearer lookup | cold reads |
+| Read all entries | 304,164 → 326,614 | change-log entries: 60,359 → 129,081; projection rows: 73,965 → 142,012 | a span from a packed column instead of an offset and a length beside the bytes | scans; projection and change-log leaves are read entry by entry |
+| Read a leaf from two fragments | 571,449 → 512,376 | 64 references per key: 187,225 → 463,026 | each posting of the older fragment is decoded from the column | cold reads of a leaf that changed since its last full image |
+| First change of a stored leaf | 4,292 → 66,187 | random texts: 4,549 → 98,676; 64 references per key: 8,375 → 146,533 | the whole leaf is decoded to ordinary slots; main copied its bytes | once per leaf that a transaction changes and finds stored in the cache |
+| Encode one changed entry | 1,806 → 3,224 | random texts: 1,831 → 4,669 | columns are planned even for one entry | once per leaf of a commit that writes a fragment |
+| Encode a whole leaf | 12,671 → 102,388 | 64 references per key: 10,183 → 203,048 | main wrote the slots as they were | full images, splits, bulk load |
+
+A further change of a leaf in the same transaction costs the same as on main. No operation on a leaf
+allocates more than on main, and loading one allocates about 900 bytes less.
+
+### More bytes
+
+| What | More | Why |
+|---|---:|---|
+| leaf of a path or name index | 14 to 19 bytes in 40 to 165 KB | three keys: the headers of the two sections take more than their columns save |
+| memory of each thread that writes or first changes leaves | about 310 KB, once | the scratch arrays of the writer; nothing is allocated per leaf |
+
+### What was removed
+
+- **Range over a value index**: +8.7 % at first. The iterator read the length and the chunk number of
+  each key from packed columns. It now compares first, takes the length only where a group needs it, and
+  reads bits that are equal in the whole leaf from the header.
+- **Range over valid times**: +17 % at first, now 30 % below main. The key of a posting chunk was
+  built for each slot; it is copied once per chunk.
+- **First change of a stored leaf**: 216,000 instructions at first for a usual leaf, now 66,200. The
+  sections are decoded column by column on heap arrays.
+- **Encoding a sparse leaf**: 9,300 at first, now about 3,200. Only the changed slots are read.
+- **Merging fragments**: each entry of an older fragment was searched. It is now compared with its two
+  neighbours behind the entry before it, which makes the merge cheaper than main's for ordinary keys.
+- **Lookup of a text**: +5.5 % at first in the first revision. A key is compared with a prefix without
+  reading its length where the shortest key of the leaf is long enough, and the probe is masked once.
+- **Lookup among long keys**: 2,515 instructions at first for random texts, now 2,098. The probe was
+  read twice, and a code wider than 57 bits took two loads per step.
+- **Leaves of many references**: 183,000 instructions for the first change and 236,000 for encoding,
+  now 147,000 and 203,000. All node keys of a leaf are decoded, and packed, in one loop each.
+
+### What remains, and why
+
+- **First change and encoding.** One stored form that is read as it is means that a writer unpacks a
+  leaf before it changes it and packs it when the page is written. A second form for leaves that change
+  often would avoid that, and the format rules it out. The worst kind is a leaf whose keys have 64
+  references each, the most that a plain posting holds: 138,000 instructions more to unpack it and
+  193,000 to pack it. **A commit of one record that changes, and writes in full, such a leaf in each of
+  eight indexes would take about 8 % more instructions.** That is a sum of single counts, not a count
+  of its own. How often real data has such leaves is not known; the order log does not. Keys with more
+  references are bitmaps, which are carried as bytes. The kit counts and times this kind of leaf on its
+  own (`MANY_REFERENCES`).
+- **Lookup of a text in a stored leaf.** The order log's texts are URLs with a number in the middle.
+  Their keys take two codes of about 60 bits each. The search needs 1,342 instructions instead of 985:
+  a step on an equal first code has to join the probe's second code. The walk over the entries of the
+  key takes the rest, because it puts each word together from its two runs of bits instead of loading
+  it. Narrower codes would need a third run for each word, and more shifts for each key.
+- **Lookup among keys without order.** A key of 40 random bytes has five codes, and a leaf with suffix
+  bytes finds the end of a key in a packed column. The search alone takes up to 1,200 instructions more,
+  about 5 % of a point read, and the walk behind it more again: **a point read of a hash or a UUID can
+  cost more than the table of whole operations shows.** No whole read of such an index was counted. The
+  kit has the leaf (`RANDOM_TEXTS`, `UNEVEN_TEXTS`), but not a store of them.
+- **Sequential reads of projection rows and change-log entries.** Main had the offset, the length and
+  the bytes side by side; now a span comes from a packed column, about 230 instructions more per entry.
+  A projection entry holds a column segment, so an aggregate over 100,000 records changes by 0.1 %.
+- **Merging leaves of many references.** 2.5 times main's, because the postings of the older fragments
+  are decoded one by one. It is a cold read of a leaf in several fragments, about 280,000 instructions
+  more for a leaf of 100 keys with 64 references each.
+
 ## Open choices
 
 Each row can be decided differently before the freeze. The sizes are counted on the stores of the
