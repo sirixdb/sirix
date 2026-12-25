@@ -163,6 +163,29 @@ class QueryMutationAuthorizationTest {
         }
     }
 
+    /** The role comes first: an unreadable bound is not reported to a user who may not write. */
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "jn:update-valid-time-portion(jn:doc('auth','records')[],'soon',(),[])",
+        "jn:delete-valid-time-portion(jn:doc('auth','records')[],'soon',())"
+    ])
+    fun viewOnlyUserCannotSplitTheValidTimeOfARecord(query: String) {
+        createDatabase()
+        val keycloak = Mockito.mock(OAuth2Auth::class.java)
+        withStore { fixture ->
+            fixture.store.lookup("auth")!!.database.beginResourceSession("records").use { session ->
+                val before = witness(session)
+                assertRefused(query) { run(fixture, query, keycloak) }
+                assertTrue(session.nodeTrx.isEmpty, "A refused split must leave no write transaction open")
+                assertWitnessUnchanged(before, witness(session), query)
+            }
+        }
+        withStore(modify = true) { fixture ->
+            val refusal = assertThrows(QueryException::class.java) { run(fixture, query, keycloak) }
+            assertEquals("VTP0002", refusal.code.localName)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = [
         "sdb:commit(jn:doc('tenant-b/orders','records'))",

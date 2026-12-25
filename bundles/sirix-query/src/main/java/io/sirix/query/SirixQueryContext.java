@@ -113,6 +113,8 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    */
   private final Instant commitTimestamp;
 
+  private final ValidTimeSplitRunner validTimeSplits = new ValidTimeSplitRunner();
+
   private @Nullable DateTime dateTime;
 
   private @Nullable Date date;
@@ -390,7 +392,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * Rolls back and closes a writer opened by a failed update application. A failure to release is
    * attached to the original failure, which stays the one reported.
    */
-  private static void release(final NodeTrx writer, final Throwable failure) {
+  static void release(final NodeTrx writer, final Throwable failure) {
     try {
       writer.rollback();
       writer.close();
@@ -465,7 +467,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * Invalidate stale statistics and cached plans after a commit. Must never throw — statistics
    * cleanup must not fail the commit.
    */
-  private static void invalidateStatisticsForResource(NodeTrx trx) {
+  static void invalidateStatisticsForResource(NodeTrx trx) {
     try {
       final var resourceConfig = trx.getResourceSession().getResourceConfig();
       final String resourceName = resourceConfig.getName();
@@ -635,6 +637,18 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   @Override
   public JsonDBStore getJsonItemStore() {
     return jsonStore;
+  }
+
+  CommitStrategy commitStrategy() {
+    return commitStrategy;
+  }
+
+  @Nullable Instant commitTimestamp() {
+    return commitTimestamp;
+  }
+
+  ValidTimeSplitRunner validTimeSplits() {
+    return validTimeSplits;
   }
 
   public String getCommitMessage() {

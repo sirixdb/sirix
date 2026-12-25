@@ -1239,3 +1239,23 @@ tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest"]
 [[association]]
 class = "io.sirix.service.validtime.JsonPatchValue"
 tests = ["io.sirix.service.validtime.ValidTimeSplitPatchTest", "io.sirix.service.validtime.ValidTimeSplitPatchProperty"]
+
+[[association]]
+class = "io.sirix.query.ValidTimeSplitRunner"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.SplitValidTimePortion"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.optimizer.ValidTimeSplitCallStage"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.SirixTranslator"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
+
+[[association]]
+class = "io.sirix.query.SirixQueryContext"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]

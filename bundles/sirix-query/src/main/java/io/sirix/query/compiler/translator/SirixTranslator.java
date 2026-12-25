@@ -38,6 +38,7 @@ import io.brackit.query.function.ConstructorFunction;
 import io.brackit.query.jdm.Type;
 import io.sirix.query.compiler.expression.MaterializeExpr;
 import io.sirix.query.compiler.optimizer.LetMaterializationStage;
+import io.sirix.query.compiler.optimizer.ValidTimeSplitCallStage;
 import io.sirix.query.compiler.expression.SirixReplaceValue;
 import io.sirix.query.compiler.expression.GuardedConjunctExpr;
 import io.sirix.query.compiler.expression.ConjunctInputs;
@@ -177,6 +178,9 @@ public class SirixTranslator extends TopDownTranslator {
       return derefDescendantExpr(node);
     }
     final Expr translated = super.anyExpr(node);
+    if (node.checkProperty(ValidTimeSplitCallStage.EVALUATE_ONCE)) {
+      return new MaterializeExpr(translated);
+    }
     return Boolean.TRUE.equals(node.getProperty(LetMaterializationStage.MATERIALIZE))
         ? new MaterializeExpr(translated, (QNm[]) node.getProperty(LetMaterializationStage.GLOBAL_DEFAULTS),
             new ConjunctInputs(new QNm[0], (QNm[]) node.getProperty(LetMaterializationStage.CAPTURED), new QNm[0],

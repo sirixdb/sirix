@@ -47,6 +47,7 @@ import io.sirix.query.function.jn.temporal.Next;
 import io.sirix.query.function.jn.temporal.OpenBitemporal;
 import io.sirix.query.function.jn.temporal.Past;
 import io.sirix.query.function.jn.temporal.Previous;
+import io.sirix.query.function.jn.temporal.SplitValidTimePortion;
 import io.sirix.query.function.jn.temporal.ValidAt;
 import io.sirix.query.function.jn.trx.SelectJsonItem;
 import io.brackit.query.atomic.QNm;
@@ -146,6 +147,9 @@ public final class JNFun {
     Functions.predefine(new ValidAt(ValidAt.VALID_AT,
         new Signature(SequenceType.JSON_ITEM_SEQUENCE, new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.DATI, Cardinality.One))));
+
+    Functions.predefine(SplitValidTimePortion.update());
+    Functions.predefine(SplitValidTimePortion.delete());
 
     // open-bitemporal
     Functions.predefine(new OpenBitemporal(OpenBitemporal.OPEN_BITEMPORAL,
