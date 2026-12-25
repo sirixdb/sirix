@@ -62,7 +62,9 @@
 # How long a stage took on 4 shared cores with 16 GB, SIZE=20000, HEAP=2g, PAIRS=1, COUNT_ROUNDS=1 and
 # COUNT_SCALE=10, with the first six stores (not a measurement; BURSTS adds about a sixth):
 #   build 157 s   stores 247 s   answers 1 s   count 2153 s   warm 1981 s   cold 60 s   commit 351 s
-#   alloc 35 s
+#   alloc 83 s (with BURSTS)
+# A run of `warm` without PAIRS ended there with exit status 2 after MAX_ATTEMPTS=10: too few pairs for
+# a verdict on a busy machine.
 # That container has no hardware counters: `count` ran there with COUNT_EVENTS=task-clock:u,page-faults:u,
 # so the first run with the default events is the one on the measuring machine.
 set -euo pipefail
