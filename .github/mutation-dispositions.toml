@@ -2407,39 +2407,6 @@ iterator state to DONE and always returns null. The mutant keeps that call and r
 returned value with null, the value it already is. State, result, the transactions closed before
 the statement and the work done are identical for every input."""
 
-# FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
-[[mutant]]
-class = "io.sirix.page.NodeHistoryEncoder"
-method = "encodeStarts"
-descriptor = "()V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [23]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
-justification = """FMT-241: the loop that lists the starts runs at most 128 times, because more
-runs take the start map. One more pass writes the byte at startsAt + runs, the first byte behind the
-starts. With long lists it is the first byte of their ends, which encodeLanes assigns afterwards;
-without them it lies at the end of the lanes and is not written out. The buffer has at least 16 KB
-and lanes without long lists stay below 6 KB (128 codes, 127 lists of nine gaps), so the byte always
-exists. The image is the same, and the cost is one constant-time step at the end of the loop."""
-
-[[mutant]]
-class = "io.sirix.page.NodeHistoryEncoder"
-method = "intern"
-descriptor = "(IZI)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [75]
-description = "Replaced integer addition with subtraction"
-kind = "equivalent"
-checked_at = "a9bf54bd47e240756a02fabc94bb310a5d556369"
-justification = """The table of lists is probed one place at a time. The mutant probes downwards
-instead of upwards, for insertion and search alike. Either way the search meets every list of the
-same hash before the first empty place, and there always is one, because the table has twice as many
-places as a page has lists. equalsList alone decides which list is found, so the numbers given to
-lists and the page image are the same. The expected length of a probe does not depend on its
-direction, and one step costs the same arithmetic operation."""
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "readKeyIntBE"
@@ -2794,3 +2761,199 @@ justification = """The single input is a leaf of exactly as many ordinals as the
 returns -1 at once. The original decodes them and returns the same -1 at the entry that does not
 fit, because 8,192 ordinals of eight bytes fill a slot region without the lengths and keys that
 every entry has besides. The mutant does less work for this input and the same for every other."""
+
+# FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeStarts"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """FMT-241: the loop that lists the starts runs at most 128 times, because more
+runs take the start map. One more pass writes the byte at startsAt + runs, the first byte behind the
+starts. With long lists it is the first byte of their ends, which encodeLanes assigns afterwards;
+without them it lies at the end of the lanes and is not written out. The buffer has at least 16 KB
+and lanes without long lists stay below 6 KB (128 codes, 127 lists of nine gaps), so the byte always
+exists. The image is the same, and the cost is one constant-time step at the end of the loop."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "addRecordImage"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [155]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """The table of lists is probed one place at a time, and the mutant probes
+downwards instead of upwards. In an encode of slotted entries this is the only place that searches
+or fills the table, so insertion and search still agree: the search meets every list of the same
+hash before the first empty place, and there always is one, because the table has twice as many
+places as a page has lists. equalsList alone decides which list is found, so the page image is the
+same. The expected length of a probe does not depend on its direction, and one step costs the same
+arithmetic operation."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "addRuns"
+descriptor = "(Ljava/lang/foreign/MemorySegment;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [33]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """With exactly eight lists before a fragment the mutant puts them into the
+table, although the lists of that fragment are still compared one by one, which internShort and
+internLong decide themselves. hashLists would put the same lists into the same table when the next
+fragment needs them, so the work is only done earlier, or, after the last fragment, once for eight
+lists. The merged page is the same."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "encodeLanes"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [96]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """Without long lists the mutant calls encodeLongLists. Its loop has no pass, it
+sets ends[0], which the short lists have used by then and which is 0 already, and it packs one
+value of width 0, which writes nothing. The image is the same and the cost is one constant step
+per page."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "placeOf"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [29]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
+For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
+tell the same lists apart. The number is only where the search in the table starts: insertion and
+search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
+is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
+that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
+one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "placeOf"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [54]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
+For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
+tell the same lists apart. The number is only where the search in the table starts: insertion and
+search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
+is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
+that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
+one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.page.NodeHistoryEncoder"
+method = "placeOf"
+descriptor = "([III)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [24]
+description = "Replaced long addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """A step of the hash becomes (hash - x) * factor instead of (hash + x) * factor.
+For a fixed remainder both are one-to-one in hash and in x, because the factor is odd, so they
+tell the same lists apart. The number is only where the search in the table starts: insertion and
+search share it, equalsList or equalsWaiting alone decides which list is found, and the page image
+is the same. NodeHistoryPageConformanceTest.differentListsAreLookedForInDifferentPlaces requires
+that 1,024 lists start in more than 700 of the 2,048 places, and the mutant meets it. The step is
+one subtraction instead of one addition."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """count returns at least 1 or -1, never 0, so "< 0" and "<= 0" refuse the same
+lists."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [377]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """putHighBits returns -1 or a sum of at least 1: decode has refused a block that says it
+has outliers and has none, and putHighBits refuses one without high bits. The sum is never 0, so
+"< 0" and "<= 0" refuse the same lists."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [383]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """The mutant refuses a block whose outliers alone lead to revision 2^31 - 1. A block
+holds at least one gap, and each gap adds at least 1 to the revision before it, so that block ends
+beyond 2^31 - 1 and its list is refused behind the block in any case. Such bytes are damage, and
+the mutant does one block less of work on them."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "decode"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JJ)[I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [489]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """The mutant refuses a repetition whose held gaps end at revision 2^31 - 1. The
+repetition covers more gaps than it holds, which the decoder has checked before, and each adds at
+least 1, so its last revision is beyond 2^31 - 1 and the next comparison refuses the list. Such
+bytes are damage, and the mutant does a few steps less on them."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "encode"
+descriptor = "([I)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [11]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """The buffer gets five bytes per gap instead of five per gap and ten more.
+Neither bound is reached: n gaps take at most 3.875 n bytes, one for the head of each 32 of them
+and one to round up, and the two varints in front take at most ten. That is less than 5 n for
+every n above 51, and for fewer gaps the first buffer of 256 bytes is large enough. The bytes of
+the list are the same, and a buffer grows for the same longer lists."""
+
+[[mutant]]
+class = "io.sirix.node.RevisionListCodec"
+method = "varint"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [13]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f4b2ce478879bfe7c1cd18ff57b2ccc66e5151e"
+justification = """The mutant reads a sixth byte when five have their high bit set. Whatever it
+is, the varint is refused: with a payload other than 0 the value is at least 2^35, beyond an int,
+with payload 0 the varint is not minimal, and with a high bit the loop ends. The byte lies in the
+slack that every caller keeps behind a list."""

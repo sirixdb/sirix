@@ -383,18 +383,25 @@ Whichever of the two is merged second has to regenerate the checked-in fixtures.
 
 ## What mutation testing left open
 
-The changed-source lane made 791 mutants of the changed lines and tests detected 777. Of the other 14:
+The changed-source lane was run in parts, the last one on `0f4b2ce4`. In the codec of the packed histories,
+the vector code, the encoder, the lanes and the leaf page it made about 1,090 mutants of the changed
+lines. The survivors, which the lane reports on a pull request unless they have an entry:
 
-- Four change nothing observable and have an entry in `.github/mutation-dispositions.toml`.
-- Four move the encode counters, which the lane runs without. `PageSectionDiagCountersTest` detects each
-  of them in the ordinary test run.
-- Four are in `BitUnpackSimd.Plan`, whose lines were only formatted. The plans are cached in a static
-  field, so the lane's reused JVM never sees the changed constructor. In a JVM of its own
-  `ColumnKernelEquivalenceTest` or `ColumnKernelFuzzTest` detects each of them.
-- Two remove the release of memory after a merge that failed. No input is known that makes a merge
-  fail there, so no test covers them.
+- **Equivalent**, with an entry in `.github/mutation-dispositions.toml`: 13 in the encoder and the codec.
+- **The same result for other work.** Most of the rest: which of two loops decodes or packs a block,
+  whether a list of exactly 64 revisions uses vectors, when a buffer grows, which periods are looked at
+  first. The rule for entries does not call a mutant equivalent when its cost differs, so these have
+  none. The time of a read or a commit is what the timing kit checks.
+- **No reader.** Four change `lastSlotIndex` of a leaf page, which only tests of other methods read.
+- **Memory after a failed merge.** Two remove its release. No input is known that makes a merge fail
+  there, so no test covers them.
 
-The last ten have no entry yet, so the lane reports them on a pull request.
+Reading the reports found one defect, an outlier without high bits that was accepted
+([write-up](postmortems/history-outlier-without-high-bits.md)), and four faults that no test would have
+noticed, which have tests now: a page that keeps its old image after taking entries, a newer entry lost
+inside an older run that spills, a wrapping sum in the vector code, and a repetition that ends at the
+largest revision. One test detected 261 mutants for a wrong reason and was corrected
+([write-up](postmortems/revision-list-codec-test-thread-state.md)).
 
 ## Files other changes may touch too
 
