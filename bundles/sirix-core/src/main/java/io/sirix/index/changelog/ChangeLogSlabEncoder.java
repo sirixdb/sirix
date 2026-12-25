@@ -28,6 +28,10 @@ final class ChangeLogSlabEncoder {
   private static final int AFTER = 4;
   private static final int CHANGED = 1;
   private static final int DIFFERS = 2;
+  /** The value before the change goes into the lane of the column. */
+  private static final int STORE_BEFORE = 1;
+  /** The value after the change goes into the lane of the column. */
+  private static final int STORE_AFTER = 2;
   /** The largest array every VM can allocate. */
   private static final int MAX_BYTES = Integer.MAX_VALUE - 8;
 
@@ -40,6 +44,8 @@ final class ChangeLogSlabEncoder {
   private final Object2IntOpenCustomHashMap<byte[]> shapeNumbers =
       new Object2IntOpenCustomHashMap<>(1, ByteArrays.HASH_STRATEGY);
   private final int[] shapeOf;
+  /** What each column stores of the entries of each shape, column by column; empty for one shape. */
+  private byte[] stored = {};
   /** The numbers of the strings, or null if no column holds text. */
   private final @Nullable Object2IntOpenHashMap<String> strings;
   private final List<byte[]> stringBytes;
@@ -115,12 +121,23 @@ final class ChangeLogSlabEncoder {
   private void writeShapes() {
     final int columns = kinds.length;
     // Row kinds, then a byte of flags per column, then a byte of masks per column.
-    final byte[] shape = new byte[1 + 2 * columns];
+    byte[] shape = new byte[1 + 2 * columns];
     for (int i = 0; i < shapeOf.length; i++) {
       describe(entries.get(i), shape);
-      shapeOf[i] = shapeNumber(shape);
+      int number = shapeNumbers.putIfAbsent(shape, shapes.size());
+      if (number < 0) {
+        number = shapes.size();
+        shapes.add(shape);
+        if (i + 1 < shapeOf.length) {
+          shape = new byte[shape.length];
+        }
+      }
+      shapeOf[i] = number;
     }
     final int count = shapes.size();
+    if (count != 1) {
+      stored = new byte[Math.multiplyExact(count, columns)];
+    }
     out.unsigned(count);
     final int kindsAt = out.zeros((count + 1L) / 2);
     final int flagsAt = out.zeros((long) count * columns);
@@ -132,14 +149,25 @@ final class ChangeLogSlabEncoder {
       bytes[kindsAt + (number >> 1)] |= (byte) (source[0] << ((number & 1) << 2));
       final int before = flagsAt + number * columns;
       long bit = (long) number * columns;
+      int changed = 0;
+      int differs = 0;
       for (int column = 0; column < columns; column++, bit++) {
         final int flags = source[1 + column];
         bytes[before + (column >> 1)] |= (byte) ((flags & 15) << ((column & 1) << 2));
         final int after = columns + column;
         bytes[before + (after >> 1)] |= (byte) ((flags >>> AFTER & 15) << ((after & 1) << 2));
         final int masks = source[1 + columns + column];
-        bytes[changedAt + (int) (bit >>> 3)] |= (byte) ((masks & CHANGED) << (bit & 7));
-        bytes[differsAt + (int) (bit >>> 3)] |= (byte) ((masks & DIFFERS) >> 1 << (bit & 7));
+        changed |= (masks & CHANGED) << (bit & 7);
+        differs |= (masks & DIFFERS) >> 1 << (bit & 7);
+        if ((bit & 7) == 7 || column == columns - 1) {
+          bytes[changedAt + (int) (bit >>> 3)] |= (byte) changed;
+          bytes[differsAt + (int) (bit >>> 3)] |= (byte) differs;
+          changed = 0;
+          differs = 0;
+        }
+        if (count != 1) {
+          stored[column * count + number] = (byte) stored(source, column);
+        }
       }
     }
     for (int i = 0; i < shapeOf.length; i++) {
@@ -148,15 +176,19 @@ final class ChangeLogSlabEncoder {
     out.packed(lane, shapeOf.length, bits(count - 1L));
   }
 
-  private int shapeNumber(final byte[] shape) {
-    int number = shapeNumbers.getInt(shape);
-    if (number < 0) {
-      number = shapes.size();
-      final byte[] kept = shape.clone();
-      shapes.add(kept);
-      shapeNumbers.put(kept, number);
-    }
-    return number;
+  /**
+   * What a column stores of the entries of a shape: of {@link #STORE_BEFORE} and
+   * {@link #STORE_AFTER}.
+   */
+  private int stored(final byte[] shape, final int column) {
+    final int flags = shape[1 + column];
+    final int before = ChangeLogSlab.carries(flags & 15, kinds[column])
+        ? STORE_BEFORE
+        : 0;
+    return ChangeLogSlab.carries(flags >>> AFTER & 15, kinds[column])
+        && (before == 0 || (shape[1 + kinds.length + column] & DIFFERS) != 0)
+            ? before | STORE_AFTER
+            : before;
   }
 
   private void describe(final Entry entry, final byte[] shape) {
@@ -205,15 +237,16 @@ final class ChangeLogSlabEncoder {
   private void writeColumn(final Output columns, final int column) {
     final byte kind = kinds[column];
     laneSize = 0;
+    final int cells = column * shapes.size();
+    final int only = stored(shapes.get(0), column);
     for (int i = 0; i < shapeOf.length; i++) {
-      final byte[] shape = shapes.get(shapeOf[i]);
-      final int flags = shape[1 + column];
-      final boolean before = ChangeLogSlab.carries(flags & 15, kind);
-      if (before) {
+      final int cell = stored.length == 0
+          ? only
+          : stored[cells + shapeOf[i]];
+      if ((cell & STORE_BEFORE) != 0) {
         collect(Objects.requireNonNull(entries.get(i).before()), column, kind);
       }
-      if (ChangeLogSlab.carries(flags >>> AFTER & 15, kind)
-          && (!before || (shape[1 + kinds.length + column] & DIFFERS) != 0)) {
+      if ((cell & STORE_AFTER) != 0) {
         collect(Objects.requireNonNull(entries.get(i).after()), column, kind);
       }
     }
@@ -222,7 +255,7 @@ final class ChangeLogSlabEncoder {
     }
     columns.numbers(lane, laneSize, 0);
     if (kind == ChangeLogSlab.STRING_SET) {
-      writeSets(columns, column);
+      writeSets(columns, column, only);
     }
   }
 
@@ -235,17 +268,17 @@ final class ChangeLogSlabEncoder {
   }
 
   /** The members of the sets whose sizes were just written, in the same order. */
-  private void writeSets(final Output columns, final int column) {
+  private void writeSets(final Output columns, final int column, final int only) {
     laneSize = 0;
+    final int cells = column * shapes.size();
     for (int i = 0; i < shapeOf.length; i++) {
-      final byte[] shape = shapes.get(shapeOf[i]);
-      final int flags = shape[1 + column];
-      final boolean before = ChangeLogSlab.carries(flags & 15, ChangeLogSlab.STRING_SET);
-      if (before) {
+      final int cell = stored.length == 0
+          ? only
+          : stored[cells + shapeOf[i]];
+      if ((cell & STORE_BEFORE) != 0) {
         collectMembers((String[]) Objects.requireNonNull(entries.get(i).before()).text[column]);
       }
-      if (ChangeLogSlab.carries(flags >>> AFTER & 15, ChangeLogSlab.STRING_SET)
-          && (!before || (shape[1 + kinds.length + column] & DIFFERS) != 0)) {
+      if ((cell & STORE_AFTER) != 0) {
         collectMembers((String[]) Objects.requireNonNull(entries.get(i).after()).text[column]);
       }
     }
