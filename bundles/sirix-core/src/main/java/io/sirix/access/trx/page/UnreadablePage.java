@@ -61,7 +61,8 @@ final class UnreadablePage {
         : named;
   }
 
-  private static IllegalStateException declinable(final SirixCorruptionException corruption) {
+  /** The corruption as the cause of the type an index route may decline. */
+  static IllegalStateException declinable(final SirixCorruptionException corruption) {
     return new IllegalStateException(corruption.getMessage(), corruption);
   }
 
