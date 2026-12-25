@@ -9,7 +9,8 @@
   exact answer, and what a page that falls back may cost.
   [QRY-904](QRY-query-execution.md#qry-904--a-filter-decided-by-columns-compares-as-the-language-does)
   states for every filter decided by columns that a comparison with an `xs:double` literal compares
-  doubles.
+  doubles, that one with an `xs:decimal` literal is exact for integers and decimals, and when a filter
+  may be answered without reading a page.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

@@ -17,8 +17,9 @@
   decimal expansion. The two orders agree only where each stored value has a double of its own. The
   double kernels compared with `>=` and `<=`, for which `-0.0` equals `0.0`, while `Double.compare`
   orders it below. The record route and the projection route already used the images.
-- Fix: a double literal folds to the interval of longs whose image satisfies the comparison. A decimal
-  column no longer decides a comparison with a double literal; its page falls back to the records. A
+- Fix: a double literal folds to the interval of longs whose image satisfies the comparison. It
+  folds to the interval of decimals whose image satisfies it in the same way, taken at the scale of the
+  column (`DecimalBounds`). A
   double column no longer decides a bound that separates the two zeros (`SignedZeroBounds`), unless
   it lies on one side of zero or its encoding cannot hold a negative zero, as is the case for every
   ordinary decimal-like double column.

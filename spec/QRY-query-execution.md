@@ -743,16 +743,21 @@ its number column. *Record route*: it is computed from the page's records.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `aggregateMatching` of [NumberRegionSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java); `foldAnchorValue` and `MixedAgg` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
-- **Verified by:** jqwik [FilteredNumberAggregateProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateProperty.java) and [NumberRegionFilteredAggregateProperty.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateProperty.java); [FilteredNumberAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateTest.java); [FilteredNumberAggregateVersioningTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateVersioningTest.java)
+- **Verified by:** jqwik [FilteredNumberAggregateProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateProperty.java) and [NumberRegionFilteredAggregateProperty.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateProperty.java); [FilteredNumberAggregateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateTest.java); [FilteredNumberAggregateVersioningTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateVersioningTest.java); [MixedNumberExtremesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/MixedNumberExtremesTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Three differences from the interpreter predate this requirement and remain on both routes. An object that stores the name `f` more than once: the interpreter reads the first occurrence only, the executor aggregates every occurrence, as the filtered count does. A string, a boolean or an object in a filtered field: the interpreter raises an error, the executor skips the value. `min` and `max` over matching integers and decimals together: the executor returns an integer extreme as `xs:decimal`, the interpreter as `xs:integer`.
+- **Gap/note:** Two differences from the interpreter predate this requirement. (1) An object that stores the name `f` more than once: the interpreter reads the first occurrence only, the executor aggregates each occurrence that the filter selects, as the filtered count does. The answer for such an object is wrong on both routes. (2) A string, a boolean, an object or an array in a filtered field: the interpreter raises an error, the executor skips the value. A null is skipped only in a resource without path statistics; with them the generic pipeline answers a filter that a null could satisfy.
 
 For every query of QRY-906 the column route and the record route MUST give the same value of the
 same type, whichever pages take which route, at every thread count and in every revision:
 
 - both routes aggregate the same occurrences, each with its own value, exactly once;
 - a sum MUST be exact. It never wraps: a sum outside the range of a long is the exact `xs:integer`;
-- `avg` is the exact sum divided by the count, `min` and `max` are the extreme matching values;
+- `avg` is the exact sum divided by the count;
+- `min` and `max` are the extreme matching value itself, with its own type and all its digits, also
+  when integers, decimals and doubles match together. An integer or a decimal compares with a double
+  as two doubles. Where the extreme double and another matching number share one double but differ in
+  value, their order in the document decides: the generic pipeline answers. Where they are equal, the
+  type of the answer is not specified;
 - without a matching value `sum` and `count` are 0, and `min`, `max` and `avg` are the empty
   sequence;
 - bounds up to the smallest and the largest long, and an interval that contains no integer, are
@@ -761,8 +766,8 @@ same type, whichever pages take which route, at every thread count and in every 
 ### QRY-904 — A filter decided by columns compares as the language does
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** `longIntervalOf`, `foldNumericInterval`, `foldBranchInterval` and `selectDouble` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [SignedZeroBounds.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/SignedZeroBounds.java) `undecided`
-- **Verified by:** [ColumnFilterDoubleLiteralTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ColumnFilterDoubleLiteralTest.java); [SignedZeroBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/SignedZeroBoundsTest.java)
+- **Code:** `longIntervalOf`, `foldNumericInterval`, `foldBranchInterval`, `selectFraction`, `noNumberSatisfies` and `precomputeDecLongArm` of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [DecimalBounds.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/DecimalBounds.java); [SignedZeroBounds.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/SignedZeroBounds.java) `undecided`
+- **Verified by:** jqwik property [DecimalBoundsProperty.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/DecimalBoundsProperty.java); [ColumnFilterDoubleLiteralTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/ColumnFilterDoubleLiteralTest.java); [DecimalLiteralFilterTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/DecimalLiteralFilterTest.java); [SignedZeroBoundsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/SignedZeroBoundsTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** The rule holds for every filter a page's columns decide: counts, disjunctions, negations, several fields, grouped counts and the aggregates of QRY-906.
 
@@ -772,9 +777,21 @@ orders below zero. A filter that columns decide MUST select exactly the values t
 selects:
 
 - an integer column is filtered by the interval of integers whose double satisfies the comparison;
-- a decimal column MUST NOT decide a comparison with an `xs:double` literal: the records answer;
+- a decimal column is filtered by the interval of decimals whose double satisfies it, taken at the
+  scale of the column. The interval ends halfway to the neighbouring double. The exact value of the
+  literal MUST NOT bound the column;
 - a double column MUST NOT treat negative zero as zero. Where it cannot tell them apart, the records
   answer.
+
+A comparison with an `xs:decimal` literal compares an integer or a decimal exactly. Every operator
+follows that rule, `ne` and `!=` included: an integer differs from each literal that has a fraction
+or lies outside the range of a long, so it satisfies `ne` and never `eq`. The rule binds the page
+columns, the records they fall back to and a projection index alike, and it holds for a field whose
+values are integers, decimals and doubles in any mixture.
+
+A plan MAY answer a filter without reading a page only if no integer, no double and no decimal
+satisfies it. Bounds that exclude all integers and all doubles do not suffice: 4503599627370495.2
+lies between two neighbouring doubles.
 
 ### QRY-905 — Cost, switch and kernel boundary
 
@@ -782,11 +799,14 @@ selects:
 - **Code:** `parallelGenericPredicateAggregate`, `setRegionOnlyCountEnabled` and the `filteredAggregatePages*` counters of [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); `aggregateMatching` of [NumberRegionSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionSimd.java)
 - **Verified by:** [FilteredNumberAggregateWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/FilteredNumberAggregateWorkBudgetTest.java); [FilteredNumberAggregateReadsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/FilteredNumberAggregateReadsTest.java); [NumberRegionFilteredAggregateAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/NumberRegionFilteredAggregateAllocationTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** A page that falls back costs its column read in addition to its record read. The stop rule bounds that per worker. With 128-bit vectors the kernel takes its scalar loop, because x86 compiles neither masks nor shuffles of two longs. The older kernels of the package do not check this: on x86 with 128-bit vectors they allocate for every group of packed values.
+- **Gap/note:** A page that falls back costs its column read in addition to its record read. The stop rule bounds that per query. With 128-bit vectors the kernel takes its scalar loop, because x86 compiles neither masks nor shuffles of two longs. The older kernels of the package do not check this: on x86 with 128-bit vectors they allocate for every group of packed values.
 
 - A page answered from its number column MUST NOT read the page's records, nor prefetch them.
-- A worker MUST stop trying the column route once the pages that fell back outnumber 4 plus an
-  eighth of the pages it answered from columns. From then on it reads records only.
+- All workers of a query share one allowance of pages that fall back: 4, plus an eighth of the pages
+  answered from columns, which a worker estimates as its own answered pages times the number of
+  workers. A worker whose page falls back beyond the allowance MUST read records only from then on.
+  A field that no number column answers therefore costs at most 4 column reads plus one per worker.
+- The column route MUST leave the double column of a page stored in one piece compressed.
 - The column route MUST NOT allocate per value, and the compiled kernel MUST allocate nothing.
 - The switch of the filtered count, `sirix.scan.regionsOnly`, also switches this route. It is on by
   default and changes no answer.
@@ -896,8 +916,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
-| QRY-903 | jqwik `FilteredNumberAggregateProperty` and `NumberRegionFilteredAggregateProperty`; `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest` | partial |
-| QRY-904 | `ColumnFilterDoubleLiteralTest`; `SignedZeroBoundsTest` | partial |
+| QRY-903 | jqwik `FilteredNumberAggregateProperty` and `NumberRegionFilteredAggregateProperty`; `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest`; `MixedNumberExtremesTest` | partial |
+| QRY-904 | jqwik `DecimalBoundsProperty`; `ColumnFilterDoubleLiteralTest`; `DecimalLiteralFilterTest`; `SignedZeroBoundsTest` | partial |
 | QRY-905 | `FilteredNumberAggregateWorkBudgetTest`; `FilteredNumberAggregateReadsTest`; `NumberRegionFilteredAggregateAllocationTest` | partial |
 | QRY-906 | `FilteredNumberAggregateTest`; `NumberRegionFilteredAggregateTest` | partial |
 | QRY-907 | `FilteredNumberAggregateTest`; `FilteredNumberAggregateVersioningTest` | partial |

@@ -6011,7 +6011,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : new NumberAggregatePlan(interval.lo(), interval.hi(), "sum".equals(func) || "avg".equals(func));
   }
 
-  /** Pages a worker may send back to the records before the answered ones have to pay for them. */
+  /**
+   * Pages the workers of a query together may send back to the records before the answered ones have
+   * to pay for them.
+   */
   private static final int NUMBER_AGGREGATE_FREE_DECLINES = 4;
 
   /**
@@ -6032,6 +6035,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final PageScanSchedule schedule = planPageScan(anchorNameKey, anchorPathNodeKey, totalPages, eff);
     final long scheduleSize = schedule.scheduleSize();
     final long pagesPerWorker = Math.ceilDiv(scheduleSize, (long) eff);
+    // Shared, but touched only by a page that falls back: an answered page costs no atomic.
+    final AtomicInteger declined = new AtomicInteger();
 
     parallel(eff, idx -> {
       final IndexLogKey reusableKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision);
@@ -6048,7 +6053,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           : null;
       boolean useColumns = columnsEnabled;
       int served = 0;
-      int declined = 0;
       // Record pages are prefetched only once this worker reads nothing else: a prefetched page
       // that the column route then answers would have been read for nothing.
       long[] prefetchWindow = useColumns
@@ -6067,8 +6071,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             }
             continue;
           }
-          declined++;
-          if (declined > NUMBER_AGGREGATE_FREE_DECLINES + (served >>> 3)) {
+          if (declined.incrementAndGet() > NUMBER_AGGREGATE_FREE_DECLINES + ((long) served * eff >>> 3)) {
             useColumns = false;
             prefetchWindow = prefetchWindowOrNull(reader);
             nextPrefetch = j;
@@ -6182,9 +6185,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : regionCache.get(pk);
     boolean closePage = false;
     if (page == null) {
-      page = reader.getRecordPageRegionsOnly(reusableKey.setRecordPageKey(pk), REGION_COUNT_MASK, NUMBER_COLUMN_DEFER
-          ? RegionTable.maskOf(RegionTable.KIND_NUMBER)
-          : 0);
+      page = reader.getRecordPageRegionsOnly(reusableKey.setRecordPageKey(pk), REGION_COUNT_MASK,
+          NUMBER_AGGREGATE_DEFER_MASK);
       closePage = page != null && !admitToRegionCache(regionCache, pk, page);
     }
     final int anchorSlots;
@@ -7025,6 +7027,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     static final byte DEC_ARM_LE = 3;
     /** Long-row arm: {@code L == decLongLit}. */
     static final byte DEC_ARM_EQ = 4;
+    /** Long-row arm: {@code L != decLongLit}. */
+    static final byte DEC_ARM_NE = 5;
 
     /** Per-node opcode. Index 0 is the root. */
     byte[] ops;
@@ -7058,9 +7062,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     /**
      * Per-node precomputed long-row evaluation of a DecCmp: the exact decimal comparison
      * {@code L <op> c} collapses to a pure long-space predicate
-     * ({@link #DEC_ARM_GE}/{@link #DEC_ARM_LE}/{@link #DEC_ARM_EQ} against {@link #decLongLit}, or a
-     * constant) — computed once at compile time so the per-row hot path never touches BigDecimal for
-     * integer rows.
+     * ({@link #DEC_ARM_GE}/{@link #DEC_ARM_LE}/{@link #DEC_ARM_EQ}/{@link #DEC_ARM_NE} against
+     * {@link #decLongLit}, or a constant) — computed once at compile time so the per-row hot path never
+     * touches BigDecimal for integer rows.
      */
     byte[] decLongArm;
     long[] decLongLit;
@@ -7255,7 +7259,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * long range): {@code L > c ⟺ L >= floor(c)+1}, {@code L >= c ⟺ L >= ceil(c)},
    * {@code L < c ⟺ L <= ceil(c)-1}, {@code L <= c ⟺ L <= floor(c)}, {@code L == c ⟺ L == c} only for
    * integral in-range {@code c} (DecCmp is normalized to NumCmp there at detection — defensive
-   * handling stays).
+   * handling stays), and {@code L != c} is its complement: true for every long when {@code c} has a
+   * fraction or lies outside the long range.
    */
   private static void precomputeDecLongArm(final CompiledPredicate cp, final int nodeIdx, final BigDecimal c) {
     final BigDecimal floor = c.setScale(0, RoundingMode.FLOOR);
@@ -7273,7 +7278,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
         }
       }
-      default -> cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
+      case OP_NE -> {
+        if (floor.compareTo(ceil) == 0 && inLongRange(floor)) {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_NE;
+          cp.decLongLit[nodeIdx] = floor.longValueExact();
+        } else {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_TRUE;
+        }
+      }
+      // Fail closed — see scalarEval.
+      default -> throw new IllegalStateException("unsupported comparison op: " + cp.cmpOp[nodeIdx]);
     }
   }
 
@@ -7315,6 +7329,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       case CompiledPredicate.DEC_ARM_GE -> v >= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_LE -> v <= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_EQ -> v == cp.decLongLit[nodeIdx];
+      case CompiledPredicate.DEC_ARM_NE -> v != cp.decLongLit[nodeIdx];
       default -> false;
     };
   }
@@ -9079,6 +9094,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.LE, cp.decLongLit[n]);
               case CompiledPredicate.DEC_ARM_EQ ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.EQ, cp.decLongLit[n]);
+              case CompiledPredicate.DEC_ARM_NE ->
+                ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.NE, cp.decLongLit[n]);
               // Constant false: no long is greater than Long.MAX_VALUE.
               case CompiledPredicate.DEC_ARM_FALSE ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.GT, Long.MAX_VALUE);
@@ -12466,6 +12483,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // MIN_VALUE==lit would be a collision
         // only for lit == MIN_VALUE — guarded)
         // LT, LE → Long.MAX_VALUE
+        // NE → the literal
         // If the literal happens to coincide with the sentinel we fall back
         // to the presence-masked scalar loop — correctness over perf.
         final long sentinel;
@@ -12478,6 +12496,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           case OP_LT, OP_LE -> {
             sentinel = Long.MAX_VALUE;
             sentinelCollides = (lit == Long.MAX_VALUE);
+          }
+          case OP_NE -> {
+            // The literal itself fails `ne`, so a masked row can never match.
+            sentinel = lit;
+            sentinelCollides = false;
           }
           default -> throw new IllegalStateException("bad cmpOp " + cmp);
         }
@@ -24699,60 +24722,64 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // Mixed integer/decimal path — Int + Dec folds are exact; division delegates
         // to brackit's Dec#div so avg matches the interpreter digit-for-digit.
         final BigDecimal sum = decSum.add(longTotal());
-        final BigDecimal min = minBd(decMin, longCount > 0
-            ? BigDecimal.valueOf(longMin)
-            : null);
-        final BigDecimal max = maxBd(decMax, longCount > 0
-            ? BigDecimal.valueOf(longMax)
-            : null);
         return switch (func) {
           case "sum" -> new Dec(sum);
           case "avg" -> new Dec(sum).div(new Int64(count));
-          case "min" -> new Dec(min);
-          case "max" -> new Dec(max);
+          case "min" -> extreme(false);
+          case "max" -> extreme(true);
           default -> null;
         };
       }
       // Double-bearing column — interpreter promotion makes the whole
       // aggregate xs:double.
       final double sum = dblSum + longTotal().doubleValue() + decSum.doubleValue();
-      double min = dblMin;
-      double max = dblMax;
-      if (longCount > 0) {
-        min = Math.min(min, (double) longMin);
-        max = Math.max(max, (double) longMax);
-      }
-      if (decCount > 0) {
-        min = Math.min(min, decMin.doubleValue());
-        max = Math.max(max, decMax.doubleValue());
-      }
       return switch (func) {
         case "sum" -> new Dbl(sum);
         case "avg" -> new Dbl(sum / count);
-        case "min" -> new Dbl(min);
-        case "max" -> new Dbl(max);
+        case "min" -> extreme(false);
+        case "max" -> extreme(true);
         default -> null;
       };
     }
 
-    private static BigDecimal minBd(final BigDecimal a, final BigDecimal b) {
-      if (a == null)
-        return b;
-      if (b == null)
-        return a;
-      return a.compareTo(b) <= 0
-          ? a
-          : b;
-    }
-
-    private static BigDecimal maxBd(final BigDecimal a, final BigDecimal b) {
-      if (a == null)
-        return b;
-      if (b == null)
-        return a;
-      return a.compareTo(b) >= 0
-          ? a
-          : b;
+    /**
+     * The extreme value itself, with its own type. Integers and decimals compare exactly with each
+     * other and as doubles with a double. An exact extreme whose double beats every double beats it in
+     * any order of evaluation, and so does a double that beats the double of the exact extreme; only
+     * between two numbers that share one double does the order decide.
+     */
+    private Numeric extreme(final boolean max) {
+      final int better = max
+          ? 1
+          : -1;
+      final BigDecimal dec = max
+          ? decMax
+          : decMin;
+      final long lng = max
+          ? longMax
+          : longMin;
+      final double dbl = max
+          ? dblMax
+          : dblMin;
+      if (longCount == 0 && decCount == 0) {
+        return new Dbl(dbl);
+      }
+      final boolean integer = decCount == 0 || longCount != 0 && BigDecimal.valueOf(lng).compareTo(dec) * better > 0;
+      final BigDecimal exact = integer
+          ? BigDecimal.valueOf(lng)
+          : dec;
+      if (dblCount != 0) {
+        final int order = Double.compare(dbl, exact.doubleValue()) * better;
+        if (order == 0 && new BigDecimal(dbl).compareTo(exact) != 0) {
+          throw new VectorizedRouteRefusedException("the extremes share one double and differ in value");
+        }
+        if (order >= 0) {
+          return new Dbl(dbl);
+        }
+      }
+      return integer
+          ? new Int64(lng)
+          : new Dec(exact);
     }
   }
 
@@ -25582,17 +25609,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   // Filter operator encoding — int compare in hot loop, decoded once.
-  private static final int OP_GT = 1;
-  private static final int OP_LT = 2;
-  private static final int OP_GE = 3;
-  private static final int OP_LE = 4;
-  private static final int OP_EQ = 5;
+  static final int OP_GT = 1;
+  static final int OP_LT = 2;
+  static final int OP_GE = 3;
+  static final int OP_LE = 4;
+  static final int OP_EQ = 5;
   /**
    * {@code !=}. Its own code, never a negation of {@link #OP_EQ}: over a MISSING field the
    * interpreter yields the empty sequence, which a filter reads as false, whereas a negated equality
    * would read as true.
    */
-  private static final int OP_NE = 6;
+  static final int OP_NE = 6;
 
   // Zone-map pre-check outcomes — lets the scan skip a tag range or shortcut
   // the count without iterating values.
@@ -25738,6 +25765,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static final boolean NUMBER_COLUMN_DEFER =
       !FALSE.equalsIgnoreCase(System.getProperty("sirix.scan.numberDefer"));
+
+  /**
+   * Columns left compressed until something reads them: the bounds may settle a page without its
+   * number column, and only a filtered count that shares the cached page reads the double column.
+   */
+  private static final int NUMBER_AGGREGATE_DEFER_MASK = NUMBER_COLUMN_DEFER
+      ? RegionTable.maskOf(RegionTable.KIND_NUMBER) | RegionTable.maskOf(RegionTable.KIND_DOUBLE)
+      : 0;
 
   /**
    * Same, for a string-equality count: the dictionary column, the field-name column, and the
@@ -26231,7 +26266,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     /** Scale the memo was converted at, or {@code -1} when there is none. */
     int decUnionScale = -1;
     /** Branches the memo was converted FROM — identity, so a different plan cannot read it. */
-    DecInterval @Nullable [] decUnionBranches;
+    DecimalBounds @Nullable [] decUnionBranches;
 
     /**
      * Merge {@code branches} in {@code scale}'s integer domain, reusing the memo when this scale was
@@ -26240,7 +26275,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * @return the number of disjoint pairs standing in {@link #decUnionMerged}; {@code 0} means every
      *         branch is empty at this scale, which is an answer and not a refusal
      */
-    int decUnionAtScale(final DecInterval[] branches, final int scale) {
+    int decUnionAtScale(final DecimalBounds[] branches, final int scale) {
       if (decUnionScale == scale && decUnionBranches == branches) {
         return decUnionPairs;
       }
@@ -26251,13 +26286,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       final long[] bounds = decUnionBounds;
       int b = 0;
-      for (final DecInterval br : branches) {
-        final long blo = br.loBounded()
-            ? decBoundAtScale(br.loUnscaled(), br.loScale(), br.loStrict(), scale, true)
-            : Long.MIN_VALUE;
-        final long bhi = br.hiBounded()
-            ? decBoundAtScale(br.hiUnscaled(), br.hiScale(), br.hiStrict(), scale, false)
-            : Long.MAX_VALUE;
+      for (final DecimalBounds br : branches) {
+        final long blo = br.lo(scale);
+        final long bhi = br.hi(scale);
         if (blo <= bhi) {
           bounds[b++] = blo;
           bounds[b++] = bhi;
@@ -26465,13 +26496,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * @param fieldNames leaf field names, positionally aligned with the two key arrays
    * @param strLeaves the tree's string-equality leaves, positionally aligned with {@code strLiterals}
    * @param strLiterals one stable single-element UTF-8 wrapper per string leaf
-   * @param decLeaves the tree's decimal leaves, positionally aligned with {@code decImageExact}
-   * @param decImageExact whether each decimal threshold is its own double image
+   * @param fractionLeaves the tree's decimal and double leaves, positionally aligned with the three
+   *        arrays below
+   * @param thresholds each leaf's literal as a double
+   * @param thresholdDecidesDoubles whether a column of doubles can be decided by that double
+   * @param decimalBounds what each leaf admits from a decimal column, {@code null} when it has no
+   *        interval
    */
   @SuppressWarnings("java:S6218") // Never compared: a scan builds one and only reads its arrays.
   private record TreeRoute(PredicateNode tree, String[] fieldNames, int[] fieldNameKeys, long[] fieldPathNodeKeys,
-      PredicateNode.StrEq[] strLeaves, byte[][][] strLiterals, PredicateNode.DecCmp[] decLeaves,
-      boolean[] decImageExact) {
+      PredicateNode.StrEq[] strLeaves, byte[][][] strLiterals, PredicateNode[] fractionLeaves, double[] thresholds,
+      boolean[] thresholdDecidesDoubles, @Nullable DecimalBounds[] decimalBounds) {
 
     /** The leaf's field index, or {@code -1} when this scan resolved no such field. */
     int indexOf(final String field) {
@@ -26493,32 +26528,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return null;
     }
 
-    /**
-     * Whether this decimal leaf's threshold IS its own double image, decided once per scan.
-     *
-     * <p>
-     * The same question {@code foldNumericInterval} asks before it publishes double bounds, and for the
-     * same reason: a column encoded over double images cannot decide a threshold that no double
-     * represents, because the values one ulp away from it are on both sides of it. Answered from a
-     * precomputed flag rather than a per-page {@link BigDecimal}, which the page loop must not
-     * allocate.
-     *
-     * @return {@code false} for a leaf this route never collected — refusing an unknown leaf is the
-     *         safe direction
-     */
-    boolean imageIsExact(final PredicateNode.DecCmp leaf) {
-      for (int i = 0; i < decLeaves.length; i++) {
-        if (decLeaves[i] == leaf) {
-          return decImageExact[i];
+    /** The position of this very leaf among the decimal and double leaves, or {@code -1}. */
+    int fractionLeafIndex(final PredicateNode leaf) {
+      for (int i = 0; i < fractionLeaves.length; i++) {
+        if (fractionLeaves[i] == leaf) {
+          return i;
         }
       }
-      return false;
+      return -1;
     }
   }
 
   /**
-   * Collect the tree's string and decimal leaves, so each one's constant is prepared once per scan
-   * rather than once per leaf per page.
+   * Collect the tree's string, decimal and double leaves, so each one's constant is prepared once per
+   * scan rather than once per leaf per page.
    *
    * <p>
    * Identity, not equality, is the key the selector looks these up by: the tree is immutable and
@@ -26527,7 +26550,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * array slot and spares a deep record comparison in the page loop.
    */
   private static void collectTreeLeaves(final PredicateNode node, final List<PredicateNode.StrEq> strLeaves,
-      final List<PredicateNode.DecCmp> decLeaves) {
+      final List<PredicateNode> fractionLeaves) {
     final List<PredicateNode> children = switch (node) {
       case PredicateNode.And a -> a.children();
       case PredicateNode.Or o -> o.children();
@@ -26535,22 +26558,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       default -> List.of();
     };
     for (final PredicateNode child : children) {
-      collectTreeLeaves(child, strLeaves, decLeaves);
+      collectTreeLeaves(child, strLeaves, fractionLeaves);
     }
     if (node instanceof final PredicateNode.StrEq s) {
       strLeaves.add(s);
-    } else if (node instanceof final PredicateNode.DecCmp d) {
-      decLeaves.add(d);
+    } else if (node instanceof PredicateNode.DecCmp || node instanceof PredicateNode.FpCmp) {
+      fractionLeaves.add(node);
     }
-  }
-
-  private record DecInterval(boolean loBounded, long loUnscaled, int loScale, boolean loStrict, boolean hiBounded,
-      long hiUnscaled, int hiScale, boolean hiStrict) {
   }
 
   private record RegionCountPlan(long lo, long hi, byte @Nullable [][] literals, @Nullable Boolean wantTrue,
       FusedLeaf @Nullable [] fusedLeaves, long @Nullable [] orIntervals, double dlo, double dhi,
-      double @Nullable [] orDblIntervals, @Nullable DecInterval decInterval, DecInterval @Nullable [] orDecBranches,
+      double @Nullable [] orDblIntervals, @Nullable DecimalBounds decInterval, DecimalBounds @Nullable [] orDecBranches,
       @Nullable TreeRoute treeRoute) {
 
     /** The same plan with a tree route attached; fields resolve once per scan, not per page. */
@@ -26590,7 +26609,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     static RegionCountPlan numericOr(final long[] intervals, final double @Nullable [] dblIntervals,
-        final DecInterval @Nullable [] decBranches) {
+        final DecimalBounds @Nullable [] decBranches) {
       return new RegionCountPlan(0L, 0L, null, null, null, intervals, DOUBLES_UNSERVABLE, 0.0d, dblIntervals, null,
           decBranches, null);
     }
@@ -26605,7 +26624,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     static RegionCountPlan numericBoth(final long lo, final long hi, final double dlo, final double dhi,
-        final @Nullable DecInterval dec) {
+        final @Nullable DecimalBounds dec) {
       return new RegionCountPlan(lo, hi, null, null, null, null, dlo, dhi, null, dec, null, null);
     }
 
@@ -26702,10 +26721,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     /** No value can satisfy the conjunction (e.g. {@code x > 5 and x < 3}). */
     boolean isEmpty() {
-      // The double side must ALSO be provably empty: `eq 1990.5` has an empty LONG interval and a
-      // very real double one. A NaN side (unservable) is not provably empty and correctly keeps
-      // the plan non-empty. A fused plan with an empty interval stays empty as before.
-      return literals == null && wantTrue == null && orIntervals == null && lo > hi && dhi < dlo;
+      // A NaN side (unservable) is not provably empty and correctly keeps the plan non-empty. A
+      // fused plan with an empty interval stays empty as before.
+      return literals == null && wantTrue == null && orIntervals == null && noNumberSatisfies(lo, hi, dlo, dhi);
     }
 
     /** Every value satisfies it — the count is the tag's cardinality, with no scan at all. */
@@ -26841,27 +26859,33 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       pathNodeKeys[f] = resolveTargetPathNodeKey(sourcePath, cp.fieldNames[f]);
     }
     final List<PredicateNode.StrEq> strLeaves = new ArrayList<>();
-    final List<PredicateNode.DecCmp> decLeaves = new ArrayList<>();
-    collectTreeLeaves(cp.tree, strLeaves, decLeaves);
+    final List<PredicateNode> fractionLeaves = new ArrayList<>();
+    collectTreeLeaves(cp.tree, strLeaves, fractionLeaves);
     final PredicateNode.StrEq[] strNodes = strLeaves.toArray(new PredicateNode.StrEq[0]);
     final byte[][][] strLiterals = new byte[strNodes.length][][];
     for (int i = 0; i < strNodes.length; i++) {
       strLiterals[i] = new byte[][] {strNodes[i].value().getBytes(StandardCharsets.UTF_8)};
     }
-    final PredicateNode.DecCmp[] decNodes = decLeaves.toArray(new PredicateNode.DecCmp[0]);
-    final boolean[] decImageExact = new boolean[decNodes.length];
-    for (int i = 0; i < decNodes.length; i++) {
-      final BigDecimal value = decNodes[i].value();
-      final double image = value == null
-          ? Double.NaN
-          : value.doubleValue();
-      // Whether a column over DOUBLE IMAGES may decide this threshold at all — the branch fold's
-      // guard, hoisted out of the page loop. BigDecimal(double) is the exact-value constructor, so
-      // this compares the literal against the number its image really is, not against a rendering.
-      decImageExact[i] = value != null && Double.isFinite(image) && value.compareTo(new BigDecimal(image)) == 0;
+    final int nFractions = fractionLeaves.size();
+    final double[] thresholds = new double[nFractions];
+    final boolean[] thresholdDecidesDoubles = new boolean[nFractions];
+    final DecimalBounds[] decimalBounds = new DecimalBounds[nFractions];
+    for (int i = 0; i < nFractions; i++) {
+      if (fractionLeaves.get(i) instanceof final PredicateNode.DecCmp d) {
+        final double image = d.value().doubleValue();
+        thresholds[i] = image;
+        // A column of doubles cannot be decided by a threshold no double represents: values one ulp
+        // away from it lie on both sides of it.
+        thresholdDecidesDoubles[i] = Double.isFinite(image) && isExactImage(d.value(), image);
+        decimalBounds[i] = DecimalBounds.of(encodeOp(d.op()), d.value());
+      } else if (fractionLeaves.get(i) instanceof final PredicateNode.FpCmp f) {
+        thresholds[i] = f.value();
+        thresholdDecidesDoubles[i] = !isNegativeZero(f.value());
+        decimalBounds[i] = DecimalBounds.of(encodeOp(f.op()), f.value());
+      }
     }
-    return plan.withTreeRoute(
-        new TreeRoute(cp.tree, cp.fieldNames, nameKeys, pathNodeKeys, strNodes, strLiterals, decNodes, decImageExact));
+    return plan.withTreeRoute(new TreeRoute(cp.tree, cp.fieldNames, nameKeys, pathNodeKeys, strNodes, strLiterals,
+        fractionLeaves.toArray(new PredicateNode[0]), thresholds, thresholdDecidesDoubles, decimalBounds));
   }
 
   private RegionCountPlan planRegionCount(final CompiledPredicate cp) {
@@ -27243,9 +27267,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     int n = 0;
     int dn = 0;
     boolean doublesServable = true;
+    boolean satisfiable = false;
     // One exact interval per satisfiable branch. All-or-nothing: a single branch without them
     // disables the decimal union, because a partial union would under-count.
-    final java.util.List<DecInterval> decBranches = new java.util.ArrayList<>();
+    final java.util.List<DecimalBounds> decBranches = new java.util.ArrayList<>();
     boolean decBranchesUsable = true;
     // Iterative preorder over OR nodes; anything else is one branch to fold.
     final int[] stack = new int[n0];
@@ -27267,6 +27292,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (iv.isEmpty()) {
         continue; // unsatisfiable branch: contributes nothing to an OR
       }
+      satisfiable = true;
       if (iv.lo() <= iv.hi()) {
         intervals[n++] = iv.lo();
         intervals[n++] = iv.hi();
@@ -27281,17 +27307,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         decBranches.add(iv.dec());
       }
     }
+    if (!satisfiable) {
+      // Every branch unsatisfiable — provably empty, worth answering without any page read.
+      return RegionCountPlan.numericBoth(0L, -1L, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY);
+    }
     return assembleDisjunctionPlan(intervals, n, dblIntervals, dn, doublesServable, decBranches, decBranchesUsable);
   }
 
   /** Merge the collected branch intervals into the plan the page kernels will run. */
   private static RegionCountPlan assembleDisjunctionPlan(final long[] intervals, final int n,
       final double[] dblIntervals, final int dn, final boolean doublesServable,
-      final java.util.List<DecInterval> decBranches, final boolean decBranchesUsable) {
-    if (n == 0 && dn == 0) {
-      // Every branch unsatisfiable — provably empty, worth answering without any page read.
-      return RegionCountPlan.numericBoth(0L, -1L, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY);
-    }
+      final java.util.List<DecimalBounds> decBranches, final boolean decBranchesUsable) {
     final long[] merged = n == 0
         ? new long[] {0L, -1L}
         : mergeIntervals(intervals, n);
@@ -27309,7 +27335,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // double intervals, because 1990.5 satisfies neither branch — so a single-interval long union
     // still rides the multi path whenever the double union stayed split.
     return RegionCountPlan.numericOr(merged, dblMerged, decBranchesUsable && !decBranches.isEmpty()
-        ? decBranches.toArray(new DecInterval[0])
+        ? decBranches.toArray(new DecimalBounds[0])
         : null);
   }
 
@@ -27364,13 +27390,27 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *        for the whole disjunction, which then keeps the record path: correct, not fast.
    */
   private record BranchInterval(long lo, long hi, double dlo, double dhi, boolean doublesServable,
-      @Nullable DecInterval dec) {
+      @Nullable DecimalBounds dec) {
     static final BranchInterval EMPTY =
         new BranchInterval(1L, 0L, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, true, null);
 
     boolean isEmpty() {
-      return lo > hi && dhi < dlo;
+      return noNumberSatisfies(lo, hi, dlo, dhi);
     }
+  }
+
+  /**
+   * Whether these inclusive bounds exclude every number: long, double and decimal.
+   *
+   * <p>
+   * {@code eq 1990.5} has an empty long interval and a very real double one. An empty double interval
+   * is not enough either: 4503599627370495.2 lies between the neighbouring doubles 4503599627370495
+   * and 4503599627370495.5. A strict bound moved to the neighbour of its literal's double, so a
+   * decimal beyond the literal rounds to that neighbour's predecessor at the least. The bounds must
+   * therefore stay apart after one step towards each other.
+   */
+  private static boolean noNumberSatisfies(final long lo, final long hi, final double dlo, final double dhi) {
+    return lo > hi && Math.nextDown(dlo) > Math.nextUp(dhi);
   }
 
   private static @Nullable BranchInterval foldBranchInterval(final CompiledPredicate cp, final int node) {
@@ -27381,7 +27421,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     boolean doublesServable = true;
     final byte op = cp.ops[node];
     if (op == CompiledPredicate.OP_AND) {
-      final DecFold andDec = new DecFold();
+      DecimalBounds andDec = DecimalBounds.all();
       for (int c = 0; c < cp.childCount[node]; c++) {
         final BranchInterval child = foldBranchInterval(cp, cp.children[cp.childStart[node] + c]);
         if (child == null) {
@@ -27394,9 +27434,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         dlo = Math.max(dlo, child.dlo);
         dhi = Math.min(dhi, child.dhi);
         doublesServable &= child.doublesServable;
-        andDec.intersect(child.dec());
+        andDec = DecimalBounds.both(andDec, child.dec());
       }
-      return new BranchInterval(lo, hi, dlo, dhi, doublesServable, andDec.toInterval());
+      return new BranchInterval(lo, hi, dlo, dhi, doublesServable, andDec);
     }
     if (cp.fieldIdx[node] != 0) {
       return null;
@@ -27444,14 +27484,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           return null;
         }
       }
-      final DecFold branchDec = new DecFold();
-      branchDec.apply(cp.cmpOp[node], BigDecimal.valueOf(t));
-      return new BranchInterval(lo, hi, dlo, dhi, doublesServable, branchDec.toInterval());
+      return new BranchInterval(lo, hi, dlo, dhi, doublesServable,
+          DecimalBounds.of(cp.cmpOp[node], BigDecimal.valueOf(t)));
     }
     if (op == CompiledPredicate.OP_FP_CMP) {
       final NumFold leaf = new NumFold();
       return foldDoubleLiteralLeaf(cp, node, leaf)
-          ? new BranchInterval(leaf.lo, leaf.hi, leaf.dlo, leaf.dhi, leaf.doublesServable, null)
+          ? new BranchInterval(leaf.lo, leaf.hi, leaf.dlo, leaf.dhi, leaf.doublesServable, leaf.dec)
           : null;
     }
     if (op == CompiledPredicate.OP_DEC_CMP) {
@@ -27495,13 +27534,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           dhi = t;
         }
         case OP_EQ -> {
-          if (t == Math.rint(t)) {
-            lo = (long) t;
-            hi = (long) t;
-          } else {
-            lo = 1L;
-            hi = 0L; // no long equals a fractional literal; the double point survives
-          }
+          lo = ceilExact;
+          hi = floorExact; // empty for a fractional literal, which no long equals
           dlo = t;
           dhi = t;
         }
@@ -27509,9 +27543,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           return null;
         }
       }
-      final DecFold branchDec = new DecFold();
-      branchDec.apply(cp.cmpOp[node], dec);
-      return new BranchInterval(lo, hi, dlo, dhi, doublesServable, branchDec.toInterval());
+      return new BranchInterval(lo, hi, dlo, dhi, doublesServable, DecimalBounds.of(cp.cmpOp[node], dec));
     }
     return null;
   }
@@ -27602,210 +27634,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * selection kernel has no way to apply.
    */
   /**
-   * Pack a folded decimal interval into {@code (unscaled, scale)} longs, or {@code null} when a side
-   * does not fit — a threshold whose unscaled value exceeds a {@code long}, or whose scale is beyond
-   * what the column can carry. {@code null} simply means ENC_DEC tags keep their record path; it is
-   * never an approximation.
-   */
-  private static @Nullable DecInterval decIntervalOf(final @Nullable BigDecimal lo, final boolean loStrict,
-      final @Nullable BigDecimal hi, final boolean hiStrict) {
-    long loUnscaled = 0L;
-    int loScale = 0;
-    boolean loBounded = false;
-    if (lo != null) {
-      if (lo.scale() < 0 || lo.scale() > DoubleRegion.MAX_DECIMAL_SCALE) {
-        return null;
-      }
-      try {
-        loUnscaled = lo.unscaledValue().longValueExact();
-      } catch (final ArithmeticException e) {
-        return null;
-      }
-      loScale = lo.scale();
-      loBounded = true;
-    }
-    long hiUnscaled = 0L;
-    int hiScale = 0;
-    boolean hiBounded = false;
-    if (hi != null) {
-      if (hi.scale() < 0 || hi.scale() > DoubleRegion.MAX_DECIMAL_SCALE) {
-        return null;
-      }
-      try {
-        hiUnscaled = hi.unscaledValue().longValueExact();
-      } catch (final ArithmeticException e) {
-        return null;
-      }
-      hiScale = hi.scale();
-      hiBounded = true;
-    }
-    if (!loBounded && !hiBounded) {
-      return null;
-    }
-    return new DecInterval(loBounded, loUnscaled, loScale, loStrict, hiBounded, hiUnscaled, hiScale, hiStrict);
-  }
-
-  /**
-   * The inclusive integer bound, at a tag's decimal scale {@code e}, for one side of a decimal
-   * interval — exact, by integer arithmetic only.
-   *
-   * <p>
-   * Lifting a threshold to a FINER scale is a multiplication and loses nothing. Dropping it to a
-   * COARSER one cannot be exact, so the bound is rounded in the direction that preserves the
-   * predicate: a lower bound rounds up, an upper bound rounds down, and a remainder in the dropped
-   * digits absorbs the strictness ({@code v > 10.25} at scale 1 is {@code I >= 103}, because a value
-   * of 102 tenths is 10.2 and fails). Returns the saturating extreme when the threshold cannot be
-   * represented at all, which is the correct unbounded answer for that side.
-   *
-   * @param lower whether this is the lower side of the interval
-   */
-  private static long decBoundAtScale(final long unscaled, final int scale, final boolean strict, final int e,
-      final boolean lower) {
-    if (e >= scale) {
-      final int lift = e - scale;
-      final long f = POW10_EXACT[lift];
-      if (unscaled > Long.MAX_VALUE / f || unscaled < Long.MIN_VALUE / f) {
-        // Out of the tag's reach, and WHICH extreme says so is fixed by the threshold's SIGN, not
-        // by the side: a threshold above every representable value is +inf for both sides (nothing
-        // is >= it, everything is <= it) and one below every value is -inf for both.
-        return unscaled > 0L
-            ? Long.MAX_VALUE
-            : Long.MIN_VALUE;
-      }
-      final long at = unscaled * f;
-      // Exact at this scale, so strictness moves the bound by exactly one representable step —
-      // except at the extremes, where the step would wrap and invert the answer.
-      if (!strict) {
-        return at;
-      }
-      if (lower) {
-        return at == Long.MAX_VALUE
-            ? Long.MAX_VALUE
-            : at + 1;
-      }
-      return at == Long.MIN_VALUE
-          ? Long.MIN_VALUE
-          : at - 1;
-    }
-    final long f = POW10_EXACT[scale - e];
-    final long q = Math.floorDiv(unscaled, f);
-    final boolean hasRemainder = Math.floorMod(unscaled, f) != 0L;
-    if (lower) {
-      // Smallest I with I/10^e >= t (or > t): ceil, then step once more only when the threshold
-      // lands exactly on a representable value AND the comparison is strict.
-      final long ceil = hasRemainder
-          ? q + 1
-          : q;
-      return !hasRemainder && strict
-          ? ceil + 1
-          : ceil;
-    }
-    // Largest I with I/10^e <= t (or < t): floor, stepping down only on an exact strict bound.
-    return !hasRemainder && strict
-        ? q - 1
-        : q;
-  }
-
-  /** Exact powers of ten as longs, indexed by exponent; mirrors DoubleRegion's own table. */
-  private static final long[] POW10_EXACT =
-      {1L, 10L, 100L, 1_000L, 10_000L, 100_000L, 1_000_000L, 10_000_000L, 100_000_000L, 1_000_000_000L, 10_000_000_000L,
-          100_000_000_000L, 1_000_000_000_000L, 10_000_000_000_000L, 100_000_000_000_000L};
-
-  /**
-   * Folds a conjunction of comparisons into one interval in EXACT decimal space.
-   *
-   * <p>
-   * Plan-time only — one instance per predicate branch, never touched on the scan path — so
-   * {@link BigDecimal} is the right representation here: it compares across scales without
-   * normalising, which is what tightening an interval from mixed literals needs. The result is packed
-   * into {@code (unscaled, scale)} longs before it reaches the plan.
-   *
-   * <p>
-   * Each side keeps its threshold and STRICTNESS rather than a pre-adjusted inclusive bound: the
-   * inclusive bound depends on the tag's scale, which is not known until a page is read.
-   */
-  private static final class DecFold {
-    private @Nullable BigDecimal lo;
-    private @Nullable BigDecimal hi;
-    private boolean loStrict;
-    private boolean hiStrict;
-    private boolean usable = true;
-
-    /** Tighten by one comparison; an operator with no interval meaning makes the fold unusable. */
-    void apply(final int cmpOp, final @Nullable BigDecimal bd) {
-      if (!usable) {
-        return;
-      }
-      if (bd == null) {
-        usable = false;
-        return;
-      }
-      switch (cmpOp) {
-        case OP_GT -> narrowLo(bd, true);
-        case OP_GE -> narrowLo(bd, false);
-        case OP_LT -> narrowHi(bd, true);
-        case OP_LE -> narrowHi(bd, false);
-        case OP_EQ -> {
-          narrowLo(bd, false);
-          narrowHi(bd, false);
-        }
-        default -> usable = false;
-      }
-    }
-
-    /** Raise the lower bound to {@code bd}; a STRICT bound also displaces an equal open one. */
-    private void narrowLo(final BigDecimal bd, final boolean strict) {
-      if (lo == null || bd.compareTo(lo) > 0 || (strict && bd.compareTo(lo) == 0)) {
-        lo = bd;
-        loStrict = strict;
-      }
-    }
-
-    /** Lower the upper bound to {@code bd}; a STRICT bound also displaces an equal open one. */
-    private void narrowHi(final BigDecimal bd, final boolean strict) {
-      if (hi == null || bd.compareTo(hi) < 0 || (strict && bd.compareTo(hi) == 0)) {
-        hi = bd;
-        hiStrict = strict;
-      }
-    }
-
-    /**
-     * Intersect with an already-packed interval — how a conjunction of branches folds. Unpacking to
-     * {@link BigDecimal} is exact ({@code valueOf(unscaled, scale)} is lossless), and happens once per
-     * branch at plan time.
-     */
-    void intersect(final @Nullable DecInterval other) {
-      if (!usable) {
-        return;
-      }
-      if (other == null) {
-        usable = false;
-        return;
-      }
-      if (other.loBounded()) {
-        apply(other.loStrict()
-            ? OP_GT
-            : OP_GE, BigDecimal.valueOf(other.loUnscaled(), other.loScale()));
-      }
-      if (other.hiBounded()) {
-        apply(other.hiStrict()
-            ? OP_LT
-            : OP_LE, BigDecimal.valueOf(other.hiUnscaled(), other.hiScale()));
-      }
-    }
-
-    /** The packed interval, or {@code null} when unusable or not representable as longs. */
-    @Nullable
-    DecInterval toInterval() {
-      return usable
-          ? decIntervalOf(lo, loStrict, hi, hiStrict)
-          : null;
-    }
-  }
-
-  /**
    * The three parallel interval accumulators a numeric fold narrows leaf by leaf: the long column's,
-   * the double column's, and — through {@link DecFold} — the exact-decimal one.
+   * the double column's, and the exact-decimal one.
    *
    * <p>
    * An object rather than six locals because folding ONE leaf has to narrow all three at once, so
@@ -27827,7 +27657,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     double dhi = Double.POSITIVE_INFINITY;
     boolean doublesServable = true;
     boolean sawCmp = false;
-    final DecFold dec = new DecFold();
+    /** {@code null} once a leaf has no decimal bounds: the records then answer a decimal column. */
+    @Nullable
+    DecimalBounds dec = DecimalBounds.all();
 
     /** Make the LONG side unsatisfiable, leaving the other two live. */
     void emptyLongs() {
@@ -27842,7 +27674,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           doublesServable
               ? dhi
               : 0.0d,
-          dec.toInterval());
+          dec);
     }
   }
 
@@ -27935,7 +27767,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
     }
-    f.dec.apply(cp.cmpOp[i], BigDecimal.valueOf(t));
+    f.dec = DecimalBounds.both(f.dec, DecimalBounds.of(cp.cmpOp[i], BigDecimal.valueOf(t)));
     f.sawCmp = true;
     return true;
   }
@@ -27946,8 +27778,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * <p>
    * Such a literal is compared with the double of each stored number (QRY-904). The long side
-   * therefore takes the interval of longs whose double satisfies it, and the decimal side is given
-   * up: several decimals share one double, so exact decimal bounds would select other values. The
+   * therefore takes the interval of longs whose double satisfies it, and the decimal side that of the
+   * decimals: several of either share one double, so exact bounds would select other values. The
    * double side takes the literal as written, except for {@code -0.0}, whose place just below zero no
    * bound compared with {@code <=} can express.
    */
@@ -27977,7 +27809,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (isNegativeZero(t)) {
       f.doublesServable = false;
     }
-    f.dec.apply(cmpOp, null);
+    f.dec = DecimalBounds.both(f.dec, DecimalBounds.of(cmpOp, t));
     f.sawCmp = true;
     return true;
   }
@@ -28060,7 +27892,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
     }
-    f.dec.apply(cp.cmpOp[i], dec);
+    f.dec = DecimalBounds.both(f.dec, DecimalBounds.of(cp.cmpOp[i], dec));
     f.sawCmp = true;
     return true;
   }
@@ -28114,7 +27946,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
     }
-    f.dec.apply(cp.cmpOp[i], cp.decLit[i]);
+    f.dec = DecimalBounds.both(f.dec, DecimalBounds.of(cp.cmpOp[i], cp.decLit[i]));
     f.sawCmp = true;
     return true;
   }
@@ -28565,12 +28397,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         case PredicateNode.StrEq e -> selectString(pathNodeKey, nameKey, matched, offset, count, e, out);
         case PredicateNode.NumCmp n ->
           selectNumber(pathNodeKey, nameKey, matched, offset, count, n.op(), n.value(), out);
-        // A floating-point leaf's threshold IS a double, so its image is faithful by construction;
-        // a decimal leaf's need not be, and the flag was decided once per scan.
-        case PredicateNode.FpCmp f -> selectDouble(pathNodeKey, nameKey, matched, offset, count, f.op(), null,
-            f.value(), !isNegativeZero(f.value()), out);
-        case PredicateNode.DecCmp d -> selectDouble(pathNodeKey, nameKey, matched, offset, count, d.op(), d.value(),
-            Double.NaN, route.imageIsExact(d), out);
+        case PredicateNode.FpCmp f ->
+          selectFraction(pathNodeKey, nameKey, matched, offset, count, f.op(), route.fractionLeafIndex(f), out);
+        case PredicateNode.DecCmp d ->
+          selectFraction(pathNodeKey, nameKey, matched, offset, count, d.op(), route.fractionLeafIndex(d), out);
         default -> false;
       };
     }
@@ -28882,18 +28712,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * for that very reason, so it would silently undo their refusal.
      *
      * <p>
-     * An {@code xs:double} literal has no decimal form here, on purpose: it is compared with the double
-     * of each stored number (QRY-904), and an exact-decimal tag cannot say which of its decimals share
-     * the literal's double.
+     * An {@code xs:double} literal is compared with the double of each stored number (QRY-904), so its
+     * decimal bounds admit every decimal that shares a satisfying double.
      *
-     * @param decimal the threshold of a decimal literal, or {@code null} for an {@code xs:double} one
-     * @param fpLiteral the {@code xs:double} threshold; read only when {@code decimal} is {@code null}
-     * @param imageFaithful whether double bounds can decide the threshold; for a decimal literal see
-     *        {@link TreeRoute#imageIsExact}
+     * @param leaf the leaf's index in {@link TreeRoute#fractionLeaves}, or {@code -1}
      */
-    private boolean selectDouble(final long pathNodeKey, final int nameKey, final int matched, final int offset,
-        final int count, final String op, final @Nullable BigDecimal decimal, final double fpLiteral,
-        final boolean imageFaithful, final long[] out) {
+    private boolean selectFraction(final long pathNodeKey, final int nameKey, final int matched, final int offset,
+        final int count, final String op, final int leaf, final long[] out) {
+      if (leaf < 0) {
+        return false; // never collected: refusing an unknown leaf is the safe direction
+      }
       final MemorySegment dbl = page.doublePayload();
       if (dbl == null || dbl.byteSize() == 0) {
         return false;
@@ -28917,11 +28745,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         return false;
       }
       final boolean selected = dh.tagEnc[tag] == DoubleRegion.ENC_DEC
-          ? decimal != null && selectDecimalTag(dbl, dh, tag, op, decimal, out)
+          ? selectDecimalTag(dbl, dh, tag, route.decimalBounds()[leaf], out)
           // The tag recodes doubles and no double is this threshold: the records answer.
-          : imageFaithful && selectDoubleTag(dbl, dh, tag, op, decimal != null
-              ? decimal.doubleValue()
-              : fpLiteral, out);
+          : route.thresholdDecidesDoubles()[leaf] && selectDoubleTag(dbl, dh, tag, op, route.thresholds()[leaf], out);
       if (!selected) {
         return false;
       }
@@ -28940,31 +28766,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
     }
 
-    /**
-     * Select an exact-decimal tag's rows, the bound converted in DECIMAL space at the tag's own scale
-     * so the comparison is exact rather than merely close.
-     */
+    /** Select an exact-decimal tag's rows with the bounds for the tag's own scale. */
     private static boolean selectDecimalTag(final MemorySegment dbl, final DoubleRegion.Header dh, final int tag,
-        final String op, final BigDecimal value, final long[] out) {
-      if (value.scale() < 0 || value.scale() > DoubleRegion.MAX_DECIMAL_SCALE) {
+        final @Nullable DecimalBounds bounds, final long[] out) {
+      if (bounds == null) {
         return false;
       }
-      final long unscaled;
-      try {
-        unscaled = value.unscaledValue().longValueExact();
-      } catch (final ArithmeticException e) {
-        return false;
-      }
-      final int e = dh.alpE[tag] & 0xFF;
-      final boolean hasLo = "gt".equals(op) || "ge".equals(op) || "eq".equals(op);
-      final boolean hasHi = "lt".equals(op) || "le".equals(op) || "eq".equals(op);
-      final long lo = hasLo
-          ? decBoundAtScale(unscaled, value.scale(), "gt".equals(op), e, true)
-          : Long.MIN_VALUE;
-      final long hi = hasHi
-          ? decBoundAtScale(unscaled, value.scale(), "lt".equals(op), e, false)
-          : Long.MAX_VALUE;
-      return DoubleRegionSimd.selectDecTagRange(dbl, dh, tag, lo, hi, out);
+      final int scale = dh.alpE[tag] & 0xFF;
+      return DoubleRegionSimd.selectDecTagRange(dbl, dh, tag, bounds.lo(scale), bounds.hi(scale), out);
     }
 
     /** Select an ALP or plain tag's rows from a threshold that IS one of the stored doubles. */
@@ -30911,7 +30720,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static long countDecUnion(final MemorySegment dblPayload, final DoubleRegion.Header dh, final int dTag,
       final RegionCountPlan plan, final long @Nullable [] dblLive, final RegionHeaderScratch scratch) {
-    final DecInterval[] branches = plan.orDecBranches();
+    final DecimalBounds[] branches = plan.orDecBranches();
     if (branches == null) {
       return -1L;
     }
@@ -30945,18 +30754,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static long countDecSingleMasked(final MemorySegment dblPayload, final DoubleRegion.Header dh, final int dTag,
       final RegionCountPlan plan, final long @Nullable [] live) {
-    final DecInterval dec = plan.decInterval();
+    final DecimalBounds dec = plan.decInterval();
     if (dec == null) {
       return -1L; // no exact threshold to compare against; the records answer
     }
     final int e = dh.alpE[dTag] & 0xFF;
-    final long loInt = dec.loBounded()
-        ? decBoundAtScale(dec.loUnscaled(), dec.loScale(), dec.loStrict(), e, true)
-        : Long.MIN_VALUE;
-    final long hiInt = dec.hiBounded()
-        ? decBoundAtScale(dec.hiUnscaled(), dec.hiScale(), dec.hiStrict(), e, false)
-        : Long.MAX_VALUE;
-    final long exact = DoubleRegionSimd.countDecTagRangeMasked(dblPayload, dh, dTag, loInt, hiInt, live);
+    final long exact = DoubleRegionSimd.countDecTagRangeMasked(dblPayload, dh, dTag, dec.lo(e), dec.hi(e), live);
     return exact == DoubleRegionSimd.REFUSED
         ? -1L
         : exact;

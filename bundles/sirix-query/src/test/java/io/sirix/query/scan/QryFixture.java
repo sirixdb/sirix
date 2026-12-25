@@ -147,6 +147,19 @@ public final class QryFixture {
     }
   }
 
+  /**
+   * The outcome through the chain a server builds: it resolves its executor from the query's source
+   * and answers a query the executor refuses with the generic pipeline.
+   */
+  public Outcome autoWired(final String query) throws Exception {
+    SequentialPipelineStrategy.setVectorizedExecutor(null);
+    try (var store = newStore();
+        var ctx = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      return evaluate(chain, ctx, query);
+    }
+  }
+
   /** The route's outcome for {@code query} on the most recent revision of {@code resource}. */
   public Outcome route(final String resource, final String query, final int threads) throws Exception {
     return route(resource, -1, query, threads);

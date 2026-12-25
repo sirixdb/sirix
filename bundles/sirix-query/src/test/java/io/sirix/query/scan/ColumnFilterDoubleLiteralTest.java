@@ -230,7 +230,10 @@ final class ColumnFilterDoubleLiteralTest {
           "1,2,3 | not($r.s eq \"b\")", "1,2,3 | $r.s eq \"b\" or $r.y lt 10", "1.5,2.5,3.25 | not($r.x gt 2.45)",
           "1.5,2.5,3.25 | $r.x gt 2.45 or $r.y lt 10", "1.5e0,2.5e0,-3.5e0 | $r.x gt 2.0e0 or $r.y lt 10",
           "1.5e0,2.5e0,-3.5e0 | $r.x gt 2.5 and $r.y lt 30", "1.5e0,2.5e0,-3.5e0 | $r.x gt 2.5 or $r.y lt 10",
-          "1.5e0,2.5e0,-3.5e0 | not($r.x gt 2.5)"})
+          "1.5e0,2.5e0,-3.5e0 | not($r.x gt 2.5)", "1.5,2.5,3.25 | $r.x gt 2.45e0", "1.5,2.5,3.25 | $r.x eq 2.5e0",
+          "1,2,3,2.5,3.25 | $r.x gt 2.45e0 and $r.x le 3.25", "1.5,2.5,3.25 | $r.x lt 1.6e0 or $r.x gt 3.0e0",
+          "1.5,2.5,3.25 | $r.x gt 2.45e0 and $r.y lt 30", "1.5,2.5,3.25 | not($r.x gt 2.45e0)",
+          "1.5,2.5,3.25 | $r.x gt 2.4500000000000000000001"})
   void anOrdinaryFilterIsStillAnsweredFromTheColumns(final String values, final String where) throws Exception {
     store(values);
     final long served = SirixVectorizedExecutor.regionOnlyPagesServed();
@@ -244,7 +247,8 @@ final class ColumnFilterDoubleLiteralTest {
   @ParameterizedTest
   @CsvSource(delimiter = '|',
       value = {"1,2,3,2.5e0,3.5e0 | $r.x gt 2.0e0", "1,2,3,2.5e0,3.5e0 | $r.x lt 1.5e0 or $r.x gt 2.5e0",
-          "1.5e0,2.5e0,-3.5e0 | $r.x lt -1.0e0 or $r.x gt 2.0e0", "1,2,3,2.5,3.25 | $r.x lt 1.45 or $r.x gt 2.55"})
+          "1.5e0,2.5e0,-3.5e0 | $r.x lt -1.0e0 or $r.x gt 2.0e0", "1,2,3,2.5,3.25 | $r.x lt 1.45 or $r.x gt 2.55",
+          "1,2,3,2.5,3.25 | $r.x gt 1.45e0", "1,2,3,2.5,3.25 | $r.x lt 1.45e0 or $r.x gt 2.55e0"})
   void fragmentsAreStillAnsweredFromTheColumns(final String values, final String where) throws Exception {
     fixture = new QryFixture(dir, "fragments", VersioningType.INCREMENTAL, null, true);
     store(filler(values));

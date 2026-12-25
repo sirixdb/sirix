@@ -38,9 +38,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  *
  * <p>
  * A page of integers costs one column read and no record page. A resource whose pages all fall back
- * costs at most five column reads per worker on top of the record route's reads, and a resource
- * whose pages fall back late costs an eighth of the pages served before. The record route, measured
- * the same way, is the control that shows both figures see the work.
+ * costs at most four column reads, plus one per worker, on top of the record route's reads, and a
+ * resource whose pages fall back late costs an eighth of the pages served before. The record route,
+ * measured the same way, is the control that shows both figures see the work.
  */
 @Isolated
 @Verifies("QRY-905")
@@ -48,8 +48,8 @@ final class FilteredNumberAggregateWorkBudgetTest {
 
   private static final int RECORDS = 20_000;
   private static final int SLOTS_PER_PAGE = 1_024;
-  /** Declines a worker takes before it stops when no page was served. */
-  private static final int DECLINES_BEFORE_STOP = 5;
+  /** Declines the workers of a query take together before the next one stops its worker. */
+  private static final int FREE_DECLINES = 4;
   /** {@code jn:doc} moves to the document's root array, on the first record page, before any scan. */
   private static final int PAGES_THE_SOURCE_OPENS = 1;
 
@@ -134,11 +134,11 @@ final class FilteredNumberAggregateWorkBudgetTest {
     final Measured columns = cold("decimals", threads, true);
     columns.work()
            .assertZero(FILTERED_AGGREGATE_PAGES, "a page of decimals has no complete number column")
-           .assertExactly(FILTERED_AGGREGATE_PAGES_DECLINED, (long) DECLINES_BEFORE_STOP * threads,
-               "each worker must stop after its fifth fallback");
+           .assertExactly(FILTERED_AGGREGATE_PAGES_DECLINED, FREE_DECLINES + threads,
+               "four fallbacks are free for the query, and the next one stops its worker");
     final Measured records = cold("decimals", threads, false);
     assertEquals(records.recordPages(), columns.recordPages(), "each page is read once as records");
-    assertTrue(columns.storageReads() <= records.storageReads() + (long) DECLINES_BEFORE_STOP * threads,
+    assertTrue(columns.storageReads() <= records.storageReads() + FREE_DECLINES + threads,
         "a fallback may cost one column read: " + columns + ", record route: " + records);
   }
 
@@ -148,11 +148,22 @@ final class FilteredNumberAggregateWorkBudgetTest {
     final long served = columns.work().of(FILTERED_AGGREGATE_PAGES);
     assertTrue(served >= 24, "fixture: enough pages must be served first: " + columns);
     columns.work()
-           .assertExactly(FILTERED_AGGREGATE_PAGES_DECLINED, DECLINES_BEFORE_STOP + served / 8,
+           .assertExactly(FILTERED_AGGREGATE_PAGES_DECLINED, FREE_DECLINES + 1 + served / 8,
                "four fallbacks are free and every eighth served page pays for one more");
     final Measured records = cold("late-decimals", 1, false);
-    assertTrue(columns.storageReads() <= records.storageReads() + DECLINES_BEFORE_STOP + served / 8,
+    assertTrue(columns.storageReads() <= records.storageReads() + FREE_DECLINES + 1 + served / 8,
         "a fallback may cost one column read: " + columns + ", record route: " + records);
+  }
+
+  /** Workers that answer no page share the allowance with those that answer all of theirs. */
+  @Test
+  void workersShareTheAllowance() throws Exception {
+    final int threads = 4;
+    final Measured columns = cold("late-decimals", threads, true);
+    final long served = columns.work().of(FILTERED_AGGREGATE_PAGES);
+    final long declined = columns.work().of(FILTERED_AGGREGATE_PAGES_DECLINED);
+    assertTrue(served >= 24, "fixture: enough pages must be served: " + columns);
+    assertTrue(declined <= FREE_DECLINES + threads + pages("late-decimals") / 8, columns.toString());
   }
 
   @Test

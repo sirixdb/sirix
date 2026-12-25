@@ -36,7 +36,7 @@ final class FilteredNumberAggregateReadsTest {
   private static final String RESOURCE = "r";
   private static final int RECORDS = 6_000;
   private static final int PREFETCH_BATCH = 4;
-  /** Pages of one worker that may fall back before it reads records only. */
+  /** Pages that fall back before a lone worker reads records only. */
   private static final int DECLINES_BEFORE_STOP = 5;
   private static final PredicateNode FROM_100 = new PredicateNode.NumCmp("x", "ge", 100L);
 
@@ -165,8 +165,9 @@ final class FilteredNumberAggregateReadsTest {
     assertEquals(List.of(), scan.reads().recordReads, "record pages read");
     assertEquals(List.of(), scan.reads().prefetched, "record pages prefetched for nothing");
     for (final RecordingSession.ColumnRead read : scan.reads().columnReads) {
-      assertEquals(RegionTable.maskOf(RegionTable.KIND_NUMBER), read.deferred(),
-          "the numbers stay compressed until the bounds of the page leave it undecided");
+      assertEquals(RegionTable.maskOf(RegionTable.KIND_NUMBER) | RegionTable.maskOf(RegionTable.KIND_DOUBLE),
+          read.deferred(), "the numbers stay compressed until the bounds of the page leave it undecided, and nothing"
+              + " asks for the doubles");
     }
     assertReleased(columnPages(scan.reads()));
   }
