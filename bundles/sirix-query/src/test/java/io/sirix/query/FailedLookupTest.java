@@ -53,7 +53,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -591,10 +590,15 @@ final class FailedLookupTest {
     }
   }
 
+  /**
+   * A failed open of an implicitly selected revision touches no cache entry: the document cached for
+   * a committed revision is immutable, still open and still correct, whichever revision the failed
+   * open had resolved to.
+   */
   @ParameterizedTest
   @CsvSource({"IMPLICIT,2", "SINGLE_IMPLICIT,2", "ENUMERATION,2"})
   @Verifies("QRY-801")
-  void aCachedDocumentOfTheFailedRevisionIsNotServedAfterwards(final Lookup lookup, final int failed) {
+  void aCachedDocumentOfTheFailedRevisionIsStillServedAfterwards(final Lookup lookup, final int failed) {
     try (final var model = new Xml(directory, ImplicitRevisionResolver.MOST_RECENT)) {
       final XmlResourceSession real = model.session("r");
       final XmlResourceSession session = mock(XmlResourceSession.class, delegatesTo(real));
@@ -604,6 +608,7 @@ final class FailedLookupTest {
       final Instant first = other.getTrx().getRevisionTimestamp();
       final XmlDBNode timed = collection.getDocument("r", first);
       assertSame(cached, collection.getDocument("r", failed), "the premise: explicit revisions are cached");
+      final int transactions = real.activeTrxCount();
 
       doThrow(new IllegalStateException("unreadable root")).when(session).beginNodeReadOnlyTrx(failed);
       assertThrows(IllegalStateException.class, () -> {
@@ -613,16 +618,15 @@ final class FailedLookupTest {
           default -> collection.getDocuments();
         }
       });
-      assertThrows(IllegalStateException.class, () -> collection.getDocument("r", failed),
-          "the revision is read again, not served from the cache");
+      assertSame(cached, collection.getDocument("r", failed),
+          "the cached document of the failed revision is served, not read again");
       assertSame(other, collection.getDocument("r", 1), "another revision stays cached");
       assertSame(timed, collection.getDocument("r", first), "another instant stays cached");
       assertEquals("2", cached.getValue().stringValue(), "whoever holds the document still reads it");
 
-      doReturn(real.beginNodeReadOnlyTrx(failed)).when(session).beginNodeReadOnlyTrx(failed);
-      final XmlDBNode fresh = collection.getDocument("r", failed);
-      assertNotSame(cached, fresh);
-      assertEquals("2", fresh.getValue().stringValue());
+      assertFalse(real.isClosed(), "the borrowed session stays open");
+      assertFalse(cached.getTrx().isClosed(), "the cached document's reader stays open");
+      assertEquals(transactions, real.activeTrxCount(), "no reader was opened or closed");
     }
   }
 

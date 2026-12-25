@@ -303,13 +303,16 @@ before this branch. The empty-sequence shortcut for an absent path segment still
 - Correction: every implicit resolution in either collection now goes through the one method that
   asks the resolver, the refusal reaches the caller unchanged, and the JSON collection answers an
   empty revision without opening a reader for it, for its named document, single document and
-  document sequence alike. A failed reader open keeps the pre-existing contract, so
+  document sequence alike. A failed reader open kept the pre-existing contract then, so
   `failedOperationsReleaseReadersAndAllowAFreshHistoricalRead` and
-  `failedImportsReleaseTheirSessionAtBothTransactionBoundaries` still hold. The release half of this
-  correction - closing the session when no transaction was open on it - was withdrawn by the next
-  section; the opening-no-reader half and the unchanged refusal stand.
+  `failedImportsReleaseTheirSessionAtBothTransactionBoundaries` held as they were written. The
+  release half of this correction - closing the session when no transaction was open on it - was
+  withdrawn by the next section; the opening-no-reader half and the unchanged refusal stand.
   **Superseded on 2026-12-24:** a failed reader open no longer closes the session either; see
-  [the write-up](2026-12-24-failed-lookup-closes-session.md).
+  [the write-up](2026-12-24-failed-lookup-closes-session.md). Both tests now cover a failed write
+  alone: the first is `failedWritesReleaseReadersAndAllowAFreshHistoricalRead`, without its four
+  lookup cases, and the second is `failedImportsKeepTheSessionOnceTheirWriteIsCommitted`, which
+  asserts the opposite once the import's write is committed.
 - Why tests missed it: the refusal test held no transaction on the session it watched, so the
   destructive rule and the safe one both passed it; the JSON side of the ownership sentence had no
   test at all. `JsonCollectionRootTest` did hold the session - as a bare handle with no transaction -

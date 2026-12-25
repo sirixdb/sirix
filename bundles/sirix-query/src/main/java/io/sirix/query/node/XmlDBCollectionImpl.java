@@ -198,8 +198,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
         // Revision 0 is the internal empty state, before the first committed document.
         return null;
       }
-      final XmlNodeReadOnlyTrx reader = beginResolvedRevision(resolved, session);
-      return documentOver(reader, new ThreadSafeXmlReadOnlyTrx(reader));
+      return createXmlDBNode(resolved, session);
     }
     final XmlDBNode cached = documentDataToXmlDBNodes.get(new DocumentData(resName, revision));
     if (cached != null) {
@@ -286,24 +285,6 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     } catch (final RuntimeException | Error failure) {
       FailedLookupCleanup.closeAfter(failure, reader::close);
       throw failure;
-    }
-  }
-
-  /**
-   * The reader of an implicitly selected revision, which is read past the cache. An explicit
-   * selection may have cached the same revision; when it cannot be opened now, that entry is not
-   * served afterwards. Whoever holds the cached document keeps it, so its reader stays open.
-   */
-  private XmlNodeReadOnlyTrx beginResolvedRevision(final int revision, final XmlResourceSession session) {
-    boolean opened = false;
-    try {
-      final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision);
-      opened = true;
-      return reader;
-    } finally {
-      if (!opened) {
-        documentDataToXmlDBNodes.remove(new DocumentData(session.getResourceConfig().getName(), revision));
-      }
     }
   }
 
@@ -488,7 +469,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
   /** A refusal of the resolver reaches the caller unchanged; only a failed open is translated. */
   private XmlNodeReadOnlyTrx beginEnumerated(final int revision, final XmlResourceSession session) {
     try {
-      return beginResolvedRevision(revision, session);
+      return session.beginNodeReadOnlyTrx(revision);
     } catch (final SirixException e) {
       throw new DocumentException(e.getCause());
     }

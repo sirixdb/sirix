@@ -592,13 +592,14 @@ of answering, MUST reach the caller unchanged and MUST leave that session alone 
 this holds for the JSON and the XML collection alike, and for the vectorized pipeline, on every
 route that resolves a revision the selection does not name. A lookup that fails to open its reader
 follows the same rule. It MUST close only what it opened itself: the session, its other readers, an
-open writer and the cached documents of other revisions stay open and usable, and the caller gets
-the error the open raised. This holds for JSON and XML alike, for a lookup by revision or by point in
-time, for the single document, the document sequence and the range of revisions of a collection,
-whose failure at one resource or revision also closes the documents it opened before it, for the
-vectorized pipeline, and for the document an import reads back after its commit. A document that a collection
-cached for exactly the revision whose open failed MUST NOT be served afterwards. What such an open
-had acquired when it failed is released by the storage engine
+open writer and every document the collection has cached - including one cached for exactly the
+revision whose open failed, which is of a committed revision and therefore still correct - stay
+open, cached and usable, and the caller gets the error the open raised. This holds for JSON and XML
+alike, for a lookup by revision or by point in time, for the single document, the document sequence
+and the range of revisions of a collection, whose failure at one resource or revision also closes
+the documents it opened before it, for the vectorized pipeline, and for the document an import
+reads back after its commit. What such an open had acquired when it failed is released by the
+storage engine
 ([TXN-205](TXN-transactions-durability.md#txn-205--a-failed-reader-open-leaves-the-session-usable)),
 so the session needs no repair by closing it. A resource-scoped query whose context revision is implicitly resolved to 0 MUST likewise
 have no context item, even when `nodeId=0` names the internal bootstrap root. Context-independent

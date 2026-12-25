@@ -6,7 +6,8 @@
 - Symptom: `jn:doc('db','r',99)` and `xn:doc('db','r',99)` on a resource with fewer revisions raised
   the right error and closed the resource session. The readers of other threads failed with
   `Resource session is already closed!`, and a writer open on that session was rolled back, so its
-  uncommitted changes were lost. In XML the cached documents of every other revision went too.
+  uncommitted changes were lost. In XML every document the collection had cached for that resource
+  went too.
 - Trigger: any lookup whose reader cannot be opened: a revision above the newest, a pruned revision,
   an unreadable page, an interrupted thread. It applied to a lookup by revision, to the single
   document and the document sequence of a collection, to the vectorized pipeline and to the document
@@ -26,8 +27,9 @@
 - Fix: the protection moved to where the damage is, TXN-205. A failed open closes its page reader,
   and the storage replaces a closed channel before it lends it. The lookups then close only what
   they opened: a document whose construction fails, and the earlier documents of a sequence that
-  fails at a later resource. A document that the XML collection had cached for exactly the revision
-  that failed is dropped from the cache; its reader stays open for whoever holds it.
+  fails at a later resource. No cache entry is touched. A document the XML collection had cached
+  for a committed revision is immutable, still open and still correct, so it is served on, also
+  when the failed open had resolved to that same revision.
   When closing a reader reports an error too, that error is attached to the one of the lookup. It
   used to replace it, and in a sequence it kept the remaining documents open.
 - Two more cases of TXN-205, found by the local validation on 2026-12-25:
