@@ -458,6 +458,36 @@ final class ChangeLogFlagBlockTest {
     assertThrows(IllegalStateException.class, () -> load(stored, 2));
   }
 
+  /** Every row is used, so that only the number itself tells that the block is damaged. */
+  @Test
+  void aNumberBehindTheLastRowIsRefusedIfAllRowsAreUsed() {
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(2);
+    for (int i = 0; i < 4; i++) {
+      block.set(i, packed(numbered(2, Math.min(i, 2) + 1)));
+    }
+    final byte[][] stored = parts(block);
+    final int numbers = stored[0].length - 3 * ChangeLogFlagBlock.rowBytes(2) - 1;
+    assertEquals(0b10_10_01_00, stored[0][numbers] & 0xff);
+    stored[0][numbers] = (byte) 0b11_10_01_00;
+    assertThrows(IllegalStateException.class, () -> load(stored, 2));
+  }
+
+  /** The first part takes a slot to the last byte before its rows get parts of their own. */
+  @Test
+  void aFirstPartMayFillItsSlot() {
+    final int columns = 5_447;
+    final byte[] row = packed(numbered(columns, 1));
+    final ChangeLogFlagBlock block = new ChangeLogFlagBlock(columns);
+    block.set(0, row);
+    final byte[][] stored = parts(block);
+    assertEquals(1, stored.length);
+    assertEquals(ChangeLogStorage.CHUNK_BYTES, stored[0].length);
+    final ChangeLogFlagBlock loaded = load(stored, columns);
+    loaded.set(0, row.clone());
+    assertFalse(loaded.changed(0));
+    assertArrayEquals(stored[0], part(loaded, 0));
+  }
+
   /** Lanes wider than any block needs can take the index past a slot. No writer stores that. */
   @Test
   void anIndexLongerThanASlotIsRefused() {

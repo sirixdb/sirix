@@ -1555,7 +1555,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [61]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """FMT-237: the mutant also refuses a string that ends exactly where the slab ends. Every string must be
 used by a column, and columns follow the strings, so a slab whose string bytes reach its end is refused in either
 case: the original finds no byte for the first number lane, or a string no column used. Both throw the same
@@ -1569,7 +1569,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [9]
 description = "Replaced long subtraction with addition"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """FMT-237: the limit only bounds the member count before arrays are sized by it. The mutant raises it by
 48 members. A count between the two limits needs more lane bytes than remain, so the number lane read next refuses
 it with the same exception, before an array of that size is allocated: lane() checks the bytes first. No accepted
@@ -1583,7 +1583,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [91]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """FMT-237: the comparison tells whether the divisor so far divides a distance; it does exactly when the
 rotated product is at most limit = (2^64 - 1) / divisor. The mutant also asks for a new common divisor when the
 product equals limit. The divisor divides the distance then, so the greatest common divisor of both is the divisor
@@ -1593,13 +1593,27 @@ The stored bytes are the same."""
 
 [[mutant]]
 class = "io.sirix.index.changelog.ChangeLogFlagBlock"
+method = "loadIndex"
+descriptor = "(Ljava/lang/foreign/MemorySegment;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [57]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
+justification = """FMT-238: the loop unpacks the records of a block in runs of 64. If their number is a multiple of 64 the
+mutant enters it once more with an empty run. BitUnpackSimd.unpack reads nothing for 0 values, and the offsets it
+checks lie at the end of lanes that Index.parse has found inside the part. Nothing is stored to offsets or rowOf.
+The cost is two calls without values per block that a maintenance changes, beside at most 16 full runs."""
+
+[[mutant]]
+class = "io.sirix.index.changelog.ChangeLogFlagBlock"
 method = "index"
 descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [247]
+indexes = [234]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """FMT-238: the loop packs the records of a block in runs of 64. If their number is a multiple of 64 the
 mutant enters it once more with an empty run. BitUnpackSimd.pack writes nothing for 0 values and accepts an offset at
 the end of the run, which lies inside the part, so part 0 has the same bytes. The cost is one call without values per
@@ -1613,7 +1627,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [21]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
 17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
 answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
@@ -1627,7 +1641,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [31]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
 17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
 answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
@@ -1641,7 +1655,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [31]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "4560c25f17f5fbe301e7aacefd328c9472c04f49"
+checked_at = "81042b21fec7cbbff2217bee3a78ea71bf796a44"
 justification = """The loop repeats a read whose cached leaf was evicted between lookup and validation; the mutant allows
 17 attempts instead of 16. Content per page reference is immutable, so every attempt that validates gives the same
 answer. FMT-238 promises no number of attempts. The bound only stops a leaf that never becomes stable, which is
