@@ -4778,8 +4778,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     int visited = 1;
     try {
-      if (fragment.getIndexType() != IndexType.PROJECTION) {
-        throw new IllegalArgumentException("Projection entry read requires a projection leaf");
+      final IndexType indexType = fragment.getIndexType();
+      if (!indexType.hasOpaqueValues()) {
+        throw new IllegalArgumentException("Slot read requires a leaf of opaque values, not " + indexType);
       }
       // Side maps are complete in EVERY emitted image. Taking this reference from the fragment
       // supplying the value could resurrect an old segment after its owner changed elsewhere.
@@ -4809,8 +4810,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           fragment = loadPointFragment(cache, nextReference, nextReference, false, chainExtent);
         }
         visited++;
-        if (fragment.getRevision() != next.revision() || fragment.getIndexType() != IndexType.PROJECTION) {
-          throw new SirixIOException("Invalid projection fragment header at key " + next.key());
+        if (fragment.getRevision() != next.revision() || fragment.getIndexType() != indexType) {
+          throw new SirixIOException("Invalid " + indexType + " fragment header at key " + next.key());
         }
       }
     } finally {

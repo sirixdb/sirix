@@ -12,6 +12,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.aggregate.TemporalAggregateStorage;
 import io.sirix.index.changelog.ChangeLogSlab;
+import io.sirix.index.changelog.ChangeLogSlots;
 import io.sirix.index.changelog.ChangeLogStorage;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.index.interval.ValidTimeKey;
@@ -27,7 +28,6 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.Objects;
 import java.util.TreeSet;
 import java.util.function.LongFunction;
 
@@ -178,31 +178,21 @@ enum HOTIndexKind {
       return ByteBuffer.allocate(9).put((byte) 2).putLong(id).array();
     }
   },
+  /** The slots of a slab: the flags of records share slots, so that they have no key for each id. */
   CHANGE_LOG(IndexType.CHANGE_LOG, false) {
-    private static final int COLUMNS = 9;
-
     @Override
     Writer open(final StorageEngineWriter engine) {
       final ChangeLogStorage storage = new ChangeLogStorage(engine, 0);
-      final byte[] kinds = new byte[COLUMNS];
-      Arrays.fill(kinds, ChangeLogSlab.LONG);
-      storage.initialize(1, kinds);
+      storage.initialize(1, new byte[] {ChangeLogSlab.LONG});
       return new Writer(storage) {
         @Override
         void put(final long id, final int payload) {
-          final ChangeLogSlab.Row row = new ChangeLogSlab.Row(true, COLUMNS);
-          row.flags[COLUMNS - 1] = ChangeLogSlab.UNREPRESENTABLE;
-          for (int bit = 0; bit < 8; bit++) {
-            row.flags[bit] = (payload >>> bit & 1) != 0
-                ? ChangeLogSlab.NON_INTEGRAL
-                : 0;
-          }
-          storage.provenance(id, row);
+          ChangeLogSlots.put(storage, slab(id), chunk(id), new byte[] {(byte) payload});
         }
 
         @Override
         void remove(final long id, final int payload) {
-          storage.provenance(id, null);
+          ChangeLogSlots.put(storage, slab(id), chunk(id), new byte[0]);
         }
 
         @Override
@@ -215,23 +205,18 @@ enum HOTIndexKind {
     @Override
     @Nullable
     String read(final StorageEngineReader reader, final long id) {
-      final PageReference root = root(reader);
-      final byte[] extent = readRaw(reader, root, rawKey(id, -1));
-      if (extent == null || extent.length == 0) {
-        return null;
-      }
-      final byte[] flags = Objects.requireNonNull(readRaw(reader, root, rawKey(id, 0)));
-      int payload = 0;
-      for (int bit = 0; bit < 8; bit++) {
-        if (flags[bit + 1] == ChangeLogSlab.NON_INTEGRAL) {
-          payload |= 1 << bit;
-        }
-      }
-      return "[" + payload + "]";
+      final byte[] payload = readRaw(reader, root(reader), ChangeLogSlots.key(slab(id), chunk(id)));
+      return payload == null || payload.length == 0
+          ? null
+          : "[" + (payload[0] & 0xff) + "]";
     }
 
-    private byte[] rawKey(final long id, final int chunk) {
-      return ByteBuffer.allocate(13).put((byte) 1).putLong(id).putInt(chunk).array();
+    private int slab(final long id) {
+      return (int) (id >>> Integer.SIZE);
+    }
+
+    private int chunk(final long id) {
+      return (int) id;
     }
   };
 

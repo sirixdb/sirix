@@ -173,6 +173,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   private static volatile int consolidationIntervalForTesting;
 
+  /** Null if leaves may fill their pages; see {@link #limitLeaves}. */
+  private @Nullable LeafLimit leafLimit;
+
   /** This writer's consolidation cadence: the production constant unless a test overrode it. */
   private final int consolidationInterval;
 
@@ -559,6 +562,50 @@ public abstract class AbstractHOTIndexWriter<K> {
     this.consolidationInterval = cadenceOverride > 0
         ? cadenceOverride
         : CONSOLIDATION_INTERVAL;
+  }
+
+  /**
+   * Split a leaf before its slots take more bytes than {@code limit} allows, keys and lengths
+   * included, instead of when they no longer fit the page. For an index whose commits are small: they
+   * store again what leaves the versioning window, which grows with the leaf.
+   */
+  protected final void limitLeaves(final LeafLimit limit) {
+    leafLimit = requireNonNull(limit);
+  }
+
+  /** How many bytes the slots of a leaf may take. */
+  @FunctionalInterface
+  protected interface LeafLimit {
+    /**
+     * The limit of the leaf that {@code key} comes into, whose keys then share {@code shared} bytes.
+     */
+    int bytes(byte[] key, int shared);
+  }
+
+  /**
+   * Whether the entry would take {@code leaf} past its limit, garbage left aside. A key that does not
+   * share the whole prefix of the leaf gives the rest of it back to every slot. A value that takes
+   * the place of one at least as long takes a leaf nowhere.
+   *
+   * @param leaf a leaf this writer may change, because it may have to be packed to tell
+   * @param residentLength the length of the value the entry replaces, or {@code -1} for a new key
+   */
+  private boolean exceedsLeafLimit(final HOTLeafPage leaf, final byte[] key, final int keyLen, final int valueLen,
+      final int residentLength) {
+    final LeafLimit limit = leafLimit;
+    if (limit == null || valueLen <= residentLength || !leaf.canSplit()) {
+      return false;
+    }
+    final int prefix = leaf.getCommonPrefixLen();
+    final int mismatch = Arrays.mismatch(leaf.getCommonPrefix(), 0, prefix, key, 0, keyLen);
+    final int shared = mismatch < 0
+        ? prefix
+        : mismatch;
+    final int added = residentLength < 0
+        ? keyLen - shared + valueLen + 2 * Short.BYTES
+        : valueLen - residentLength;
+    final long free = limit.bytes(key, shared) - added - (long) (prefix - shared) * leaf.getEntryCount();
+    return leaf.getUsedSlotsSize() > free && (leaf.compact() == 0 || leaf.getUsedSlotsSize() > free);
   }
 
   /**
@@ -5217,6 +5264,15 @@ public abstract class AbstractHOTIndexWriter<K> {
     return OffPathOverflow.HANDLED;
   }
 
+  /** The value in an array of its length if the index stores opaque values, else null. */
+  private byte @Nullable [] opaqueValue(final byte[] valueBuf, final int valueLen) {
+    return indexType.hasOpaqueValues()
+        ? valueLen == valueBuf.length
+            ? valueBuf
+            : Arrays.copyOf(valueBuf, valueLen)
+        : null;
+  }
+
   /**
    * The merge outcome of {@link #doIndex}: the key belongs inside the routed leaf/bucket. Merges it
    * in; on bucket overflow defragments and retries once, then splits the leaf page and integrates the
@@ -5229,11 +5285,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     // payload (including the zero-length tombstone), so a duplicate must replace the prior value
     // byte-for-byte. Keep the opaque value slice exact once;
     // callers normally already provide an exact array, so the hot path allocates nothing.
-    final byte[] projectionValue = indexType.hasOpaqueValues()
-        ? valueLen == valueBuf.length
-            ? valueBuf
-            : Arrays.copyOf(valueBuf, valueLen)
-        : null;
+    final byte[] projectionValue = opaqueValue(valueBuf, valueLen);
     // The descent analysis has just searched this very leaf; no second search.
     final int residentIndex = descentScratch.keyAlreadyPresent()
         ? descentScratch.residentIndex()
@@ -5246,7 +5298,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     // Fast path: the entry fits the bucket. No indirect structure changes, so no structural validation
     // scope is needed (return null). A leaf the log owns is mutated in place.
     if (navResult.leafLogged
-        ? storeEntry(leaf, keyBuf, keyLen, valueBuf, valueLen, projectionValue)
+        ? storeEntry(leaf, residentLength(leaf, residentIndex), keyBuf, keyLen, valueBuf, valueLen, projectionValue)
         : mergeIntoStoredLeaf(navResult, residentIndex, keyBuf, keyLen, valueBuf, valueLen, projectionValue)) {
       return null;
     }
@@ -5267,12 +5319,27 @@ public abstract class AbstractHOTIndexWriter<K> {
    * The store is retried once if the bounded, leaf-local repack reclaimed space.
    * </p>
    *
-   * @return {@code false} iff the entry does not fit; the entries of the leaf are then as they were
+   * @param residentLength see {@link #exceedsLeafLimit}
+   * @return {@code false} iff the entry does not fit the page or the limit of the index; the entries
+   *         of the leaf are then as they were
    */
-  private boolean storeEntry(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen, final byte[] valueBuf,
-      final int valueLen, final byte @Nullable [] opaqueValue) {
+  private boolean storeEntry(final HOTLeafPage leaf, final int residentLength, final byte[] keyBuf, final int keyLen,
+      final byte[] valueBuf, final int valueLen, final byte @Nullable [] opaqueValue) {
+    if (exceedsLeafLimit(leaf, keyBuf, keyLen, valueLen, residentLength)) {
+      return false;
+    }
     return storeEntryOnce(leaf, keyBuf, keyLen, valueBuf, valueLen, opaqueValue)
         || (leaf.compact() > 0 && storeEntryOnce(leaf, keyBuf, keyLen, valueBuf, valueLen, opaqueValue));
+  }
+
+  /**
+   * The length of the value in a slot, or {@code -1} without a slot or without a limit to compare it
+   * with.
+   */
+  private int residentLength(final HOTLeafPage leaf, final int residentIndex) {
+    return residentIndex < 0 || leafLimit == null
+        ? -1
+        : HOTLeafPage.refLength(leaf.valueRef(residentIndex));
   }
 
   private static boolean storeEntryOnce(final HOTLeafPage leaf, final byte[] keyBuf, final int keyLen,
@@ -5288,8 +5355,9 @@ public abstract class AbstractHOTIndexWriter<K> {
    * <p>
    * Whether the entry changes the leaf is decided on the stored page. Whether it fits is decided on
    * the copy, since only the leaf's own insert can tell what a shorter common prefix or a repack
-   * makes of its bytes; the copy enters the log once it holds the entry. A full leaf is therefore
-   * split from its stored page and leaves no unchanged copy in the log.
+   * makes of its bytes, and only a private copy may be packed to compare it with a limit; the copy
+   * enters the log once it holds the entry. A full leaf is therefore split from its stored page and
+   * leaves no unchanged copy in the log.
    * </p>
    *
    * @param residentIndex the slot of the key in the leaf, or {@code -1} if it is absent
@@ -5312,6 +5380,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         return true;
       }
     }
+    final int residentLength = residentLength(stored, residentIndex);
     privatizeRoute(route, route.pathDepth);
     final PageReference leafRef = route.leafRef;
     final List<PageFragmentKey> storedChain = leafRef.getPageFragments();
@@ -5325,7 +5394,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     final boolean fits;
     boolean logged = false;
     try {
-      fits = storeEntry(copy, keyBuf, keyLen, valueBuf, valueLen, replacement);
+      fits = storeEntry(copy, residentLength, keyBuf, keyLen, valueBuf, valueLen, replacement);
       logged = fits && tryLogRouteAndCopy(route, stored, copy);
     } finally {
       if (!logged) {
@@ -5343,7 +5412,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     // Eviction detached the stored leaf from the cache meanwhile, so the log cannot take it over from
     // there. Resolve it again, as every other copy-on-write does.
     ownLeaf(route);
-    return storeEntry(route.leaf, keyBuf, keyLen, valueBuf, valueLen, replacement);
+    return storeEntry(route.leaf, residentLength, keyBuf, keyLen, valueBuf, valueLen, replacement);
   }
 
   private boolean tryLogRouteAndCopy(final LeafNavigationResult route, final HOTLeafPage stored,

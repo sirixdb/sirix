@@ -1102,6 +1102,11 @@ tests = ["io.sirix.page.ReservedIdentifiersConformanceTest"]
 class = "io.sirix.node.ValueDictionaryHeaderNode"
 tests = ["io.sirix.node.ValueDictionaryHeaderLayoutTest"]
 
+# The packed runs every encoded column and FMT-237 stand on; no test carries the name of the class.
+[[association]]
+class = "io.sirix.page.pax.BitUnpackSimd"
+tests = ["io.sirix.page.pax.BitPackHeapTest", "io.sirix.page.pax.ColumnKernelEquivalenceTest"]
+
 [[association]]
 class = "io.sirix.page.pax.NumberRegion"
 tests = ["io.sirix.format.SingleFormConformanceTest"]

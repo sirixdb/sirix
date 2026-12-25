@@ -7,6 +7,15 @@
   change; the new revision keeps the reference, with its key and its fragment chain. The
   requirement defines what a change is, and holds the table of what each versioning type stores for
   a changed leaf. No stored byte changes its form.
+- Add [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns),
+  [FMT-238](FMT-disk-format.md#fmt-238--change-log-flag-blocks) and
+  [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). A change-log slab stores
+  its entries as columns and an unchanged cell once, and a leaf that a new slot only passes on its way
+  is no longer stored again in full. The flags of exceptional records are kept in blocks of
+  1,024 record keys with a dictionary of flag rows; rows that do not fit its first slot share slots of up to
+  256 bytes. An insert splits a change-log leaf before its slots exceed 16,512 bytes, or 33,024 if all belong to
+  one slab, and a read of one slot takes it from the newest fragment that holds it. Both replace the forms of change-log format 4,
+  which is no longer read (FMT-404). The third is proposed: it needs HOT leaves stored as lanes.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

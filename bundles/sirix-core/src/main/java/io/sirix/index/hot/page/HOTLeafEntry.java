@@ -4,7 +4,6 @@
 package io.sirix.index.hot.page;
 
 import io.sirix.page.PageReference;
-import io.sirix.index.IndexType;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
@@ -12,7 +11,7 @@ import java.util.function.Predicate;
 
 /**
  * Detached value of one HOT slot and its optional side-page reference. An empty value preserves a
- * physically present projection tombstone. The value owns its bytes; no native leaf frame escapes.
+ * physically present tombstone. The value owns its bytes; no native leaf frame escapes.
  */
 public record HOTLeafEntry(byte[] value, @Nullable PageReference sideReference) {
   public HOTLeafEntry {
@@ -32,8 +31,8 @@ public record HOTLeafEntry(byte[] value, @Nullable PageReference sideReference) 
       final @Nullable Predicate<byte[]> sideReferenceNeeded) {
     Objects.requireNonNull(leaf);
     Objects.requireNonNull(key);
-    if (leaf.getIndexType() != IndexType.PROJECTION) {
-      throw new IllegalArgumentException("Projection entry read requires a projection leaf");
+    if (!leaf.getIndexType().hasOpaqueValues()) {
+      throw new IllegalArgumentException("Slot read requires a leaf of opaque values, not " + leaf.getIndexType());
     }
     final int entry = leaf.findEntry(key);
     if (entry < 0) {
