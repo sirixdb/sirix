@@ -67,6 +67,15 @@ Categories used:
   Use `FILE_CHANNEL` on Windows; the `MEMORY_MAPPED` cases of
   `UnknownCommitOutcomeConformanceTest` and `UnknownCommitOutcomePropertyTest` that fail a commit
   barrier are skipped on Windows.
+- **Pipelined commit (`KEEP_OPEN_ASYNC_COMMIT`): a running mutation can report a read error
+  before the unknown outcome.** While the background hardening of an intermediate commit fails,
+  a mutation that is already running does not wait for it. If the failed barrier lost bytes the
+  mutation reads back, it fails with "Corrupt page reference"; the rollback or the close of
+  that writer then reports the `CommitOutcomeUnknownException`, and every later write is
+  refused with it
+  ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
+  clause 2). After a failed mutation in this mode, roll back or close the writer before judging
+  the failure.
 
 ## Disabled-but-by-design
 

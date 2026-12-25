@@ -5,6 +5,7 @@ package io.sirix.access.trx.node;
 
 import com.google.gson.stream.JsonReader;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.TransactionManagerImpl;
 import io.sirix.api.CommitOutcome;
@@ -63,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
@@ -191,6 +193,29 @@ final class UnknownCommitOutcomeConformanceTest {
     }
   }
 
+  /**
+   * Runs the writes of one case and returns the first report of the unknown outcome.
+   *
+   * <p>
+   * Clause 2: under a pipelined commit a mutation that is already running when the background
+   * hardening fails does not wait for it. It may fail with an error of its own first, here a read of
+   * bytes the failed barrier took back; the rollback a caller answers a failed mutation with waits
+   * for the hardening and must then report.
+   * </p>
+   */
+  private CommitOutcomeUnknownException firstReport(final NodeTrx wtx, final CommitPath path) {
+    try {
+      work(wtx, path);
+    } catch (final CommitOutcomeUnknownException unknown) {
+      return unknown;
+    } catch (final RuntimeException own) {
+      assertEquals(CommitPath.ASYNC_COMMIT, path, () -> "only a pipelined commit leaves a mutation running: " + own);
+      assertTrue(faults.fired(), () -> "a failure before the armed barrier is no consequence of it: " + own);
+      return assertThrows(CommitOutcomeUnknownException.class, wtx::rollback, () -> describe() + " after " + own);
+    }
+    return fail("the armed barrier did not fail the writes: " + describe());
+  }
+
   private Reference reference(final StorageType storage, final Flavor flavor, final CommitPath path) {
     final Path database = newDatabase(storage, flavor);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
@@ -236,8 +261,7 @@ final class UnknownCommitOutcomeConformanceTest {
 
         // Clause 2: the commit, or the mutation whose intermediate commit failed, or the first
         // operation that waits for the failed background hardening, reports an unknown outcome.
-        final CommitOutcomeUnknownException unknown =
-            assertThrows(CommitOutcomeUnknownException.class, () -> work(wtx, path), () -> describe());
+        final CommitOutcomeUnknownException unknown = firstReport(wtx, path);
         assertTrue(faults.fired(), "the armed barrier was never reached");
         assertInstanceOf(InjectedBarrierFailure.class, rootCause(unknown), "the first failure must be the cause");
         candidate = unknown.getRevision();
@@ -412,6 +436,53 @@ final class UnknownCommitOutcomeConformanceTest {
       assertTrue(wtx.isClosed(), "the close completes before it reports");
       assertDoesNotThrow(wtx::close);
       assertRefused(unknown, session::beginNodeTrx);
+      assertEquals(published, session.getMostRecentRevisionNumber());
+    } finally {
+      AbstractNodeTrxImpl.asyncCommitTestHook = null;
+      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
+   * Clause 2: a mutation that fails on its own while the pipelined commit still hardens is not the
+   * report. The rollback that answers it is the first operation that waits, so it reports the
+   * outcome.
+   */
+  @Test
+  void aMutationThatFailsWhileTheCommitHardensLeavesTheReportToTheRollback() {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      final NodeTrx wtx = session.beginNodeTrx(NODE_LIMIT, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
+      final AtomicInteger pipelined = new AtomicInteger();
+      final CountDownLatch mayHarden = new CountDownLatch(1);
+      AbstractNodeTrxImpl.asyncCommitTestHook = stage -> {
+        if ("before-submission".equals(stage)) {
+          pipelined.incrementAndGet();
+        } else if ("before-harden".equals(stage)) {
+          awaitUninterruptibly(mayHarden);
+        }
+      };
+      faults.arm(1, Loss.KEPT);
+      for (int value = 0; pipelined.get() == 0; value++) {
+        assertTrue(value < 4 * NODE_LIMIT, "the node limit never pipelined a commit");
+        FaultedStore.insert(wtx, value);
+      }
+
+      // The cursor stands on the number just inserted, which takes no child.
+      final RuntimeException own =
+          assertThrows(RuntimeException.class, () -> ((JsonNodeTrx) wtx).insertNumberValueAsFirstChild(0));
+      assertNull(CommitOutcomeUnknownException.findIn(own), "the mutation's own failure is not the report");
+      assertFalse(faults.fired(), "the hardening has not reached its barrier yet");
+      mayHarden.countDown();
+
+      final CommitOutcomeUnknownException unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::rollback);
+      assertEquals(published + 1, unknown.getRevision());
+      assertInstanceOf(InjectedBarrierFailure.class, rootCause(unknown), "the first failure must be the cause");
+      assertRefused(unknown, () -> FaultedStore.insert(wtx, 0));
+      assertDoesNotThrow(wtx::close);
       assertEquals(published, session.getMostRecentRevisionNumber());
     } finally {
       AbstractNodeTrxImpl.asyncCommitTestHook = null;
@@ -764,6 +835,64 @@ final class UnknownCommitOutcomeConformanceTest {
         assertEquals(CommitOutcome.COMMITTED,
             neighbour.resolveCommitOutcome(before + 1, neighbour.getHistory(1).getFirst().getRevisionTimestamp()));
       }
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
+  /**
+   * Clause 5 with TXN-311: a removal that a policy decides on admits the resource's writer first. On
+   * a fenced resource that admission is refused with the report and nothing is removed; the removal
+   * that admits no writer still removes the resource.
+   */
+  @Test
+  void aRemovalThatAdmitsTheWriterIsRefusedAndRemovesNothing() throws Exception {
+    final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON)) {
+      final CommitOutcomeUnknownException first;
+      try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+          final NodeTrx wtx = session.beginNodeTrx()) {
+        FaultedStore.insert(wtx, 1);
+        faults.arm(1, Loss.LOST);
+        first = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
+      }
+      final AtomicInteger admitted = new AtomicInteger();
+      final ResourceAccessScope.Policy decidesOnTheRemoval = new ResourceAccessScope.Policy() {
+        @Override
+        public void checkDatabase(final Path databasePath, final boolean write) {}
+
+        @Override
+        public void checkResource(final Path databasePath, final String resource, final boolean write) {}
+
+        @Override
+        public void checkWrite() {}
+
+        @Override
+        public boolean checksRemoval(final Path databasePath, final String resource) {
+          return true;
+        }
+
+        @Override
+        public void writerAdmitted(final NodeTrx writer) {
+          admitted.incrementAndGet();
+        }
+      };
+
+      final CommitOutcomeUnknownException refused = assertThrows(CommitOutcomeUnknownException.class,
+          () -> ResourceAccessScope.where(decidesOnTheRemoval).call(() -> db.removeResource(FaultedStore.RESOURCE)));
+
+      assertEquals(first.getRevision(), refused.getRevision());
+      assertEquals(first.getCommitTimestamp(), refused.getCommitTimestamp());
+      assertSame(first.getCause(), refused.getCause());
+      assertEquals(0, admitted.get(), "no writer was admitted, so the policy was never asked");
+      assertTrue(db.existsResource(FaultedStore.RESOURCE));
+      try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        assertEquals(CommitOutcome.UNKNOWN,
+            session.resolveCommitOutcome(first.getRevision(), first.getCommitTimestamp()));
+      }
+
+      db.removeResource(FaultedStore.RESOURCE);
+      assertFalse(db.existsResource(FaultedStore.RESOURCE));
     } finally {
       Databases.removeDatabase(database);
     }
