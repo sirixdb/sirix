@@ -1125,7 +1125,7 @@ paths:
           schema: { type: string }
       description: |
         An `update` requires modify or {database}-modify, a `delete` requires
-        delete or {database}-delete. Applies to JSON resources that were
+        delete or {database}-delete. Applies to JSON and XML resources that were
         created with valid-time paths. Every named record whose valid time
         overlaps the half-open range [`from`, `to`) is split at the ends of the
         range: what it says before and after stays, as records of their own,
@@ -1149,7 +1149,7 @@ paths:
                   type: array
                   minItems: 1
                   items: { type: integer, format: int64 }
-                  description: The node keys of the records, each an object in an array.
+                  description: The node keys of the records, each an object in an array, or in an XML resource an element below the document element.
                 from:
                   type: [string, 'null']
                   description: Start of the range, an ISO 8601 instant with an offset and at most microseconds; `null` for no start.
@@ -1168,8 +1168,8 @@ paths:
                       op: { type: string, enum: [test, replace, add, remove] }
                       path:
                         type: string
-                        description: JSON Pointer through members of objects; it cannot name a bound of the valid time.
-                      value: { description: "Any JSON value; required by all operations but remove." }
+                        description: "JSON Pointer through members of objects; in an XML resource the steps from the record, such as `city`, `address/city` or `@status`, with `Q{uri}name` for a name in a namespace. It cannot name a bound of the valid time."
+                      value: { description: "Any JSON value, in an XML resource a string; required by all operations but remove." }
                 commitMessage:
                   type: [string, 'null']
                   description: Optional commit message recorded with the authenticated author.
@@ -1203,7 +1203,7 @@ paths:
           description: |
             A record cannot be split, and nothing was changed. The message starts with the code:
             VTP0003 a stored bound is invalid or both are open, VTP0004 a node is no record in an
-            array or contains another one, VTP0005 the resource has no valid-time paths, VTP0007 the
+            array or below the document element, or contains another one, VTP0005 the resource has no valid-time paths, VTP0007 the
             patch does not apply to a record.
           content:
             application/json:

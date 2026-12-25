@@ -1286,11 +1286,11 @@ tests = ["io.sirix.query.function.jn.temporal.ValidTimeSplitFunctionsTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ValidTimeSplitHandler"
-tests = ["io.sirix.rest.crud.RestValidTimeSplitTest"]
+tests = ["io.sirix.rest.crud.RestValidTimeSplitTest", "io.sirix.rest.crud.RestXmlValidTimeSplitTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ValidTimeSplitRequest"
-tests = ["io.sirix.rest.crud.RestValidTimeSplitTest"]
+tests = ["io.sirix.rest.crud.RestValidTimeSplitTest", "io.sirix.rest.crud.RestXmlValidTimeSplitTest"]
 
 # VER-402, CONF-112, QRY-910: the XML valid-time suites are named after the requirements, not the classes.
 [[association]]

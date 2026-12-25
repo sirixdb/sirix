@@ -25,10 +25,11 @@ internal class ValidTimeSplitRequest private constructor(
         /**
          * Reads the body as text, because a tree of it would round the numbers of the patch.
          *
+         * @param xml whether the patch is for the elements of an XML resource
          * @throws IllegalArgumentException (400) if the body does not have the form of VTP-602
          * @throws io.sirix.service.validtime.ValidTimeSplitException if the portion or the patch is refused
          */
-        fun parse(body: String?): ValidTimeSplitRequest {
+        fun parse(body: String?, xml: Boolean): ValidTimeSplitRequest {
             require(!body.isNullOrBlank()) { OBJECT_REQUIRED }
             val members = HashMap<String, Any?>()
             try {
@@ -47,7 +48,7 @@ internal class ValidTimeSplitRequest private constructor(
             return ValidTimeSplitRequest(
                 members["nodeKeys"] as LongArray,
                 ValidTimeRange.parse(members["from"] as String?, members["to"] as String?),
-                (members["patch"] as String?)?.let(ValidTimeSplitPatch::forJson),
+                (members["patch"] as String?)?.let(if (xml) ValidTimeSplitPatch::forXml else ValidTimeSplitPatch::forJson),
                 members["commitMessage"] as String?
             )
         }

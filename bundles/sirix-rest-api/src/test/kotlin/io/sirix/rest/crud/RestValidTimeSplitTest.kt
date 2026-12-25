@@ -318,15 +318,6 @@ class RestValidTimeSplitTest {
         return user
     }
 
-    @Test
-    @Verifies("VTP-602")
-    fun anXmlResourceHasNoValidTimeYet() = runBlocking {
-        Databases.createXmlDatabase(DatabaseConfiguration(location.resolve("xml")))
-        serve { client, port ->
-            assertRefused(post(client, port, "xml/doc", UPDATE), 422, "VTP0005")
-        }
-    }
-
     private fun assertRefused(response: HttpResponse<Buffer>, status: Int, named: String) {
         assertEquals(status, response.statusCode(), response.bodyAsString())
         val error = response.bodyAsJsonObject()!!
